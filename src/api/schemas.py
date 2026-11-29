@@ -164,10 +164,10 @@ class HealthResponse(BaseModel):
     service: Literal["seclog-tool-service"] = Field(
         description="服务名", examples=["seclog-tool-service"]
     )
-    version: str = Field(description="服务版本号", examples=["0.1.0"])
-    mock_mode: Literal[True] = Field(
-        description="恒为 true：第一周所有查询工具均为 Mock 实现",
-        examples=[True],
+    version: str = Field(description="服务版本号", examples=["0.3.0"])
+    mock_mode: bool = Field(
+        description="当前是否处于 Mock 数据源模式；接入 ClickHouse/回放库时为 false",
+        examples=[False],
     )
 
 
