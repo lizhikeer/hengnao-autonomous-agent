@@ -564,12 +564,20 @@ def test_e2e_pipeline_loads_ten_cases_and_attributes_clues():
         clues = json.loads(clues_path.read_text(encoding="utf-8"))
         mapping = module.attribute_clues(cases, clues)
         assert set(mapping) == {case["case_id"] for case in cases}
-        # 恶意场景必须有线索，良性场景不得出现未降级的 high/critical
-        malicious = {"CHAIN-CASE-01", "CHAIN-CASE-02", "CHAIN-CASE-04", "CHAIN-CASE-05",
-                     "CHAIN-CASE-06", "CHAIN-CASE-07", "CHAIN-CASE-08"}
+
+        # 场景性质从 truth 动态推导，不要再写死名单：
+        # 新增第 21-30 组时，只要标注齐全就自动纳入断言，避免"新场景没人管"。
+        malicious = {
+            case["case_id"] for case in cases if (case.get("truth") or {}).get("is_malicious")
+        }
+        benign = {
+            case["case_id"] for case in cases if not (case.get("truth") or {}).get("is_malicious")
+        }
+        assert malicious and benign, "truth 标注缺失，无法区分恶意/良性场景"
+
         for case_id in malicious:
-            assert mapping[case_id], f"{case_id} 应至少产出一条线索"
-        for case_id in {"CHAIN-CASE-03", "CHAIN-CASE-09", "CHAIN-CASE-10"}:
+            assert mapping[case_id], f"{case_id} 是恶意场景，应至少产出一条线索"
+        for case_id in benign:
             for clue in mapping[case_id]:
                 assert clue["risk_level"] not in {"high", "critical"}, (
                     f"{case_id} 是良性场景，出现了未降级的 {clue['risk_level']} 线索"

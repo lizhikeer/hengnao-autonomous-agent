@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import fnmatch
 from datetime import datetime, time as dtime
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -201,6 +202,30 @@ def _load(path: Path) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
+def _src_matches(src: str, patterns: Iterable[str]) -> bool:
+    """源 IP 是否落在声明的常用来源内；未声明视为不限制。
+
+    支持单 IP 与 CIDR（``10.0.0.0/24``）。声明了但解析失败按不匹配处理（fail-closed）：
+    白名单宁可少放行，也不能因为配置写错就悄悄放大范围。
+    """
+    patterns = list(patterns)
+    if not patterns:
+        return True
+    if not src:
+        return False
+    try:
+        address = ip_address(src)
+    except ValueError:
+        return False
+    for item in patterns:
+        try:
+            if address in ip_network(str(item), strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 class ContextRegistry:
     """加载一次，反复复用。无配置文件时退化为「无窗口、无白名单」。"""
 
@@ -248,11 +273,30 @@ class ContextRegistry:
         return False
 
     def is_allowlisted(self, log: NormalizedLog) -> bool:
+        """命中白名单上下文，作为降权因子。
+
+        **账号白名单必须同时满足来源与资产限定**：``response-policy.yaml`` 里
+        每个 ``ops_*`` 条目都声明了 ``common_src_ips`` 与 ``allowed_assets``，
+        早期实现只看用户名，导致外部 IP 冒用 ops 账号登录也被当成"白名单内"，
+        会把横向移动（CASE-06 的 ops@198.51.100.99）洗成正常运维。
+        """
         src = log.src_ip or ""
         if src and any(item.get("ip") == src for item in self._allow_ips):
             return True
+
         user = log.user_id or ""
-        if user and any(fnmatch.fnmatch(user, item.get("user", "")) for item in self._allow_users):
+        if not user:
+            return False
+        asset_id = str(getattr(log, "asset_id", "") or "")
+        for item in self._allow_users:
+            pattern = str(item.get("user") or "")
+            if not pattern or not fnmatch.fnmatch(user, pattern):
+                continue
+            if not _src_matches(src, item.get("common_src_ips") or []):
+                continue
+            allowed_assets = item.get("allowed_assets") or []
+            if allowed_assets and asset_id not in allowed_assets:
+                continue
             return True
         return False
 

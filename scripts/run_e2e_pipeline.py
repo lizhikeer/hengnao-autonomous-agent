@@ -1,9 +1,9 @@
 #!/usr/bin/env python
-"""W3 端到端工程闭环：日志 → 检测/UEBA → 调查 → 受控处置 → 回滚 → 评测 → 报告。
+"""W3/W4 端到端工程闭环：日志 → 检测/UEBA → 调查 → 受控处置 → 回滚 → 评测 → 报告。
 
 一条命令跑完整轮，7 个环节各自计时并留痕：
 
-1. 加载 ``data/full_chain_logs/chain_case_01~10``（200 条）与 ``config/*.yaml``；
+1. 加载 ``data/full_chain_logs/chain_case_*``（当前 20 组）与 ``config/*.yaml``；
 2. 调用 ``scripts/detect_clues.py --from-files`` 做两层规则 + UEBA 偏离融合；
 3. 用 ``InvestigationSession`` 逐场景多轮调查，证据编号由 ``/tools/query_logs`` 真实登记；
 4. 按场景建议动作向受控处置状态机发起申请，并做策略负面验证
@@ -11,6 +11,10 @@
 5. 高危工单人工审批 → 时间快进触发 ``sweep_expired_actions`` → ``run_post_check`` 后置核验；
 6. 导出调查结果并调用 ``scripts/eval_runner.py`` 的四维评测；
 7. 生成中文闭环报告（每步耗时、状态机流转、拦截审计、四维得分）。
+
+场景数量不写死：目录里有多少组就加载多少组，新增第 21-30 组无需改脚本。
+唯一需要人工维护的是 ``BENIGN_CASES``——它决定"哪些场景必须不误封"，
+新增良性场景时必须同步登记，否则该场景的误封不会被断言捕获。
 
 运行：
     python scripts/run_e2e_pipeline.py --output docs/iterations/w3_e2e_pipeline_report.md
@@ -52,8 +56,40 @@ DEFAULT_LOG_DIR = PROJECT_ROOT / "data" / "full_chain_logs"
 DEFAULT_CLUES = PROJECT_ROOT / "data" / "clues" / "w3_clues_baseline.json"
 DEFAULT_AGENT_DIR = PROJECT_ROOT / "data" / "agent_traces" / "w3_e2e"
 
-#: 良性场景：处置必须是 none，且不得产出未降级的 high/critical 线索
-BENIGN_CASES = ("CHAIN-CASE-03", "CHAIN-CASE-09", "CHAIN-CASE-10")
+#: 良性场景：处置必须落在 no_action，且不得产出未降级的 high/critical 线索。
+#: 新增良性场景时必须同步登记——漏登记不会报错，但这一场景的误封就没人断言了。
+BENIGN_CASES = (
+    "CHAIN-CASE-03",
+    "CHAIN-CASE-09",
+    "CHAIN-CASE-10",
+    "CHAIN-CASE-18",
+    "CHAIN-CASE-19",
+    "CHAIN-CASE-20",
+)
+
+
+def _benign_violations(submissions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """检查良性场景是否被误处置：只允许 no_action。
+
+    ``blocked_by_policy`` 也算违规：它说明申请本身越过了"不该处置"的判断，
+    只是恰好被网关兜住——把安全寄托在兜底上，等于没做判断。
+    """
+    by_case = {item["case_id"]: item for item in submissions}
+    violations: List[Dict[str, Any]] = []
+    for case_id in BENIGN_CASES:
+        item = by_case.get(case_id)
+        if item is None:
+            violations.append({"case_id": case_id, "reason": "缺少该场景的处置记录"})
+            continue
+        if item.get("status") != "no_action":
+            violations.append(
+                {
+                    "case_id": case_id,
+                    "reason": f"良性场景被处置：{item.get('status')}",
+                    "action": item.get("requested_action"),
+                }
+            )
+    return violations
 
 
 # ---------------------------------------------------------------------------
@@ -452,6 +488,24 @@ def run_eval_stage(cases: List[Dict[str, Any]], investigations: Dict[str, Dict[s
 # ---------------------------------------------------------------------------
 # 7. 报告
 # ---------------------------------------------------------------------------
+def _benign_section(violations: List[Dict[str, Any]]) -> str:
+    """良性场景误处置检查：没有违规才是正常的。"""
+    lines = ["**良性场景误处置检查（必须全部为 no_action）**", ""]
+    if not violations:
+        lines.append(f"✅ {len(BENIGN_CASES)} 个良性场景全部落在 `no_action`，未发生误封。")
+        return "\n".join(lines)
+    lines += ["| 场景 | 问题 | 申请动作 |", "| :--- | :--- | :--- |"]
+    for item in violations:
+        lines.append(
+            "| {case} | {reason} | {action} |".format(
+                case=item.get("case_id", ""),
+                reason=item.get("reason", ""),
+                action=item.get("action") or "-",
+            )
+        )
+    return "\n".join(lines)
+
+
 def _status_table(submissions: List[Dict[str, Any]], negative: List[Dict[str, Any]]) -> str:
     lines = [
         "| 场景 | 申请动作 | 目标资产 | 状态机结论 | 审批单 | 动作号 | 到期时间 |",
@@ -598,6 +652,8 @@ def build_report(context: Dict[str, Any]) -> str:
         "",
         _status_table(context["submissions"], context["negative"]),
         "",
+        _benign_section(context.get("benign_violations") or []),
+        "",
         "## 四、审批与到期自动解除",
         "",
         f"时间快进至：`{context['lifecycle']['fast_forward_at']}`"
@@ -693,10 +749,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     step = _step("4. 受控处置申请与策略验证")
     response_stage = run_response_stage(cases, investigations)
     blocked = sum(1 for item in response_stage["negative"] if item["status"] == "blocked_by_policy")
+    benign_violations = _benign_violations(response_stage["submissions"])
     _finish(
         step,
         f"申请 {len(response_stage['submissions'])} 次；负面验证 {len(response_stage['negative'])} 次，"
-        f"拦截 {blocked} 次",
+        f"拦截 {blocked} 次；良性误处置 {len(benign_violations)} 例",
     )
     steps.append(step)
 
@@ -728,6 +785,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "investigations": investigations,
         "submissions": response_stage["submissions"],
         "negative": response_stage["negative"],
+        "benign_violations": benign_violations,
         "lifecycle": lifecycle,
         "fast_forward_minutes": args.fast_forward_minutes,
         "evaluation": evaluation,
@@ -749,6 +807,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             sum(1 for i in response_stage["submissions"] if i["status"] == "executed"),
             len(lifecycle["swept"]),
             blocked,
+        )
+    )
+    print(
+        "[良性检查] {} 个良性场景，误处置 {} 例".format(
+            len(BENIGN_CASES), len(benign_violations)
         )
     )
     return 0

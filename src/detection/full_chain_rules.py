@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
+from urllib.parse import unquote
 
 from src.detection.anomaly_builder import AnomalyEventBuilder
 from src.schemas import AnomalyEvent, NormalizedLog
@@ -71,11 +72,20 @@ def _is_private(ip: str) -> bool:
 
 
 def _text_of(log: NormalizedLog) -> tuple[str, str]:
-    """返回 (URI, payload) 的小写文本，供特征匹配。"""
+    """返回 (URI, payload) 的小写文本，供特征匹配。
+
+    **先做一次 URL 解码再匹配**：绕过 WAF/规则最常用的手法就是把关键字编码成
+    ``%XX``，``UNION%20SELECT``、``%27%20OR%20%271%27%3D%271`` 在原文里长得
+    完全不像注入。CASE-12 的时间盲注正是因为这个原因此前零线索。
+
+    原始 URI 一起拼进去，保证未编码与已编码两种形态都能命中。
+    """
     uri = str(getattr(log, "resource", "") or "")
+    extra = str(getattr(log, "object_id", "") or "")
+    raw = f"{uri} {extra}".strip()
+    decoded = unquote(raw)
     payload = str(getattr(log, "payload_summary", "") or "")
-    extra = getattr(log, "object_id", "") or ""
-    return f"{uri} {extra}".strip(), payload
+    return f"{decoded} {raw}".strip(), payload
 
 
 #: 周期性外连判定：同一 (src,dst,uri) 至少这么多次才可能是心跳
