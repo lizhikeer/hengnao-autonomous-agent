@@ -98,22 +98,23 @@ def _benign_retry_subjects(logs) -> set[tuple[str, str]]:
 
 
 def downgrade_exempt(anomalies, logs, registry) -> int:
-    """把「维护窗口 + 白名单」或「良性登录重试」主体触发的运维类线索降到 medium。
+    """把「维护窗口 / 白名单上下文」或「良性登录重试」主体触发的运维类线索降到 medium。
 
-    两条降级依据：
+    三条降级依据，任一命中即可：
 
-    1. **维护窗口 + 白名单**：同一主体在窗口内且命中白名单，其触发的
-       非攻击类线索（登录异常、越权、权限变更等）属于正常运维；
-    2. **良性登录重试**：内网用户输错少量口令后成功登录（CASE-10），
+    1. **维护窗口**：声明的时间窗内发生的运维活动；
+    2. **白名单上下文**：命中白名单 IP，或运维账号从声明的常用来源访问允许的资产
+       （``is_allowlisted`` 已校验来源与资产，外部 IP 冒用 ops 账号不算命中）；
+    3. **良性登录重试**：内网用户输错少量口令后成功登录（CASE-10/19），
        后续的账号类/越权类线索属于正常使用，不构成账号接管。
 
-    两条都只降 `high`/`critical` 到 `medium`，且 `NEVER_EXEMPT_TYPES` 里的
+    三条都只降 `high`/`critical` 到 `medium`，且 `NEVER_EXEMPT_TYPES` 里的
     攻击既遂类型（注入/上传/webshell/遍历/外连/外传）永不降级。
     """
     exempt: set[tuple[str, str]] = set()
     for log in logs:
         ctx = registry.build(log)
-        if ctx.maintenance_window and ctx.allowlisted_context:
+        if ctx.maintenance_window or ctx.allowlisted_context:
             exempt.add((log.src_ip or "", log.user_id or ""))
     retry_subjects = _benign_retry_subjects(logs)
     if not exempt and not retry_subjects:
@@ -122,9 +123,9 @@ def downgrade_exempt(anomalies, logs, registry) -> int:
     changed = 0
     for a in anomalies:
         subject = (a.src_ip or "", a.user_id or "")
-        by_window = subject in exempt
+        by_context = subject in exempt
         by_retry = subject in retry_subjects
-        if not (by_window or by_retry):
+        if not (by_context or by_retry):
             continue
         if (a.attack_type or "").lower() in NEVER_EXEMPT_TYPES:
             continue
@@ -133,7 +134,7 @@ def downgrade_exempt(anomalies, logs, registry) -> int:
             a.risk_score = min(float(a.risk_score), 50.0)
             evidence = dict(a.evidence or {})
             evidence["downgraded_by"] = (
-                "maintenance_window+allowlist" if by_window else "benign_login_retry"
+                "maintenance_window_or_allowlist" if by_context else "benign_login_retry"
             )
             a.evidence = evidence
             changed += 1
