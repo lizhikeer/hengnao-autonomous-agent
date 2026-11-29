@@ -202,7 +202,7 @@ def load_from_files(source: Path) -> list[dict[str, Any]]:
         {
             p
             for p in paths
-            if p.is_file() and "truth" not in p.name.lower()
+            if p.is_file() and "truth" not in p.name.lower() and "manifest" not in p.name.lower()
         }
     )
     if not paths:

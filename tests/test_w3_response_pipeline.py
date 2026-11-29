@@ -555,8 +555,8 @@ def test_e2e_pipeline_loads_ten_cases_and_attributes_clues():
     spec.loader.exec_module(module)  # type: ignore[union-attr]
 
     cases = module.load_scenarios(REPO / "data" / "full_chain_logs")
-    assert len(cases) == 10
-    assert sum(len(case["logs"]) for case in cases) == 200
+    assert len(cases) == 20
+    assert sum(len(case["logs"]) for case in cases) == 380
     assert all(case["truth"] for case in cases)
 
     clues_path = REPO / "data" / "clues" / "w3_clues_baseline.json"

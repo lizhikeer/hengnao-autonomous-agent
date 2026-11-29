@@ -200,7 +200,7 @@ def _local_scene_counts(project_root: Path) -> dict[str, int]:
     if not log_dir.exists():
         return counts
     for path in sorted(list(log_dir.glob("*.json")) + list(log_dir.glob("*.jsonl"))):
-        if "truth" in path.name.lower():
+        if "truth" in path.name.lower() or "manifest" in path.name.lower():
             continue
         for _, row, err in iter_records(path):
             if err or not isinstance(row, dict):
@@ -312,7 +312,15 @@ def main() -> int:
         ap.error("--input 是必需的（除非使用 --verify-counts）")
 
     src = Path(args.input)
-    files = sorted(list(src.rglob("*.jsonl")) + list(src.rglob("*.json"))) if src.is_dir() else [src]
+    files = (
+        sorted(
+            p
+            for p in list(src.rglob("*.jsonl")) + list(src.rglob("*.json"))
+            if "truth" not in p.name.lower() and "manifest" not in p.name.lower()
+        )
+        if src.is_dir()
+        else [src]
+    )
     if not files:
         print(f"[ERR] 未找到任何 .jsonl/.json：{src}", file=sys.stderr)
         return 2

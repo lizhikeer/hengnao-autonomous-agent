@@ -86,7 +86,7 @@ except ImportError:  # pragma: no cover - 以 src.api 包形式导入时
     from ..operations import notify_bridge, response_executor
 
 SERVICE_NAME = "seclog-tool-service"
-SERVICE_VERSION = "0.1.0"
+SERVICE_VERSION = "0.3.0"
 MOCK_MODE = True  # 第一周骨架固定开启：所有查询走显式 Mock
 
 #: 参数错误状态码。Starlette 1.x 已把 HTTP_422_UNPROCESSABLE_ENTITY 标记弃用，
@@ -428,7 +428,7 @@ def health() -> HealthResponse:
         status="ok",
         service=SERVICE_NAME,
         version=SERVICE_VERSION,
-        mock_mode=True,
+        mock_mode=(datasource.resolve_mode() == "mock"),
     )
 
 

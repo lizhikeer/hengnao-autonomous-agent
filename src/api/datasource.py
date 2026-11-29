@@ -190,7 +190,8 @@ class DatasetReplaySource:
             )
         scenarios: dict[str, list[dict[str, Any]]] = {}
         files = sorted(
-            p for p in list(self.dataset_dir.glob("*.json")) + list(self.dataset_dir.glob("*.jsonl")) if "truth" not in p.name.lower()
+            p for p in list(self.dataset_dir.glob("*.json")) + list(self.dataset_dir.glob("*.jsonl"))
+            if "truth" not in p.name.lower() and "manifest" not in p.name.lower()
         )
         if not files:
             raise BackendUnavailable(

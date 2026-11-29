@@ -59,7 +59,7 @@ def _run(script, monkeypatch, *argv: str) -> int:
 def test_load_from_files_skips_truth_and_reads_all_cases(script):
     rows = script["load_from_files"](DATASET)
 
-    assert len(rows) == 200
+    assert len(rows) == 380
     # truth 文件里没有 log_id，混进来会变成脏日志
     assert all(isinstance(row.get("log_id"), str) and row["log_id"] for row in rows)
     assert len({row["log_id"] for row in rows}) == len(rows)

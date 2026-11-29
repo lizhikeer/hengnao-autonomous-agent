@@ -91,7 +91,7 @@ def load_scenarios(log_dir: Path) -> List[Dict[str, Any]]:
 
     cases: Dict[str, Dict[str, Any]] = {}
     for path in sorted(log_dir.glob("*.json")):
-        if "truth" in path.name.lower():
+        if "truth" in path.name.lower() or "manifest" in path.name.lower():
             continue
         data = _load_json(path)
         rows = data if isinstance(data, list) else (data.get("logs") or data.get("records") or [])

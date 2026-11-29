@@ -76,13 +76,17 @@ services:
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_HTTP_PORT: 8123
       CLICKHOUSE_NATIVE_PORT: 9000
+      CLICKHOUSE_DSN: http://${CLICKHOUSE_USER:-seclog}:${CLICKHOUSE_PASSWORD}@clickhouse:8123/${CLICKHOUSE_DATABASE:-log_ai}
+      SECLOG_DATA_SOURCE: ${SECLOG_DATA_SOURCE:-clickhouse}
+      SECLOG_SEARCH_MODE: ${SECLOG_SEARCH_MODE:-lexical_fallback}
+      SECLOG_PUBLIC_HOST: ${SECLOG_PUBLIC_HOST:-seclog.91666.icu,seclog.91666.icu:18443}
       QDRANT_URL: http://qdrant:6333
       API_BIND_HOST: 0.0.0.0
       API_BIND_PORT: 8000
       TZ: Asia/Shanghai
       # --- W3 受控处置 ---
       # legacy（默认）= 只登记待审批，不产生状态机副作用；enforced = 接 response_executor
-      SECLOG_RESPONSE_MODE: ${SECLOG_RESPONSE_MODE:-legacy}
+      SECLOG_RESPONSE_MODE: ${SECLOG_RESPONSE_MODE:-enforced}
       # 审计与通知队列的落盘目录（executed_enforcements.jsonl / notification_outbox.jsonl）
       SECLOG_STATE_DIR: /app/data/state
       # 可选：把状态文件指到显式路径，优先于 SECLOG_STATE_DIR
