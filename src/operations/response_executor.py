@@ -1035,10 +1035,17 @@ def run_post_check(
 
     target = str(record.get("target") or "").strip()
     logs = [item for item in (recent_logs or []) if isinstance(item, dict)]
-    target_logs = [
-        item for item in logs if target and target in (item.get("src_ip"), item.get("dest_ip"))
-    ]
-    other_logs = [item for item in logs if item not in target_logs]
+    target_logs: List[Dict[str, Any]] = []
+    other_logs: List[Dict[str, Any]] = []
+    is_account_action = record.get("action") == "isolate_account"
+    for item in logs:
+        if target and (
+            (is_account_action and target in (item.get("user"), item.get("user_name")))
+            or (not is_account_action and target in (item.get("src_ip"), item.get("dest_ip")))
+        ):
+            target_logs.append(item)
+        else:
+            other_logs.append(item)
     target_errors = [item for item in target_logs if _request_status(item) in _MALICIOUS_STATUS]
     other_errors = [item for item in other_logs if _request_status(item) >= 500]
 
