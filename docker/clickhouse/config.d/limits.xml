@@ -27,6 +27,12 @@
     <background_fetches_pool_size>2</background_fetches_pool_size>
     <background_common_pool_size>4</background_common_pool_size>
     <background_message_broker_schedule_pool_size>2</background_message_broker_schedule_pool_size>
+    <merge_tree>
+        <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
+        <number_of_free_entries_in_pool_to_execute_mutation>2</number_of_free_entries_in_pool_to_execute_mutation>
+        <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>4</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+        <max_number_of_merges_with_ttl_in_pool>2</max_number_of_merges_with_ttl_in_pool>
+    </merge_tree>
 
     <!-- 单条查询上限 1G，防止 Agent 侧构造的宽查询打爆内存 -->
     <profiles>
