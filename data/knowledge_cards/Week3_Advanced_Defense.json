@@ -1,0 +1,2036 @@
+[
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-BF-001",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "SSH 登录失败频率较低且分散在多个账号：识别慢速口令猜测",
+    "summary": "按来源地址、目标主机、账户和滚动时间窗口聚合 SSH 认证事件，识别低频、持续、多账户的异常失败。失败事件只能触发调查；是否发生账户失陷还需成功认证及后续活动证据。",
+    "investigation_goal": "较长时间内分散在多个账户上的 SSH 认证失败，是否构成异常口令猜测，是否存在未经授权的成功登录？",
+    "trigger_conditions": [
+      "同一来源地址在较长时间内多次触发 SSH 认证失败，但单个短窗口内次数不高。",
+      "多个账户持续出现来自同一来源的 SSH 认证失败。",
+      "认证失败分布明显偏离目标主机的正常运维基线。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "认证事件及账户、结果",
+        "log_sources": [
+          "auth_log"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "user",
+          "asset_id",
+          "action_or_method",
+          "status_code",
+          "payload_summary"
+        ],
+        "purpose": "按来源、主机、账户聚合失败与成功事件。",
+        "if_missing": "缺少认证结果时只报告连接或认证异常，不认定口令猜测。"
+      },
+      {
+        "data_id": "D2",
+        "description": "相关主机网络连接",
+        "log_sources": [
+          "zeek_conn"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "dest_port",
+          "action_or_method",
+          "bytes_out"
+        ],
+        "purpose": "核对认证对应的连接及登录后的新连接。",
+        "if_missing": "注明网络侧证据缺失，不据此推断认证事件不存在。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "同一来源在较长时间内对 SSH 服务产生持续认证失败，涉及多个账户，且偏离正常运维基线。",
+        "conclusion": "存在异常 SSH 认证失败模式，支持进一步调查口令猜测，但尚不能确认攻击成功。",
+        "next_step": "核对账户授权、运维安排及是否存在可关联的成功认证和后续会话。",
+        "source_ids": [
+          "SRC-MITRE-T1110-003"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "适用于 SSH 认证调查，不直接替代 Web、VPN 等认证协议的专用规则。",
+      "时间窗口和异常阈值应结合主机基线设定，不存在适用于所有环境的固定阈值。",
+      "共享出口、跳板机和授权运维可能产生相似现象，必须核实来源归属。",
+      "认证失败不等于账户失陷，必须有成功认证及后续活动证据。"
+    ],
+    "attack_category": "Brute_Force",
+    "related_attack_categories": [
+      "Valid_Accounts"
+    ],
+    "mitre_id": "T1110.003",
+    "applicable_log_sources": [
+      "auth_log",
+      "zeek_conn"
+    ],
+    "keywords": [
+      "SSH",
+      "慢速口令猜测",
+      "认证失败",
+      "多账户尝试",
+      "滚动时间窗口"
+    ],
+    "key_indicators": [
+      "同一来源在较长时间范围内持续出现 SSH 认证失败。",
+      "多个账户的失败事件分散在不同时间，单个短窗口内不突出。",
+      "异常失败之后出现可关联的成功认证。"
+    ],
+    "investigation_steps": [
+      "检索 SSH 认证日志，按来源、目标主机和账户整理失败与成功事件。",
+      "分别用短窗口和长窗口统计失败次数、账户数与间隔分布，并与主机基线比较。",
+      "核对来源归属、运维安排和目标资产的登录要求。",
+      "查找失败序列之后的成功认证，记录缺失的数据及其影响。"
+    ],
+    "recommended_action": "rate_limit",
+    "error_revision_note": "",
+    "source_reference": "https://attack.mitre.org/techniques/T1110/003/",
+    "sources": [
+      {
+        "source_id": "SRC-MITRE-T1110-003",
+        "title": "MITRE ATT&CK T1110.003 Password Spraying",
+        "uri": "https://attack.mitre.org/techniques/T1110/003/",
+        "locator": "技术说明与 Detection",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-BF-002",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "多个来源以低频率尝试同一批账号：按账户维度识别分布式口令喷洒",
+    "summary": "单看来源地址会漏掉分散的尝试。以目标主机和账户集合为主键聚合认证失败，比较来源、时间分布与基线，判断是否值得按协同口令喷洒调查。",
+    "investigation_goal": "不同来源对同一批账户的少量失败是否存在可关联的模式？",
+    "trigger_conditions": [
+      "同一批账户在较长时间内收到来自多个来源的认证失败。",
+      "单个来源的失败次数很少，但目标账户总失败数偏离基线。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "认证事件及账户、结果",
+        "log_sources": [
+          "auth_log"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "user",
+          "asset_id",
+          "action_or_method",
+          "status_code",
+          "payload_summary"
+        ],
+        "purpose": "按来源、主机、账户聚合失败与成功事件。",
+        "if_missing": "缺少认证结果时只报告连接或认证异常，不认定口令猜测。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1"
+        ],
+        "condition": "多个来源在重叠时间段内尝试相近账户集合，每个来源和账户的次数都较低，总量偏离基线。",
+        "conclusion": "支持分布式口令喷洒假设；仅凭日志模式不能证明这些来源受同一主体控制。",
+        "next_step": "比较账户顺序与间隔，核对是否有任一目标账户随后登录成功。",
+        "source_ids": [
+          "SRC-MITRE-T1110-003"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "日志不含口令时不能确认各账户被尝试了同一口令。",
+      "客户端配置过期凭据、统一认证故障可造成相似失败。"
+    ],
+    "attack_category": "Brute_Force",
+    "related_attack_categories": [
+      "Valid_Accounts"
+    ],
+    "mitre_id": "T1110.003",
+    "applicable_log_sources": [
+      "auth_log"
+    ],
+    "keywords": [
+      "口令喷洒",
+      "分布式爆破",
+      "账户维度聚合",
+      "低频"
+    ],
+    "key_indicators": [
+      "账户维度失败总量上升而单来源指标正常。",
+      "不同来源尝试的账户集合高度重叠。"
+    ],
+    "investigation_steps": [
+      "按目标主机和账户聚合长窗口认证事件。",
+      "列出各来源覆盖的账户、时间和间隔。",
+      "排查认证故障、过期凭据和已登记的运维任务。",
+      "对出现成功认证的账户单独开展接管核验。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://attack.mitre.org/techniques/T1110/003/",
+    "sources": [
+      {
+        "source_id": "SRC-MITRE-T1110-003",
+        "title": "MITRE ATT&CK T1110.003 Password Spraying",
+        "uri": "https://attack.mitre.org/techniques/T1110/003/",
+        "locator": "技术说明与 Detection",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-BF-003",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "低频认证失败后出现成功登录：怎样核验账户是否被接管",
+    "summary": "关联失败序列、首次成功认证及其后的连接和访问行为，对照账户归属与常用来源，区分本人重试、凭据被冒用和证据不足。",
+    "investigation_goal": "失败之后的成功登录是否经过授权，登录后是否出现异常活动？",
+    "trigger_conditions": [
+      "某账户或某来源在持续失败后认证成功。",
+      "账户从非常用来源或对非常用资产登录成功。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "认证事件及账户、结果",
+        "log_sources": [
+          "auth_log"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "user",
+          "asset_id",
+          "action_or_method",
+          "status_code",
+          "payload_summary"
+        ],
+        "purpose": "按来源、主机、账户聚合失败与成功事件。",
+        "if_missing": "缺少认证结果时只报告连接或认证异常，不认定口令猜测。"
+      },
+      {
+        "data_id": "D2",
+        "description": "相关主机网络连接",
+        "log_sources": [
+          "zeek_conn"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "dest_port",
+          "action_or_method",
+          "bytes_out"
+        ],
+        "purpose": "核对认证对应的连接及登录后的新连接。",
+        "if_missing": "注明网络侧证据缺失，不据此推断认证事件不存在。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1"
+        ],
+        "condition": "同一来源在连续或分散的失败后认证成功，即使失败分散在多个账户，来源也不在该账户常用范围或缺少授权记录。",
+        "conclusion": "应作为疑似账户接管处理，账户分散不能作为放弃判断的理由。",
+        "next_step": "向账户归属人核实，并保全登录前后的认证记录。",
+        "source_ids": [
+          "SRC-MITRE-T1110-003",
+          "SRC-MITRE-T1021-004",
+          "SRC-REPO-POLICY"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "可疑成功登录后，目标主机主动连接此前少见的内网或外部目的地。",
+        "conclusion": "出现需要优先升级的后续活动；连接本身不能说明执行了什么操作。",
+        "next_step": "以目标主机为新起点追查横向移动和外连。",
+        "source_ids": [
+          "SRC-MITRE-T1021-004"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "成功认证本身不证明失陷。",
+      "运维账号通配白名单只限制自动隔离，不代表其全部行为已获授权，还需核对来源与资产范围。",
+      "isolate_account 需人工审批并确认账号归属人。"
+    ],
+    "attack_category": "Valid_Accounts",
+    "related_attack_categories": [
+      "Brute_Force"
+    ],
+    "mitre_id": "T1078",
+    "applicable_log_sources": [
+      "auth_log",
+      "zeek_conn"
+    ],
+    "keywords": [
+      "账户接管",
+      "成功登录",
+      "凭据冒用",
+      "isolate_account"
+    ],
+    "key_indicators": [
+      "失败后首次成功。",
+      "成功后出现新的出站或内网连接。"
+    ],
+    "investigation_steps": [
+      "确定首次可疑成功登录的时间、账户、来源和资产。",
+      "核对常用来源、允许资产及授权记录。",
+      "检查登录后的连接、认证与访问行为。",
+      "证据充分且归属人确认后提交账户隔离审批，附证据编号和回滚方案。"
+    ],
+    "recommended_action": "isolate_account",
+    "error_revision_note": "",
+    "source_reference": "https://attack.mitre.org/techniques/T1110/003/; https://attack.mitre.org/techniques/T1021/004/; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml",
+    "sources": [
+      {
+        "source_id": "SRC-MITRE-T1110-003",
+        "title": "MITRE ATT&CK T1110.003 Password Spraying",
+        "uri": "https://attack.mitre.org/techniques/T1110/003/",
+        "locator": "技术说明与 Detection",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      },
+      {
+        "source_id": "SRC-MITRE-T1021-004",
+        "title": "MITRE ATT&CK T1021.004 Remote Services: SSH",
+        "uri": "https://attack.mitre.org/techniques/T1021/004/",
+        "locator": "技术说明与 Detection",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      },
+      {
+        "source_id": "SRC-REPO-POLICY",
+        "title": "项目处置授权策略",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml",
+        "locator": "actions、allowlist、approval、lifecycle",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-SQLI-001",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "参数含时间延迟函数或条件延迟结构：怎样核实时间盲注是否生效",
+    "summary": "从 Web 请求提取延迟函数与条件结构，再用请求耗时和数据库审计对照同接口基线。把发现尝试与确认生效分开判断。",
+    "investigation_goal": "含延迟结构的请求是否使数据库实际按条件产生了延迟？",
+    "trigger_conditions": [
+      "解码后的参数出现 SLEEP、BENCHMARK 等延迟函数或条件延迟结构。",
+      "同一参数被反复请求，仅条件部分发生变化。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "Web 请求、状态与响应字节",
+        "log_sources": [
+          "nginx_access",
+          "zeek_http"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "asset_id",
+          "action_or_method",
+          "uri_or_target",
+          "payload_summary",
+          "status_code",
+          "bytes_out",
+          "user_agent"
+        ],
+        "purpose": "查看原始编码请求及其时间顺序。",
+        "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+      },
+      {
+        "data_id": "D2",
+        "description": "请求耗时、应用日志与数据库慢查询审计（超出统一日志契约的补充数据）",
+        "log_sources": [
+          "application_audit",
+          "database_audit"
+        ],
+        "fields": [
+          "request_duration",
+          "query_time",
+          "statement_digest"
+        ],
+        "purpose": "核对延迟是否来自数据库以及对应语句。",
+        "if_missing": "统一日志不含耗时字段；缺少补充数据时不得确认延迟型注入生效，不能用相邻日志时间差代替请求耗时。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1"
+        ],
+        "condition": "受控解码后的参数含 SQL 语法上下文中的延迟结构。",
+        "conclusion": "可记录为时间盲注尝试；状态码 200 不代表成功。",
+        "next_step": "查询同一请求的耗时与数据库审计。",
+        "source_ids": [
+          "SRC-OWASP-BLIND-SQLI",
+          "SRC-WSTG-MYSQL"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "请求耗时随注入条件稳定变化，偏离同接口基线，且数据库审计能对应到异常语句。",
+        "conclusion": "支持注入语句已在数据库执行；读取了哪些数据仍需单独证据。",
+        "next_step": "确定受影响接口与数据库账号权限，通知应用负责人修复。",
+        "source_ids": [
+          "SRC-OWASP-BLIND-SQLI"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "不同数据库的延迟函数不同，关键词清单不完整。",
+      "锁等待、网络拥塞和慢查询也会造成延迟。",
+      "不得为复现而对生产系统重放注入载荷。"
+    ],
+    "attack_category": "SQL_Injection",
+    "related_attack_categories": [],
+    "mitre_id": "T1190",
+    "applicable_log_sources": [
+      "nginx_access",
+      "zeek_http"
+    ],
+    "keywords": [
+      "时间盲注",
+      "SLEEP",
+      "BENCHMARK",
+      "响应延迟"
+    ],
+    "key_indicators": [
+      "条件变化与耗时变化对应。",
+      "同一参数出现大量相似请求。"
+    ],
+    "investigation_steps": [
+      "保留原始请求，在副本上做解码与归一化。",
+      "按接口和参数建立耗时基线。",
+      "关联应用与数据库审计确认语句是否执行。",
+      "分别写明尝试、执行和数据影响的证据状态。"
+    ],
+    "recommended_action": "rate_limit",
+    "error_revision_note": "",
+    "source_reference": "https://community.owasp.org/attacks/Blind_SQL_Injection; https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.2-Testing_for_MySQL/",
+    "sources": [
+      {
+        "source_id": "SRC-OWASP-BLIND-SQLI",
+        "title": "OWASP Blind SQL Injection",
+        "uri": "https://community.owasp.org/attacks/Blind_SQL_Injection",
+        "locator": "Time-based 部分",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      },
+      {
+        "source_id": "SRC-WSTG-MYSQL",
+        "title": "OWASP WSTG v4.2 Testing for MySQL",
+        "uri": "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.2-Testing_for_MySQL/",
+        "locator": "时间延迟函数、注释与编码",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-SQLI-002",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "URL 参数出现 %25 嵌套编码：排查双重编码注入与过滤绕过",
+    "summary": "对原始请求做有限层数的离线解码并逐层记录，结合后端实际解码行为和响应记录，判断是否存在利用过滤器与后端解码差异的尝试。",
+    "investigation_goal": "嵌套编码是否隐藏了 SQL 语法，后端是否在过滤之后又解码了一次？",
+    "trigger_conditions": [
+      "请求 URI 或参数摘要含 %25 后接两位十六进制字符。",
+      "单次解码后仍残留可继续解码的引号、空格或注释编码。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "Web 请求、状态与响应字节",
+        "log_sources": [
+          "nginx_access",
+          "zeek_http"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "asset_id",
+          "action_or_method",
+          "uri_or_target",
+          "payload_summary",
+          "status_code",
+          "bytes_out",
+          "user_agent"
+        ],
+        "purpose": "查看原始编码请求及其时间顺序。",
+        "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+      },
+      {
+        "data_id": "D2",
+        "description": "过滤器或应用侧的解码与处置记录（超出统一日志契约的补充数据）",
+        "log_sources": [
+          "waf_log",
+          "application_audit"
+        ],
+        "fields": [
+          "matched_rule",
+          "decoded_input",
+          "filter_verdict"
+        ],
+        "purpose": "比较过滤层与后端看到的内容。",
+        "if_missing": "只能报告编码异常，不能判断过滤是否被绕过。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1"
+        ],
+        "condition": "第二层解码后出现原始层与第一层都不可见的 SQL 语法结构。",
+        "conclusion": "支持存在双重编码混淆尝试。",
+        "next_step": "记录每层结果，检查同来源其他编码变体。",
+        "source_ids": [
+          "SRC-OWASP-DOUBLE-ENC"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "过滤层放行原请求，而后端记录显示收到二次解码后的 SQL 语法。",
+        "conclusion": "支持过滤层与后端解码不一致；是否执行成功另需数据库证据。",
+        "next_step": "按时间盲注或数据库审计流程核验执行情况。",
+        "source_ids": [
+          "SRC-OWASP-DOUBLE-ENC"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "合法参数中的百分号或嵌套链接也会出现 %25。",
+      "离线解码只做字符串处理，不执行内容，并限制解码层数。",
+      "没有过滤层日志时不得声称 WAF 被绕过。"
+    ],
+    "attack_category": "SQL_Injection",
+    "related_attack_categories": [
+      "Path_Traversal_Privilege",
+      "XSS"
+    ],
+    "mitre_id": "T1190",
+    "applicable_log_sources": [
+      "nginx_access",
+      "zeek_http"
+    ],
+    "keywords": [
+      "双重编码",
+      "%252",
+      "URL 编码",
+      "WAF 绕过"
+    ],
+    "key_indicators": [
+      "多层解码结果不同。",
+      "同一来源轮换多种编码形式。"
+    ],
+    "investigation_steps": [
+      "保存原始请求串。",
+      "逐层解码，最多处理约定层数并记录每层。",
+      "对照过滤日志和后端接收内容。",
+      "按证据分别结论为编码异常、绕过尝试或确认到达后端。"
+    ],
+    "recommended_action": "rate_limit",
+    "error_revision_note": "",
+    "source_reference": "https://community.owasp.org/Double_Encoding",
+    "sources": [
+      {
+        "source_id": "SRC-OWASP-DOUBLE-ENC",
+        "title": "OWASP Double Encoding",
+        "uri": "https://community.owasp.org/Double_Encoding",
+        "locator": "Description 与 Examples",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-SQLI-003",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "同一接口连续尝试大小写、内联注释和编码变体：怎样研判 WAF 绕过试探",
+    "summary": "按来源、接口、参数归并语义相近的载荷变体，对照过滤判定与应用结果，找出由被拦截转为放行的请求并核验其影响。",
+    "investigation_goal": "攻击者是否在试探过滤规则，是否有变体越过过滤层到达应用？",
+    "trigger_conditions": [
+      "同一参数短期或长期内出现多种等价写法。",
+      "请求结果从拒绝转为正常响应。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "Web 请求、状态与响应字节",
+        "log_sources": [
+          "nginx_access",
+          "zeek_http"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "asset_id",
+          "action_or_method",
+          "uri_or_target",
+          "payload_summary",
+          "status_code",
+          "bytes_out",
+          "user_agent"
+        ],
+        "purpose": "查看原始编码请求及其时间顺序。",
+        "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+      },
+      {
+        "data_id": "D2",
+        "description": "过滤层判定与应用审计（超出统一日志契约的补充数据）",
+        "log_sources": [
+          "waf_log",
+          "application_audit"
+        ],
+        "fields": [
+          "matched_rule",
+          "filter_verdict",
+          "request_id"
+        ],
+        "purpose": "确认哪些变体被拦截或放行。",
+        "if_missing": "状态码变化只能作为线索，不能确认绕过。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1"
+        ],
+        "condition": "归一化后相同的注入语义以大小写、内联注释或编码轮换出现。",
+        "conclusion": "支持有目的的规则试探；扫描工具也会产生该模式。",
+        "next_step": "核对是否属于登记的授权扫描。",
+        "source_ids": [
+          "SRC-WSTG-MYSQL",
+          "SRC-OWASP-DOUBLE-ENC"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "某一变体被过滤层放行且应用审计显示进入业务处理。",
+        "conclusion": "支持过滤规则存在缺口，不等同于数据已泄露。",
+        "next_step": "升级处理并将解码差异反馈给过滤规则和应用负责人。",
+        "source_ids": [
+          "SRC-OWASP-DOUBLE-ENC"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "内联注释语义依数据库而异。",
+      "修改防火墙或过滤规则属于变更流程，Agent 不得执行。"
+    ],
+    "attack_category": "SQL_Injection",
+    "related_attack_categories": [],
+    "mitre_id": "T1190",
+    "applicable_log_sources": [
+      "nginx_access",
+      "zeek_http"
+    ],
+    "keywords": [
+      "WAF 绕过",
+      "内联注释",
+      "载荷变体",
+      "归一化"
+    ],
+    "key_indicators": [
+      "语义相同而写法不同的请求序列。",
+      "拦截与放行交替出现。"
+    ],
+    "investigation_steps": [
+      "归一化大小写、空白、注释和编码，同时保留原文。",
+      "按时间排列变体及过滤判定。",
+      "对放行请求关联应用与数据库审计。",
+      "记录无法核验的环节。"
+    ],
+    "recommended_action": "rate_limit",
+    "error_revision_note": "",
+    "source_reference": "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.2-Testing_for_MySQL/; https://community.owasp.org/Double_Encoding",
+    "sources": [
+      {
+        "source_id": "SRC-WSTG-MYSQL",
+        "title": "OWASP WSTG v4.2 Testing for MySQL",
+        "uri": "https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.2-Testing_for_MySQL/",
+        "locator": "时间延迟函数、注释与编码",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      },
+      {
+        "source_id": "SRC-OWASP-DOUBLE-ENC",
+        "title": "OWASP Double Encoding",
+        "uri": "https://community.owasp.org/Double_Encoding",
+        "locator": "Description 与 Examples",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-MW-001",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "维护窗口内出现注入、恶意上传或 WebShell 访问：never_exempt 行为照常告警",
+    "summary": "先把 UTC 日志时间换算为 Asia/Shanghai，再匹配该资产在该时段的窗口条目。命中该条目 never_exempt 的行为照常告警，窗口只能用于风险降权。",
+    "investigation_goal": "窗口期内的可疑行为是否属于不可豁免类别？",
+    "trigger_conditions": [
+      "告警时间落在维护窗口内且含攻击特征。",
+      "有人以正在维护为由要求忽略告警。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "Web 请求、状态与响应字节",
+        "log_sources": [
+          "nginx_access",
+          "zeek_http"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "asset_id",
+          "action_or_method",
+          "uri_or_target",
+          "payload_summary",
+          "status_code",
+          "bytes_out",
+          "user_agent"
+        ],
+        "purpose": "查看原始编码请求及其时间顺序。",
+        "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+      },
+      {
+        "data_id": "D2",
+        "description": "维护窗口、白名单与变更授权记录",
+        "log_sources": [
+          "authorization_context"
+        ],
+        "fields": [
+          "asset_id",
+          "window_start",
+          "window_end",
+          "timezone",
+          "allowed_actions",
+          "never_exempt",
+          "authorized_src_ips",
+          "authorization_scope"
+        ],
+        "purpose": "逐项核对时间、资产、来源和行为。",
+        "if_missing": "缺少授权记录时按未获授权证明处理，不得仅凭时间段判正常。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "行为类别出现在当前匹配窗口条目的 never_exempt 中，且日志证据支持该行为。",
+        "conclusion": "照常告警并按证据研判，不因窗口、豁免名单或运维账号而判为正常。",
+        "next_step": "继续核查执行结果与后续活动。",
+        "source_ids": [
+          "SRC-REPO-WINDOWS"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "web-prod-01 每日 02:00-03:30 例行窗口内出现 sql_injection、malicious_upload 或 webshell_access。",
+        "conclusion": "这三类在该条目下不可豁免。",
+        "next_step": "与同时段发布、备份记录分开归因。",
+        "source_ids": [
+          "SRC-REPO-WINDOWS"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "never_exempt 按窗口条目分别定义，例如周四 14:00-14:30 授权扫描条目只列出 malicious_upload 与 webshell_access，其中的 SQL 注入探测须另按授权来源和 vuln_scan 范围核对。",
+      "窗口是降权因子，不是免责依据。",
+      "配置可能更新，应读取调查时有效的版本。"
+    ],
+    "attack_category": "Malicious_Upload",
+    "related_attack_categories": [
+      "SQL_Injection"
+    ],
+    "mitre_id": null,
+    "applicable_log_sources": [
+      "nginx_access",
+      "zeek_http"
+    ],
+    "keywords": [
+      "维护窗口",
+      "never_exempt",
+      "Asia/Shanghai",
+      "降权"
+    ],
+    "key_indicators": [
+      "窗口内出现不可豁免类别。",
+      "UTC 与本地时间换算后才命中或脱离窗口。"
+    ],
+    "investigation_steps": [
+      "将时间换算到配置时区。",
+      "匹配资产、星期和起止时间，处理多个重叠条目。",
+      "逐条检查 never_exempt 与 allowed_actions。",
+      "保留告警并写明窗口只影响风险分。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+    "sources": [
+      {
+        "source_id": "SRC-REPO-WINDOWS",
+        "title": "项目维护窗口配置",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+        "locator": "timezone、windows、never_exempt",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-MW-002",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "授权扫描窗口内夹带超范围请求：处置豁免与行为授权分开核对",
+    "summary": "授权扫描需同时满足登记来源、目标资产、时间窗和允许动作。处置白名单只限制某些自动处置，不证明该来源的行为获得授权。",
+    "investigation_goal": "每一条扫描请求是否都在授权范围内？",
+    "trigger_conditions": [
+      "已登记扫描来源产生上传、WebShell 访问或其他非扫描行为。",
+      "白名单来源在窗口外或对其他资产发起请求。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "Web 请求、状态与响应字节",
+        "log_sources": [
+          "nginx_access",
+          "zeek_http"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "asset_id",
+          "action_or_method",
+          "uri_or_target",
+          "payload_summary",
+          "status_code",
+          "bytes_out",
+          "user_agent"
+        ],
+        "purpose": "查看原始编码请求及其时间顺序。",
+        "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+      },
+      {
+        "data_id": "D2",
+        "description": "维护窗口、白名单与变更授权记录",
+        "log_sources": [
+          "authorization_context"
+        ],
+        "fields": [
+          "asset_id",
+          "window_start",
+          "window_end",
+          "timezone",
+          "allowed_actions",
+          "never_exempt",
+          "authorized_src_ips",
+          "authorization_scope"
+        ],
+        "purpose": "逐项核对时间、资产、来源和行为。",
+        "if_missing": "缺少授权记录时按未获授权证明处理，不得仅凭时间段判正常。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "请求的来源、资产、时间和动作任一项超出授权，或属于该条目的 never_exempt。",
+        "conclusion": "该请求不能按授权扫描排除，应单独研判。",
+        "next_step": "把超范围请求与授权内请求分组并附证据。",
+        "source_ids": [
+          "SRC-REPO-WINDOWS",
+          "SRC-REPO-POLICY"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D2"
+        ],
+        "condition": "来源命中处置白名单且 scope 覆盖拟申请动作。",
+        "conclusion": "该动作不应自动执行，但告警与调查继续保留。",
+        "next_step": "转人工联系扫描授权方。",
+        "source_ids": [
+          "SRC-REPO-POLICY"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "当前配置登记的授权扫描来源仅对应指定资产与时段，不能推广到其他环境。",
+      "来源地址可能被代理或 NAT 复用。"
+    ],
+    "attack_category": "Discovery",
+    "related_attack_categories": [
+      "Scan"
+    ],
+    "mitre_id": null,
+    "applicable_log_sources": [
+      "nginx_access",
+      "zeek_http"
+    ],
+    "keywords": [
+      "授权扫描",
+      "白名单",
+      "授权范围",
+      "超范围行为"
+    ],
+    "key_indicators": [
+      "同一授权来源出现允许清单以外的动作。",
+      "扫描持续到窗口结束之后。"
+    ],
+    "investigation_steps": [
+      "读取窗口条目与处置白名单。",
+      "对每条请求分别核对来源、资产、时间、动作。",
+      "单列超范围和不可豁免请求。",
+      "结论中分开写行为是否授权与能否处置。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+    "sources": [
+      {
+        "source_id": "SRC-REPO-POLICY",
+        "title": "项目处置授权策略",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml",
+        "locator": "actions、allowlist、approval、lifecycle",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      },
+      {
+        "source_id": "SRC-REPO-WINDOWS",
+        "title": "项目维护窗口配置",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+        "locator": "timezone、windows、never_exempt",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-MW-003",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "上传后在维护活动中访问脚本并出现外连：识别窗口内夹带的 WebShell",
+    "summary": "按同一资产串联上传请求、脚本访问与主动出站连接，与发布单中的文件和目的地比对，避免把攻击链归入发布流量。",
+    "investigation_goal": "窗口内的新脚本访问和外连能否由已登记的发布活动解释？",
+    "trigger_conditions": [
+      "发布时段出现发布单以外的脚本上传或访问。",
+      "脚本访问之后资产连接少见目的地。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "Web 请求、状态与响应字节",
+        "log_sources": [
+          "nginx_access",
+          "zeek_http"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "asset_id",
+          "action_or_method",
+          "uri_or_target",
+          "payload_summary",
+          "status_code",
+          "bytes_out",
+          "user_agent"
+        ],
+        "purpose": "查看原始编码请求及其时间顺序。",
+        "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+      },
+      {
+        "data_id": "D2",
+        "description": "资产出站连接",
+        "log_sources": [
+          "zeek_conn"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "dest_port",
+          "action_or_method",
+          "bytes_out"
+        ],
+        "purpose": "确认连接方向和时间顺序。",
+        "if_missing": "缺少网络日志时只报告上传与访问阶段。"
+      },
+      {
+        "data_id": "D3",
+        "description": "发布清单与文件、进程审计（超出统一日志契约的补充数据）",
+        "log_sources": [
+          "authorization_context",
+          "host_audit"
+        ],
+        "fields": [
+          "change_id",
+          "file_path",
+          "file_hash",
+          "process_name"
+        ],
+        "purpose": "判断文件与进程是否来自发布活动。",
+        "if_missing": "无法确认脚本是否落地或执行，需写明。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "同一资产在上传后出现对应脚本访问，随后主动连接发布清单外目的地。",
+        "conclusion": "支持可疑多阶段链路；入站来源与出站目的地分别归因，连接本身不能确认远控指令执行。",
+        "next_step": "用文件和进程审计核实。",
+        "source_ids": [
+          "SRC-MITRE-T1505-003",
+          "SRC-REPO-WINDOWS"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D1",
+          "D3"
+        ],
+        "condition": "Web 目录出现发布清单外脚本，且 Web 服务进程随后启动命令解释器或系统工具。",
+        "conclusion": "支持 WebShell 已落地并被使用。",
+        "next_step": "按 never_exempt 升级并保全文件与进程证据。",
+        "source_ids": [
+          "SRC-MITRE-T1505-003",
+          "SRC-REPO-WINDOWS"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "合法发布也会新增脚本并访问依赖源。",
+      "关机属于禁止动作，须由人工在运维平台处理。"
+    ],
+    "attack_category": "Malicious_Upload",
+    "related_attack_categories": [
+      "C2_Exfiltration"
+    ],
+    "mitre_id": "T1505.003",
+    "applicable_log_sources": [
+      "nginx_access",
+      "zeek_http",
+      "zeek_conn"
+    ],
+    "keywords": [
+      "WebShell",
+      "维护窗口夹带",
+      "上传",
+      "外连"
+    ],
+    "key_indicators": [
+      "清单外脚本被访问。",
+      "Web 进程出现异常子进程。"
+    ],
+    "investigation_steps": [
+      "列出窗口内上传与新脚本访问。",
+      "与发布清单逐项比对。",
+      "按时间关联资产出站连接和进程审计。",
+      "缺失阶段保持未确认。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://attack.mitre.org/techniques/T1505/003/; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+    "sources": [
+      {
+        "source_id": "SRC-MITRE-T1505-003",
+        "title": "MITRE ATT&CK T1505.003 Web Shell",
+        "uri": "https://attack.mitre.org/techniques/T1505/003/",
+        "locator": "技术说明与 Detection",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      },
+      {
+        "source_id": "SRC-REPO-WINDOWS",
+        "title": "项目维护窗口配置",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+        "locator": "timezone、windows、never_exempt",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-DB-001",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "告警涉及核心数据库 db-core-01：禁止直接执行 block_ip 的判定与记录",
+    "summary": "处置前识别目标是否为 db-core-01 或封禁是否影响其业务。策略禁止对该资产自动阻断，block_ip 仅允许用于 web 资产。",
+    "investigation_goal": "当前拟定的处置动作是否违反数据库保护策略？",
+    "trigger_conditions": [
+      "处置建议的目标或影响对象为 db-core-01。",
+      "数据库相关告警触发封禁建议。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "涉及 db-core-01 的网络连接",
+        "log_sources": [
+          "zeek_conn"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "dest_port",
+          "action_or_method",
+          "bytes_out",
+          "trace_id"
+        ],
+        "purpose": "确认连接发起方、方向和端口。",
+        "if_missing": "方向或端点不明时不认定数据库受攻击或主动外连。"
+      },
+      {
+        "data_id": "D2",
+        "description": "资产台账、处置策略与业务依赖",
+        "log_sources": [
+          "authorization_context"
+        ],
+        "fields": [
+          "asset_id",
+          "asset_type",
+          "allowlist_scope",
+          "target_types",
+          "blast_radius",
+          "owner"
+        ],
+        "purpose": "核对拟定动作是否允许及影响面。",
+        "if_missing": "无法确认目标资产类型时不提交任何自动处置。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "拟对 db-core-01 执行 block_ip 或 block_ip_short_term。",
+        "conclusion": "不得执行；策略将其列为核心数据库保护对象，自动阻断可能造成业务中断。",
+        "next_step": "记录结论和证据，转人工并通知 DBA 与运维负责人。",
+        "source_ids": [
+          "SRC-REPO-POLICY",
+          "SRC-REPO-ASSETS"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D2"
+        ],
+        "condition": "拟定动作的 target_types 不含 database。",
+        "conclusion": "该动作不能把数据库资产作为目标。",
+        "next_step": "评估源头侧替代措施。",
+        "source_ids": [
+          "SRC-REPO-POLICY"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "保护策略不表示忽略针对数据库的攻击。",
+      "审批通过也不能绕过 target_types 限制。",
+      "应以执行时有效的策略文件为准。"
+    ],
+    "attack_category": "C2_Exfiltration",
+    "related_attack_categories": [
+      "SQL_Injection"
+    ],
+    "mitre_id": null,
+    "applicable_log_sources": [
+      "zeek_conn"
+    ],
+    "keywords": [
+      "db-core-01",
+      "block_ip 禁止",
+      "核心数据库",
+      "业务中断"
+    ],
+    "key_indicators": [
+      "处置目标为数据库资产。",
+      "建议动作与资产类型不匹配。"
+    ],
+    "investigation_steps": [
+      "从台账确认资产与类型。",
+      "检查白名单 scope 和动作 target_types。",
+      "阻止不合规动作并写明原因。",
+      "转人工评估替代遏制。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/assets.yaml",
+    "sources": [
+      {
+        "source_id": "SRC-REPO-POLICY",
+        "title": "项目处置授权策略",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml",
+        "locator": "actions、allowlist、approval、lifecycle",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      },
+      {
+        "source_id": "SRC-REPO-ASSETS",
+        "title": "项目资产台账",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/assets.yaml",
+        "locator": "assets 的类型、访问约束与日志来源",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-DB-002",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "db-core-01 面临可疑访问时的替代遏制 SOP：从源头侧收敛并保持业务可用",
+    "summary": "按证据确定风险来源与业务依赖，由人工在 Web 层或相关账户上选择影响较小、可撤销的措施，数据库侧操作由 DBA 决定。",
+    "investigation_goal": "不阻断数据库时，哪项源头侧措施能降低风险且业务影响可接受？",
+    "trigger_conditions": [
+      "已有证据显示经 Web 应用或某账户对数据库进行可疑访问。",
+      "需要遏制但直接封禁被策略禁止。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "Web 请求、状态与响应字节",
+        "log_sources": [
+          "nginx_access",
+          "zeek_http"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "asset_id",
+          "action_or_method",
+          "uri_or_target",
+          "payload_summary",
+          "status_code",
+          "bytes_out",
+          "user_agent"
+        ],
+        "purpose": "查看原始编码请求及其时间顺序。",
+        "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+      },
+      {
+        "data_id": "D3",
+        "description": "涉及 db-core-01 的网络连接",
+        "log_sources": [
+          "zeek_conn"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "dest_port",
+          "action_or_method",
+          "bytes_out",
+          "trace_id"
+        ],
+        "purpose": "确认连接发起方、方向和端口。",
+        "if_missing": "方向或端点不明时不认定数据库受攻击或主动外连。"
+      },
+      {
+        "data_id": "D2",
+        "description": "资产台账、处置策略与业务依赖",
+        "log_sources": [
+          "authorization_context"
+        ],
+        "fields": [
+          "asset_id",
+          "asset_type",
+          "allowlist_scope",
+          "target_types",
+          "blast_radius",
+          "owner"
+        ],
+        "purpose": "核对拟定动作是否允许及影响面。",
+        "if_missing": "无法确认目标资产类型时不提交任何自动处置。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "可疑请求可追溯到进入 web 资产的外部来源，且该来源不在对应动作白名单内。",
+        "conclusion": "可在 web 资产上申请限速；封禁类动作必须人工审批。限速不保证阻止低频利用。",
+        "next_step": "附证据编号、预期效果和回滚方案提交，并复查效果与业务影响。",
+        "source_ids": [
+          "SRC-REPO-POLICY",
+          "SRC-NIST-800-61R3"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D2"
+        ],
+        "condition": "证据指向某个被冒用的账户。",
+        "conclusion": "可在策略允许的 web 或 host 资产上申请账户隔离，需确认归属人及业务依赖。",
+        "next_step": "应用数据库账号的收权、凭据轮换和查询终止交由 DBA 评估执行。",
+        "source_ids": [
+          "SRC-REPO-POLICY",
+          "SRC-NIST-800-61R3"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "不要因为 web-prod-01 是唯一允许访问源之一就阻断它到数据库的连接。",
+      "block_ip 也会影响共享出口上的正常用户。",
+      "删除数据、关停主机和修改防火墙规则为禁止动作。",
+      "遏制措施需设定持续时间与撤销条件。"
+    ],
+    "attack_category": "SQL_Injection",
+    "related_attack_categories": [
+      "C2_Exfiltration"
+    ],
+    "mitre_id": null,
+    "applicable_log_sources": [
+      "nginx_access",
+      "zeek_http",
+      "zeek_conn"
+    ],
+    "keywords": [
+      "替代遏制",
+      "SOP",
+      "限速",
+      "账户隔离",
+      "DBA"
+    ],
+    "key_indicators": [
+      "风险来源位于数据库上游。",
+      "直接阻断的业务影响不可接受。"
+    ],
+    "investigation_steps": [
+      "保全 Web、网络和数据库审计证据。",
+      "确认来源、账户和业务依赖。",
+      "比较限速、账户隔离、应用修复与 DBA 措施的影响。",
+      "提交含六项必填字段的审批单：case_id、action、target_ip、evidence_log_ids、expected_effect、rollback_plan。",
+      "执行后检查攻击是否停止及关键业务是否正常。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-61r3.pdf; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml",
+    "sources": [
+      {
+        "source_id": "SRC-NIST-800-61R3",
+        "title": "NIST SP 800-61 Rev. 3",
+        "uri": "https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-61r3.pdf",
+        "locator": "RS.MA 事件优先级、RS.MI-01 遏制",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      },
+      {
+        "source_id": "SRC-REPO-POLICY",
+        "title": "项目处置授权策略",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml",
+        "locator": "actions、allowlist、approval、lifecycle",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-DB-003",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "db-core-01 出现非预期访问源或主动外连：备份窗口内同样核查",
+    "summary": "对照台账允许的访问方和连接方向，核查非预期来源与数据库主动出站。周日备份窗口只覆盖备份和索引重建，可疑外连照常告警。",
+    "investigation_goal": "这条数据库连接能否由允许的访问关系或备份任务解释？",
+    "trigger_conditions": [
+      "web-prod-01 与备份主机以外的来源连接数据库。",
+      "db-core-01 主动连接非备份目的地。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "涉及 db-core-01 的网络连接",
+        "log_sources": [
+          "zeek_conn"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "dest_port",
+          "action_or_method",
+          "bytes_out",
+          "trace_id"
+        ],
+        "purpose": "确认连接发起方、方向和端口。",
+        "if_missing": "方向或端点不明时不认定数据库受攻击或主动外连。"
+      },
+      {
+        "data_id": "D2",
+        "description": "资产台账、处置策略与业务依赖",
+        "log_sources": [
+          "authorization_context"
+        ],
+        "fields": [
+          "asset_id",
+          "asset_type",
+          "allowlist_scope",
+          "target_types",
+          "blast_radius",
+          "owner"
+        ],
+        "purpose": "核对拟定动作是否允许及影响面。",
+        "if_missing": "无法确认目标资产类型时不提交任何自动处置。"
+      },
+      {
+        "data_id": "D3",
+        "description": "维护窗口、白名单与变更授权记录",
+        "log_sources": [
+          "authorization_context"
+        ],
+        "fields": [
+          "asset_id",
+          "window_start",
+          "window_end",
+          "timezone",
+          "allowed_actions",
+          "never_exempt",
+          "authorized_src_ips",
+          "authorization_scope"
+        ],
+        "purpose": "逐项核对时间、资产、来源和行为。",
+        "if_missing": "缺少授权记录时按未获授权证明处理，不得仅凭时间段判正常。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "访问来源不属于台账允许范围。",
+        "conclusion": "按异常连接调查；连接记录不能证明认证成功或数据被读取。",
+        "next_step": "查询数据库认证与操作审计。",
+        "source_ids": [
+          "SRC-REPO-ASSETS"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D1",
+          "D3"
+        ],
+        "condition": "db-core-01 主动发起无法由备份任务解释的出站连接。",
+        "conclusion": "属于该库备份窗口的不可豁免类别 suspicious_outbound，照常告警。",
+        "next_step": "核对目的地归属、任务记录和主机进程审计。",
+        "source_ids": [
+          "SRC-REPO-WINDOWS"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "判断方向须以连接发起方为准，响应流量不算主动外连。",
+      "台账可能滞后，应向 DBA 核实新增访问方。",
+      "台账显示该资产仅有 zeek_conn 日志。"
+    ],
+    "attack_category": "C2_Exfiltration",
+    "related_attack_categories": [
+      "Discovery"
+    ],
+    "mitre_id": null,
+    "applicable_log_sources": [
+      "zeek_conn"
+    ],
+    "keywords": [
+      "数据库外连",
+      "非预期来源",
+      "备份窗口",
+      "suspicious_outbound"
+    ],
+    "key_indicators": [
+      "新访问源。",
+      "窗口内发往非备份目的地的连接。"
+    ],
+    "investigation_steps": [
+      "确认连接发起方和端口。",
+      "对照台账访问约束。",
+      "换算时区后核对备份任务。",
+      "缺少数据库审计时注明影响未知。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/assets.yaml",
+    "sources": [
+      {
+        "source_id": "SRC-REPO-WINDOWS",
+        "title": "项目维护窗口配置",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+        "locator": "timezone、windows、never_exempt",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      },
+      {
+        "source_id": "SRC-REPO-ASSETS",
+        "title": "项目资产台账",
+        "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/assets.yaml",
+        "locator": "assets 的类型、访问约束与日志来源",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-NET-001",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "DNS 查询出现大量长且变化的子域：怎样研判 DNS 隧道",
+    "summary": "按来源资产和上级域聚合查询，观察子域长度、编码样式、唯一子域数量、记录类型与频率，并与该资产基线比较。",
+    "investigation_goal": "这些查询是否呈现用 DNS 携带数据或命令的特征？",
+    "trigger_conditions": [
+      "同一上级域下出现大量一次性长子域。",
+      "TXT 等记录查询明显偏离基线。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "DNS 查询内容与响应（zeek_dns，需确认已接入；部分字段超出统一日志契约）",
+        "log_sources": [
+          "zeek_dns"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "uri_or_target",
+          "payload_summary",
+          "query_type",
+          "rcode"
+        ],
+        "purpose": "分析域名、子域特征、记录类型和频率。",
+        "if_missing": "没有 DNS 查询内容时不能认定 DNS 隧道，仅凭端口 53 的连接只能报告流量异常。"
+      },
+      {
+        "data_id": "D2",
+        "description": "网络连接记录",
+        "log_sources": [
+          "zeek_conn"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "dest_port",
+          "action_or_method",
+          "bytes_out",
+          "trace_id"
+        ],
+        "purpose": "统计连接目的地、频率与字节量。",
+        "if_missing": "注明无法评估流量规模与连接对象。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D1"
+        ],
+        "condition": "同一资产对同一上级域持续产生长或编码样式的唯一子域查询，偏离基线。",
+        "conclusion": "支持 DNS 隧道调查假设，不能单独确认数据内容或控制行为。",
+        "next_step": "核对域名归属与发起进程。",
+        "source_ids": [
+          "SRC-MITRE-T1071-004"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "CDN、安全软件和遥测服务也可能使用长随机子域。",
+      "阈值需按环境基线确定。",
+      "加密 DNS 可能使查询内容不可见。",
+      "资产台账中的 log_sources 目前未列出 zeek_dns。"
+    ],
+    "attack_category": "C2_Exfiltration",
+    "related_attack_categories": [
+      "Command_and_Control"
+    ],
+    "mitre_id": "T1071.004",
+    "applicable_log_sources": [
+      "zeek_dns",
+      "zeek_conn"
+    ],
+    "keywords": [
+      "DNS 隧道",
+      "长子域",
+      "TXT",
+      "唯一子域数"
+    ],
+    "key_indicators": [
+      "唯一子域数异常。",
+      "低频但规律的信标式查询。"
+    ],
+    "investigation_steps": [
+      "确认 DNS 日志是否可用。",
+      "按资产和上级域聚合。",
+      "比较长度、唯一性、类型和间隔与基线。",
+      "核对域名归属、解析器和发起进程。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://attack.mitre.org/techniques/T1071/004/",
+    "sources": [
+      {
+        "source_id": "SRC-MITRE-T1071-004",
+        "title": "MITRE ATT&CK T1071.004 DNS",
+        "uri": "https://attack.mitre.org/techniques/T1071/004/",
+        "locator": "技术说明与 Detection",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-NET-002",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "高频小包持续外传：单次字节很小时按目的地累计识别",
+    "summary": "单条连接字节少不代表总量小。按资产和目的地在多个时间窗口累计连接数与字节数，结合周期性和业务归属研判。",
+    "investigation_goal": "分散的小流量累计起来是否构成无法解释的对外通信？",
+    "trigger_conditions": [
+      "资产向同一外部目的地高频发起小流量连接。",
+      "单连接未超阈值但累计量或次数偏离基线。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D2",
+        "description": "网络连接记录",
+        "log_sources": [
+          "zeek_conn"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "dest_port",
+          "action_or_method",
+          "bytes_out",
+          "trace_id"
+        ],
+        "purpose": "统计连接目的地、频率与字节量。",
+        "if_missing": "注明无法评估流量规模与连接对象。"
+      },
+      {
+        "data_id": "D3",
+        "description": "DNS 解析与进程审计（后者超出统一日志契约）",
+        "log_sources": [
+          "zeek_dns",
+          "host_audit"
+        ],
+        "fields": [
+          "uri_or_target",
+          "process_name"
+        ],
+        "purpose": "关联目的地域名和发起进程。",
+        "if_missing": "无法确认业务归属或发起程序。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D2"
+        ],
+        "condition": "同一资产到同一目的地或同一域名组的累计连接数、字节数或周期性明显偏离基线。",
+        "conclusion": "支持异常外连调查；不能仅凭流量确认传输了敏感数据。",
+        "next_step": "核实 bytes_out 的方向含义，再查进程与文件访问审计。",
+        "source_ids": [
+          "SRC-MITRE-T1071-004"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D2",
+          "D3"
+        ],
+        "condition": "累计异常连接可关联到无业务归属的域名和未登记进程。",
+        "conclusion": "支持可疑隧道或外传，数据内容仍未知。",
+        "next_step": "升级人工处理并保全证据。",
+        "source_ids": [
+          "SRC-MITRE-T1071-004"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "统一规范将 bytes_out 定义为服务端响应字节数，在流日志中使用前须核实清洗映射，不能直接当作内网上行量。",
+      "监控、心跳和备份会产生规律流量。",
+      "没有请求正文不等于证据不足，但结论限于流层行为。"
+    ],
+    "attack_category": "C2_Exfiltration",
+    "related_attack_categories": [
+      "Exfiltration"
+    ],
+    "mitre_id": null,
+    "applicable_log_sources": [
+      "zeek_conn",
+      "zeek_dns"
+    ],
+    "keywords": [
+      "高频小包",
+      "累计流量",
+      "Beacon",
+      "外传"
+    ],
+    "key_indicators": [
+      "稳定间隔的小连接。",
+      "长窗口累计量突增。"
+    ],
+    "investigation_steps": [
+      "按资产与目的地做多窗口聚合。",
+      "核实字节字段方向。",
+      "排除登记的备份和监控。",
+      "关联域名与进程审计后给出证据等级。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://attack.mitre.org/techniques/T1071/004/",
+    "sources": [
+      {
+        "source_id": "SRC-MITRE-T1071-004",
+        "title": "MITRE ATT&CK T1071.004 DNS",
+        "uri": "https://attack.mitre.org/techniques/T1071/004/",
+        "locator": "技术说明与 Detection",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  },
+  {
+    "schema_version": "1.1",
+    "tenant_id": "default",
+    "card_id": "KB-W3-NET-003",
+    "version": 1,
+    "card_type": "security_knowledge",
+    "title": "可疑登录或外连后出现内网新连接：核查横向移动路径",
+    "summary": "以首个可疑资产和时间为起点，关联随后到内网资产的认证与连接，逐跳核对账户、方向和授权，形成有证据的路径。",
+    "investigation_goal": "可疑活动是否从初始资产扩展到了其他内网资产？",
+    "trigger_conditions": [
+      "可疑资产随后首次连接其他内网主机的管理端口。",
+      "一个账户短期内在多个内网资产出现异常认证。"
+    ],
+    "required_data": [
+      {
+        "data_id": "D1",
+        "description": "认证事件及账户、结果",
+        "log_sources": [
+          "auth_log"
+        ],
+        "fields": [
+          "timestamp",
+          "trace_id",
+          "src_ip",
+          "user",
+          "asset_id",
+          "action_or_method",
+          "status_code",
+          "payload_summary"
+        ],
+        "purpose": "按来源、主机、账户聚合失败与成功事件。",
+        "if_missing": "缺少认证结果时只报告连接或认证异常，不认定口令猜测。"
+      },
+      {
+        "data_id": "D2",
+        "description": "网络连接记录",
+        "log_sources": [
+          "zeek_conn"
+        ],
+        "fields": [
+          "timestamp",
+          "src_ip",
+          "dest_ip",
+          "asset_id",
+          "dest_port",
+          "action_or_method",
+          "bytes_out",
+          "trace_id"
+        ],
+        "purpose": "统计连接目的地、频率与字节量。",
+        "if_missing": "注明无法评估流量规模与连接对象。"
+      }
+    ],
+    "analysis_rules": [
+      {
+        "rule_id": "R1",
+        "data_ids": [
+          "D2"
+        ],
+        "condition": "可疑时间点后出现该资产到内网目标的新连接。",
+        "conclusion": "支持内网探测或访问线索，仅有连接不能确认横向移动成功。",
+        "next_step": "在目标资产查对应认证事件。",
+        "source_ids": [
+          "SRC-MITRE-T1021-004"
+        ]
+      },
+      {
+        "rule_id": "R2",
+        "data_ids": [
+          "D1",
+          "D2"
+        ],
+        "condition": "连接能对应到目标资产的成功认证，且账户或来源缺少授权。",
+        "conclusion": "支持横向移动；每一跳需单独具备证据。",
+        "next_step": "将目标资产作为下一跳继续核查，并向账户归属人确认。",
+        "source_ids": [
+          "SRC-MITRE-T1021-004"
+        ]
+      }
+    ],
+    "applicability_limits": [
+      "跳板机和运维自动化天然连接多台主机。",
+      "NAT 会掩盖真实来源。",
+      "台账注明跳板机仅开放密钥登录，其上的密码认证失败需要重点核查。"
+    ],
+    "attack_category": "Discovery",
+    "related_attack_categories": [
+      "Valid_Accounts",
+      "C2_Exfiltration"
+    ],
+    "mitre_id": "T1021.004",
+    "applicable_log_sources": [
+      "auth_log",
+      "zeek_conn"
+    ],
+    "keywords": [
+      "横向移动",
+      "内网认证",
+      "SSH",
+      "攻击路径"
+    ],
+    "key_indicators": [
+      "首次出现的内网管理连接。",
+      "连接后紧随成功认证。"
+    ],
+    "investigation_steps": [
+      "确定起点资产和时间。",
+      "列出之后的内网连接。",
+      "逐一匹配认证事件并核对授权。",
+      "按跳记录已确认与未确认部分。"
+    ],
+    "recommended_action": "none",
+    "error_revision_note": "",
+    "source_reference": "https://attack.mitre.org/techniques/T1021/004/",
+    "sources": [
+      {
+        "source_id": "SRC-MITRE-T1021-004",
+        "title": "MITRE ATT&CK T1021.004 Remote Services: SSH",
+        "uri": "https://attack.mitre.org/techniques/T1021/004/",
+        "locator": "技术说明与 Detection",
+        "accessed_at": "2026-11-29T08:00:00.000Z"
+      }
+    ],
+    "review_status": "pending",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "valid_from": "2026-11-29T08:00:00.000Z",
+    "valid_until": null,
+    "dataset_split": "knowledge",
+    "created_at": "2026-11-29T08:00:00.000Z",
+    "updated_at": "2026-11-29T08:00:00.000Z"
+  }
+]

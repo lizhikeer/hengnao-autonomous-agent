@@ -122,6 +122,29 @@
         "KB-XSS-003",
         "KB-XSS-004"
       ]
+    },
+    "data/knowledge_cards/Week3_Advanced_Defense.json": {
+      "sha256": "afbd0748f53a1c34f3803d4ed97eed12142dbdef74c01a1120c537c027fbe1fc",
+      "tenant_id": "default",
+      "dataset_split": "knowledge",
+      "scenario_ids": [],
+      "card_ids": [
+        "KB-W3-BF-001",
+        "KB-W3-BF-002",
+        "KB-W3-BF-003",
+        "KB-W3-SQLI-001",
+        "KB-W3-SQLI-002",
+        "KB-W3-SQLI-003",
+        "KB-W3-MW-001",
+        "KB-W3-MW-002",
+        "KB-W3-MW-003",
+        "KB-W3-DB-001",
+        "KB-W3-DB-002",
+        "KB-W3-DB-003",
+        "KB-W3-NET-001",
+        "KB-W3-NET-002",
+        "KB-W3-NET-003"
+      ]
     }
   }
 }
