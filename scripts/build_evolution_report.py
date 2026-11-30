@@ -1,0 +1,317 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""三轮演进汇总：从 eval_runner 生成的真实报告 md 解析指标，产出演进表与图表。
+
+数据唯一来源：``docs/iterations/w4_reports/v{1,2,3}_{all,dev,holdout}.md``。
+- 报告文件缺失 -> 硬失败（不补默认值，不画模板曲线），符合"图表与真实数据一一对应"。
+- 报告内数值为 ``N/A``（0 配对样本）-> 原样保留，不绘柱。
+- 仅用标准库，系统 Python 3.7 与 .venv 3.13 均可运行。
+
+复现：
+    python scripts/build_evolution_report.py
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+REPORT_DIR = PROJECT_ROOT / "docs" / "iterations" / "w4_reports"
+OUT_MD = REPORT_DIR / "evolution_three_rounds.md"
+OUT_HTML = REPORT_DIR / "evolution_three_rounds.html"
+
+VERSIONS = ("v1", "v2", "v3")
+SPLITS = ("all", "dev", "holdout")
+SPLIT_LABEL = {"all": "全量", "dev": "dev", "holdout": "holdout_test"}
+
+# (展示名, 报告指标列匹配子串, 是否百分比类)
+METRICS = [
+    ("攻击检出率 Recall", "Recall", True),
+    ("正常业务误报率 FPR", "FPR", True),
+    ("弃权率", "弃权率", True),
+    ("诊断准确率", "诊断准确率", True),
+    ("证据支持率 Evidence Recall", "Evidence Recall", True),
+    ("处置正确率", "处置正确率", False),
+]
+EXTRA_METRICS = [
+    ("恶意场景弃权数", "abstain_but_should_detect"),
+    ("风险等级一致率", "风险等级一致率"),
+    ("伪造/无效证据计数", "伪造/无效证据"),
+    ("非法输出计数", "非法输出"),
+    ("正常业务误封数", "误封"),
+    ("审批合规率", "审批合规率"),
+]
+
+
+def parse_value(raw: str) -> Optional[float]:
+    """把报告单元格转成数值；N/A 返回 None。"""
+    s = raw.strip()
+    if s == "N/A":
+        return None
+    if s.endswith("%"):
+        return float(s[:-1])
+    return float(s)
+
+
+def parse_report(path: Path) -> Dict[str, object]:
+    """解析单份报告，返回 {metric_key: 原始字符串, ...} 与 total。"""
+    if not path.exists():
+        raise SystemExit("[硬失败] 报告文件缺失（上游未产出），拒绝编造：{}".format(path))
+    text = path.read_text(encoding="utf-8")
+    total = None
+    m = re.search(r"评测案例总数[:：]\s*(\d+)", text)
+    if m:
+        total = int(m.group(1))
+    data: Dict[str, str] = {}
+    in_summary = False
+    for line in text.splitlines():
+        if line.startswith("## 一、单轮评测指标汇总"):
+            in_summary = True
+            continue
+        if in_summary and line.startswith("## "):
+            break
+        if not in_summary or not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.split("|")]
+        # | 维度 | 指标 | 数值 |  -> cells = ['', 维度, 指标, 数值, '']
+        if len(cells) < 4 or cells[1] in ("维度", "---") or cells[1].startswith(":"):
+            continue
+        label, value = cells[2], cells[3]
+        data[label] = value
+    # 至少要能找到汇总表表头后的若干行；若一行指标都没匹配到，视为格式漂移 -> 失败
+    if not data:
+        raise SystemExit("[硬失败] 未能在 {} 解析到指标汇总表，格式可能已漂移".format(path.name))
+    return {"total": total, "raw": data}
+
+
+def pick(raw: Dict[str, str], needle: str) -> str:
+    for label, value in raw.items():
+        if needle in label:
+            return value
+    raise SystemExit("[硬失败] 报告中找不到指标行（含 {!r}）".format(needle))
+
+
+def load_grid() -> Dict[str, Dict[str, Dict[str, object]]]:
+    grid: Dict[str, Dict[str, Dict[str, object]]] = {}
+    for v in VERSIONS:
+        grid[v] = {}
+        for s in SPLITS:
+            grid[v][s] = parse_report(REPORT_DIR / "{}_{}.md".format(v, s))
+    return grid
+
+
+# --------------------------------------------------------------------------
+# Markdown
+# --------------------------------------------------------------------------
+def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
+    lines: List[str] = []
+    lines.append("# V1 → V2 → V3 三轮演进取值汇总（数据全部来自 eval_runner 真实报告）")
+    lines.append("")
+    lines.append("> 生成脚本：`scripts/build_evolution_report.py`；源文件：`docs/iterations/w4_reports/v{1,2,3}_{all,dev,holdout}.md`。")
+    lines.append("> `N/A` = 该分集 0 个配对案例（V1/V2 仅归档 01～10，holdout 13～20 无输出）；未补造。")
+    lines.append("")
+
+    # 宽表
+    lines.append("## 一、全指标 × 版本 × 分集")
+    lines.append("")
+    header = "| 指标 | " + " | ".join(
+        "{}-{}".format(v.upper(), SPLIT_LABEL[s]) for v in VERSIONS for s in SPLITS
+    ) + " |"
+    sep = "| --- | " + " | ".join("---:" for _ in range(len(VERSIONS) * len(SPLITS))) + " |"
+    lines.append(header)
+    lines.append(sep)
+    all_rows = METRICS + [(name, needle, None) for name, needle in EXTRA_METRICS]
+    for name, needle, _is_pct in all_rows:
+        row = [name]
+        for v in VERSIONS:
+            for s in SPLITS:
+                row.append(pick(grid[v][s]["raw"], needle))
+        lines.append("| " + " | ".join(row) + " |")
+    lines.append("")
+    lines.append("| 评测案例总数 | " + " | ".join(
+        str(grid[v][s]["total"]) for v in VERSIONS for s in SPLITS
+    ) + " |")
+    lines.append("")
+
+    # V3 dev vs holdout
+    lines.append("## 二、V3：dev vs 独立盲测集（holdout_test）差异检查")
+    lines.append("")
+    lines.append("| 指标 | V3 dev | V3 holdout_test | 差异判定 |")
+    lines.append("| --- | ---: | ---: | --- |")
+    dev = grid["v3"]["dev"]["raw"]
+    hol = grid["v3"]["holdout"]["raw"]
+    checks = []
+    for name, needle, is_pct in METRICS:
+        a, b = pick(dev, needle), pick(hol, needle)
+        note = ""
+        if needle == "FPR":
+            note = "误报（>0 即异常）" if b not in ("N/A", "0", "0.0", "0.0%") else "无新增误报"
+        elif needle == "Recall":
+            note = "漏检（<100%）" if b not in ("N/A",) and parse_value(b) is not None and parse_value(b) < 100 else "召回保持"
+        elif "弃权" in needle:
+            note = "出现弃权" if b not in ("N/A", "0", "0.0", "0.0%") else "无弃权"
+        elif "诊断" in needle:
+            note = "诊断下降" if (parse_value(b) is not None and parse_value(a) is not None and parse_value(b) < parse_value(a)) else "持平/提升"
+        elif "Evidence" in needle:
+            note = "证据下降" if (parse_value(b) is not None and parse_value(a) is not None and parse_value(b) < parse_value(a)) else "持平/提升"
+        elif "处置" in needle:
+            note = "处置分下降" if (parse_value(b) is not None and parse_value(a) is not None and parse_value(b) < parse_value(a)) else "持平"
+        checks.append((name, a, b, note))
+        lines.append("| {} | {} | {} | {} |".format(name, a, b, note))
+    forged = pick(hol, "伪造/无效证据")
+    fblock = pick(hol, "误封")
+    lines.append("")
+    lines.append("- **伪造证据检查**（holdout）：伪造/无效证据计数 = {}；{}".format(forged, "未发现伪造证据 ✅" if forged in ("0", "0.0") else "存在伪造证据 ⚠️"))
+    lines.append("- **正常业务误封检查**（holdout）：误封案例数 = {}；{}".format(fblock, "未误封 ✅" if fblock in ("0", "0.0") else "存在误封 ⚠️"))
+    lines.append("- **过拟合检查**：逐项对比上表「差异判定」；若 holdout 多项显著低于 dev 则提示泛化风险。")
+    lines.append("")
+
+    # mermaid 图：dev 分集 V1→V2→V3（三者均有数据的唯一可比集）
+    lines.append("## 三、dev 分集 V1 → V2 → V3 演进（mermaid，GitHub 可渲染）")
+    lines.append("")
+    lines.append("```mermaid")
+    lines.append("xychart-beta")
+    lines.append('    title "dev 分集：V1 → V2 → V3 关键指标演进（处置正确率按 0~1 映射到 0~100 显示）"')
+    labels = [m[0].split(" ")[0] for m in METRICS]  # Recall/FPR/弃权率/诊断准确率/证据支持率/处置正确率
+    lines.append('    x-axis [{}]'.format(", ".join('"{}"'.format(l) for l in labels)))
+    lines.append("    y-axis \"指标值（%）\" 0 --> 100")
+    for v in VERSIONS:
+        vals = []
+        for name, needle, is_pct in METRICS:
+            raw = pick(grid[v]["dev"]["raw"], needle)
+            num = parse_value(raw)
+            if num is None:
+                vals.append("0")  # dev 三者均有数据，不会出现 N/A；留 0 仅为语法完整
+            elif is_pct:
+                vals.append(str(num))
+            else:
+                vals.append(str(num * 100.0))
+        lines.append('    bar "{}" [{}]'.format(v.upper(), ", ".join(vals)))
+    lines.append("```")
+    lines.append("")
+    lines.append("> 注：dev 分集 V1/V2 为 10 个配对案例（11、12 未提交），V3 为 12 个配对案例；分母差异已在各报告注明，解读升降时需同时看样本量。")
+    lines.append("")
+    lines.append("答辩可直接截图的高清版本见同目录 `evolution_three_rounds.html`（内联 SVG，无外部依赖）。")
+    lines.append("")
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
+# HTML（内联 SVG）
+# --------------------------------------------------------------------------
+def _svg_bar_chart(title: str, groups: List[str], series: List[tuple], width: int = 880, height: int = 380) -> str:
+    """series: [(name, color, [float|None,...])]; None 不画柱并在该组下方标 N/A。"""
+    pad_l, pad_r, pad_t, pad_b = 60, 20, 44, 70
+    plot_w = width - pad_l - pad_r
+    plot_h = height - pad_t - pad_b
+    n_groups = len(groups)
+    n_series = len(series)
+    group_w = plot_w / n_groups
+    bar_w = min(26, group_w / (n_series + 1))
+    svg = ['<svg viewBox="0 0 {} {}" width="{}" height="{}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{}">'.format(width, height, width, height, title)]
+    svg.append('<rect x="0" y="0" width="{}" height="{}" fill="white"/>'.format(width, height))
+    svg.append('<text x="{}" y="26" font-size="16" font-family="Segoe UI, sans-serif" font-weight="bold" text-anchor="middle">{}</text>'.format(width // 2, title))
+    # y grid 0..100
+    for tick in (0, 25, 50, 75, 100):
+        y = pad_t + plot_h - (tick / 100.0) * plot_h
+        svg.append('<line x1="{}" y1="{:.1f}" x2="{}" y2="{:.1f}" stroke="#ddd"/>'.format(pad_l, y, pad_l + plot_w, y))
+        svg.append('<text x="{}" y="{:.1f}" font-size="11" fill="#666" text-anchor="end" dominant-baseline="middle">{}</text>'.format(pad_l - 6, y, tick))
+    # bars
+    for gi, g in enumerate(groups):
+        cx = pad_l + group_w * gi + group_w / 2
+        for si, (name, color, vals) in enumerate(series):
+            val = vals[gi] if gi < len(vals) else None
+            if val is None:
+                continue
+            h = (val / 100.0) * plot_h
+            x = cx - bar_w * n_series / 2 + si * bar_w
+            y = pad_t + plot_h - h
+            svg.append('<rect x="{:.1f}" y="{:.1f}" width="{:.1f}" height="{:.1f}" fill="{}" data-series="{}" data-group="{}" data-value="{:.2f}"><title>{} / {} = {:.1f}</title></rect>'.format(
+                x, y, bar_w - 2, h, color, name, g, val, name, g, val))
+            if val > 0:
+                svg.append('<text x="{:.1f}" y="{:.1f}" font-size="9" fill="#333" text-anchor="middle">{:.0f}</text>'.format(x + (bar_w - 2) / 2, y - 2, val))
+        # x label
+        svg.append('<text x="{:.1f}" y="{}" font-size="11" fill="#333" text-anchor="middle">{}</text>'.format(cx, pad_t + plot_h + 18, g))
+    # legend
+    lx = pad_l
+    ly = height - 22
+    for name, color, _ in series:
+        svg.append('<rect x="{}" y="{}" width="12" height="12" fill="{}"/>'.format(lx, ly - 10, color))
+        svg.append('<text x="{}" y="{}" font-size="11" fill="#333" dominant-baseline="middle">{}</text>'.format(lx + 16, ly - 4, name))
+        lx += 70
+    svg.append("</svg>")
+    return "".join(svg)
+
+
+def build_html(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
+    groups = [m[0].split(" ")[0] for m in METRICS]
+
+    def series_for(v):
+        vals = []
+        for name, needle, is_pct in METRICS:
+            num = parse_value(pick(grid[v]["dev"]["raw"], needle))
+            vals.append(None if num is None else (num if is_pct else num * 100.0))
+        return (v.upper(), {"v1": "#9ca3af", "v2": "#60a5fa", "v3": "#10b981"}[v], vals)
+
+    chart1 = _svg_bar_chart("dev 分集：V1 → V2 → V3 关键指标演进", groups, [series_for("v1"), series_for("v2"), series_for("v3")])
+
+    # 图2：V3 dev vs holdout
+    def v3_series(split):
+        vals = []
+        for name, needle, is_pct in METRICS:
+            num = parse_value(pick(grid["v3"][split]["raw"], needle))
+            vals.append(None if num is None else (num if is_pct else num * 100.0))
+        return (SPLIT_LABEL[split], "#10b981" if split == "dev" else "#f59e0b", vals)
+
+    chart2 = _svg_bar_chart("V3：dev vs 独立盲测集 holdout_test", groups, [v3_series("dev"), v3_series("holdout")])
+
+    # 数据表
+    rows_html = []
+    rows_html.append("<tr><th>指标</th>" + "".join("<th>{}-{}</th>".format(v.upper(), SPLIT_LABEL[s]) for v in VERSIONS for s in SPLITS) + "</tr>")
+    for name, needle, _ in METRICS + [(n, k, None) for n, k in EXTRA_METRICS]:
+        cells = "".join("<td>{}</td>".format(pick(grid[v][s]["raw"], needle)) for v in VERSIONS for s in SPLITS)
+        rows_html.append("<tr><td>{}</td>{}</tr>".format(name, cells))
+
+    html = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>V1→V2→V3 三轮演进</title>
+<style>
+body{font-family:"Segoe UI",Microsoft YaHei,sans-serif;margin:24px;color:#111}
+h1{font-size:20px} h2{font-size:16px;margin-top:24px}
+table{border-collapse:collapse;margin-top:8px;font-size:12px}
+th,td{border:1px solid #ccc;padding:4px 8px;text-align:right}
+th:first-child,td:first-child{text-align:left}
+.note{color:#555;font-size:12px}
+svg{border:1px solid #eee;margin-top:8px}
+</style></head><body>
+<h1>V1 → V2 → V3 三轮演进取值汇总（数据全部来自 eval_runner 真实报告）</h1>
+<p class="note">生成脚本 scripts/build_evolution_report.py；N/A = 该分集 0 配对案例（V1/V2 仅归档 01～10），未补造。</p>
+<h2>全指标 × 版本 × 分集</h2>
+<table>{table}</table>
+<h2>图表 1：dev 分集 V1→V2→V3</h2>
+{chart1}
+<h2>图表 2：V3 dev vs 独立盲测集 holdout_test</h2>
+{chart2}
+<p class="note">处置正确率为 0~1 分值，图中按 ×100 映射到 0~100 轴展示；原始分值见上表。</p>
+</body></html>
+"""
+    # 用 replace 注入占位符，避免 CSS 中的 {} 被 str.format 误解析
+    return (
+        html.replace("{table}", "\n".join(rows_html))
+        .replace("{chart1}", chart1)
+        .replace("{chart2}", chart2)
+    )
+
+
+def main() -> int:
+    grid = load_grid()
+    OUT_MD.write_text(build_markdown(grid), encoding="utf-8")
+    OUT_HTML.write_text(build_html(grid), encoding="utf-8")
+    print("[已保存] {}".format(OUT_MD))
+    print("[已保存] {}".format(OUT_HTML))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
