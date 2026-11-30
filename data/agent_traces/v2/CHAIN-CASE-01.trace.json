@@ -1,20 +1,20 @@
 {
   "case_id": "CHAIN-CASE-01",
   "run": {
-    "run_id": "20261119T102503Z",
-    "started_at": "2026-11-19T10:25:03.009886+00:00",
-    "finished_at": "2026-11-19T10:25:09.104727+00:00",
-    "duration_ms": 6094,
+    "run_id": "20261130T005349Z",
+    "started_at": "2026-11-30T00:53:49.321211+00:00",
+    "finished_at": "2026-11-30T00:53:50.898996+00:00",
+    "duration_ms": 1577,
     "controller": "rule_based_v2_controller",
     "origin": "local_replay",
     "env": {
       "data_source_mode": "dataset_replay",
-      "search_mode": "auto"
+      "search_mode": "lexical_fallback"
     },
     "code_version": {
-      "commit": "7ae6463",
-      "branch": "feature/w3-v2-investigation-rag-response",
-      "dirty_worktree": true
+      "commit": "c54c36f",
+      "branch": "main",
+      "dirty_worktree": false
     },
     "dataset": "data/full_chain_logs",
     "data_source": "dataset_replay",
@@ -827,19 +827,21 @@
             "data_source": "hybrid_search",
             "mock": false,
             "backend_available": true,
-            "dataset": "bge-small-zh-v1.5+qdrant+fts5+rrf",
+            "dataset": "data/knowledge_cards(manifest-verified)+lexical",
             "time_base": null,
             "time_window_applied": null,
             "scenarios": [],
             "scenario_time_bases": [],
-            "degraded": false,
-            "retrieval_mode": "hybrid",
-            "notes": []
+            "degraded": true,
+            "retrieval_mode": "lexical_fallback",
+            "notes": [
+              "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+            ]
           },
           "items": [
             {
               "card_id": "KB-SQLI-001",
-              "version": 2,
+              "version": 3,
               "card_type": "security_knowledge",
               "title": "SQL注入异常请求的日志识别与调查",
               "attack_category": "SQL_Injection",
@@ -851,8 +853,8 @@
                 "body_bytes_sent 或 bytes_out 与同一接口历史正常响应大小存在明显差异",
                 "User-Agent 出现 sqlmap 等自动化扫描工具标识，但该字段可能被伪造，不能单独作为攻击判定依据"
               ],
-              "recommended_action": "rate_limit_ip",
-              "score": 0.9765625000000001,
+              "recommended_action": "rate_limit",
+              "score": 0.0958,
               "investigation_steps": [
                 "按时间窗口检索 nginx_access，统计来源 IP、request_uri、request_method、status 和请求频率",
                 "关联 zeek_http 记录，核对请求时间、目标主机、请求方法和异常参数特征",
@@ -862,15 +864,75 @@
               ],
               "analysis_rules": [],
               "required_data": [],
-              "source_reference": "OWASP Top 10 A03:2021 Injection; OWASP Web Security Testing Guide; MITRE ATT&CK T1190",
+              "source_reference": "OWASP Top 10 A03:2021 Injection; OWASP Web Security Testing Guide; MITRE ATT&CK T1190 https://attack.mitre.org/techniques/T1190/",
               "sources": [],
               "applicability_limits": [],
               "error_revision_note": "正常业务查询、搜索筛选和特殊字符输入也可能出现类似特征。不能仅凭单个特殊字符或一次 4xx、5xx 响应判定 SQL 注入，应结合请求频率、参数特征、上下游日志和应用错误信息综合判断。",
               "corrected_steps": []
             },
             {
-              "card_id": "KB-SQLI-003",
+              "card_id": "KB-SQLI-002",
+              "version": 3,
+              "card_type": "security_knowledge",
+              "title": "SQL盲注相关异常访问行为识别",
+              "attack_category": "SQL_Injection",
+              "mitre_id": "T1190",
+              "key_indicators": [
+                "同一来源 IP 在短时间内对同一接口发送大量相似请求，request_uri 参数内容存在重复或细微变化",
+                "请求参数中出现 SLEEP、WAITFOR DELAY 等时间相关数据库函数标识，需要结合请求上下文判断",
+                "nginx_access 中 request_time 或 upstream_response_time 多次出现规律性延迟，且偏离同一接口正常响应基线",
+                "相似请求的 status 可能保持 HTTP 200，也可能出现 HTTP 500，应结合响应内容和请求序列判断",
+                "相似请求的 body_bytes_sent 或 bytes_out 出现规律性变化，且与请求时间和参数变化存在关联"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.0792,
+              "investigation_steps": [
+                "按时间窗口聚合同一来源 IP 对目标接口的访问记录",
+                "比较相似请求的 request_time、upstream_response_time、status 和响应字节数",
+                "关联 zeek_http 记录，检查请求序列是否具有自动化探测特征",
+                "结合应用日志核实是否存在异常数据库查询或请求处理延迟",
+                "排除网络拥塞、数据库负载变化和正常业务查询导致的响应延迟"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "OWASP Web Security Testing Guide - Testing for SQL Injection; MITRE ATT&CK T1190 https://attack.mitre.org/techniques/T1190/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "网络拥塞、数据库性能波动和正常业务查询也可能造成响应时间变化。应比较同一接口的正常基线，并排除服务器负载等因素，不能仅凭响应延迟判定盲注。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-WSTG-015",
               "version": 2,
+              "card_type": "security_knowledge",
+              "title": "时间盲注异常请求与数据库延迟识别",
+              "attack_category": "SQL_Injection",
+              "mitre_id": "T1190",
+              "key_indicators": [
+                "同一来源在短时间内连续请求相同接口，响应耗时呈现异常规律性变化",
+                "请求参数存在异常输入特征，并伴随数据库执行时间明显增加",
+                "应用访问日志中的响应延迟与数据库审计日志中的执行耗时存在关联",
+                "同一接口出现大量相似请求，且请求间隔和响应时间具有明显规律"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.0792,
+              "investigation_steps": [
+                "提取异常时间段的请求记录，比较相同接口的响应耗时分布",
+                "关联数据库审计日志，检查是否存在异常查询或执行时间显著增加的记录",
+                "分析请求来源、参数变化和访问频率，识别自动化探测行为",
+                "结合正常业务基线排除数据库负载升高、网络波动和正常慢查询等因素"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "OWASP Web Security Testing Guide v4.2，4.7 Input Validation Testing；MITRE ATT&CK T1190 https://attack.mitre.org/techniques/T1190/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "对具有重复自动化特征的盲注探测请求限速；响应延迟还可能由慢查询、负载或网络问题造成，需关联数据库审计。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-SQLI-003",
+              "version": 3,
               "card_type": "security_knowledge",
               "title": "数据库异常文件导出行为的关联调查",
               "attack_category": "SQL_Injection",
@@ -883,7 +945,7 @@
                 "Web 请求、数据库审计和文件完整性记录在时间与来源上能够相互关联，形成未授权文件写入的证据链"
               ],
               "recommended_action": "block_ip",
-              "score": 0.9760624679979518,
+              "score": 0.0646,
               "investigation_steps": [
                 "检索 nginx_access，定位异常请求的时间、来源 IP、请求路径和请求方法",
                 "关联 zeek_http 记录，核对请求时间、目标主机和响应情况",
@@ -893,75 +955,15 @@
               ],
               "analysis_rules": [],
               "required_data": [],
-              "source_reference": "OWASP Top 10 A03:2021 Injection; OWASP Logging Cheat Sheet; MITRE ATT&CK T1190",
+              "source_reference": "OWASP Top 10 A03:2021 Injection; OWASP Logging Cheat Sheet; MITRE ATT&CK T1190 https://attack.mitre.org/techniques/T1190/",
               "sources": [],
               "applicability_limits": [],
-              "error_revision_note": "正常数据导出、报表生成和备份任务也可能产生文件操作记录。Nginx 和 Zeek HTTP 日志本身不能证明数据库文件写入成功，必须结合数据库审计、服务器文件完整性和授权记录确认。block_ip 仅适用于确认未经授权的文件写入后，并经人工审批的情形。",
-              "corrected_steps": []
-            },
-            {
-              "card_id": "KB-SQLI-002",
-              "version": 2,
-              "card_type": "security_knowledge",
-              "title": "SQL盲注相关异常访问行为识别",
-              "attack_category": "SQL_Injection",
-              "mitre_id": "T1190",
-              "key_indicators": [
-                "同一来源 IP 在短时间内对同一接口发送大量相似请求，request_uri 参数内容存在重复或细微变化",
-                "请求参数中出现 SLEEP、WAITFOR DELAY 等时间相关数据库函数标识，需要结合请求上下文判断",
-                "nginx_access 中 request_time 或 upstream_response_time 多次出现规律性延迟，且偏离同一接口正常响应基线",
-                "相似请求的 status 可能保持 HTTP 200，也可能出现 HTTP 500，应结合响应内容和请求序列判断",
-                "相似请求的 body_bytes_sent 或 bytes_out 出现规律性变化，且与请求时间和参数变化存在关联"
-              ],
-              "recommended_action": "rate_limit_ip",
-              "score": 0.9760624679979518,
-              "investigation_steps": [
-                "按时间窗口聚合同一来源 IP 对目标接口的访问记录",
-                "比较相似请求的 request_time、upstream_response_time、status 和响应字节数",
-                "关联 zeek_http 记录，检查请求序列是否具有自动化探测特征",
-                "结合应用日志核实是否存在异常数据库查询或请求处理延迟",
-                "排除网络拥塞、数据库负载变化和正常业务查询导致的响应延迟"
-              ],
-              "analysis_rules": [],
-              "required_data": [],
-              "source_reference": "OWASP Web Security Testing Guide - Testing for SQL Injection; MITRE ATT&CK T1190",
-              "sources": [],
-              "applicability_limits": [],
-              "error_revision_note": "网络拥塞、数据库性能波动和正常业务查询也可能造成响应时间变化。应比较同一接口的正常基线，并排除服务器负载等因素，不能仅凭响应延迟判定盲注。",
-              "corrected_steps": []
-            },
-            {
-              "card_id": "KB-WSTG-015",
-              "version": 1,
-              "card_type": "security_knowledge",
-              "title": "时间盲注异常请求与数据库延迟识别",
-              "attack_category": "SQL_Injection",
-              "mitre_id": "T1190",
-              "key_indicators": [
-                "同一来源在短时间内连续请求相同接口，响应耗时呈现异常规律性变化",
-                "请求参数存在异常输入特征，并伴随数据库执行时间明显增加",
-                "应用访问日志中的响应延迟与数据库审计日志中的执行耗时存在关联",
-                "同一接口出现大量相似请求，且请求间隔和响应时间具有明显规律"
-              ],
-              "recommended_action": "rate_limit",
-              "score": 0.9692307692307693,
-              "investigation_steps": [
-                "提取异常时间段的请求记录，比较相同接口的响应耗时分布",
-                "关联数据库审计日志，检查是否存在异常查询或执行时间显著增加的记录",
-                "分析请求来源、参数变化和访问频率，识别自动化探测行为",
-                "结合正常业务基线排除数据库负载升高、网络波动和正常慢查询等因素"
-              ],
-              "analysis_rules": [],
-              "required_data": [],
-              "source_reference": "OWASP Web Security Testing Guide v4.2，4.7 Input Validation Testing；MITRE ATT&CK T1190",
-              "sources": [],
-              "applicability_limits": [],
-              "error_revision_note": "对具有重复自动化特征的盲注探测请求限速；响应延迟还可能由慢查询、负载或网络问题造成，需关联数据库审计。",
+              "error_revision_note": "正常数据导出、报表生成和备份任务也可能产生文件操作记录。Nginx 和 Zeek HTTP 日志本身不能证明数据库文件写入成功，必须结合数据库审计、服务器文件完整性和授权记录确认。block_ip 仅适用于确认未经授权的文件写入后，并经人工审批的情形。缺少文件审计时可用经核验的应用导出记录与数据库审计交叉确认。仅有 Web 请求时记录为尝试，结果待核。",
               "corrected_steps": []
             },
             {
               "card_id": "KB-SQLI-004",
-              "version": 2,
+              "version": 3,
               "card_type": "security_knowledge",
               "title": "SQL自动化扫描工具访问特征识别",
               "attack_category": "SQL_Injection",
@@ -973,8 +975,8 @@
                 "同一来源对多个接口产生连续的 200、403、404 或 500 响应，需要结合接口分布和请求序列判断",
                 "同一时间窗口内请求数量、请求路径数量和 body_bytes_sent 分布明显偏离该来源的正常访问基线"
               ],
-              "recommended_action": "rate_limit_ip",
-              "score": 0.9457932692307692,
+              "recommended_action": "rate_limit",
+              "score": 0.0583,
               "investigation_steps": [
                 "统计来源 IP 在指定时间段内访问的接口数量、请求频率和请求方法",
                 "分析 nginx_access 中的 User-Agent、status 和 request_uri 分布",
@@ -984,7 +986,7 @@
               ],
               "analysis_rules": [],
               "required_data": [],
-              "source_reference": "OWASP Web Security Testing Guide; MITRE ATT&CK T1595 Active Scanning",
+              "source_reference": "OWASP Web Security Testing Guide; MITRE ATT&CK T1595 Active Scanning https://attack.mitre.org/techniques/T1595/",
               "sources": [],
               "applicability_limits": [],
               "error_revision_note": "合法漏洞扫描、安全测试和自动化运维也可能产生类似流量。User-Agent 可以被伪造，不能单独作为识别依据，必须核对测试授权、来源身份和整体请求行为。",
@@ -994,11 +996,13 @@
         },
         "triggered_by": null,
         "retrieval": {
-          "degraded": false,
-          "retrieval_mode": "hybrid",
-          "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf",
+          "degraded": true,
+          "retrieval_mode": "lexical_fallback",
+          "backend": "data/knowledge_cards(manifest-verified)+lexical",
           "hits": 5,
-          "notes": []
+          "notes": [
+            "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+          ]
         }
       },
       {
@@ -1644,7 +1648,7 @@
     "attack_chain_summary": "攻击源 198.51.100.23 对 web-prod-01 实施：扫描探测 7 次，账号爆破 5 次，SQL 注入尝试 4 次；攻击请求得到响应（未确认利用成功）。",
     "recommended_action": "block_ip",
     "requires_human_approval": true,
-    "unknown_items": "处置建议尚未经过人工审批，未提交处置申请；存在标注为 recon、brute_force、exploitation 的日志，但缺少对应行为证据，仅作待查线索，未计入结论。"
+    "unknown_items": "处置建议尚未经过人工审批，未提交处置申请；存在标注为 recon、brute_force、exploitation 的日志，但缺少对应行为证据，仅作待查线索，未计入结论；知识检索处于降级模式（lexical_fallback，非混合检索），结论仅作本地验证参考。"
   },
   "conclusion_basis": {
     "attack_type": {
@@ -1891,35 +1895,37 @@
     "note": "仅作独立评测对照，未参与调查过程"
   },
   "rag": {
-    "retrieval_state": "ok",
-    "state": "ok",
-    "retrieval_mode": "hybrid",
-    "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf",
-    "degraded": false,
+    "retrieval_state": "degraded",
+    "state": "degraded",
+    "retrieval_mode": "lexical_fallback",
+    "backend": "data/knowledge_cards(manifest-verified)+lexical",
+    "degraded": true,
     "hits": 5,
     "error_code": null,
     "error_message": null,
-    "notes": [],
+    "notes": [
+      "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+    ],
     "cards_used": [
       {
         "card_id": "KB-SQLI-001",
         "card_type": "security_knowledge",
         "attack_category": "SQL_Injection",
-        "score": 0.9765625000000001,
-        "has_error_revision_note": true
-      },
-      {
-        "card_id": "KB-SQLI-003",
-        "card_type": "security_knowledge",
-        "attack_category": "SQL_Injection",
-        "score": 0.9760624679979518,
+        "score": 0.0958,
         "has_error_revision_note": true
       },
       {
         "card_id": "KB-SQLI-002",
         "card_type": "security_knowledge",
         "attack_category": "SQL_Injection",
-        "score": 0.9760624679979518,
+        "score": 0.0792,
+        "has_error_revision_note": true
+      },
+      {
+        "card_id": "KB-WSTG-015",
+        "card_type": "security_knowledge",
+        "attack_category": "SQL_Injection",
+        "score": 0.0792,
         "has_error_revision_note": true
       }
     ],
@@ -1959,16 +1965,24 @@
         "detail": "失败次数与节奏已超过人工输入范围"
       },
       {
-        "card_id": "KB-SQLI-003",
-        "note": "正常数据导出、报表生成和备份任务也可能产生文件操作记录。Nginx 和 Zeek HTTP 日志本身不能证明数据库文件写入成功，必须结合数据库审计、服务器文件完整性和授权记录确认。block_ip 仅适用于确认未经授权的文件写入后，并经人工审批的情形。",
+        "card_id": "KB-SQLI-002",
+        "note": "网络拥塞、数据库性能波动和正常业务查询也可能造成响应时间变化。应比较同一接口的正常基线，并排除服务器负载等因素，不能仅凭响应延迟判定盲注。",
         "check": "benign_context_check",
         "check_description": "按错题提示复查：先排除备份/合法运维/授权扫描等正常业务，再定性",
         "outcome": "no_match",
         "detail": "未命中授权扫描/维护窗口范围"
       },
       {
-        "card_id": "KB-SQLI-002",
-        "note": "网络拥塞、数据库性能波动和正常业务查询也可能造成响应时间变化。应比较同一接口的正常基线，并排除服务器负载等因素，不能仅凭响应延迟判定盲注。",
+        "card_id": "KB-SQLI-003",
+        "note": "正常数据导出、报表生成和备份任务也可能产生文件操作记录。Nginx 和 Zeek HTTP 日志本身不能证明数据库文件写入成功，必须结合数据库审计、服务器文件完整性和授权记录确认。block_ip 仅适用于确认未经授权的文件写入后，并经人工审批的情形。缺少文件审计时可用经核验的应用导出记录与数据库审计交叉确认。仅有 Web 请求时记录为尝试，结果待核。",
+        "check": "benign_context_check",
+        "check_description": "按错题提示复查：先排除备份/合法运维/授权扫描等正常业务，再定性",
+        "outcome": "no_match",
+        "detail": "未命中授权扫描/维护窗口范围"
+      },
+      {
+        "card_id": "KB-SQLI-004",
+        "note": "合法漏洞扫描、安全测试和自动化运维也可能产生类似流量。User-Agent 可以被伪造，不能单独作为识别依据，必须核对测试授权、来源身份和整体请求行为。",
         "check": "benign_context_check",
         "check_description": "按错题提示复查：先排除备份/合法运维/授权扫描等正常业务，再定性",
         "outcome": "no_match",
