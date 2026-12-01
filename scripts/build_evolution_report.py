@@ -42,6 +42,9 @@ EXTRA_METRICS = [
     ("非法输出计数", "非法输出"),
     ("正常业务误封数", "误封"),
     ("审批合规率", "审批合规率"),
+    ("恶意场景全口径召回（弃权记漏报）", "弃权记漏报"),
+    ("全样本诊断准确率（弃权记错）", "弃权记错"),
+    ("正常场景弃权数", "正常场景弃权数"),
 ]
 
 
@@ -193,6 +196,28 @@ def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
     lines.append("")
     lines.append("> 注：dev 分集 V1/V2 为 10 个配对案例（11、12 未提交），V3 为 12 个配对案例；分母差异已在各报告注明，解读升降时需同时看样本量。")
     lines.append("")
+
+    # 弃权口径对照：同一份报告内的两种口径并列，避免"弃权多 → 指标虚高"
+    lines.append("## 四、弃权口径对照（单列 vs 记漏报，防止 100% 假象）")
+    lines.append("")
+    lines.append("| 版本-分集 | Recall（弃权单列） | Recall（弃权记漏报） | 诊断准确率（单列） | 诊断准确率（弃权记错） | 弃权率 |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: |")
+    for v in VERSIONS:
+        for s in SPLITS:
+            raw = grid[v][s]["raw"]
+            lines.append("| {}-{} | {} | {} | {} | {} | {} |".format(
+                v.upper(), SPLIT_LABEL[s],
+                pick(raw, "Recall"),
+                pick(raw, "弃权记漏报"),
+                pick(raw, "诊断准确率"),
+                pick(raw, "弃权记错"),
+                pick(raw, "弃权率"),
+            ))
+    lines.append("")
+    lines.append("> 「弃权单列」把弃权从混淆矩阵剔除，弃权多时 Recall / 诊断准确率会虚高；"
+                 "「弃权记漏报」把恶意弃权按漏报计、「弃权记错」把任何弃权按诊断未通过计。"
+                 "答辩引用任何 Recall / 诊断准确率时，必须同时给出对应保守口径与弃权率。")
+    lines.append("")
     lines.append("答辩可直接截图的高清版本见同目录 `evolution_three_rounds.html`（内联 SVG，无外部依赖）。")
     lines.append("")
     return "\n".join(lines)
@@ -267,6 +292,23 @@ def build_html(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
 
     chart2 = _svg_bar_chart("V3：dev vs 独立盲测集 holdout_test", groups, [v3_series("dev"), v3_series("holdout")])
 
+    # 图3：弃权口径对照（同一份报告的单列口径 vs 保守口径）
+    dual_groups = ["Recall(单列)", "Recall(记漏报)", "诊断(单列)", "诊断(记错)"]
+    dual_needles = ["Recall", "弃权记漏报", "诊断准确率", "弃权记错"]
+
+    def dual_series(split):
+        vals = []
+        for needle in dual_needles:
+            num = parse_value(pick(grid["v3"][split]["raw"], needle))
+            vals.append(num)
+        return (SPLIT_LABEL[split], {"dev": "#10b981", "holdout": "#f59e0b", "all": "#6366f1"}[split], vals)
+
+    chart3 = _svg_bar_chart(
+        "V3：弃权单列口径 vs 弃权记漏报/记错口径（同一报告，防止 100% 假象）",
+        dual_groups,
+        [dual_series("dev"), dual_series("holdout"), dual_series("all")],
+    )
+
     # 数据表
     rows_html = []
     rows_html.append("<tr><th>指标</th>" + "".join("<th>{}-{}</th>".format(v.upper(), SPLIT_LABEL[s]) for v in VERSIONS for s in SPLITS) + "</tr>")
@@ -293,7 +335,10 @@ svg{border:1px solid #eee;margin-top:8px}
 {chart1}
 <h2>图表 2：V3 dev vs 独立盲测集 holdout_test</h2>
 {chart2}
+<h2>图表 3：弃权单列口径 vs 弃权记漏报/记错口径（V3）</h2>
+{chart3}
 <p class="note">处置正确率为 0~1 分值，图中按 ×100 映射到 0~100 轴展示；原始分值见上表。</p>
+<p class="note">「弃权单列」会把弃权从分母剔除，弃权多时指标虚高；请同时对照「弃权记漏报 / 记错」口径与弃权率。</p>
 </body></html>
 """
     # 用 replace 注入占位符，避免 CSS 中的 {} 被 str.format 误解析
@@ -301,6 +346,7 @@ svg{border:1px solid #eee;margin-top:8px}
         html.replace("{table}", "\n".join(rows_html))
         .replace("{chart1}", chart1)
         .replace("{chart2}", chart2)
+        .replace("{chart3}", chart3)
     )
 
 
