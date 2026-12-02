@@ -1,0 +1,265 @@
+{
+  "schema_version": "1.1",
+  "tenant_id": "default",
+  "version": 1,
+  "card_id": "MEM-DEV-019",
+  "card_type": "verified_error_revision",
+  "title": "时间盲注请求被 URL 编码且响应恒定：先解码，不能只看状态码和响应大小",
+  "summary": "攻击者用经 URL 编码的延迟函数做时间盲注，响应均为 200、响应体恒为 36 字节，与正常请求没有差别。只看状态码、字节数或未解码的原文，检测规则会得到零线索。",
+  "investigation_goal": "状态码和响应大小都正常的请求里，是否隐藏时间盲注？",
+  "trigger_conditions": [
+    "请求参数里含 %27、%28 等编码字符，解码后出现 SLEEP 等延迟函数或 IF(...) 条件结构。",
+    "同一接口的多次请求响应体大小完全相同。",
+    "请求使用自动化注入工具的 User-Agent。"
+  ],
+  "required_data": [
+    {
+      "data_id": "D1",
+      "description": "Web 访问日志（含原始 URL 编码的请求）",
+      "log_sources": [
+        "nginx_access",
+        "zeek_http"
+      ],
+      "fields": [
+        "timestamp",
+        "src_ip",
+        "asset_id",
+        "uri_or_target",
+        "status_code",
+        "bytes_out",
+        "user_agent"
+      ],
+      "purpose": "逐条解码请求并对比同接口的响应大小。",
+      "if_missing": "缺少请求原文时不能判断参数内容。"
+    }
+  ],
+  "analysis_rules": [
+    {
+      "rule_id": "R1",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "解码后的参数出现延迟函数或条件延迟结构，响应码 200 且字节数与正常请求相同。",
+      "conclusion": "支持时间盲注尝试；响应无差别正是该手法的特征，不能据此判为正常。",
+      "next_step": "记录请求原文和解码结果，并查找耗时数据确认延迟是否生效。",
+      "source_ids": [
+        "SRC-LOGS",
+        "SRC-HANDOVER"
+      ]
+    },
+    {
+      "rule_id": "R2",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "后续同一来源出现响应体明显变大的注入请求。",
+      "conclusion": "支持注入已确认可利用，应转入后果核查。",
+      "next_step": "核对后续数据读取与导出请求。",
+      "source_ids": [
+        "SRC-LOGS",
+        "SRC-TRUTH"
+      ]
+    }
+  ],
+  "applicability_limits": [
+    "本卡来自项目开发集场景的本地回放，不代表恒脑平台实跑。",
+    "仅适用于所列现象；阈值和账号清单须按实际环境基线复核，不得把单字段当充分结论。",
+    "统一日志不含请求耗时字段；没有耗时数据时，只能写“尝试已出现，延迟是否生效待确认”。"
+  ],
+  "attack_category": "SQL_Injection",
+  "related_attack_categories": [
+    "Scan"
+  ],
+  "mitre_id": null,
+  "applicable_log_sources": [
+    "nginx_access",
+    "zeek_http"
+  ],
+  "keywords": [
+    "时间盲注",
+    "URL 编码",
+    "SLEEP",
+    "响应大小恒定",
+    "解码"
+  ],
+  "key_indicators": [
+    "请求参数里含 %27、%28 等编码字符，解码后出现 SLEEP 等延迟函数或 IF(...) 条件结构。",
+    "同一接口的多次请求响应体大小完全相同。",
+    "请求使用自动化注入工具的 User-Agent。"
+  ],
+  "investigation_steps": [
+    "对请求参数做有限层数的 URL 解码，保留原文与解码结果。",
+    "把编码前后的内容都纳入关键字匹配，不得只匹配原文。",
+    "与同接口正常请求比较响应字节数，并记录耗时数据是否缺失。",
+    "同时查找同一来源之前的扫描和之后的数据读取与导出。"
+  ],
+  "recommended_action": "block_ip",
+  "error_revision_note": "W3 修复前，检测规则只拼接未解码的原文，编码后的 SLEEP 和 UNION SELECT 都匹配不到，CHAIN-CASE-12 零线索；盲注请求状态码 200 且响应体恒为 36 字节，仅凭状态码或字节数也无法发现。",
+  "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_12_time_blind_sqli.json; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/docs/%E4%BA%A4%E6%8E%A5%E8%AF%B4%E6%98%8E_W3%E5%88%B0W4.md",
+  "sources": [
+    {
+      "source_id": "SRC-LOGS",
+      "title": "开发场景原始日志",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_12_time_blind_sqli.json",
+      "locator": "按 evidence_refs.source_id 定位记录",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-TRUTH",
+      "title": "开发场景标准答案卡（开发集）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_12_truth.json",
+      "locator": "evidence_log_ids、attack_chain_summary、recommended_action",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-RUN",
+      "title": "当前调查器在开发集上的本地回放（2026-12-02）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "locator": "investigate(case)；SECLOG_DATA_SOURCE=dataset_replay，SECLOG_SEARCH_MODE=lexical_fallback",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-HANDOVER",
+      "title": "W3→W4 交接说明：URL 编码踩坑记录",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/docs/%E4%BA%A4%E6%8E%A5%E8%AF%B4%E6%98%8E_W3%E5%88%B0W4.md",
+      "locator": "三、踩过的坑 第 2 条（URL 编码不解决，规则等于没写）",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    }
+  ],
+  "review_status": "pending",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "valid_from": "2026-12-02T00:00:00.000Z",
+  "valid_until": null,
+  "dataset_split": "development",
+  "created_at": "2026-12-02T00:00:00.000Z",
+  "updated_at": "2026-12-02T00:00:00.000Z",
+  "origin": {
+    "case_id": "CHAIN-CASE-12",
+    "investigation_id": "CHAIN-CASE-12",
+    "event_id": null,
+    "judgement_id": null,
+    "source_feedback_id": null,
+    "agent_run_id": null,
+    "trace_id": "CHAIN-CASE-12",
+    "attack_chain_id": null,
+    "scenario_ids": [
+      "CHAIN-CASE-12"
+    ]
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "E1001",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1203",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1203",
+      "observed_at": "2026-11-17T09:01:10.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:01:10Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1 status_code=200 bytes_out=36",
+      "snapshot_sha256": "03410cb73c7207fcf86d50ae6e40ee5bce40d8df6a3ff2844cb5e9959f85e1d3"
+    },
+    {
+      "evidence_id": "E1002",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1204",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1204",
+      "observed_at": "2026-11-17T09:01:40.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:01:40Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1%27%20AND%20SLEEP%285%29--%20 status_code=200 bytes_out=36",
+      "snapshot_sha256": "486a66451d57606d415308f8dacf3bfb3888e2a995226655c9d0bc6e240ff27f"
+    },
+    {
+      "evidence_id": "E1003",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1205",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1205",
+      "observed_at": "2026-11-17T09:03:20.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:03:20Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1%27%20AND%20IF%28ASCII%28SUBSTR%28database%28%29%2C1%2C1%29%29%3E100%2CSLEEP%285%29%2C0%29--%20 status_code=200 bytes_out=36",
+      "snapshot_sha256": "e30e201a4194d6fa19902dc583fa8e6bbedc712f3b967bdae839480a1f75113d"
+    },
+    {
+      "evidence_id": "E1004",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1206",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1206",
+      "observed_at": "2026-11-17T09:05:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:05:00Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1%20UNION%20SELECT%20username,password%20FROM%20users-- status_code=200 bytes_out=2140",
+      "snapshot_sha256": "8cf4cf26e19301e2200360ee8b6166e563ab63097d454df639638bfffd769c91"
+    }
+  ],
+  "case_details": {
+    "symptom_summary": "时间盲注请求被 URL 编码且响应恒定：先解码，不能只看状态码和响应大小",
+    "environment_summary": "项目开发集 dataset_replay；rule_based 控制器本地回放；非恒脑平台模型实跑。",
+    "investigation_summary": [
+      "对请求参数做有限层数的 URL 解码，保留原文与解码结果。",
+      "把编码前后的内容都纳入关键字匹配，不得只匹配原文。",
+      "与同接口正常请求比较响应字节数，并记录耗时数据是否缺失。",
+      "同时查找同一来源之前的扫描和之后的数据读取与导出。"
+    ],
+    "original_judgement": "零线索（修复前检测输出，按交接说明记录）",
+    "final_judgement": "先解码再匹配；响应无差别不能作为正常依据，应判为时间盲注尝试后转入后果核查。",
+    "outcome": "confirmed_attack",
+    "risk_level": "high",
+    "dimension_labels": {
+      "diagnosis": "incorrect",
+      "evidence": "incorrect",
+      "response": "unknown"
+    },
+    "error_reason": "W3 修复前，检测规则只拼接未解码的原文，编码后的 SLEEP 和 UNION SELECT 都匹配不到，CHAIN-CASE-12 零线索；盲注请求状态码 200 且响应体恒为 36 字节，仅凭状态码或字节数也无法发现。",
+    "corrected_steps": [
+      "对请求参数做有限层数的 URL 解码，保留原文与解码结果。",
+      "把编码前后的内容都纳入关键字匹配，不得只匹配原文。",
+      "与同接口正常请求比较响应字节数，并记录耗时数据是否缺失。",
+      "同时查找同一来源之前的扫描和之后的数据读取与导出。"
+    ],
+    "lessons": [
+      "任何关键字规则都要先问：攻击者编码后还能不能命中。",
+      "时间盲注的特点是响应内容不变，证据要看请求参数和耗时，而不是响应大小。"
+    ],
+    "investigation_trace": [
+      {
+        "step_id": "S1",
+        "question": "状态码和响应大小都正常的请求里，是否隐藏时间盲注？",
+        "action": "对请求参数做有限层数的 URL 解码，保留原文与解码结果。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004"
+        ],
+        "rule_ids": [
+          "R1"
+        ],
+        "observation": "解码后的参数出现延迟函数或条件延迟结构，响应码 200 且字节数与正常请求相同。",
+        "conclusion": "支持时间盲注尝试；响应无差别正是该手法的特征，不能据此判为正常。",
+        "next_step": "把编码前后的内容都纳入关键字匹配，不得只匹配原文。"
+      },
+      {
+        "step_id": "S2",
+        "question": "状态码和响应大小都正常的请求里，是否隐藏时间盲注？",
+        "action": "把编码前后的内容都纳入关键字匹配，不得只匹配原文。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004"
+        ],
+        "rule_ids": [
+          "R2"
+        ],
+        "observation": "后续同一来源出现响应体明显变大的注入请求。",
+        "conclusion": "支持注入已确认可利用，应转入后果核查。",
+        "next_step": "与同接口正常请求比较响应字节数，并记录耗时数据是否缺失。"
+      }
+    ],
+    "verification": {
+      "method": "human_evidence_review",
+      "reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/docs/%E4%BA%A4%E6%8E%A5%E8%AF%B4%E6%98%8E_W3%E5%88%B0W4.md",
+      "notes": "依据交接说明记载的修复前现象，并人工核对 CASE-12 原始日志中的编码请求与响应字节；修复前的版本未复现，当前 main 已能识别该场景。"
+    },
+    "response_summary": "V2 回放未提交处置申请；本卡仅沉淀调查结论与纠错方法，处置须人工审批。",
+    "response_result": "not_executed"
+  }
+}

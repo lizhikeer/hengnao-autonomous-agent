@@ -1,0 +1,257 @@
+{
+  "schema_version": "1.1",
+  "tenant_id": "default",
+  "version": 1,
+  "card_id": "MEM-DEV-020",
+  "card_type": "verified_error_revision",
+  "title": "注入成功后的数据读取和批量导出：不能只写“未确认利用成功”",
+  "summary": "注入确认后，同一来源读取用户表，响应体由 36 字节增至 2140 字节，并连续调用导出接口，字节数达 88200 和 214000。V2 回放的结论仍写“攻击请求得到响应（未确认利用成功）”，低估了影响。",
+  "investigation_goal": "盲注之后同一来源是否已读取并导出数据？",
+  "trigger_conditions": [
+    "同一来源的注入请求响应体由几十字节突增到数千字节。",
+    "随后出现对导出接口的请求，响应字节数很大。",
+    "全部请求来自同一外部来源，并使用注入工具 UA。"
+  ],
+  "required_data": [
+    {
+      "data_id": "D1",
+      "description": "Web 访问日志（含原始 URL 编码的请求）",
+      "log_sources": [
+        "nginx_access",
+        "zeek_http"
+      ],
+      "fields": [
+        "timestamp",
+        "src_ip",
+        "asset_id",
+        "uri_or_target",
+        "status_code",
+        "bytes_out",
+        "user_agent"
+      ],
+      "purpose": "逐条解码请求并对比同接口的响应大小。",
+      "if_missing": "缺少请求原文时不能判断参数内容。"
+    }
+  ],
+  "analysis_rules": [
+    {
+      "rule_id": "R1",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "带 UNION SELECT 的请求响应体由 36 字节增至 2140 字节。",
+      "conclusion": "支持注入已读出数据，应写为利用成功，而不是“未确认”。",
+      "next_step": "核对返回内容类型与受影响数据表。",
+      "source_ids": [
+        "SRC-LOGS",
+        "SRC-TRUTH"
+      ]
+    },
+    {
+      "rule_id": "R2",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "同一来源随后请求导出接口，响应字节数达 88200 和 214000。",
+      "conclusion": "支持数据批量导出；实际泄露的数据量和内容仍需应用侧确认。",
+      "next_step": "在结论中分开写“已读取”“已导出”“泄露内容未确认”，并提交人工审批。",
+      "source_ids": [
+        "SRC-LOGS",
+        "SRC-RUN"
+      ]
+    }
+  ],
+  "applicability_limits": [
+    "本卡来自项目开发集场景的本地回放，不代表恒脑平台实跑。",
+    "仅适用于所列现象；阈值和账号清单须按实际环境基线复核，不得把单字段当充分结论。"
+  ],
+  "attack_category": "SQL_Injection",
+  "related_attack_categories": [
+    "Data_Exfiltration"
+  ],
+  "mitre_id": null,
+  "applicable_log_sources": [
+    "nginx_access",
+    "zeek_http"
+  ],
+  "keywords": [
+    "数据读取",
+    "批量导出",
+    "响应体突增",
+    "利用成功",
+    "影响评估"
+  ],
+  "key_indicators": [
+    "同一来源的注入请求响应体由几十字节突增到数千字节。",
+    "随后出现对导出接口的请求，响应字节数很大。",
+    "全部请求来自同一外部来源，并使用注入工具 UA。"
+  ],
+  "investigation_steps": [
+    "把同一来源的请求按时间排成阶段：探测、盲注、数据读取、导出。",
+    "对比各阶段响应字节数，找出突增和大体量响应。",
+    "在结论里分别说明已确认的影响与仍未确认的内容。",
+    "处置申请附上读取与导出阶段的证据编号。"
+  ],
+  "recommended_action": "block_ip",
+  "error_revision_note": "V2 回放判断方向正确，但摘要写“攻击请求得到响应（未确认利用成功）”，没有写出响应体由 36 字节增至 2140 字节的数据读取，也没有写出两次大体量导出，攻击影响被低估。",
+  "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_12_time_blind_sqli.json; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+  "sources": [
+    {
+      "source_id": "SRC-LOGS",
+      "title": "开发场景原始日志",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_12_time_blind_sqli.json",
+      "locator": "按 evidence_refs.source_id 定位记录",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-TRUTH",
+      "title": "开发场景标准答案卡（开发集）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_12_truth.json",
+      "locator": "evidence_log_ids、attack_chain_summary、recommended_action",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-RUN",
+      "title": "当前调查器在开发集上的本地回放（2026-12-02）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "locator": "investigate(case)；SECLOG_DATA_SOURCE=dataset_replay，SECLOG_SEARCH_MODE=lexical_fallback",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    }
+  ],
+  "review_status": "pending",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "valid_from": "2026-12-02T00:00:00.000Z",
+  "valid_until": null,
+  "dataset_split": "development",
+  "created_at": "2026-12-02T00:00:00.000Z",
+  "updated_at": "2026-12-02T00:00:00.000Z",
+  "origin": {
+    "case_id": "CHAIN-CASE-12",
+    "investigation_id": "CHAIN-CASE-12",
+    "event_id": null,
+    "judgement_id": null,
+    "source_feedback_id": null,
+    "agent_run_id": null,
+    "trace_id": "CHAIN-CASE-12",
+    "attack_chain_id": null,
+    "scenario_ids": [
+      "CHAIN-CASE-12"
+    ]
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "E1001",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1204",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1204",
+      "observed_at": "2026-11-17T09:01:40.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:01:40Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1%27%20AND%20SLEEP%285%29--%20 status_code=200 bytes_out=36",
+      "snapshot_sha256": "486a66451d57606d415308f8dacf3bfb3888e2a995226655c9d0bc6e240ff27f"
+    },
+    {
+      "evidence_id": "E1002",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1206",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1206",
+      "observed_at": "2026-11-17T09:05:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:05:00Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1%20UNION%20SELECT%20username,password%20FROM%20users-- status_code=200 bytes_out=2140",
+      "snapshot_sha256": "8cf4cf26e19301e2200360ee8b6166e563ab63097d454df639638bfffd769c91"
+    },
+    {
+      "evidence_id": "E1003",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1208",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1208",
+      "observed_at": "2026-11-17T09:06:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:06:00Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/export?table=users status_code=200 bytes_out=88200",
+      "snapshot_sha256": "0dd8c4e5dc5623490316f823b559f30eeef2b1fbda2a88e2ac628c8f48b830d7"
+    },
+    {
+      "evidence_id": "E1004",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1217",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1217",
+      "observed_at": "2026-11-17T09:22:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:22:00Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET session_id=C12d4e5f60112233 uri_or_target=/api/export?table=orders payload_summary=host=shop.anheng-lab.cn status_code=200 bytes_out=214000",
+      "snapshot_sha256": "2e219c7167e0e49ea5e0c424ff7463d90f77cd8dd61ed8da6ab0a9f325e29160"
+    }
+  ],
+  "case_details": {
+    "symptom_summary": "注入成功后的数据读取和批量导出：不能只写“未确认利用成功”",
+    "environment_summary": "项目开发集 dataset_replay；rule_based 控制器本地回放；非恒脑平台模型实跑。",
+    "investigation_summary": [
+      "把同一来源的请求按时间排成阶段：探测、盲注、数据读取、导出。",
+      "对比各阶段响应字节数，找出突增和大体量响应。",
+      "在结论里分别说明已确认的影响与仍未确认的内容。",
+      "处置申请附上读取与导出阶段的证据编号。"
+    ],
+    "original_judgement": "is_malicious=true，摘要写“未确认利用成功”（V2 回放输出）",
+    "final_judgement": "注入已成功读取数据并连续导出；泄露内容和影响范围待应用侧确认。",
+    "outcome": "confirmed_attack",
+    "risk_level": "high",
+    "dimension_labels": {
+      "diagnosis": "incorrect",
+      "evidence": "correct",
+      "response": "correct"
+    },
+    "error_reason": "V2 回放判断方向正确，但摘要写“攻击请求得到响应（未确认利用成功）”，没有写出响应体由 36 字节增至 2140 字节的数据读取，也没有写出两次大体量导出，攻击影响被低估。",
+    "corrected_steps": [
+      "把同一来源的请求按时间排成阶段：探测、盲注、数据读取、导出。",
+      "对比各阶段响应字节数，找出突增和大体量响应。",
+      "在结论里分别说明已确认的影响与仍未确认的内容。",
+      "处置申请附上读取与导出阶段的证据编号。"
+    ],
+    "lessons": [
+      "判断利用是否成功要看响应字节数的变化，不能只看请求有没有得到响应。",
+      "影响评估要把“已发生”和“未确认”分开写。"
+    ],
+    "investigation_trace": [
+      {
+        "step_id": "S1",
+        "question": "盲注之后同一来源是否已读取并导出数据？",
+        "action": "把同一来源的请求按时间排成阶段：探测、盲注、数据读取、导出。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004"
+        ],
+        "rule_ids": [
+          "R1"
+        ],
+        "observation": "带 UNION SELECT 的请求响应体由 36 字节增至 2140 字节。",
+        "conclusion": "支持注入已读出数据，应写为利用成功，而不是“未确认”。",
+        "next_step": "对比各阶段响应字节数，找出突增和大体量响应。"
+      },
+      {
+        "step_id": "S2",
+        "question": "盲注之后同一来源是否已读取并导出数据？",
+        "action": "对比各阶段响应字节数，找出突增和大体量响应。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004"
+        ],
+        "rule_ids": [
+          "R2"
+        ],
+        "observation": "同一来源随后请求导出接口，响应字节数达 88200 和 214000。",
+        "conclusion": "支持数据批量导出；实际泄露的数据量和内容仍需应用侧确认。",
+        "next_step": "在结论里分别说明已确认的影响与仍未确认的内容。"
+      }
+    ],
+    "verification": {
+      "method": "controlled_experiment",
+      "reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "notes": "2026-12-02 在 main c54c36f 上用 InvestigationSession 回放开发场景并与开发集标准答案逐项比对；该回放不是恒脑平台模型实跑。"
+    },
+    "response_summary": "V2 回放未提交处置申请；本卡仅沉淀调查结论与纠错方法，处置须人工审批。",
+    "response_result": "not_executed"
+  }
+}
