@@ -1,0 +1,30 @@
+{
+  "case_id": "CHAIN-CASE-11",
+  "is_malicious": true,
+  "attack_type": "Brute_Force",
+  "risk_level": "HIGH",
+  "attacker_ip": "198.51.100.140",
+  "victim_asset": "nas-host-01",
+  "evidence_log_ids": [
+    "LOG-20261117-1102",
+    "LOG-20261117-1104",
+    "LOG-20261117-1106",
+    "LOG-20261117-1108",
+    "LOG-20261117-1110",
+    "LOG-20261117-1112",
+    "LOG-20261117-1114",
+    "LOG-20261117-1119",
+    "LOG-20261117-1101",
+    "LOG-20261117-1103",
+    "LOG-20261117-1105",
+    "LOG-20261117-1107",
+    "LOG-20261117-1109",
+    "LOG-20261117-1111",
+    "LOG-20261117-1113",
+    "LOG-20261117-1118"
+  ],
+  "attack_chain_summary": "来源IP 198.51.100.140 在2026-11-17T18:00:05Z至2026-11-17T23:40:24Z的约6小时时间窗口内，对nas-host-01（运维跳板机，10.0.0.20:22）发起持续SSH暴力破解攻击。auth_log记录至少8次不同账户（root、admin、oracle、test、ops、postgres、ftpuser）的密码认证失败，每次失败均对应zeek_conn中conn_state=S0的连接记录，显示SYN后未建立完整TCP会话。攻击跨越多个短窗口，单次窗口内频率不高，但在整体窗口内呈现典型的慢速口令猜测模式。nas-host-01为维护窗口内资产，维护策略仅允许ssh_key_login，never_exempt明确包含failed_login_spike和brute_force，因此密码暴力破解不被任何窗口豁免。2026-11-17T22:30:00Z有来自白名单IP 10.0.0.66的用户ops成功登录，确认为合法运维行为，与攻击无关。攻击者未证实登录成功，但目标为暴露至互联网的跳板机，攻击已构成严重安全威胁。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：首查seclog_query_logs返回20条，total=20，覆盖完整时间窗口。seclog_search_knowledge检索到KB-BF-002（SSH暴力破解识别）、KB-W3-BF-001（慢速口令猜测识别）等4条相关知识卡片，均为降级检索模式。nas-host-01资产上下文确认：criticality=high，exposed_to_internet=true，维护窗口never_exempt=[failed_login_spike, brute_force]。web-prod-01资产上下文确认：攻击目标连接记录中dest_ip 10.0.0.20映射至web-prod-01，但该资产仅为日志记录关联，实际攻击目标为nas-host-01。未发现SQL注入、XSS、C2外连等其他攻击阶段证据。"
+}

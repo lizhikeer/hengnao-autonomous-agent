@@ -1,0 +1,142 @@
+{
+  "reference_git_commit": "4858a34f9d9b0ec77ad213ffaad87895604130f5",
+  "approved_knowledge_snapshot_verified": false,
+  "reason": "公网词面降级可召回主干源文件标为待审的卡，检索接口未公开审核状态或快照 ID，未能从线上响应核验已审索引发布记录。",
+  "source_manifests": [
+    {
+      "name": "knowledge_cards",
+      "path": "data/knowledge_cards/manifest.json",
+      "sha256": "36df35fc775cd8475a4263ef8f643ed6a033bd078b67e73dd461a1a15e064f79",
+      "review_status_counts": {
+        "pending": 55
+      },
+      "hash_or_ids_mismatches": [],
+      "duplicate_card_ids": []
+    },
+    {
+      "name": "case_memories",
+      "path": "data/case_memories/manifest.json",
+      "sha256": "57a13c8ab11a4d408c778d7812489feedf096c91b86173490f9b0e00bc512561",
+      "review_status_counts": {
+        "pending": 15
+      },
+      "hash_or_ids_mismatches": [],
+      "duplicate_card_ids": []
+    }
+  ],
+  "runtime_probe": {
+    "mode": "lexical_fallback",
+    "degraded": true,
+    "dataset": "data/knowledge_cards(manifest-verified)+lexical",
+    "search_endpoint": "https://seclog.91666.icu:18443/tools/search_knowledge",
+    "request": {
+      "limit": 12,
+      "attack_category": "Brute_Force",
+      "query": "SSH 登录失败频率较低且分散在多个账号 识别慢速口令猜测"
+    },
+    "before": [
+      {
+        "card_id": "KB-W3-BF-001",
+        "live_version": 1,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-BF-002",
+        "live_version": 4,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-BF-003",
+        "live_version": 4,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-WSTG-007",
+        "live_version": 2,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-BF-001",
+        "live_version": 4,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-WSTG-006",
+        "live_version": 2,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-W3-BF-002",
+        "live_version": 1,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      }
+    ],
+    "after": [
+      {
+        "card_id": "KB-W3-BF-001",
+        "live_version": 1,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-BF-002",
+        "live_version": 4,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-BF-003",
+        "live_version": 4,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-WSTG-007",
+        "live_version": 2,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-BF-001",
+        "live_version": 4,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-WSTG-006",
+        "live_version": 2,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      },
+      {
+        "card_id": "KB-W3-BF-002",
+        "live_version": 1,
+        "repo_source_status": "pending",
+        "live_status_field": null
+      }
+    ],
+    "same_sample_id_versions": true
+  },
+  "contract": {
+    "search_parameters": [
+      "query",
+      "attack_category",
+      "limit",
+      "case_id",
+      "trace_id"
+    ],
+    "snapshot_selection_available": false
+  },
+  "published_index_status": "unknown",
+  "related_issues": [
+    46,
+    49
+  ]
+}

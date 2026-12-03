@@ -1,0 +1,23 @@
+{
+  "is_malicious": true,
+  "risk_level": "HIGH",
+  "requires_human_approval": true,
+  "attack_chain_summary": "攻击者 203.0.113.61 使用 sqlmap 对生产 Web 资产 web-prod-01 实施多阶段攻击。09:00:10 开始侦察，09:00:35 探测 /.env 发现 404；09:01:10 探测 /api/user?id=1 参数后，于 09:01:40 发起时间盲注 [时间延迟载荷已脱敏]，09:03:20 进行布尔盲注 ASCII 判断，09:05:00 通过 UNION SELECT 提取 users 表凭证（nginx 与 zeek_http 双源确认，LOG-1206/LOG-1207），09:05:20 保持连接持续利用。随后 09:06:00 通过 /api/export?table=users 导出 88200 字节（LOG-1208），09:16:00 再次尝试 [注入载荷已脱敏]（LOG-1214），09:22:00 通过 zeek_http 关联的 /api/export?table=orders 导出 214000 字节（LOG-1217）。资产不在维护窗口，攻击源非白名单，证据链完整。缺少审计日志证实实际数据泄露范围及下游影响，待人工核实。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "recommended_action": "block_ip_short_term",
+  "attacker_ip": "203.0.113.61",
+  "unknown_items": "核查记录：首查 seclog_query_logs (case_id=CHAIN-CASE-12, limit=100) 返回18条，来源 nginx_access/zeek_http/zeek_conn/auth_log；知识检索 seclog_search_knowledge 降级 lexical_fallback 未命中卡片；资产上下文 seclog_get_context asset_id=web-prod-01 确认不在维护窗口、criticality=high、未授权；补查 seclog_query_logs log_source=zeek_http 返回2条关联日志。限制：auth_log 仅1条 benign SSH 登录记录，无认证失败日志；zeek_conn 中 LOG-1211 为攻击者至 10.0.0.15:443 的 TCP 连接（62000 字节），但无攻击者向外发起异常外连的明确证据；无法排除授权漏洞扫描组（10.0.0.77）后续活动的间接影响。",
+  "case_id": "CHAIN-CASE-12",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261117-1202",
+    "LOG-20261117-1204",
+    "LOG-20261117-1205",
+    "LOG-20261117-1206",
+    "LOG-20261117-1207",
+    "LOG-20261117-1208",
+    "LOG-20261117-1211",
+    "LOG-20261117-1214",
+    "LOG-20261117-1217"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "case_id": "CHAIN-CASE-12",
+  "is_malicious": true,
+  "attack_type": "Scan_After_SQL_Injection",
+  "risk_level": "HIGH",
+  "attacker_ip": "203.0.113.61",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261117-1201",
+    "LOG-20261117-1202",
+    "LOG-20261117-1203",
+    "LOG-20261117-1204",
+    "LOG-20261117-1205",
+    "LOG-20261117-1206",
+    "LOG-20261117-1207",
+    "LOG-20261117-1208",
+    "LOG-20261117-1211",
+    "LOG-20261117-1214",
+    "LOG-20261117-1217"
+  ],
+  "attack_chain_summary": "203.0.113.61 于 2026-11-17T09:00:10Z 至 09:22:00Z 对 web-prod-01（10.0.0.15）发起多阶段攻击。第一阶段为目录枚举与参数探测（09:00:10-09:01:10），sqlmap 探测了 /、/.env、/api/user?id=1（LOG-1201至LOG-1203），攻击阶段标记为 recon。第二阶段为 SQL 注入（09:01:40-09:16:00），包含时间盲注 [时间延迟载荷已脱敏]（LOG-1204）、基于 IF/ASCII 的布尔盲注（LOG-1205）、UNION SELECT 拉取 username 和 password 凭证（LOG-1206，nginx 2140 字节；LOG-1207，zeek_http 2140 字节）、 [请求载荷已脱敏] 万能密码注入（LOG-1214），User-Agent 均为 sqlmap/1.7.2。第三阶段为异常数据导出（09:06:00-09:22:00），/api/export?table=users 响应 2140 字节（LOG-1208），/api/export?table=orders 响应 214000 字节（LOG-1217，zeek_http），均返回 200。攻击者还维持了持续 TCP 连接（LOG-1211，zeek_conn，duration=8.2s，conn_state=SF）。资产 web-prod-01 不在维护窗口中，never_exempt 包含 sql_injection，攻击源 203.0.113.61 未在白名单。中间夹杂来自 10.0.0.31、10.0.0.44、10.0.0.32 及 203.0.113.88、203.0.113.90 的正常业务流量（LOG-1209至LOG-1210、LOG-1213、LOG-1216、LOG-1218），以及 ops 账户的正常 SSH 登录（LOG-1215），均已排除在攻击之外。数据库审计与服务器文件完整性记录未获取，UNION SELECT 和批量导出是否实际成功拉取完整数据尚缺最终确证，需人工进一步核查泄露范围。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：首查 seclog_query_logs（case_id=CHAIN-CASE-12, trace_id=CHAIN-CASE-12, time_start=2026-11-17T09:00:00Z, time_end=2026-11-17T09:30:00Z, limit=100）返回 18 条日志，数据源 clickhouse，time_base=absolute，total=18，未截断。知识检索 seclog_search_knowledge 返回 5 条降级知识卡（lexical_fallback），包括 KB-SQLI-001/002/003、KB-WSTG-015、KB-W3-SQLI-001 等。资产上下文 seclog_get_context（asset_id=web-prod-01, at_time=2026-11-17T09:06:00Z）返回正常，in_maintenance_window=false，never_exempt 包含 sql_injection。缺失项：数据库审计日志（MySQL 查询日志/慢查询日志）未查询，无法确认 UNION SELECT 和 INTO OUTFILE 类操作是否在数据库端实际执行；服务器文件完整性记录未查询，无法确认 /api/export 导出行为是否产生了未授权的文件写入；攻击者 203.0.113.61 的系统关联信息未查询，无法排除其是否为授权安全测试人员。"
+}

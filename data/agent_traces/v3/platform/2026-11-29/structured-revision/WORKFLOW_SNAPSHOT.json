@@ -1,0 +1,38 @@
+{
+  "workflow_url": null,
+  "history_version": 3,
+  "saved_at_displayed": "2026-11-29 09:47:12",
+  "history_version_observed": {
+    "after_first_case": 3,
+    "after_last_case": 3
+  },
+  "baseline": {
+    "history_version": 7,
+    "archive": "../version-7/"
+  },
+  "regression_order": [
+    "CHAIN-CASE-11",
+    "CHAIN-CASE-12",
+    "CHAIN-CASE-06"
+  ],
+  "nodes_in_order": [
+    "aip-start",
+    "node0",
+    "node1",
+    "node2",
+    "node5",
+    "aip-end"
+  ],
+  "normalized_node": {
+    "id": "node2",
+    "input_path": "$.node1.result_key",
+    "seed_path": "$.kv_user.input",
+    "source_file": "design/hengnao_workflows/platform_nodes/v3_code_normalize_verify.py",
+    "source_sha256_without_terminal_newline": "9c11c39ce06ce5ef72b2d91b924552cfc6e06fb2527733f66de8b5d54cbfd996"
+  },
+  "mcp_surface": "/investigation/",
+  "verification_endpoint": "/tools/verify_results",
+  "published": false,
+  "approved_snapshot_verified": false,
+  "blind_cases_run": false
+}

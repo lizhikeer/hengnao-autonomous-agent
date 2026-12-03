@@ -1,0 +1,22 @@
+# Week 4 恒脑 V3 只读开发草稿
+
+恒脑 V3 私有草稿（私有） · [Issue #47](https://github.com/lizhikeer/hengnao-autonomous-agent/issues/47) · [开发集回归归档](../../data/agent_traces/v3/platform/2026-11-29/SUMMARY.md)
+
+以恒脑 V2 私有草稿为来源创建 V3 副本。工作流使用输入清洗、自规划、结构化输出、证据核验、报告和结束节点。自规划仍绑定 `/investigation/` 的只读工具，核验使用 `/tools/verify_results`。处置字段只用于报告。
+
+| 节点 | V3 配置 |
+| --- | --- |
+| 自规划 `node1` | 使用 [V3 调查提示词](platform_nodes/v3_investigation_prompt.txt)。首查与补查沿用同案 UTC 绝对窗，核查跨源证据、风险和维护窗口。 |
+| 结构化 `node6` | 使用 [V3 格式化提示词](platform_nodes/v3_format_prompt.txt)，保持 11 字段。沿用攻击类型模式和处置枚举；`victim_asset` 约束为 `^[A-Za-z0-9_.:-]+$`，`attack_chain_summary` 要保留上游调查正文。 |
+| 核验 `node2` | 沿用 V2 的同案证据核验和空证据弃权。 |
+| 报告 `node5` | 沿用 V2 输出映射，报告标题更新为 `SecLog V3 只读调查报告`。 |
+
+开发集回归只使用 CASE-11、12、06。输入 JSON 包含同案的 `case_id`、`trace_id`、`time_start`、`time_end`，日期用 ISO8601 UTC。归档保留平台结果、已读取的节点轨迹和独立证据对照。
+
+## Issue #47 进度
+
+- V2 只读实库基线已归档。V3 开发集三案均已完成平台验证，Web 与主机修订的版本差异已写入轨迹。
+- 恒脑历史版本 7 已完成三案同版回归，见 [版本 7 归档](../../data/agent_traces/v3/platform/2026-11-29/version-7/SUMMARY.md)。已查到结构化节点的顺序反转、重复阶段和漏引证据问题。知识快照仍待已审发布与线上绑定核验。
+- 结构化修订在独立私有草稿中完成。自规划 `node1` 直接进入 [结构化与核验代码 `node2`](platform_nodes/v3_code_normalize_verify.py)，随后输出报告。修订草稿历史版本 3 已用同一配置试跑 CASE-11、12、06。CASE-12 顺序正确，CASE-06 阶段去重且标准证据完整。CASE-12 的处置建议差异和知识库发布缺口已记录。 [修订版结果与轨迹](../../data/agent_traces/v3/platform/2026-11-29/structured-revision/SUMMARY.md)
+- 2026-12-03 复查线上检索，同一开发探针返回 `hybrid`（`degraded=false`）和 8 张卡。接口仍未返回快照 ID 或条目审核状态，已审核快照与恒脑绑定继续待 #46 提供发布记录。
+- 按当前安排暂停 CASE-13～20。冻结后可按正式清单一次性执行，由评测同学算分、日志同学归档，再以同一 PR 交付工作流说明、V2 实库验证与 V3 轨迹。

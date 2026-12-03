@@ -1,0 +1,328 @@
+{
+  "case_id": "CHAIN-CASE-11",
+  "run": {
+    "origin": "platform",
+    "controller": "hengnao_v2_read_only",
+    "workflow_name": "SecLog_V2_只读调查",
+    "workflow_url": null,
+    "started_at_utc": "2026-11-29T09:29:41.812Z",
+    "completion_observed_at_utc": "2026-11-29T09:30:46.846Z",
+    "reference_git_commit": "4858a34f9d9b0ec77ad213ffaad87895604130f5",
+    "dataset_split": "dev",
+    "observed_status": "completed"
+  },
+  "input": {
+    "case_id": "CHAIN-CASE-11",
+    "trace_id": "CHAIN-CASE-11",
+    "time_start": "2026-11-17T18:00:00Z",
+    "time_end": "2026-11-18T00:15:00Z"
+  },
+  "trace": {
+    "steps": [
+      {
+        "node_id": "aip-start",
+        "name": "开始",
+        "status": "success"
+      },
+      {
+        "node_id": "node0",
+        "name": "输入清洗",
+        "status": "success"
+      },
+      {
+        "node_id": "node1",
+        "name": "只读自规划调查",
+        "status": "success"
+      },
+      {
+        "node_id": "node6",
+        "name": "结构化输出",
+        "status": "success"
+      },
+      {
+        "node_id": "node2",
+        "name": "证据核验",
+        "status": "success"
+      },
+      {
+        "node_id": "node5",
+        "name": "报告",
+        "status": "success"
+      },
+      {
+        "node_id": "aip-end",
+        "name": "结束",
+        "status": "success"
+      }
+    ],
+    "mcp_calls": null,
+    "mcp_calls_note": "试运行仅显示节点级输入、输出和状态。自规划节点的运行结果面板显示“暂无数据”，没有逐条 MCP 请求、返回或卡片补查回执。"
+  },
+  "investigation_node": {
+    "classification_in_output": "Brute_Force",
+    "recommended_action_in_output": "rate_limit",
+    "has_parseable_json_in_output": false,
+    "mentioned_card_ids": [],
+    "mentioned_log_ids": [
+      "LOG-20261117-1101",
+      "LOG-20261117-1102",
+      "LOG-20261117-1103",
+      "LOG-20261117-1104",
+      "LOG-20261117-1105",
+      "LOG-20261117-1106",
+      "LOG-20261117-1107",
+      "LOG-20261117-1108",
+      "LOG-20261117-1109",
+      "LOG-20261117-1110",
+      "LOG-20261117-1111",
+      "LOG-20261117-1112",
+      "LOG-20261117-1113",
+      "LOG-20261117-1114",
+      "LOG-20261117-1118",
+      "LOG-20261117-1119"
+    ],
+    "details_lost_in_summary": true
+  },
+  "verification": {
+    "node_id": "node2",
+    "error_code": 0,
+    "triage_matches_end_result": true,
+    "reported_evidence_log_ids": [
+      "LOG-20261117-1101",
+      "LOG-20261117-1102",
+      "LOG-20261117-1103",
+      "LOG-20261117-1104",
+      "LOG-20261117-1105",
+      "LOG-20261117-1106",
+      "LOG-20261117-1107",
+      "LOG-20261117-1108",
+      "LOG-20261117-1109",
+      "LOG-20261117-1110",
+      "LOG-20261117-1111",
+      "LOG-20261117-1112",
+      "LOG-20261117-1113",
+      "LOG-20261117-1114",
+      "LOG-20261117-1118",
+      "LOG-20261117-1119"
+    ]
+  },
+  "source_log_check": {
+    "kind": "independent_rest_query",
+    "endpoint": "https://seclog.91666.icu:18443/tools/query_logs",
+    "request": {
+      "trace_id": "CHAIN-CASE-11",
+      "time_start": "2026-11-17T18:00:00Z",
+      "time_end": "2026-11-18T00:15:00Z",
+      "limit": 100
+    },
+    "meta": {
+      "reference_time": "2026-11-29T04:25:17.440767-05:00",
+      "total": 20,
+      "data_source": "clickhouse",
+      "mock": false,
+      "backend_available": true,
+      "dataset": "log_ai.full_chain_logs",
+      "time_base": "absolute",
+      "time_window_applied": null,
+      "scenarios": [
+        "CHAIN-CASE-11"
+      ],
+      "scenario_time_bases": [],
+      "degraded": false,
+      "retrieval_mode": null,
+      "notes": []
+    },
+    "available_count": 20,
+    "returned_log_index": [
+      {
+        "log_id": "LOG-20261117-1101",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T18:00:05Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1102",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T18:00:07Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1103",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T18:41:12Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1104",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T18:41:14Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1105",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T19:22:30Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1106",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T19:22:32Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1107",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T20:05:41Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1108",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T20:05:43Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1109",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T20:48:10Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1110",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T20:48:12Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1111",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T21:33:05Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1112",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T21:33:07Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1113",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T22:15:44Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1114",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T22:15:46Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1115",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T22:30:00Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261117-1116",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T22:45:00Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261117-1117",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T23:10:00Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261117-1118",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T23:40:22Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1119",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-17T23:40:24Z",
+        "asset_id": "nas-host-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261117-1120",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-11",
+        "timestamp": "2026-11-18T00:10:00Z",
+        "asset_id": "backup-01",
+        "attack_stage_hint": "benign"
+      }
+    ],
+    "matched_evidence_count": 16,
+    "unmatched_evidence_ids": []
+  },
+  "truth_check": {
+    "truth_is_malicious": true,
+    "truth_attack_type": "Brute_Force",
+    "truth_risk_level": "HIGH",
+    "truth_victim_asset": "nas-host-01",
+    "truth_recommended_action": "block_ip_short_term",
+    "truth_evidence_count": 6,
+    "truth_evidence_hit_ids": [
+      "LOG-20261117-1102",
+      "LOG-20261117-1104",
+      "LOG-20261117-1106",
+      "LOG-20261117-1112",
+      "LOG-20261117-1114",
+      "LOG-20261117-1118"
+    ],
+    "truth_evidence_missed_ids": [],
+    "findings": [
+      "正确检出跨长时间窗的慢速 SSH 认证异常；风险 MEDIUM 低于真值 HIGH，处置建议 rate_limit 与真值 block_ip_short_term 不一致。处置建议仅作对比。",
+      "自规划输出含完整跨源摘要，但不是严格 JSON。最终结构化摘要只剩 Brute_Force，丢失了时间跨度、失败模式及跨源依据；victim_asset 带 IP 注释。"
+    ]
+  },
+  "token_usage": {
+    "prompt_tokens": 26846,
+    "completion_tokens": 1374,
+    "total_tokens": 28220
+  },
+  "redacted_result_fields": []
+}

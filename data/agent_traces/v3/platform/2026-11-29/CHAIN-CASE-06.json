@@ -1,0 +1,26 @@
+{
+  "case_id": "CHAIN-CASE-06",
+  "is_malicious": true,
+  "attack_type": "Brute_Force",
+  "risk_level": "HIGH",
+  "attacker_ip": "198.51.100.99",
+  "victim_asset": "nas-host-01",
+  "evidence_log_ids": [
+    "LOG-20261104-0602",
+    "LOG-20261104-0604",
+    "LOG-20261104-0606",
+    "LOG-20261104-0608",
+    "LOG-20261104-0610",
+    "LOG-20261104-0612",
+    "LOG-20261104-0613",
+    "LOG-20261104-0614",
+    "LOG-20261104-0615",
+    "LOG-20261104-0616",
+    "LOG-20261104-0617",
+    "LOG-20261104-0618"
+  ],
+  "attack_chain_summary": "2026-11-04T02:10:01Z至02:12:02Z期间，攻击者198.51.100.99从同一源IP对nas-host-01（10.0.0.20）的SSH服务发起连续暴力破解，auth_log记录对root、admin、oracle、test、ops五个不同账号的登录失败（LOG-20261104-0602至LOG-20261104-0612），连接记录均为zeek_conn返回的S0状态（无应答），持续时间6至11秒。在6次失败后，攻击者使用ops账号成功登录（LOG-20261104-0613，时间戳02:13:10Z），随后建立持久会话（LOG-20261104-0614，session_opened，持续92.4秒，字节传输32000，LOG-20261104-0615），并在02:15:00Z关闭会话（LOG-20261104-0616）。攻击会话结束后，内网主机10.0.0.20于02:15:05Z外连至45.77.128.203:9001（zeek_conn日志LOG-20261104-0617），疑似C2回连，但仅单次连接，外连具体目的待核实。ops账号随后于02:20:00Z由10.0.0.66正常登录（LOG-20261104-0618），后续业务流量（web-prod-01的MySQL连接及nginx访问）属正常操作。该事件为典型同源反复尝试多账号的SSH暴力破解，并成功获取ops账号登录权限，且存在异常外连线索。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：首查seclog_query_logs（case_id=CHAIN-CASE-06, trace_id=CHAIN-CASE-06, time_start=2026-11-04T02:10:00Z, time_end=2026-11-04T02:35:00Z, limit=100）返回21条日志，data_source=clickhouse, time_base=absolute, total=21，未截断。资产上下文查询（asset_id=nas-host-01, web-prod-01）返回相同日志集。知识检索seclog_search_knowledge（case_id=CHAIN-CASE-06, query='Brute Force SSH authentication'）检索到KB-BF-002、KB-W3-BF-001、KB-WF-001、KB-WSTG-007、KB-BF-004共5条知识卡片，检索为降级模式（lexical_fallback）。auth_log与zeek_conn均已覆盖，核心证据链完整。未知项：1）C2外连45.77.128.203:9001的具体目的和 payload 内容待核实（仅单次连接记录，无更深层流量分析）；2）ops账号是否被授权由外部IP 198.51.100.99登录（无运维排班/跳板机记录可核对）；3）攻击者会话内具体执行的操作（无主机审计日志覆盖）；4）web-prod-01的MySQL连接（LOG-20261104-0619）和nginx访问（LOG-20261104-0620）与本次攻击无直接关联。"
+}

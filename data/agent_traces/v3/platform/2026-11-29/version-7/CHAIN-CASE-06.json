@@ -1,0 +1,23 @@
+{
+  "case_id": "CHAIN-CASE-06",
+  "is_malicious": true,
+  "attack_type": "Brute_Force_After_Brute_Force",
+  "risk_level": "HIGH",
+  "attacker_ip": "198.51.100.99",
+  "victim_asset": "nas-host-01",
+  "evidence_log_ids": [
+    "LOG-20261104-0602",
+    "LOG-20261104-0604",
+    "LOG-20261104-0606",
+    "LOG-20261104-0608",
+    "LOG-20261104-0610",
+    "LOG-20261104-0612",
+    "LOG-20261104-0613",
+    "LOG-20261104-0614",
+    "LOG-20261104-0617"
+  ],
+  "attack_chain_summary": "2026-11-04T02:10:01Z至02:12:02Z，攻击源198.51.100.99对目标主机nas-host-01（10.0.0.20）发起SSH密码暴力破解，使用root、admin、oracle、test、ops共5个不同账号，6次登录失败均记录于auth_log（LOG-0602至LOG-0612），zeek_conn日志（LOG-0601至LOG-0611）显示对应连接均为S0状态（半关闭，未成功建立）。02:13:10攻击者以ops账号成功登录并打开session（LOG-0613、LOG-0614），02:13:30建立持续92.4秒的SF状态SSH会话（LOG-0615）。02:15:05失陷主机10.0.0.20外连至45.77.128.203:9001，持续33.7秒（LOG-0617），疑似C2回连但仅单次外连未构成C2_Exfiltration。资产nas-host-01处于维护窗口，但维护窗口仅允许ssh_key_login，且brute_force和failed_login_spike在never_exempt列表中，本次攻击使用密码认证，维护窗口不适用豁免。后续02:20:00的10.0.0.66合法登录（LOG-0618）与攻击无关。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：首查seclog_query_logs携带case_id=CHAIN-CASE-06、trace_id=CHAIN-CASE-06、time_start=2026-11-04T02:10:00Z、time_end=2026-11-04T02:35:00Z、limit=100，返回21条日志，total=21，数据源clickhouse，非降级，返回条数=total=21，结果未截断。核心来源auth_log（8条）与zeek_conn（8条）已覆盖攻击链。资产上下文用asset_id=nas-host-01、at_time=2026-11-04T02:13:10Z查询，确认维护窗口与never_exempt限制。seclog_search_knowledge检索case_id=CHAIN-CASE-06，返回0条知识卡片，检索模式为lexical_fallback降级。外连目标45.77.128.203:9001仅一条zeek_conn记录，无其他来源关联，其身份和目的待进一步核实。"
+}
