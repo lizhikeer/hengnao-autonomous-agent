@@ -39,8 +39,14 @@ def _project_root() -> Path:
 
 
 def state_dir() -> Path:
-    """与执行器共用 ``SECLOG_STATE_DIR``，保证审计与通知落在同一处。"""
-    return Path(os.getenv("SECLOG_STATE_DIR", str(_project_root() / "data" / "state")))
+    """与执行器对齐状态目录：优先 ``SECLOG_STATE_DIR``，其次 ``SECLOG_RESPONSE_DB`` 所在目录。"""
+    explicit = os.getenv("SECLOG_STATE_DIR", "").strip()
+    if explicit:
+        return Path(explicit)
+    response_db = os.getenv("SECLOG_RESPONSE_DB", "").strip()
+    if response_db:
+        return Path(response_db).parent
+    return _project_root() / "data" / "state"
 
 
 def outbox_path() -> Path:

@@ -37,6 +37,7 @@ UEBA 基线，把基线偏离注入 `DetectionContext.baseline_deviations`，
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import sys
 import urllib.error
@@ -66,8 +67,23 @@ NEVER_EXEMPT_TYPES = {
 BENIGN_RETRY_MAX_FAILURES = 5
 
 
+_PRIVATE_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+)
+
+
 def _is_private_ip(value: str) -> bool:
-    return str(value or "").startswith(("10.", "192.168.", "127."))
+    text = str(value or "").strip()
+    if not text:
+        return False
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return any(addr in net for net in _PRIVATE_NETWORKS)
 
 
 def _benign_retry_subjects(logs) -> set[tuple[str, str]]:

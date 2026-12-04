@@ -46,7 +46,16 @@ def verify_endpoint(url: str) -> None:
 
     for scenario in ("CHAIN-CASE-08", "CHAIN-CASE-02"):
         case = f"RETRIEVAL-CHECK-{uuid4().hex}"
-        log_result = post("query_logs", {"case_id": case, "trace_id": scenario, "limit": 1})
+        log_result = post(
+            "query_logs",
+            {
+                "case_id": case,
+                "trace_id": scenario,
+                "time_start": "2026-10-01T00:00:00Z",
+                "time_end": "2026-12-31T23:59:59Z",
+                "limit": 1,
+            },
+        )
         result = post(
             "search_knowledge",
             {

@@ -58,8 +58,9 @@ def _run(script, monkeypatch, *argv: str) -> int:
 
 def test_load_from_files_skips_truth_and_reads_all_cases(script):
     rows = script["load_from_files"](DATASET)
+    manifest = json.loads((DATASET / "dataset_manifest.json").read_text(encoding="utf-8"))
 
-    assert len(rows) == 380
+    assert len(rows) == manifest["total_logs"]
     # truth 文件里没有 log_id，混进来会变成脏日志
     assert all(isinstance(row.get("log_id"), str) and row["log_id"] for row in rows)
     assert len({row["log_id"] for row in rows}) == len(rows)

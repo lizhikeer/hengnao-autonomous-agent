@@ -54,6 +54,13 @@ PHP_OR_JSP_PAYLOAD = re.compile(r"(<\?php|<%|eval\s*\(|base64_decode\s*\()", re.
 # 常见 C2 / 反弹 shell 端口，命中即提高可疑度
 C2_PORTS = {4444, 4445, 1337, 31337, 6667, 6666, 8888, 9001, 12345}
 
+# 连续枚举业务对象 ID（IDOR）特征：/api/<resource>?...&id=123
+IDOR_URI_PATTERN = re.compile(
+    r"^(/api/[a-z0-9_/-]+)\?(?:.*&)?(id|user_id|order_id|coupon_id|account_id)=(\d+)\b",
+    re.IGNORECASE,
+)
+IDOR_DISTINCT_THRESHOLD = 5
+
 PRIVATE_PREFIX = ("10.", "192.168.", "127.")
 
 
@@ -185,6 +192,9 @@ def detect_supplementary(
 
     # 扫描探测的滑动窗口：src_ip -> 最近 N 分钟的 404/403 时间戳
     error_window: dict[str, deque[datetime]] = defaultdict(deque)
+    # 业务对象 ID 连续遍历窗口：(src_ip, api_path, param) -> [(event_time, obj_id), ...]
+    idor_window: dict[tuple[str, str, str], deque[tuple[datetime, str]]] = defaultdict(deque)
+    idor_alerted: set[tuple[str, str, str]] = set()
     window = timedelta(minutes=scan_window_minutes)
 
     for log in logs:
@@ -214,6 +224,35 @@ def detect_supplementary(
                         "sample_uri": uri,
                     },
                     attack_type="Scanning_Probe",
+                    risk_component_overrides={"rule_strength": 20},
+                ))
+
+        # ---- 1b. 业务逻辑枚举（IDOR）：同源 IP 短时连续遍历 200 接口的不同数字 ID ----
+        raw_uri = str(getattr(log, "resource", "") or "")
+        idor_match = IDOR_URI_PATTERN.match(raw_uri) if (log.src_ip and status_int == 200) else None
+        if idor_match:
+            api_path, param_name, obj_id = idor_match.group(1).lower(), idor_match.group(2).lower(), idor_match.group(3)
+            key = (log.src_ip, api_path, param_name)
+            iq = idor_window[key]
+            iq.append((log.event_time, obj_id))
+            while iq and log.event_time - iq[0][0] > window:
+                iq.popleft()
+            distinct_ids = {oid for _, oid in iq}
+            if len(distinct_ids) >= IDOR_DISTINCT_THRESHOLD and key not in idor_alerted:
+                idor_alerted.add(key)
+                events.append(builder.build(
+                    log=log,
+                    rule_hits=["同源IP短时间连续遍历业务对象ID"],
+                    reason_codes=["idor_enumeration"],
+                    evidence={
+                        "src_ip": log.src_ip,
+                        "api_path": api_path,
+                        "param": param_name,
+                        "distinct_ids_in_window": len(distinct_ids),
+                        "window_minutes": scan_window_minutes,
+                        "sample_uri": raw_uri,
+                    },
+                    attack_type="Path_Traversal_Privilege",
                     risk_component_overrides={"rule_strength": 20},
                 ))
 

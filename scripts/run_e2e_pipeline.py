@@ -65,6 +65,10 @@ BENIGN_CASES = (
     "CHAIN-CASE-18",
     "CHAIN-CASE-19",
     "CHAIN-CASE-20",
+    "CHAIN-CASE-26",
+    "CHAIN-CASE-27",
+    "CHAIN-CASE-28",
+    "CHAIN-CASE-30",
 )
 
 
@@ -119,7 +123,7 @@ def _load_json(path: Path) -> Any:
 # 1. 加载场景
 # ---------------------------------------------------------------------------
 def load_scenarios(log_dir: Path) -> List[Dict[str, Any]]:
-    """读取 10 组场景日志与标注，按 case_id 聚合成一个可迭代的结构。"""
+    """读取目录内全部场景日志与标注，按 case_id 聚合成一个可迭代的结构。"""
     truths: Dict[str, Dict[str, Any]] = {}
     for path in sorted(log_dir.glob("*truth*.json")):
         data = _load_json(path)
@@ -149,6 +153,9 @@ def load_scenarios(log_dir: Path) -> List[Dict[str, Any]]:
         bucket["truth"] = truths.get(case_id, {})
         bucket["log_ids"] = {str(r.get("log_id")) for r in bucket["logs"] if r.get("log_id")}
         ordered.append(bucket)
+    missing = [c["case_id"] for c in ordered if not c["truth"]]
+    if missing:
+        raise ValueError(f"场景缺少对应 truth 标注文件或 case_id 错配：{', '.join(missing)}")
     return ordered
 
 
@@ -455,7 +462,13 @@ def run_lifecycle_stage(
 # ---------------------------------------------------------------------------
 # 6. 评测
 # ---------------------------------------------------------------------------
-def run_eval_stage(cases: List[Dict[str, Any]], investigations: Dict[str, Dict[str, Any]], out_dir: Path) -> Dict[str, Any]:
+def run_eval_stage(
+    cases: List[Dict[str, Any]],
+    investigations: Dict[str, Dict[str, Any]],
+    out_dir: Path,
+    *,
+    log_dir: Path = DEFAULT_LOG_DIR,
+) -> Dict[str, Any]:
     """把调查结论落成 eval_runner 认识的 Agent 输出，再算四维指标。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     written: List[str] = []
@@ -474,11 +487,11 @@ def run_eval_stage(cases: List[Dict[str, Any]], investigations: Dict[str, Dict[s
 
     try:
         report = run_eval(
-            truth_paths=[str(DEFAULT_LOG_DIR)],
+            truth_paths=[str(log_dir)],
             agent_paths=written,
-            logs_dir=DEFAULT_LOG_DIR,
+            logs_dir=log_dir,
             include_mock=True,
-            round_title="W3 端到端闭环 —— 十场景四维评测",
+            round_title=f"W3/W4 端到端闭环 —— {len(cases)} 场景四维评测",
         )
     except Exception as exc:  # 评测失败不能阻断报告，如实记录
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "agent_files": written}
@@ -684,8 +697,8 @@ def build_report(context: Dict[str, Any]) -> str:
         "",
         "**已证明**：",
         "",
-        "1. 200 条日志可离线跑完两层规则 + UEBA 偏离融合，恶意/良性场景线索分层符合标注；",
-        "2. 十组场景均能驱动调查会话产出结论，证据编号来自真实查询登记，未出现伪造；",
+        f"1. {sum(len(c['logs']) for c in cases)} 条日志可离线跑完两层规则 + UEBA 偏离融合，恶意/良性场景线索分层符合标注；",
+        f"2. {len(cases)} 组场景均能驱动调查会话产出结论，证据编号来自真实查询登记，未出现伪造；",
         "3. 受控处置四条边界全部生效：良性不误封、host 禁长时封禁、db-core-01 硬拦截、"
         "授权扫描器与备份 IP 白名单生效；",
         "4. 高危动作先进审批、低危动作自动执行，到期由 sweep 自动转 REVOKED 并可做后置核验。",
@@ -771,7 +784,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # 6) 评测
     step = _step("6. 四维评测")
-    evaluation = run_eval_stage(cases, investigations, Path(args.agent_dir))
+    evaluation = run_eval_stage(cases, investigations, Path(args.agent_dir), log_dir=log_dir)
     _finish(step, "评测完成" if evaluation.get("ok") else f"评测失败：{evaluation.get('error')}")
     steps.append(step)
 

@@ -267,11 +267,25 @@ def verify_counts(env: dict[str, str], table: str, project_root: Path) -> int:
     try:
         leak_raw = ch_query(
             env,
-            f"SELECT count() AS n FROM {table} "
-            "WHERE positionCaseInsensitive(payload_summary, 'password=') > 0 "
-            "OR positionCaseInsensitive(payload_summary, 'passwd=') > 0 FORMAT JSONEachRow",
+            f"SELECT payload_summary FROM {table} "
+            "WHERE positionCaseInsensitive(payload_summary, 'password') > 0 "
+            "OR positionCaseInsensitive(payload_summary, 'passwd') > 0 "
+            "OR positionCaseInsensitive(payload_summary, 'pwd=') > 0 "
+            "OR positionCaseInsensitive(payload_summary, 'token=') > 0 "
+            "OR positionCaseInsensitive(payload_summary, 'authorization') > 0 "
+            "OR positionCaseInsensitive(payload_summary, 'cookie=') > 0 FORMAT JSONEachRow",
         )
-        leaks = int(json.loads(leak_raw.strip().splitlines()[0]).get("n") or 0) if leak_raw.strip() else 0
+        leaks = 0
+        for line in leak_raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if PLAINTEXT_SECRET.search(str(item.get("payload_summary") or "")):
+                leaks += 1
         print(f"[脱敏] 明文口令命中：{leaks} 行")
         if leaks:
             problems.append(f"{leaks} 行 payload 疑似含明文口令")
@@ -364,6 +378,9 @@ def main() -> int:
     _now = datetime.now(timezone.utc)
     started = _now.strftime("%Y-%m-%d %H:%M:%S.") + f"{_now.microsecond // 1000:03d}"
 
+    safe_input = str(args.input).replace("'", "''")
+    safe_note = args.batch_note[:200].replace("'", "''")
+
     # 幂等：先删同 log_id 的旧行，再插入
     log_ids = sorted({r["log_id"] for r in accepted})
     id_list = ", ".join("'" + i.replace("'", "''") + "'" for i in log_ids)
@@ -380,7 +397,7 @@ def main() -> int:
                 env,
                 f"INSERT INTO ingest_batches (batch_id, log_source, source_file, started_at, "
                 f"finished_at, total_lines, parsed_lines, dropped_lines, status, error_summary) VALUES "
-                f"('{batch_id}', 'mixed', '{args.input}', '{started}', now64(3), "
+                f"('{batch_id}', 'mixed', '{safe_input}', '{started}', now64(3), "
                 f"{total}, 0, {dropped}, 'failed', '{safe_err}')",
             )
         except RuntimeError:
@@ -393,8 +410,8 @@ def main() -> int:
         env,
         f"INSERT INTO ingest_batches (batch_id, log_source, source_file, started_at, finished_at, "
         f"total_lines, parsed_lines, dropped_lines, status, error_summary) VALUES "
-        f"('{batch_id}', 'mixed', '{args.input}', '{started}', '{finished}', "
-        f"{total}, {parsed}, {dropped}, 'succeeded', '{args.batch_note[:200]}')",
+        f"('{batch_id}', 'mixed', '{safe_input}', '{started}', '{finished}', "
+        f"{total}, {parsed}, {dropped}, 'succeeded', '{safe_note}')",
     )
 
     print(f"批次 {batch_id} 写入完成：{parsed} 行 → {table}")
