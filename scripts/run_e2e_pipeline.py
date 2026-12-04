@@ -65,6 +65,10 @@ BENIGN_CASES = (
     "CHAIN-CASE-18",
     "CHAIN-CASE-19",
     "CHAIN-CASE-20",
+    "CHAIN-CASE-26",
+    "CHAIN-CASE-27",
+    "CHAIN-CASE-28",
+    "CHAIN-CASE-30",
 )
 
 
