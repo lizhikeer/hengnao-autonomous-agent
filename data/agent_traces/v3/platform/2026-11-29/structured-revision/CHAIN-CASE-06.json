@@ -1,0 +1,26 @@
+{
+  "is_malicious": true,
+  "risk_level": "HIGH",
+  "requires_human_approval": true,
+  "attack_chain_summary": "2026-11-04 02:10:01Z 至 02:15:05Z 期间，攻击源 198.51.100.99 对目标资产 nas-host-01（10.0.0.20，运维跳板 NAS）的 SSH 服务发起定向暴力破解。auth_log（LOG-20261104-0602、0604、0606、0608、0610、0612）与 zeek_conn（LOG-20261104-0601、0603、0605、0607、0609、0611）记录显示，攻击者在 2 分 4 秒内以同源 198.51.100.99 分别尝试 root、admin、oracle、test、ops 等 6 个不同用户名进行密码认证失败，每次失败后均有对应的 S0 状态短连接记录。02:13:10（LOG-20261104-0613）攻击者使用 ops 账号成功登录，随后建立 92.4 秒的 SF 数据传输会话（LOG-20261104-0615），于 02:15:00 关闭（LOG-20261104-0616）。登录成功后，被控主机 10.0.0.20 主动向外部 45.77.128.203:9001 发起连接（LOG-20261104-0617，SF 状态 33.7 秒），疑似 C2 回调。nas-host-01 维护窗口仅授权 ssh_key_login，且 never_exempt 包含 failed_login_spike 和 brute_force，攻击行为不享任何豁免。web-prod-01 相关日志均为正常业务活动，与攻击链无关。C2 回调线索待审计确认实际数据泄露。",
+  "attack_type": "Brute_Force",
+  "recommended_action": "block_ip_short_term",
+  "attacker_ip": "198.51.100.99",
+  "unknown_items": "核查记录：1）seclog_query_logs 查询 case_id=CHAIN-CASE-06，time_window 02:10–02:35，返回 21 条日志，数据源 clickhouse，未降级，非 mock。2）seclog_search_knowledge 检索 case_id=CHAIN-CASE-06，降级 lexical_fallback，零命中，无知识卡可供参考。3）seclog_get_context 获取 nas-host-01 资产上下文（auth_log、zeek_conn 日志源，维护窗口仅授权 ssh_key_login，never_exempt 含 failed_login_spike 和 brute_force）。4）seclog_get_context 获取 web-prod-01 资产上下文（nginx_access、zeek_conn 日志源，维护窗口 02:00–03:30 仅授权 deploy/backup/restart，never_exempt 含 sql_injection/malicious_upload/webshell_access）。待核实：C2 回调（LOG-20261104-0617）的实际用途及数据外泄范围，需进一步审计 nas-host-01 会话日志。",
+  "case_id": "CHAIN-CASE-06",
+  "victim_asset": "nas-host-01",
+  "evidence_log_ids": [
+    "LOG-20261104-0602",
+    "LOG-20261104-0604",
+    "LOG-20261104-0606",
+    "LOG-20261104-0608",
+    "LOG-20261104-0610",
+    "LOG-20261104-0612",
+    "LOG-20261104-0613",
+    "LOG-20261104-0614",
+    "LOG-20261104-0615",
+    "LOG-20261104-0617",
+    "LOG-20261104-0601",
+    "LOG-20261104-0616"
+  ]
+}

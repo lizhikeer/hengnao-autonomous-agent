@@ -1,0 +1,24 @@
+{
+  "case_id": "CHAIN-CASE-12",
+  "is_malicious": true,
+  "attack_type": "SQL_Injection_After_Scan",
+  "risk_level": "HIGH",
+  "attacker_ip": "203.0.113.61",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261117-1201",
+    "LOG-20261117-1202",
+    "LOG-20261117-1203",
+    "LOG-20261117-1204",
+    "LOG-20261117-1205",
+    "LOG-20261117-1206",
+    "LOG-20261117-1207",
+    "LOG-20261117-1208",
+    "LOG-20261117-1214",
+    "LOG-20261117-1217"
+  ],
+  "attack_chain_summary": "2026-11-17T09:00:10Z至09:22:00Z期间，来源IP 203.0.113.61使用sqlmap自动化工具对资产web-prod-01（10.0.0.15）发起多阶段攻击。第一阶段为目录枚举与参数探测：LOG-1201访问/根路径，LOG-1202探测/.env配置文件（返回404），LOG-1203探测/api/user?id=1接口。第二阶段为SQL注入利用：LOG-1204与LOG-1205分别发送基于时间盲注的SLEEP和IF/ASCII/SUBSTRpayload；LOG-1206（nginx_access）与LOG-1207（zeek_http）确认为UNION SELECT查询username和password字段，两来源日志均返回HTTP 200，响应字节数2140；LOG-1214为布尔型注入 [请求载荷已脱敏]。第三阶段为数据批量导出：LOG-1208通过/api/export?table=users导出用户表数据，响应88200字节；LOG-1217经zeek_http确认通过/api/export?table=orders导出订单表数据，响应214000字节，bytes_out达214000。资产web-prod-01在评估时间09:05:00Z处于非维护窗口状态（in_maintenance_window=false），攻击来源203.0.113.61不在资产白名单内，且维护窗口策略明确never_exempt包含sql_injection。日志中同时存在正常业务流量（LOG-1209、LOG-1210、LOG-1213、LOG-1216、LOG-1218）来自其他来源IP，与攻击流量无关联。数据库审计日志不可用，实际数据泄露范围待确认，但两阶段批量导出均返回200状态且响应体积显著偏大，证据指向高风险数据泄露活动。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：1. 首查seclog_query_logs携带case_id/trace_id/time_start/time_end，limit=100，返回18条，total=18，数据来源clickhouse，状态正常。2. 资产上下文seclog_get_context查询asset_id=web-prod-01, at_time=2026-11-17T09:05:00Z，确认web-prod-01不在维护窗口，白名单不包含203.0.113.61，never_exempt含sql_injection。3. seclog_search_knowledge检索case_id=CHAIN-CASE-12，降级模式（lexical_fallback），返回5张知识卡（KB-SQLI-001/002/003/004，KB-WSTG-014）。4. 缺失数据：数据库审计日志（如slow_query_log、audit_log）和nginx_error_log未返回，无法核实UNION SELECT的实际执行结果与数据泄露的具体列级范围；缺少应用层错误日志确认SQL注入是否触发后端异常。5. zeek_conn日志LOG-1211记录203.0.113.61到10.0.0.15:443的SF长连接（持续8.2秒，62000字节），与SQL注入阶段时间对应，但无法直接映射到具体HTTP请求。"
+}

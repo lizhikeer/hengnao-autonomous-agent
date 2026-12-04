@@ -1,0 +1,261 @@
+{
+  "case_id": "CHAIN-CASE-06",
+  "input": {
+    "case_id": "CHAIN-CASE-06",
+    "trace_id": "CHAIN-CASE-06",
+    "time_start": "2026-11-04T02:10:00Z",
+    "time_end": "2026-11-04T02:35:00Z"
+  },
+  "run": {
+    "origin": "hengnao_platform_test",
+    "workflow_url": null,
+    "history_version": 3,
+    "started_observed_at": "2026-11-29T14:51:47.426Z",
+    "completed_observed_at": "2026-11-29T14:53:14.571Z"
+  },
+  "trace": {
+    "steps": [
+      {
+        "node_id": "aip-start",
+        "status": "success"
+      },
+      {
+        "node_id": "node0",
+        "status": "success"
+      },
+      {
+        "node_id": "node1",
+        "status": "success"
+      },
+      {
+        "node_id": "node2",
+        "status": "success"
+      },
+      {
+        "node_id": "node5",
+        "status": "success"
+      },
+      {
+        "node_id": "aip-end",
+        "status": "success"
+      }
+    ],
+    "mcp_calls": null,
+    "mcp_call_receipts_available": false
+  },
+  "verification": {
+    "node_id": "node2",
+    "endpoint": "/tools/verify_results",
+    "status": "passed",
+    "method": "successful report after node2 requires verified=true"
+  },
+  "knowledge": {
+    "retrieval_mode_reported_by_planner": "lexical_fallback",
+    "zero_hits_reported_by_planner": true,
+    "approved_snapshot_verified": false,
+    "prior_independent_audit": "../version-7/KNOWLEDGE_AUDIT.json"
+  },
+  "formatting": {
+    "baseline_attack_type": "Brute_Force_After_Brute_Force",
+    "final_attack_type": "Brute_Force",
+    "baseline_standard_evidence_hits": 4,
+    "final_standard_evidence_hits": 5,
+    "planner_attack_type": "Brute_Force",
+    "planner_evidence_log_ids": [
+      "LOG-20261104-0602",
+      "LOG-20261104-0604",
+      "LOG-20261104-0606",
+      "LOG-20261104-0608",
+      "LOG-20261104-0610",
+      "LOG-20261104-0612",
+      "LOG-20261104-0613",
+      "LOG-20261104-0614",
+      "LOG-20261104-0615",
+      "LOG-20261104-0617"
+    ],
+    "verified_evidence_added_by_node2": [
+      "LOG-20261104-0601",
+      "LOG-20261104-0616"
+    ],
+    "previously_missing_standard_evidence": {
+      "log_id": "LOG-20261104-0615",
+      "log_source": "zeek_conn",
+      "trace_id": "CHAIN-CASE-06",
+      "timestamp": "2026-11-04T02:13:30Z",
+      "asset_id": "nas-host-01",
+      "action_or_method": "TCP",
+      "attack_stage_hint": "exploitation"
+    }
+  },
+  "independent_log_check": {
+    "baseline_index_path": "../version-7/CHAIN-CASE-06.trace.json",
+    "meta": {
+      "reference_time": "2026-11-29T09:29:14.687694-05:00",
+      "total": 21,
+      "data_source": "clickhouse",
+      "mock": false,
+      "backend_available": true,
+      "dataset": "log_ai.full_chain_logs",
+      "time_base": "absolute",
+      "time_window_applied": null,
+      "scenarios": [
+        "CHAIN-CASE-06"
+      ],
+      "scenario_time_bases": [],
+      "degraded": false,
+      "retrieval_mode": null,
+      "notes": []
+    },
+    "cited_count": 12,
+    "ids_missing_from_same_window": [],
+    "cited_log_index": [
+      {
+        "log_id": "LOG-20261104-0602",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:10:03Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "login_failure",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261104-0604",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:10:22Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "login_failure",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261104-0606",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:10:42Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "login_failure",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261104-0608",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:11:07Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "login_failure",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261104-0610",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:11:32Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "login_failure",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261104-0612",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:12:02Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "login_failure",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261104-0613",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:13:10Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "login_success",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261104-0614",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:13:12Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "session_opened",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261104-0615",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:13:30Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "TCP",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261104-0617",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:15:05Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "TCP",
+        "attack_stage_hint": "c2_callback"
+      },
+      {
+        "log_id": "LOG-20261104-0601",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:10:01Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "TCP",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261104-0616",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-06",
+        "timestamp": "2026-11-04T02:15:00Z",
+        "asset_id": "nas-host-01",
+        "action_or_method": "session_closed",
+        "attack_stage_hint": "exploitation"
+      }
+    ]
+  },
+  "truth_check": {
+    "expected_attack_type": "SSH_Brute_Force_Then_Compromise",
+    "expected_risk_level": "HIGH",
+    "expected_recommended_action": "block_ip_short_term",
+    "expected_is_malicious": true,
+    "recommended_action_exact_match": true,
+    "attack_type_exact_match": false,
+    "standard_evidence_hits": [
+      "LOG-20261104-0602",
+      "LOG-20261104-0612",
+      "LOG-20261104-0613",
+      "LOG-20261104-0615",
+      "LOG-20261104-0617"
+    ],
+    "standard_evidence_missing": []
+  },
+  "token_usage": {
+    "end_node_total_tokens_displayed": 18517
+  },
+  "redacted_fields": [],
+  "independent_maintenance_check": {
+    "request": {
+      "asset_id": "nas-host-01",
+      "at_time": "2026-11-04T02:13:10Z"
+    },
+    "dataset": "config",
+    "window": true,
+    "allowed_actions": [
+      "ssh_key_login"
+    ],
+    "never_exempt": [
+      "failed_login_spike",
+      "brute_force"
+    ],
+    "timezone": "Asia/Shanghai",
+    "retained_alert": true,
+    "model_summary_names_never_exempt": true,
+    "baseline_trace_path": "../version-7/CHAIN-CASE-06.trace.json"
+  }
+}

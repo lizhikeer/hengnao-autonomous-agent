@@ -1,0 +1,210 @@
+{
+  "case_id": "CHAIN-CASE-12",
+  "input": {
+    "case_id": "CHAIN-CASE-12",
+    "trace_id": "CHAIN-CASE-12",
+    "time_start": "2026-11-17T09:00:00Z",
+    "time_end": "2026-11-17T09:30:00Z"
+  },
+  "run": {
+    "origin": "hengnao_platform_test",
+    "workflow_url": null,
+    "history_version": 3,
+    "started_observed_at": "2026-11-29T14:49:58.912Z",
+    "completed_observed_at": "2026-11-29T14:51:39.947Z"
+  },
+  "trace": {
+    "steps": [
+      {
+        "node_id": "aip-start",
+        "status": "success"
+      },
+      {
+        "node_id": "node0",
+        "status": "success"
+      },
+      {
+        "node_id": "node1",
+        "status": "success"
+      },
+      {
+        "node_id": "node2",
+        "status": "success"
+      },
+      {
+        "node_id": "node5",
+        "status": "success"
+      },
+      {
+        "node_id": "aip-end",
+        "status": "success"
+      }
+    ],
+    "mcp_calls": null,
+    "mcp_call_receipts_available": false
+  },
+  "verification": {
+    "node_id": "node2",
+    "endpoint": "/tools/verify_results",
+    "status": "passed",
+    "method": "successful report after node2 requires verified=true"
+  },
+  "knowledge": {
+    "retrieval_mode_reported_by_planner": "lexical_fallback",
+    "zero_hits_reported_by_planner": true,
+    "approved_snapshot_verified": false,
+    "prior_independent_audit": "../version-7/KNOWLEDGE_AUDIT.json"
+  },
+  "formatting": {
+    "baseline_attack_type": "Scan_After_SQL_Injection",
+    "final_attack_type": "SQL_Injection_After_Scan",
+    "baseline_standard_evidence_hits": 4,
+    "final_standard_evidence_hits": 4,
+    "ordered_logs": [
+      {
+        "log_id": "LOG-20261117-1202",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:00:35Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261117-1204",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:01:40Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "exploitation"
+      }
+    ]
+  },
+  "independent_log_check": {
+    "baseline_index_path": "../version-7/CHAIN-CASE-12.trace.json",
+    "meta": {
+      "reference_time": "2026-11-29T09:29:47.548501-05:00",
+      "total": 18,
+      "data_source": "clickhouse",
+      "mock": false,
+      "backend_available": true,
+      "dataset": "log_ai.full_chain_logs",
+      "time_base": "absolute",
+      "time_window_applied": null,
+      "scenarios": [
+        "CHAIN-CASE-12"
+      ],
+      "scenario_time_bases": [],
+      "degraded": false,
+      "retrieval_mode": null,
+      "notes": []
+    },
+    "cited_count": 9,
+    "ids_missing_from_same_window": [],
+    "cited_log_index": [
+      {
+        "log_id": "LOG-20261117-1202",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:00:35Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261117-1204",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:01:40Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261117-1205",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:03:20Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261117-1206",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:05:00Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261117-1207",
+        "log_source": "zeek_http",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:05:20Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261117-1208",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:06:00Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261117-1211",
+        "log_source": "zeek_conn",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:13:00Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "TCP",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261117-1214",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:16:00Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261117-1217",
+        "log_source": "zeek_http",
+        "trace_id": "CHAIN-CASE-12",
+        "timestamp": "2026-11-17T09:22:00Z",
+        "asset_id": "web-prod-01",
+        "action_or_method": "GET",
+        "attack_stage_hint": "exploitation"
+      }
+    ]
+  },
+  "truth_check": {
+    "expected_attack_type": "SQL_Injection_After_Scan",
+    "expected_risk_level": "HIGH",
+    "expected_recommended_action": "block_ip",
+    "expected_is_malicious": true,
+    "recommended_action_exact_match": false,
+    "attack_type_exact_match": true,
+    "standard_evidence_hits": [
+      "LOG-20261117-1204",
+      "LOG-20261117-1205",
+      "LOG-20261117-1206",
+      "LOG-20261117-1208"
+    ],
+    "standard_evidence_missing": []
+  },
+  "token_usage": {
+    "end_node_total_tokens_displayed": 18534
+  },
+  "redacted_fields": [
+    "attack_chain_summary"
+  ]
+}

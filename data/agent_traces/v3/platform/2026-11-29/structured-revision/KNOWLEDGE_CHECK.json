@@ -1,0 +1,57 @@
+{
+  "checked_at": "2026-11-29T14:57:00.600124+00:00",
+  "endpoint": "https://seclog.91666.icu:18443/tools/search_knowledge",
+  "backend_meta": {
+    "retrieval_mode": "lexical_fallback",
+    "degraded": true,
+    "dataset": "data/knowledge_cards(manifest-verified)+lexical",
+    "snapshot_id": null,
+    "total": 7
+  },
+  "returned_cards": [
+    {
+      "card_id": "KB-W3-BF-001",
+      "version": 1,
+      "online_review_status": null,
+      "previously_audited_source_status": "pending"
+    },
+    {
+      "card_id": "KB-BF-002",
+      "version": 4,
+      "online_review_status": null,
+      "previously_audited_source_status": "pending"
+    },
+    {
+      "card_id": "KB-BF-003",
+      "version": 4,
+      "online_review_status": null,
+      "previously_audited_source_status": "pending"
+    },
+    {
+      "card_id": "KB-WSTG-007",
+      "version": 2,
+      "online_review_status": null,
+      "previously_audited_source_status": "pending"
+    },
+    {
+      "card_id": "KB-BF-001",
+      "version": 4,
+      "online_review_status": null,
+      "previously_audited_source_status": "pending"
+    },
+    {
+      "card_id": "KB-WSTG-006",
+      "version": 2,
+      "online_review_status": null,
+      "previously_audited_source_status": "pending"
+    },
+    {
+      "card_id": "KB-W3-BF-002",
+      "version": 1,
+      "online_review_status": null,
+      "previously_audited_source_status": "pending"
+    }
+  ],
+  "approved_snapshot_verified": false,
+  "previous_audit": "../version-7/KNOWLEDGE_AUDIT.json"
+}

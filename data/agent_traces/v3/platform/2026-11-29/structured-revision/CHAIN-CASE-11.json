@@ -1,0 +1,30 @@
+{
+  "is_malicious": true,
+  "risk_level": "HIGH",
+  "requires_human_approval": true,
+  "attack_chain_summary": "攻击者 IP 198.51.100.140 于 2026-11-17T18:00:05Z 至 2026-11-17T23:40:24Z 期间，对运维跳板主机 nas-host-01（10.0.0.20）的 SSH 服务进行了持续的密码暴力破解。auth_log 与 zeek_conn 两来源日志通过同源 IP 和相近时间戳完整关联，共记录 8 次 login_failure 事件，依次尝试 root、admin、oracle、test、ops、postgres、ftpuser 共 7 个独立用户名。资产上下文显示该主机 exposed_to_internet=true、criticality=high、importance=HIGH，维护窗口仅允许 ssh_key_login，never_exempt 包含 brute_force 和 failed_login_spike，攻击使用密码认证且攻击者 IP 不在白名单内，属于明确的未授权暴力攻击行为。尽管未发现攻击者成功登录的证据（仅有一条来自白名单 IP 10.0.0.66 的 ops 用户正常密钥登录），但跳板机作为内网门户失守将导致更大范围风险，攻击已构成严重威胁。",
+  "attack_type": "Brute_Force",
+  "recommended_action": "block_ip_short_term",
+  "attacker_ip": "198.51.100.140",
+  "unknown_items": "核查记录：首查 seclog_query_logs（case_id=CHAIN-CASE-11, time_start=2026-11-17T18:00:00Z, time_end=2026-11-18T00:15:00Z, limit=100），返回 20 条日志，数据来源 clickhouse，total=20，未截断。关联核对了 auth_log 与 zeek_conn 双来源日志。获取资产 nas-host-01 与 web-prod-01 上下文。seclog_search_knowledge（case_id=CHAIN-CASE-11）检索降级，未命中任何卡片。来源已完整，无缺失。局限：auth_log 未提供攻击者成功登录的日志条目以排除入侵，仅能确认未发现成功凭证。",
+  "case_id": "CHAIN-CASE-11",
+  "victim_asset": "nas-host-01",
+  "evidence_log_ids": [
+    "LOG-20261117-1102",
+    "LOG-20261117-1104",
+    "LOG-20261117-1106",
+    "LOG-20261117-1108",
+    "LOG-20261117-1110",
+    "LOG-20261117-1112",
+    "LOG-20261117-1114",
+    "LOG-20261117-1119",
+    "LOG-20261117-1101",
+    "LOG-20261117-1103",
+    "LOG-20261117-1105",
+    "LOG-20261117-1107",
+    "LOG-20261117-1109",
+    "LOG-20261117-1111",
+    "LOG-20261117-1113",
+    "LOG-20261117-1118"
+  ]
+}
