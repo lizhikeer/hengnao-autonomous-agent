@@ -16,6 +16,16 @@ def scenario_key(value: str) -> str:
     return value.strip().upper().replace("_", "-").removeprefix("CHAIN-")
 
 
+def scenario_references(card: dict[str, Any]) -> set[str]:
+    """提取卡片正文、来源和证据中的场景编号。"""
+    content = json.dumps(card, ensure_ascii=False).upper()
+    references = {scenario_key(s) for s in re.findall(r"CASE[-_]\d+", content)}
+    references.update(
+        f"CASE-{suffix[:2]}" for suffix in re.findall(r"LOG-\d{8}-(\d{4})(?!\d)", content)
+    )
+    return references
+
+
 class SourceManifest:
     """清单由维护者管理，采用文件 SHA-256 白名单，Agent 不能自行指定数据划分。"""
 
@@ -27,6 +37,11 @@ class SourceManifest:
         policy = self.root / "data/case_memories/manifest.json"
         if policy.is_file() and policy.resolve() != path.resolve():
             excluded.extend(json.loads(policy.read_text(encoding="utf-8"))["excluded_scenario_ids"])
+        dataset = self.root / "data/full_chain_logs/dataset_manifest.json"
+        if dataset.is_file():
+            excluded.extend(
+                json.loads(dataset.read_text(encoding="utf-8"))["splits"]["holdout_test"]
+            )
         self.excluded_scenarios = {scenario_key(item) for item in excluded}
 
     def read(self, path: Path, tenant_id: str) -> list[dict[str, Any]]:
@@ -55,12 +70,7 @@ class SourceManifest:
         observed_scenarios = set()
         for card in cards:
             # 拦截来源及正文中的盲测编号，包括只有证据引用、没有声明来源的情况。
-            content_text = json.dumps(card, ensure_ascii=False).upper()
-            references = {scenario_key(s) for s in re.findall(r"CASE[-_]\d+", content_text)}
-            references.update(
-                f"CASE-{suffix[:2]}"
-                for suffix in re.findall(r"LOG-\d{8}-(\d{4})(?!\d)", content_text)
-            )
+            references = scenario_references(card)
             if references & self.excluded_scenarios:
                 raise ValueError("独立评测场景或证据禁止入库")
             split = card.get("dataset_split", "knowledge")

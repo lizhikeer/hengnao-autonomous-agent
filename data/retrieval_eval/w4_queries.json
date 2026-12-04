@@ -1,0 +1,49 @@
+[
+  {
+    "query": "SSH 每隔很久才输错一次，多小时内换了多个用户名，怎样排查",
+    "expected": "KB-W3-BF-001",
+    "attack_category": "Brute_Force",
+    "scenario_id": "CHAIN-CASE-11"
+  },
+  {
+    "query": "不同来源分别对同一批账户进行少量登录尝试，告警未触发，如何聚合失败",
+    "expected": "KB-W3-BF-002",
+    "attack_category": "Brute_Force",
+    "scenario_id": "CHAIN-CASE-11"
+  },
+  {
+    "query": "零散认证失败之后成功，怎样核对登录会话是不是本人",
+    "expected": "KB-W3-BF-003",
+    "attack_category": "Brute_Force",
+    "scenario_id": "CHAIN-CASE-11"
+  },
+  {
+    "query": "登录失败次数没达到短时阈值，但不同用户持续失败，怎样从错题核对攻击线索",
+    "expected": "MEM-DEV-016",
+    "attack_category": "Brute_Force",
+    "scenario_id": "CHAIN-CASE-11"
+  },
+  {
+    "query": "Web 请求外观相似，响应状态和大小相同，但耗时显著不同",
+    "expected": "KB-W3-SQLI-001",
+    "attack_category": "SQL_Injection",
+    "scenario_id": "CHAIN-CASE-12"
+  },
+  {
+    "query": "响应状态码和长度不变，如何在错题中复核时间盲注",
+    "expected": "MEM-DEV-019",
+    "attack_category": "SQL_Injection",
+    "scenario_id": "CHAIN-CASE-12"
+  },
+  {
+    "query": "可疑数据库请求后导出接口返回更多字节，如何确认用户数据实际被读取",
+    "expected": "MEM-DEV-020",
+    "attack_category": "SQL_Injection",
+    "scenario_id": "CHAIN-CASE-12"
+  },
+  {
+    "query": "数据库主机在备份窗口主动向未登记目的地连接，如何核对",
+    "expected": "KB-W3-DB-003",
+    "attack_category": "C2_Exfiltration"
+  }
+]

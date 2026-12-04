@@ -31,7 +31,9 @@ def import_cards(service, tmp_path, cards, *, approve=True, split="knowledge"):
 def test_pending_is_sqlite_only(service, card, tmp_path):
     result = import_cards(service, tmp_path, [card], approve=False)
     assert result[0]["status"] == "pending"
-    assert service.store.get("default", card["card_id"], card["version"])["review_status"] == "pending"
+    assert (
+        service.store.get("default", card["card_id"], card["version"])["review_status"] == "pending"
+    )
     for collection in ("security_knowledge", "verified_cases"):
         assert not service.vectors.client.collection_exists(collection)
     assert service.search("密码爆破") == []
@@ -256,6 +258,19 @@ def test_holdout_reference_inside_free_text_is_rejected(service, tmp_path, card,
         json.dumps({"excluded_scenario_ids": ["CHAIN-CASE-13", "CHAIN-CASE-20"]}), encoding="utf-8"
     )
     card["summary"] = reference
+    with pytest.raises(ValueError, match="独立评测"):
+        import_cards(service, tmp_path, [card])
+
+
+def test_holdout_policy_uses_dataset_split_even_before_case_manifest_is_updated(
+    service, tmp_path, card
+):
+    dataset = tmp_path / "data/full_chain_logs"
+    dataset.mkdir(parents=True)
+    (dataset / "dataset_manifest.json").write_text(
+        json.dumps({"splits": {"holdout_test": ["CHAIN-CASE-25"]}}), encoding="utf-8"
+    )
+    card["summary"] = "引用记录 LOG-20261128-2501"
     with pytest.raises(ValueError, match="独立评测"):
         import_cards(service, tmp_path, [card])
 

@@ -175,6 +175,61 @@
         "CHAIN-CASE-10"
       ],
       "sha256": "ad7d9a265cc37bca1b65121f3681d41e0d4cbdbd616290bfb514958b2ec12d43"
+    },
+    "data/case_memories/MEM-DEV-016.json": {
+      "tenant_id": "default",
+      "dataset_split": "development",
+      "card_ids": [
+        "MEM-DEV-016"
+      ],
+      "scenario_ids": [
+        "CHAIN-CASE-11"
+      ],
+      "sha256": "cc5cfed118283652b3b32cfc77bbda45d15c408b30e00f0373c5838dd47592ee"
+    },
+    "data/case_memories/MEM-DEV-017.json": {
+      "tenant_id": "default",
+      "dataset_split": "development",
+      "card_ids": [
+        "MEM-DEV-017"
+      ],
+      "scenario_ids": [
+        "CHAIN-CASE-11"
+      ],
+      "sha256": "57e00c4330cee0cbd06c57faee4de4378fe118fd2d94bfc8e460dfa3a7674509"
+    },
+    "data/case_memories/MEM-DEV-018.json": {
+      "tenant_id": "default",
+      "dataset_split": "development",
+      "card_ids": [
+        "MEM-DEV-018"
+      ],
+      "scenario_ids": [
+        "CHAIN-CASE-11"
+      ],
+      "sha256": "14e2cac8de6c51d1948b9ac80673f02e99d1ba433422ac3db36477bd6f6fadbf"
+    },
+    "data/case_memories/MEM-DEV-019.json": {
+      "tenant_id": "default",
+      "dataset_split": "development",
+      "card_ids": [
+        "MEM-DEV-019"
+      ],
+      "scenario_ids": [
+        "CHAIN-CASE-12"
+      ],
+      "sha256": "79fd3a1c75bd1a3223f27a3df041e3d9f2b1dd8918f5e65efbd127bf49188438"
+    },
+    "data/case_memories/MEM-DEV-020.json": {
+      "tenant_id": "default",
+      "dataset_split": "development",
+      "card_ids": [
+        "MEM-DEV-020"
+      ],
+      "scenario_ids": [
+        "CHAIN-CASE-12"
+      ],
+      "sha256": "4a14c82ed6d4e78c267876e0eb8aba8d805912f8f6f0a0823cafd4888e951106"
     }
   }
 }
