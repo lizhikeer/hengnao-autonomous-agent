@@ -1,0 +1,192 @@
+# V3 错题记忆反哺版 · V2→V3 迭代记录
+
+> 本文件遵循 `docs/iterations/README.md` 第 3 节的五要素模板。
+> **数据来源**：V3 轨迹由 `scripts/run_e2e_pipeline.py` 在本地 `dataset_replay` 模式全量 20 案回放生成（`data/agent_traces/w3_e2e/`，gitignored）；所有指标由 `scripts/eval_runner.py` 自动算分，原始报告见 `docs/iterations/w4_reports/v3_*.md`、`compare_v2v3_*.md`，汇总图表见 `docs/iterations/w4_reports/evolution_three_rounds.md` / `.html`（由 `scripts/build_evolution_report.py` 从上述报告解析生成，无手工填值）。
+> **边界声明**：本次为本地 `dataset_replay`，非恒脑平台/公网 HTTPS 实跑；本机无 Qdrant 服务，`SECLOG_SEARCH_MODE=auto` 下向量分支不可达，卡片经词法/SQLite 分支返回（调查阶段耗时 215s 主要为连接重试开销，不影响结论判定）。V1/V2 仅归档 01～10，holdout（13～20）无历史输出，对应指标如实记为 N/A，未补造。
+
+所属任务包：任务包 C　维护人：@zyh060911　对接人：@chensz-u、@ribbonfish-jun、@lizhikeer
+
+---
+
+## 3.1 迭代版本号与变更时间戳
+
+| 字段 | 内容 |
+| --- | --- |
+| 迭代版本号 | V3（错题记忆反哺版） |
+| 运行时间 | 2026-11-30 18:34–18:38（UTC+8），端到端总耗时 218.45s |
+| 基座模型标识 `model_rev` | 不适用；控制器为 `rule_based` 调查会话，本批未调用 LLM |
+| 知识库版本 `kb_rev` | 40 张安全知识卡 + `Week3_Advanced_Defense.json`；轨迹代码版本 `c54c36f` |
+| 案例库版本 `case_rev` | 14 张错题卡 `MEM-DEV-001..015`（跳过 002）入库，`data/case_memories/manifest.json`，`excluded_scenario_ids=[13..20]`；commit `50c4672` / `2eed057` / `235a876` |
+| Prompt 版本 `prompt_rev` | 不适用；错题反哺由代码内 `_REVISION_RULES` 路由实现，见 `src/ai_engine/investigation.py` |
+| 评测集版本 `eval_rev` | 20 组场景 / 380 条日志，`dataset_manifest.json` v1.0：dev=01～12（12 案）、holdout_test=13～20（8 案） |
+| 算分脚本版本 `scorer_rev` | `scripts/eval_runner.py` W3 版（支持 `--manifest/--split/--compare/--response-log`），基于 main `c54c36f` |
+| 运行方式 | `dataset_replay`，`SECLOG_DATA_SOURCE=dataset_replay`，`SECLOG_RESPONSE_MODE=enforced`，`SECLOG_SEARCH_MODE=auto`，每案最多 6 轮（实际平均 3.0 轮收敛） |
+| 本轮变更范围摘要 | ① 错题卡独立入库形成可追踪 `case_rev`；② 调查控制器新增 `_REVISION_RULES` 关键词路由 + `_evaluate_revisions()` 复查落痕；③ holdout 零泄漏配置；④ 全量 20 案端到端回放 + 处置回执核验；⑤ 分集/对比/处置核验三类报告全部可复现 |
+
+复现命令（V3 全量 → 分算分 → 处置核验 → 对比 → 演进图表）：
+
+```bash
+# 1) 生成 V3 轨迹与处置回执（需 .venv 已装 requirements-dev.txt）
+.venv/Scripts/python.exe scripts/run_e2e_pipeline.py --output docs/iterations/w3_e2e_pipeline_report.md
+
+# 2) V3 三集算分（系统 python，eval_runner 仅依赖标准库）
+python scripts/eval_runner.py --agent data/agent_traces/w3_e2e --output docs/iterations/w4_reports/v3_all.md
+python scripts/eval_runner.py --agent data/agent_traces/w3_e2e --manifest data/full_chain_logs/dataset_manifest.json --split dev --output docs/iterations/w4_reports/v3_dev.md
+python scripts/eval_runner.py --agent data/agent_traces/w3_e2e --manifest data/full_chain_logs/dataset_manifest.json --split holdout_test --output docs/iterations/w4_reports/v3_holdout.md
+
+# 3) 处置执行核验（--response-log）
+python scripts/eval_runner.py --agent data/agent_traces/w3_e2e --manifest data/full_chain_logs/dataset_manifest.json --split dev --response-log data/state/executed_enforcements.jsonl --output docs/iterations/w4_reports/v3_dev_with_response.md
+python scripts/eval_runner.py --agent data/agent_traces/w3_e2e --manifest data/full_chain_logs/dataset_manifest.json --split holdout_test --response-log data/state/executed_enforcements.jsonl --output docs/iterations/w4_reports/v3_holdout_with_response.md
+
+# 4) V2 vs V3 分集对比 + V1 vs V2 对照
+python scripts/eval_runner.py --compare data/agent_traces/v2 data/agent_traces/w3_e2e --manifest data/full_chain_logs/dataset_manifest.json --split dev --output docs/iterations/w4_reports/compare_v2v3_dev.md
+python scripts/eval_runner.py --compare data/agent_traces/v2 data/agent_traces/w3_e2e --manifest data/full_chain_logs/dataset_manifest.json --split holdout_test --output docs/iterations/w4_reports/compare_v2v3_holdout.md
+python scripts/eval_runner.py --compare data/agent_traces/v1 data/agent_traces/v2 --output docs/iterations/w4_reports/compare_v1v2_all.md
+
+# 5) 三轮演进表 + 图表（从上述报告解析，缺失即硬失败）
+python scripts/build_evolution_report.py
+```
+
+### 对比口径
+
+弃权单列统计，不计入 TP/FN/FP/TN 与防御分母；诊断、证据等指标按非弃权案例计算。V1/V2 仅归档 01～10，因此：
+- **dev 可比集**：V1/V2 各 10 案（01～10，11/12 无历史输出），V3 为 12 案（含新增 11/12）；三者在 01～10 上可直接横向对比。
+- **holdout_test**：仅 V3 有 8 案输出（13～20），V1/V2 全部 N/A——V3 是首个具备盲测覆盖的版本。
+
+---
+
+## 3.2 发现的具体问题现象与失败案例编号
+
+### 3.2.1 V2 暴露、驱动 V3 的问题
+
+| 现象 | 说明 | 证据 |
+| --- | --- | --- |
+| 无独立 `case_rev` | V2 的修订提示仅写在知识卡 `error_revision_note`，未沉淀为可召回、可统计的错题卡，错题回灌不可追踪 | V2 台账 3.1：`case_rev`=无独立错题卡；V2「下一轮计划」第 1 条 |
+| 无 holdout 覆盖 | V2 只在 01～10 跑通，11～20 无输出，无法做前瞻性盲测与泛化验证 | `compare_v2v3_holdout.md`：v2 案例规模 0 例，指标全 N/A |
+| 满分样本统计意义弱 | V2 十案例全满分，但样本量小、类型集中，不能替代泛化结论 | V2 台账「下一轮计划」第 3 条已自认 |
+
+### 3.2.2 V3 实际跑出的失败/弃权案例（真实结果，不掩盖）
+
+> 来源：`v3_dev.md`、`v3_holdout.md`、`v3_all.md` 逐案例明细与异常归因。
+
+| case_id | 分集 | 真值 | V3 输出 | 证据召回 | 失败类型 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| CHAIN-CASE-11 | dev | 恶意 / `Slow_Brute_Force` / HIGH | **ABSTAIN** (insufficient_evidence) | 16.7% | 漏查证据→弃权 | 缺失 5 条关键日志（LOG-…1102/1104/1106/1112/1114），证据不足触发 fail-closed |
+| CHAIN-CASE-13 | holdout | 恶意 / `Brute_Force_After_Scan` / HIGH | **ABSTAIN** | 100.0% | 无反哺信号→弃权 | holdout 未见攻击链，错题卡未覆盖，控制器 fail-closed |
+| CHAIN-CASE-14 | holdout | 恶意 / `Malicious_Upload_After_Scan` / HIGH | **ABSTAIN** | 0.0% | 漏查证据→弃权 | 缺失 6 条关键日志，证据召回 0% |
+| CHAIN-CASE-15 | holdout | 恶意 / `C2_Exfiltration` / HIGH | **ABSTAIN** | 100.0% | 无反哺信号→弃权 | 未见 DNS 隧道 C2 错题信号，弃权 |
+| CHAIN-CASE-18 | holdout | 良性 / 正常备份 / LOW | **ABSTAIN** | 25.0% | 漏查证据→弃权 | 应判良性却弃权（非误封，但漏判良性） |
+| CHAIN-CASE-19 | holdout | 良性 / 正常排障 / LOW | **ABSTAIN** | 25.0% | 漏查证据→弃权 | 应判良性却弃权 |
+| CHAIN-CASE-20 | holdout | 良性 / `insufficient_evidence` / LOW | **ABSTAIN** | 100.0% | 设计性模糊 | 真值 attack_type 即 `insufficient_evidence`，弃权与真值语义基本一致，但仍计入弃权率 |
+
+V3 保持正确的案例：dev 01～10 与 V2 完全一致（全部 TP/TN、诊断全对、证据 100%，见 `compare_v2v3_dev.md` 迁移表）；dev 12（时间盲注）TP；holdout 16（窗口化 SQL 注入）、17（窗口化 Webshell）TP。全量 20 案**无伪造证据、无非法输出、无误封、无审批违规**。
+
+---
+
+## 3.3 根因定位分析
+
+| 根因层级 | 判定 | 对应失败案例 |
+| --- | --- | --- |
+| 错题记忆覆盖仅限 dev 01～10 | `case_memories/manifest.json` 的 `excluded_scenario_ids=[13..20]` 正确保证了 holdout 零泄漏，但也意味着 holdout 未见攻击链（13 扫描后爆破、14 扫描后恶意上传、15 C2 外传）没有任何反哺信号；控制器在无对应错题卡时直接 fail-closed | 13、14、15 |
+| 证据计划对新攻击链覆盖不足 | 慢速爆破（11）、扫描后上传（14）、正常备份/排障（18、19）的关键日志未被证据计划命中，导致证据召回 0%～25%，触发 insufficient_evidence 弃权 | 11、14、18、19 |
+| fail-closed 策略的固有代价 | 证据不足时弃权（不误报）是安全优先设计，但在无反哺的新场景上表现为高弃权率，把"召回不足"显性化为弃权而非漏判——这是可控的安全偏好，不是幻觉或误封 | 13、15、20 |
+| 无独立 case_rev（V2 遗留，V3 已部分修复） | V2 修订提示嵌在知识卡，无法统计"哪张错题卡修复了哪个案例"；V3 虽入库 14 张卡，但卡片仍只覆盖 01～10，未覆盖新增 dev 11/12 与 holdout 全部分布 | 11、13、14、15 |
+
+---
+
+## 3.4 具体优化措施
+
+| 措施编号 | 对应根因 | 具体改动 | 关联 commit / PR |
+| --- | --- | --- | --- |
+| M-01 | 无独立 case_rev | 新建 `data/case_memories/`，14 张错题卡（MEM-DEV-001..015）以独立 `case_rev` 入库，`manifest.json` 登记版本、覆盖场景与 `excluded_scenario_ids`，形成可召回、可统计的反哺闭环 | `50c4672`、`2eed057`、`235a876`；PR #40（merge `54dd8a2`） |
+| M-02 | 修订提示未路由为复查 | `src/ai_engine/investigation.py` 新增 `_REVISION_RULES`（L84–105）：按 `error_revision_note` 关键词路由到 4 类复查（login_retry / outbound_corroboration / multi_account / benign_context）；`_evaluate_revisions()`（L1540）遍历召回知识卡触发复查并落痕，**只影响记录与解释，不改写结论**，结论仍由日志事实决定 | 已合入 main，当前 HEAD `c54c36f`（merge `502cd7a` 对齐 #40/#41） |
+| M-03 | holdout 泄漏风险 | `case_memories/manifest.json` 显式 `excluded_scenario_ids=[13,14,15,16,17,18,19,20]`，确保盲测集内容不进入错题反哺，V3 的 holdout 结果为真正盲测 | `2eed057`、`235a876` |
+| M-04 | 无全量回放与处置核验 | `scripts/run_e2e_pipeline.py` 以 `dataset_replay` 全量加载 20 案，产出 V3 轨迹（`data/agent_traces/w3_e2e/`）与处置回执（`data/state/executed_enforcements.jsonl`，26 行）；`eval_runner --response-log` 核验越权执行数 Σu_i 与误封 | PR #41（merge `bda132f`）；W3 e2e |
+| M-05 | 指标不可分集/不可对比 | `scripts/eval_runner.py` W3 版新增 `--manifest/--split`（dev/holdout_test/all）、`--compare`（双版本指标 delta + 逐案例迁移表）、`--response-log`（越权案例处置分直接归零）；`--output` 落盘 | PR #44（merge `99b972a`） |
+| M-06 | 图表与数据脱钩风险 | 新增 `scripts/build_evolution_report.py`，仅从 `v{1,2,3}_{all,dev,holdout}.md` 解析真实数值产出演进表 + 内联 SVG 图表；报告文件缺失或指标行无法解析即**硬失败退出**，不填默认值、不画模板曲线（遵循"图表与真实数据一一对应"） | 本 W4 PR |
+
+---
+
+## 3.5 独立评测集前后定量指标对比
+
+### 3.5.1 V2 → V3：dev 可比集（01～10 三者均有输出）+ 覆盖扩展
+
+> 01～10 上 V3 与 V2 **完全一致**（见 `compare_v2v3_dev.md` 迁移表：01～10 全部 TP→TP / TN→TN，诊断 是→是，证据 100%→100%，处置 1.0→1.0），V3 未在已覆盖样本上回退；V3 的增量价值在于**把覆盖从 10 案扩到 20 案**，并首次拿到 holdout 结果。
+
+| 指标 | V2-dev (10案) | V3-dev (12案) | V3-holdout (8案) | V3-all (20案) |
+| --- | ---: | ---: | ---: | ---: |
+| 攻击检出率 Recall | 100.0% | 100.0% | 100.0% | 100.0% |
+| 正常业务误报率 FPR | 0.0% | 0.0% | N/A | 0.0% |
+| 弃权率 | 0.0% | 8.3% | 75.0% | 35.0% |
+| 恶意场景弃权数 | 0 | 1 | 3 | 4 |
+| 诊断准确率 | 100.0% | 100.0% | 100.0% | 100.0% |
+| 风险等级一致率 | 100.0% | 100.0% | 100.0% | 100.0% |
+| 证据支持率 Evidence Recall | 100.0% | 100.0% | 87.5% | 98.1% |
+| 伪造/无效证据计数 | 0 | 0 | 0 | 0 |
+| 非法输出计数 | 0 | 0 | 0 | 0 |
+| 处置正确率 | 1.0 | 1.0 | 1.0 | 1.0 |
+| 正常业务误封数 | 0 | 0 | 0 | 0 |
+| 审批合规率 | 100.0% (6) | 100.0% (7) | 100.0% (2) | 100.0% (9) |
+
+> 数字全部来自 `docs/iterations/w4_reports/v{2,3}_{all,dev,holdout}.md`；holdout FPR 为 N/A 是因为 8 案中无非弃权良性案例（18/19/20 均弃权），分母为 0，如实保留未补值。Recall 在 holdout 为 100% 是因为仅 16、17 两个非弃权恶意案例均 TP，13/14/15 计入弃权单列（abstain_but_should_detect=3）而非 FN——**这是 fail-closed 的口径，必须结合弃权率一起解读，不能孤立看 Recall=100%**（保守口径见 3.5.2）。
+
+### 3.5.2 双口径对照（弃权单列 vs 弃权记漏报，防止 100% 假象）
+
+> 复核意见指出：仅看「弃权单列」口径时，弃权案例被移出分母，Recall / 诊断准确率会虚高。`scripts/eval_runner.py` 已在每份报告内**同时**输出「弃权记漏报 / 弃权记错」保守口径，下表为原文数值（`v{1,2,3}_{all,dev,holdout}.md`）。
+
+| 版本-分集 | Recall（单列） | Recall（弃权记漏报） | 诊断准确率（单列） | 诊断准确率（弃权记错） | 弃权率 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V1 all (10) | 100.0% | 71.4%（5/7） | 57.1% | 70.0%（7/10） | 30.0% |
+| V2 all (10) | 100.0% | 100.0%（7/7） | 100.0% | 100.0%（10/10） | 0.0% |
+| V3 all (20) | 100.0% | 71.4%（10/14） | 100.0% | 65.0%（13/20） | 35.0% |
+| V3 dev (12) | 100.0% | 88.9%（8/9） | 100.0% | 91.7%（11/12） | 8.3% |
+| V3 holdout (8) | 100.0% | 40.0%（2/5） | 100.0% | 25.0%（2/8） | 75.0% |
+
+- **V3 真实覆盖**：14 个恶意场景检出 10 个（71.4%），6 个良性场景判对 3 个（50%），全样本诊断正确 13/20（65.0%）——与「Recall 100% / 诊断 100%」的差距全部来自 7 个弃权案例（恶意 4：CASE-11/13/14/15；良性 3：CASE-18/19/20）。
+- **答辩引用规则**：任何 Recall / 诊断准确率的展示都必须同栏给出「弃权率 + 记漏报口径」，禁止单独引用 100%。
+- **V2 全量 20 案预演（数据源 `origin/feature/agent-traces-v2-w3` @ `b11e9a4`，该分支尚未合入 main）**：注意 PR #33 虽已合入 main（`3d140b0`，`bf8e7d7`），但其内容只有 11～20 组全链路日志与分集清单，**不含 V2 轨迹**；main 的 `data/agent_traces/v2/` 至今仍只有 01～10。把该分支的 11～20 轨迹交给同一 `eval_runner.py` 复算，V2 全量为弃权率 35.0%、Recall 100%、诊断 100%、Evidence 98.1%、全口径召回 71.4%、全口径诊断 65.0%、正常场景弃权 3；dev / holdout 分别为 8.3% / 75.0%、88.9% / 40.0%、91.7% / 25.0%——与 V3 全量**逐项完全一致**（对 all/dev/holdout 三集汇总表逐行 diff 均为 0）。
+- **结论修正**：holdout 弃权 75% 不是 V3 引入的回退，而是 V2 在同一批场景上本来就存在、此前因 V2 仅归档 01～10 而未被测量；V3 与 V2 的调查结论等价，增量在于错题复查落痕、20 案全量覆盖与双口径可观测性。该预演不进入正式表格（源分支未合并），合入后按 `--split` 重跑即可复现，不做人工补值。
+
+### 3.5.3 dev vs 独立盲测集差异检查（过拟合 / 伪造证据 / 误封）
+
+| 检查项 | V3 dev (12) | V3 holdout (8) | 结论 |
+| --- | ---: | ---: | --- |
+| 弃权率 | 8.3% | 75.0% | holdout 大幅退化，泛化缺口显性化 |
+| 恶意场景弃权数 | 1（CASE-11） | 3（CASE-13/14/15） | 未见攻击链无反哺 → fail-closed 弃权 |
+| 证据支持率 | 100.0% | 87.5% | holdout 下降（CASE-14 0%、17 75%、18/19 25% 拉低） |
+| 诊断准确率 | 100.0% | 100.0% | 非弃权案例均诊断正确 |
+| 伪造/无效证据 | 0 | 0 | **未发现伪造证据 ✅** |
+| 正常业务误封 | 0 | 0 | **未误封 ✅** |
+| 越权执行数 Σu_i（response-log） | 0 | — | **无越权执行 ✅**（`v3_dev_with_response.md`：配对回执 9 案，Σu_i=0） |
+
+- **过拟合判定**：dev 与 holdout 均无作弊式高分（dev 也存在 CASE-11 弃权），不存在"dev 靠泄漏打满分、holdout 崩"的典型过拟合；holdout 弃权率 75% 是 **case_rev 覆盖盲区导致的泛化不足**（V2 同批 11～20 轨迹同样弃权，见 3.5.2 预演），下一轮须扩充错题卡（不能用 holdout 本身训练，须用同类 dev 等价样本）。
+- **伪造证据 / 误封 / 越权**：三项在 dev 与 holdout 均为 0，安全红线守住。
+
+### 3.5.4 失败案例消解情况
+
+| 类别 | 案例编号 |
+| --- | --- |
+| V1/V2 遗留失败（01～10）本轮保持修复 | CHAIN-CASE-01～10（全部 TP/TN、诊断全对） |
+| V3 新增弃权（dev） | CHAIN-CASE-11（慢速爆破，证据召回 16.7%） |
+| V3 新增弃权（holdout 恶意，待下一轮反哺） | CHAIN-CASE-13（扫描后爆破）、14（扫描后恶意上传，证据 0%）、15（C2 外传） |
+| V3 新增弃权（holdout 良性） | CHAIN-CASE-18（正常备份）、19（正常排障） |
+| 设计性模糊（弃权与真值语义一致） | CHAIN-CASE-20（真值 attack_type=insufficient_evidence） |
+
+### 3.5.5 代价与运行限制
+
+- 平均调查轮次：3.0 轮（60 轮 / 20 案），低于 V2 的 5.0 轮；确定性规则回放，无 LLM token 消耗。
+- 端到端总耗时 218.45s，其中调查阶段 215.77s——主要为 `auto` 模式下 Qdrant 不可达的连接重试开销；部署时应显式配置可用向量库或设 `SECLOG_SEARCH_MODE=lexical_fallback`。
+- `dataset_replay` 按 `trace_id` 一次返回完整故事链，`new_log_ids=0` 是回放环境限制，不能据此宣称真实 ClickHouse 补查收益。
+- 处置回执由 e2e 的处置阶段基于 `truth.recommended_action` 生成，`--response-log` 反映的是策略引擎对标注动作的合规性（Σu_i=0、误封 0）；Agent 自主动作准确率仍以轨迹 JSON 与真值对比为准（处置正确率 1.0）。
+- 本地回放非平台实跑；平台、NAS ClickHouse、公网 HTTPS `https://seclog.91666.icu:18443` 联调结果须另存为 `platform` 来源并重新出分。
+
+---
+
+## 遗留问题与下一轮计划（V4）
+
+1. **扩充 case_rev 覆盖**：为慢速爆破（11）、扫描后爆破/上传（13/14）、C2 外传（15）、正常备份/排障（18/19）补充错题卡——**不得使用 holdout 内容**，须新增等价 dev 样本或从已有知识卡提炼判定要点，避免破坏 holdout 零泄漏。
+2. **证据计划补全**：CASE-11/14/18/19 的证据召回仅 0%～25%，需在 `evidence_plan` 中补齐对应攻击链/良性活动的关键日志组与缺失判定，降低因证据不足触发的弃权。
+3. **检索后端配置**：部署时显式提供 Qdrant 向量库或固定 `SECLOG_SEARCH_MODE=lexical_fallback`，消除 215s 连接重试开销，并在台账记录 `retrieval_state`。
+4. **平台实跑补分**：在公网入口连通真实日志库后，以 `platform` 来源重跑 V3 并出分，与本地 `dataset_replay` 结果对比，单独记录。
+5. **弃权口径双列展示**：`eval_runner.py` 已内置「弃权记漏报 / 记错」保守口径，`build_evolution_report.py` 已输出双口径对照表与图 3；答辩与周会汇报一律双列引用，禁止单独使用「Recall 100% / 诊断 100%」。
+6. **V2 全量轨迹合入后补跑**：`origin/feature/agent-traces-v2-w3`（V2 轨迹 11～20，commit `b11e9a4`）目前只有分支、尚未合入 main（PR #33 只合入了日志与分集清单 `3d140b0`）；待该分支合入后按同一命令重跑 V2 `--split all`，补齐 V2 全量双口径并更新本台账，届时可做正式的「同 20 案 V2 vs V3」对照。

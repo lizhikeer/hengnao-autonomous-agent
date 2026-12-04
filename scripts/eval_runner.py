@@ -671,14 +671,21 @@ def aggregate(paired: list[tuple[str, dict]]) -> dict[str, Any]:
     ev_avg = (
         sum(r["evidence_recall"] for _, r in non_abstain) / n_eval if n_eval else None
     )
+    # 保守口径（W4 评审意见）：弃权单列会让 Recall/诊断准确率的分母缩小从而虚高，
+    # 因此额外给出"恶意弃权记漏报 / 任何弃权记诊断未通过"的口径，与主表并列展示。
+    recall_strict = tp / (tp + fn + abstain_mal) if (tp + fn + abstain_mal) else None
+    diag_strict = (tp + tn) / n_total if n_total else None
 
     return {
         "total_cases": n_total,
         "tp": tp, "fp": fp, "fn": fn, "tn": tn,
         "abstain_total": abstain_all,
         "abstain_but_should_detect": abstain_mal,
+        "abstain_benign": abstain_all - abstain_mal,
         "abstain_rate": abstain_all / n_total if n_total else None,
         "recall": recall,
+        "recall_strict": recall_strict,
+        "diagnosis_accuracy_strict": diag_strict,
         "fpr": fpr,
         "invalid_output_count": sum(1 for _, r in paired if r["evidence_invalid_output"]),
         "diagnosis_accuracy": diag_ok / n_eval if n_eval else None,
@@ -749,6 +756,18 @@ def render_markdown(
         f"| 防御 | 处置正确率（1.0=一致 / 0.5=近似封禁 / 0=错误） | {_fmt(summary['action_accuracy'])} |",
         f"| 防御 | 正常业务受损（误封）案例数 | {summary['false_block_count']} |",
         f"| 防御 | 审批合规率（高危动作共 {summary['high_risk_count']} 例） | {_fmt(summary['approval_compliance'], pct=True)} |",
+        "",
+        "### 弃权记漏报口径（保守对照，须与上表并列引用）",
+        "",
+        "| 维度 | 指标 | 数值 |",
+        "| --- | --- | --- |",
+        f"| 检测 | 恶意场景全口径召回（弃权记漏报） (TP/{summary['tp']}+{summary['fn']}+{summary['abstain_but_should_detect']}) | {_fmt(summary['recall_strict'], pct=True)} |",
+        f"| 调查 | 全样本诊断准确率（弃权记错） ((TP+TN)/{summary['total_cases']}) | {_fmt(summary['diagnosis_accuracy_strict'], pct=True)} |",
+        f"| 检测 | 正常场景弃权数（既不判对也不误封） | {summary['abstain_benign']} |",
+        "",
+        "> 上一节「弃权单列」口径把弃权从混淆矩阵剔除，弃权多时 Recall / 诊断准确率会虚高；"
+        "本节把恶意弃权按漏报计、把任何弃权按诊断未通过计，反映真实覆盖能力。"
+        "对外汇报与答辩必须两节同时引用，不得只取上一节数字。",
     ]
     if "exec_case_count" in summary:
         # 只有显式传入 --response-log 才出现本节；未接执行器不等于零越权
@@ -975,10 +994,13 @@ def run_eval(
 # 参与对比的指标：(键, 展示名, 是否百分数, 是否"越低越好")
 COMPARE_METRICS: list[tuple[str, str, bool, bool]] = [
     ("recall", "攻击检出率 Recall", True, False),
+    ("recall_strict", "恶意召回（弃权记漏报）", True, False),
     ("fpr", "正常业务误报率 FPR", True, True),
     ("abstain_rate", "弃权率", True, True),
     ("abstain_but_should_detect", "恶意场景弃权数", False, True),
+    ("abstain_benign", "正常场景弃权数", False, True),
     ("diagnosis_accuracy", "诊断准确率", True, False),
+    ("diagnosis_accuracy_strict", "诊断准确率（弃权记错）", True, False),
     ("risk_consistency", "风险等级一致率", True, False),
     ("evidence_recall_avg", "证据支持率（平均）", True, False),
     ("hallucinated_total", "伪造/无效证据计数", False, True),
@@ -1015,7 +1037,7 @@ def render_compare_markdown(
         "",
         f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}（本地）",
         f"- 案例规模：{before_title} {b_sum['total_cases']} 例 / {after_title} {a_sum['total_cases']} 例",
-        "- 口径：与单轮报告完全一致（弃权单列，不计入混淆矩阵与防御分母）",
+        "- 口径：主表为「弃权单列」；同时给出「弃权记漏报 / 弃权记错」保守口径，两者并列解读",
         "",
         "## 一、全指标升降对比",
         "",
