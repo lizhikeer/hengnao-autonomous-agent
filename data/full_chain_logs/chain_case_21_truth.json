@@ -1,0 +1,20 @@
+{
+  "case_id": "CHAIN-CASE-21",
+  "is_malicious": true,
+  "attack_type": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+  "risk_level": "HIGH",
+  "attacker_ip": "198.51.100.210",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261125-2105",
+    "LOG-20261125-2110",
+    "LOG-20261125-2111",
+    "LOG-20261125-2113",
+    "LOG-20261125-2114",
+    "LOG-20261125-2116"
+  ],
+  "attack_chain_summary": "攻击源 198.51.100.210 用 dirsearch 扫描出 /admin/ 入口（LOG-20261125-2101~2104），随后对 admin 账号连续 5 次口令爆破失败（2105）；09:05 转 SQL 注入，先用 SLEEP(5) 探测再以 UNION 读取 users 表（2110、2111，响应体 36→2140 字节），随即导出 users 表 88KB（2112）；09:07 向 /upload.php 上传伪装成 image/png 的 up.php（2113），30 秒后即访问执行 id（2114），Zeek 侧同步记录该 POST（2115），最终主机向 45.77.128.203:4444 发起 88 秒 C2 连接（2116）。四阶段连续发生，属完整杀伤链。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": ""
+}

@@ -1,0 +1,18 @@
+{
+  "case_id": "CHAIN-CASE-22",
+  "is_malicious": true,
+  "attack_type": "Path_Traversal_Privilege_After_XSS",
+  "risk_level": "HIGH",
+  "attacker_ip": "198.51.100.66",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261126-2202",
+    "LOG-20261126-2204",
+    "LOG-20261126-2205",
+    "LOG-20261126-2206"
+  ],
+  "attack_chain_summary": "攻击源 198.51.100.66 在评论接口提交含 document.cookie 的存储型 XSS 载荷（LOG-20261126-2202）；运维 ops_li 于 10:03 浏览该评论页（2204）触发脚本，其会话 sess-v22 在 10:04 被同 IP 用于访问后台仪表盘（2205），随后连续以递增 user_id 读取 3001~3003 的他人订单（2206），10:25 该 IP 主动调用 logout（2218）。会话在 1 分钟内从内网管理员跳变到外部 IP，叠加越权读取订单，属 XSS 驱动的会话劫持与横向越权。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": ""
+}

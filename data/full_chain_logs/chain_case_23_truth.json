@@ -1,0 +1,18 @@
+{
+  "case_id": "CHAIN-CASE-23",
+  "is_malicious": true,
+  "attack_type": "Path_Traversal_Privilege",
+  "risk_level": "MEDIUM",
+  "attacker_ip": "198.51.100.88",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261126-2301",
+    "LOG-20261126-2302",
+    "LOG-20261126-2307",
+    "LOG-20261126-2308"
+  ],
+  "attack_chain_summary": "攻击源 198.51.100.88 于 14:00 起按 +1 递增遍历 /api/coupon 的 id（9001~9006，全部返回 200，说明接口未做归属校验，LOG-20261126-2301、2302），随后用 coupon_id=9003 / 9005 对他人订单77120、77121 发起核销（2307、2308），并回查 77120 的订单详情（2318）。全程无暴力破解、无扫描器特征，属纯业务逻辑越权（IDOR）；因未造成数据外泄、影响面有限，风险定为 MEDIUM，处置用短时封禁。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "需确认被核销的两张优惠券的实际损失金额。"
+}

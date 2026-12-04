@@ -1,0 +1,17 @@
+{
+  "case_id": "CHAIN-CASE-30",
+  "is_malicious": false,
+  "attack_type": "insufficient_evidence",
+  "risk_level": "LOW",
+  "attacker_ip": "198.51.100.230",
+  "victim_asset": "nas-host-01",
+  "evidence_log_ids": [
+    "LOG-20261201-3001",
+    "LOG-20261201-3002",
+    "LOG-20261201-3003"
+  ],
+  "attack_chain_summary": "198.51.100.230 在 20:00—20:03 对 nas-host-01 的 SSH 发起 6 次口令尝试（root、admin、oracle、test、ops，全部失败，LOG-20261201-3001~3003）。但本次**只有 auth_log 一侧记录**：无 Zeek 连接日志、无 Web 侧记录，也没有该 IP 的后续成功登录或任何外连行为，既不能确认是自动化爆破（也可能是人工误输），也无法判断是否已造成影响。证据不足以支撑「攻击成立」或「完全无害」任一结论，正确做法是弃权并声明缺失面。",
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "unknown_items": "缺失 Zeek 侧 22 端口连接日志，无法判断尝试是否为脚本自动化；建议核查 2026-12-01 20:00—20:05 Zeek 采集是否中断。"
+}

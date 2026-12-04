@@ -1,8 +1,8 @@
 {
   "version": "1.0",
-  "generated_at": "2026-11-26T12:44:25Z",
-  "total_cases": 20,
-  "total_logs": 380,
+  "generated_at": "2026-12-04T13:13:51Z",
+  "total_cases": 30,
+  "total_logs": 558,
   "splits": {
     "dev": [
       "CHAIN-CASE-01",
@@ -16,7 +16,17 @@
       "CHAIN-CASE-09",
       "CHAIN-CASE-10",
       "CHAIN-CASE-11",
-      "CHAIN-CASE-12"
+      "CHAIN-CASE-12",
+      "CHAIN-CASE-21",
+      "CHAIN-CASE-22",
+      "CHAIN-CASE-23",
+      "CHAIN-CASE-24",
+      "CHAIN-CASE-25",
+      "CHAIN-CASE-26",
+      "CHAIN-CASE-27",
+      "CHAIN-CASE-28",
+      "CHAIN-CASE-29",
+      "CHAIN-CASE-30"
     ],
     "holdout_test": [
       "CHAIN-CASE-13",
@@ -210,6 +220,96 @@
       "log_count": 14,
       "sha256_log": "29df2f9beba8da2f0d3346c88fba104cae4b28c4980c8b98d24e4947b4e4d638",
       "sha256_truth": "e2328c3f8d5468ae94ae0941160b168f09e0010e0f9f49afc5ba6269404de2f8"
+    },
+    {
+      "case_id": "CHAIN-CASE-21",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_21_composite_chain.json",
+      "truth_file": "data/full_chain_logs/chain_case_21_truth.json",
+      "log_count": 22,
+      "sha256_log": "ec7892a1d5c453231315e39c97a7021d2428e5bbbaf012e1d7a1d6fbb321f169",
+      "sha256_truth": "a8a4379164816a49c3d0a08c15ffcfb6af5effe7b3ae54874e3dc483a5574ee8"
+    },
+    {
+      "case_id": "CHAIN-CASE-22",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_22_xss_to_idor.json",
+      "truth_file": "data/full_chain_logs/chain_case_22_truth.json",
+      "log_count": 18,
+      "sha256_log": "fb0ecb49d39bd1d4dca9ef86e13b5a3a1957474bcfedd4bbaab3b65a4b85d63e",
+      "sha256_truth": "c7281f965af919997cb3261dc91cf4af8dcc4c4f8882debcae075dcb9d7c14ed"
+    },
+    {
+      "case_id": "CHAIN-CASE-23",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_23_idor_coupon.json",
+      "truth_file": "data/full_chain_logs/chain_case_23_truth.json",
+      "log_count": 18,
+      "sha256_log": "84b8bb9a15cd3eeeb05516126ff12716aff8de2c2f0a11addcbd5f47888a4e5b",
+      "sha256_truth": "05fa2b1fbc0459aa466e40af1e2987a05e5394380e4a4a7870ee540c7319806d"
+    },
+    {
+      "case_id": "CHAIN-CASE-24",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_24_cve_path_traversal.json",
+      "truth_file": "data/full_chain_logs/chain_case_24_truth.json",
+      "log_count": 18,
+      "sha256_log": "8a8ffd4fa6586f967a0327b45eb5a9d56a2ce80bc59659055f2ca44ade74afed",
+      "sha256_truth": "dd275a4d0bbc3d03515e0cfb9b8ed9e44a36135809ed0ac8a5729204bb881136"
+    },
+    {
+      "case_id": "CHAIN-CASE-25",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_25_credential_stuffing.json",
+      "truth_file": "data/full_chain_logs/chain_case_25_truth.json",
+      "log_count": 18,
+      "sha256_log": "01a00d3a9c767f22c84423b061772fb7f341da6034ffdc92ebdd4db279cd1274",
+      "sha256_truth": "d736af20f2bf378284648264e497f19f52b1fca77d454c3d8ca7708065085335"
+    },
+    {
+      "case_id": "CHAIN-CASE-26",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_26_benign_load_test.json",
+      "truth_file": "data/full_chain_logs/chain_case_26_truth.json",
+      "log_count": 18,
+      "sha256_log": "269b1c45c4a08f1d110d73742313d46fbbb2d2fe8e164faa69cb80b53fd104a7",
+      "sha256_truth": "ab7c23da68567b453b2874a1ef806ba79ad626011c0eb730f3906aa8d6f84ddb"
+    },
+    {
+      "case_id": "CHAIN-CASE-27",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_27_benign_crawler.json",
+      "truth_file": "data/full_chain_logs/chain_case_27_truth.json",
+      "log_count": 18,
+      "sha256_log": "8b1bc77711d47b65bd499988f6e32104200b591aaf73f74e2d09a5bbe47b2859",
+      "sha256_truth": "65fec8cff05f36f5f1bb3ad3294a2737914ca7768ab17e5d3ad1ea5b5df7f631"
+    },
+    {
+      "case_id": "CHAIN-CASE-28",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_28_benign_misconfig.json",
+      "truth_file": "data/full_chain_logs/chain_case_28_truth.json",
+      "log_count": 18,
+      "sha256_log": "a4dd72b9524d188321abf954fb59c6dc0b8217b75da2856c5679d3ec12a3e8a1",
+      "sha256_truth": "dee183ca2e9d678b35210fe9701b1d7cc9dbf6956d46381f55ea9f49077e98f5"
+    },
+    {
+      "case_id": "CHAIN-CASE-29",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_29_scan_out_of_window.json",
+      "truth_file": "data/full_chain_logs/chain_case_29_truth.json",
+      "log_count": 16,
+      "sha256_log": "86cbf4953e899e40cc1d0eb3849f8f2c08af57e30b753cb73b87c0ae0e2f4e49",
+      "sha256_truth": "35d5e195ae20fd147a5c11bb32ac82b3fd728983d86bcc410337d5127ebb8d61"
+    },
+    {
+      "case_id": "CHAIN-CASE-30",
+      "split": "dev",
+      "log_file": "data/full_chain_logs/chain_case_30_insufficient_evidence.json",
+      "truth_file": "data/full_chain_logs/chain_case_30_truth.json",
+      "log_count": 14,
+      "sha256_log": "729b1a1a70d8994a170884debfdb99639b122693e47fff5570c8a78509eb9b06",
+      "sha256_truth": "1a5000c51851d3a6401fa1ce42c55ea25992fe684d748b596e42101652654a30"
     }
   ]
 }
