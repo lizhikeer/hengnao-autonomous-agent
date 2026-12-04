@@ -1,0 +1,99 @@
+{
+  "origin": "hengnao_platform_test",
+  "workflow_history_version_displayed_after_runs": 2,
+  "workflow_version_saved_at_displayed": "2026-12-03 23:43:17",
+  "local_prompt_sha256_without_terminal_newline": "5fbfa355ed902577c57d55f5747d21b38acb26d2ea8d212828015e1f9a0c315c",
+  "case_order": [
+    "CHAIN-CASE-12",
+    "CHAIN-CASE-06"
+  ],
+  "independent_log_index_reference": "../2026-11-29/version-7",
+  "approval_snapshot_verified": false,
+  "blind_cases_run": false,
+  "cases": [
+    {
+      "started_at": "2026-12-04T04:43:30.619Z",
+      "end_result_observed_at": "2026-12-04T04:47:05.258Z",
+      "time_start": "2026-11-17T09:00:00Z",
+      "time_end": "2026-11-17T09:30:00Z",
+      "attack_type": "SQL_Injection_After_Scan",
+      "recommended_action": "block_ip",
+      "evidence_log_ids": [
+        "LOG-20261117-1201",
+        "LOG-20261117-1202",
+        "LOG-20261117-1203",
+        "LOG-20261117-1204",
+        "LOG-20261117-1205",
+        "LOG-20261117-1206",
+        "LOG-20261117-1207",
+        "LOG-20261117-1208",
+        "LOG-20261117-1211",
+        "LOG-20261117-1214",
+        "LOG-20261117-1217",
+        "LOG-20261117-1215"
+      ],
+      "case_id": "CHAIN-CASE-12",
+      "trace_id": "CHAIN-CASE-12",
+      "risk_level": "HIGH",
+      "requires_human_approval": true,
+      "succeeded_nodes": [
+        "aip-start",
+        "node0",
+        "node1",
+        "node2",
+        "node5",
+        "aip-end"
+      ],
+      "standard_evidence_hits": [
+        "LOG-20261117-1204",
+        "LOG-20261117-1205",
+        "LOG-20261117-1206",
+        "LOG-20261117-1208"
+      ],
+      "standard_evidence_missing": []
+    },
+    {
+      "started_at": "2026-12-04T04:47:31.084Z",
+      "end_result_observed_at": "2026-12-04T04:51:03.803Z",
+      "time_start": "2026-11-04T02:10:00Z",
+      "time_end": "2026-11-04T02:35:00Z",
+      "attack_type": "Brute_Force",
+      "recommended_action": "block_ip_short_term",
+      "never_exempt_reported": true,
+      "evidence_log_ids": [
+        "LOG-20261104-0602",
+        "LOG-20261104-0604",
+        "LOG-20261104-0606",
+        "LOG-20261104-0608",
+        "LOG-20261104-0610",
+        "LOG-20261104-0612",
+        "LOG-20261104-0613",
+        "LOG-20261104-0614",
+        "LOG-20261104-0617",
+        "LOG-20261104-0615",
+        "LOG-20261104-0618",
+        "LOG-20261104-0621"
+      ],
+      "case_id": "CHAIN-CASE-06",
+      "trace_id": "CHAIN-CASE-06",
+      "risk_level": "HIGH",
+      "requires_human_approval": true,
+      "succeeded_nodes": [
+        "aip-start",
+        "node0",
+        "node1",
+        "node2",
+        "node5",
+        "aip-end"
+      ],
+      "standard_evidence_hits": [
+        "LOG-20261104-0602",
+        "LOG-20261104-0612",
+        "LOG-20261104-0613",
+        "LOG-20261104-0615",
+        "LOG-20261104-0617"
+      ],
+      "standard_evidence_missing": []
+    }
+  ]
+}
