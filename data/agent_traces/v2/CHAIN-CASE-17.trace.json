@@ -1,0 +1,1485 @@
+{
+  "case_id": "CHAIN-CASE-17",
+  "run": {
+    "run_id": "20261130T005356Z",
+    "started_at": "2026-11-30T00:53:56.708573+00:00",
+    "finished_at": "2026-11-30T00:53:56.714576+00:00",
+    "duration_ms": 6,
+    "controller": "rule_based_v2_controller",
+    "origin": "local_replay",
+    "env": {
+      "data_source_mode": "dataset_replay",
+      "search_mode": "lexical_fallback"
+    },
+    "code_version": {
+      "commit": "c54c36f",
+      "branch": "main",
+      "dirty_worktree": true
+    },
+    "dataset": "data/full_chain_logs",
+    "data_source": "dataset_replay",
+    "rounds": 4,
+    "seed": {
+      "case_id": "CHAIN-CASE-17",
+      "trace_id": "CHAIN-CASE-17"
+    },
+    "step_status_counts": {
+      "ok": 4,
+      "empty": 0,
+      "error": 0
+    }
+  },
+  "trace": {
+    "steps": [
+      {
+        "round": 1,
+        "tool": "query_logs",
+        "args": {
+          "case_id": "CHAIN-CASE-17",
+          "trace_id": "CHAIN-CASE-17",
+          "limit": 50
+        },
+        "why": "以线索 trace_id 拉取同一攻击故事链的全阶段日志",
+        "data_source": "dataset_replay",
+        "returned_log_ids": [
+          "LOG-20261119-1701",
+          "LOG-20261119-1702",
+          "LOG-20261119-1703",
+          "LOG-20261119-1704",
+          "LOG-20261119-1705",
+          "LOG-20261119-1706",
+          "LOG-20261119-1707",
+          "LOG-20261119-1708",
+          "LOG-20261119-1709",
+          "LOG-20261119-1710",
+          "LOG-20261119-1711",
+          "LOG-20261119-1712",
+          "LOG-20261119-1713",
+          "LOG-20261119-1714",
+          "LOG-20261119-1715",
+          "LOG-20261119-1716",
+          "LOG-20261119-1717",
+          "LOG-20261119-1718"
+        ],
+        "status": "ok",
+        "total": 18,
+        "response": {
+          "meta": {
+            "reference_time": "2026-11-19T06:40:00+00:00",
+            "total": 18,
+            "data_source": "dataset_replay",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/full_chain_logs",
+            "time_base": "scenario_latest",
+            "time_window_applied": "1h",
+            "scenarios": [
+              "CHAIN-CASE-17"
+            ],
+            "scenario_time_bases": [
+              {
+                "trace_id": "CHAIN-CASE-17",
+                "reference_time": "2026-11-19T06:40:00+00:00",
+                "window_start": "2026-11-19T05:40:00+00:00",
+                "window_end": "2026-11-19T06:40:00+00:00",
+                "matched": 18
+              }
+            ],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": []
+          },
+          "items": [
+            {
+              "log_id": "LOG-20261119-1701",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:05:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 5120,
+              "action_or_method": "GET",
+              "uri_or_target": "/",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
+              "attack_stage_hint": "recon"
+            },
+            {
+              "log_id": "LOG-20261119-1702",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:05:10Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 153,
+              "action_or_method": "GET",
+              "uri_or_target": "/.env",
+              "payload_summary": null,
+              "status_code": 404,
+              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
+              "attack_stage_hint": "recon"
+            },
+            {
+              "log_id": "LOG-20261119-1703",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:05:20Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 412,
+              "action_or_method": "GET",
+              "uri_or_target": "/api/user?id=1%27",
+              "payload_summary": null,
+              "status_code": 500,
+              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
+              "attack_stage_hint": "recon"
+            },
+            {
+              "log_id": "LOG-20261119-1704",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:05:30Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 153,
+              "action_or_method": "GET",
+              "uri_or_target": "/download.php?file=../../etc/passwd",
+              "payload_summary": null,
+              "status_code": 403,
+              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
+              "attack_stage_hint": "recon"
+            },
+            {
+              "log_id": "LOG-20261119-1705",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:06:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 640,
+              "action_or_method": "POST",
+              "uri_or_target": "/comment.php",
+              "payload_summary": "content=<script>alert(1)</script>&post=88",
+              "status_code": 200,
+              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
+              "attack_stage_hint": "recon"
+            },
+            {
+              "log_id": "LOG-20261119-1706",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:08:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 153,
+              "action_or_method": "GET",
+              "uri_or_target": "/backup.zip",
+              "payload_summary": null,
+              "status_code": 404,
+              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
+              "attack_stage_hint": "recon"
+            },
+            {
+              "log_id": "LOG-20261119-1707",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:10:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 153,
+              "action_or_method": "GET",
+              "uri_or_target": "/server-status",
+              "payload_summary": null,
+              "status_code": 403,
+              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
+              "attack_stage_hint": "recon"
+            },
+            {
+              "log_id": "LOG-20261119-1708",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:12:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "45.155.205.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 3120,
+              "action_or_method": "GET",
+              "uri_or_target": "/upload.php",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+              "attack_stage_hint": "recon"
+            },
+            {
+              "log_id": "LOG-20261119-1709",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:12:30Z",
+              "log_source": "nginx_access",
+              "src_ip": "45.155.205.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 2150,
+              "action_or_method": "POST",
+              "uri_or_target": "/upload.php",
+              "payload_summary": "multipart/form-data; filename=\"shell.php\"; Content-Type: image/jpeg; size=1873",
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+              "attack_stage_hint": "exploitation"
+            },
+            {
+              "log_id": "LOG-20261119-1710",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:13:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "45.155.205.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 96,
+              "action_or_method": "GET",
+              "uri_or_target": "/uploads/shell.php?c=id",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+              "attack_stage_hint": "exploitation"
+            },
+            {
+              "log_id": "LOG-20261119-1711",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:15:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "45.155.205.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 88,
+              "action_or_method": "GET",
+              "uri_or_target": "/uploads/shell.php?c=whoami",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+              "attack_stage_hint": "exploitation"
+            },
+            {
+              "log_id": "LOG-20261119-1712",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:15:30Z",
+              "log_source": "zeek_http",
+              "src_ip": "45.155.205.77",
+              "src_port": 52200,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": "C17a1b2c3d4e5f6017",
+              "bytes_out": 96,
+              "action_or_method": "GET",
+              "uri_or_target": "/uploads/shell.php",
+              "payload_summary": "host=shop.anheng-lab.cn",
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+              "attack_stage_hint": "exploitation"
+            },
+            {
+              "log_id": "LOG-20261119-1713",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:20:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "45.155.205.77",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 2180,
+              "action_or_method": "GET",
+              "uri_or_target": "/uploads/shell.php?c=cat+/etc/passwd",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+              "attack_stage_hint": "exploitation"
+            },
+            {
+              "log_id": "LOG-20261119-1714",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:20:30Z",
+              "log_source": "zeek_conn",
+              "src_ip": "45.155.205.77",
+              "src_port": 52240,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": "C17b2c3d4e5f601127",
+              "bytes_out": 11200,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.15:443",
+              "payload_summary": "conn_state=SF;duration=7.4",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "exploitation"
+            },
+            {
+              "log_id": "LOG-20261119-1715",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:25:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.15",
+              "src_port": 45500,
+              "dest_ip": "45.77.128.203",
+              "dest_port": 4444,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": "C17c3d4e5f60112238",
+              "bytes_out": 2100,
+              "action_or_method": "TCP",
+              "uri_or_target": "45.77.128.203:4444",
+              "payload_summary": "conn_state=SF;duration=61.2",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "c2_callback"
+            },
+            {
+              "log_id": "LOG-20261119-1716",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:30:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.31",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 20400,
+              "action_or_method": "GET",
+              "uri_or_target": "/product/66",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261119-1717",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:35:00Z",
+              "log_source": "auth_log",
+              "src_ip": "10.0.0.66",
+              "src_port": 60310,
+              "dest_ip": "web-prod-01",
+              "dest_port": 22,
+              "asset_id": "web-prod-01",
+              "user": "ops",
+              "session_id": null,
+              "bytes_out": null,
+              "action_or_method": "login_success",
+              "uri_or_target": "sshd",
+              "payload_summary": null,
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261119-1718",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:40:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "203.0.113.88",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 10233,
+              "action_or_method": "GET",
+              "uri_or_target": "/cart",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
+              "attack_stage_hint": "benign"
+            }
+          ]
+        },
+        "triggered_by": null
+      },
+      {
+        "round": 2,
+        "tool": "get_context",
+        "args": {
+          "user": "ops",
+          "asset_id": "web-prod-01",
+          "at_time": "2026-11-19T06:25:00Z"
+        },
+        "why": "已见到认证/账号相关行为，需用行为基线与资产重要性区分定向打点与正常运维",
+        "data_source": "asset_context",
+        "returned_log_ids": [],
+        "status": "ok",
+        "total": 2,
+        "response": {
+          "meta": {
+            "reference_time": null,
+            "total": 2,
+            "data_source": "asset_context",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "config",
+            "time_base": null,
+            "time_window_applied": null,
+            "scenarios": [],
+            "scenario_time_bases": [],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": []
+          },
+          "user_profile": {
+            "user": "ops",
+            "account_type": "legit_operator",
+            "allowlisted": true,
+            "disposition_exempt": true,
+            "matched_rule": "ops",
+            "allowlist_reason": "通用运维账号",
+            "allowlist_scope": [
+              "isolate_account"
+            ],
+            "common_src_ips": [
+              "10.0.0.0/24",
+              "10.0.0.66",
+              "10.10.0.50"
+            ],
+            "allowed_assets": [
+              "web-prod-01",
+              "backup-01",
+              "nas-host-01"
+            ],
+            "source_scope_provided": true,
+            "asset_scope_provided": true,
+            "authorization_source": "config/response-policy.yaml#allowlist.users",
+            "config_source": "config/response-policy.yaml#allowlist.users"
+          },
+          "asset_context": {
+            "asset_id": "web-prod-01",
+            "hostname": "生产 Web 前端",
+            "ip": "10.0.0.15",
+            "role": "web",
+            "importance": "HIGH",
+            "criticality": "high",
+            "exposed_to_internet": true,
+            "owner": "ops-team",
+            "department": "运维",
+            "services": [
+              "http",
+              "https"
+            ],
+            "log_sources": [
+              "nginx_access",
+              "zeek_http",
+              "zeek_conn"
+            ],
+            "blast_radius": "对外主站，封禁即业务中断",
+            "whitelisted": false,
+            "whitelist_reason": null,
+            "whitelisted_ips": [
+              "10.0.0.40",
+              "127.0.0.1",
+              "10.0.0.77"
+            ],
+            "maintenance_windows": [
+              {
+                "asset_id": "web-prod-01",
+                "days": [
+                  "mon",
+                  "tue",
+                  "wed",
+                  "thu",
+                  "fri",
+                  "sat",
+                  "sun"
+                ],
+                "start": "02:00",
+                "end": "03:30",
+                "activity": "例行发布与备份",
+                "allowed_actions": [
+                  "deploy",
+                  "backup",
+                  "restart"
+                ],
+                "never_exempt": [
+                  "sql_injection",
+                  "malicious_upload",
+                  "webshell_access"
+                ]
+              },
+              {
+                "asset_id": "web-prod-01",
+                "days": [
+                  "thu"
+                ],
+                "start": "14:00",
+                "end": "14:30",
+                "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+                "allowed_actions": [
+                  "vuln_scan",
+                  "probe"
+                ],
+                "authorized_src_ips": [
+                  "10.0.0.77"
+                ],
+                "never_exempt": [
+                  "malicious_upload",
+                  "webshell_access"
+                ]
+              }
+            ],
+            "timezone": "Asia/Shanghai",
+            "in_maintenance_window": true,
+            "matched_window": {
+              "asset_id": "web-prod-01",
+              "days": [
+                "thu"
+              ],
+              "start": "14:00",
+              "end": "14:30",
+              "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+              "allowed_actions": [
+                "vuln_scan",
+                "probe"
+              ],
+              "authorized_src_ips": [
+                "10.0.0.77"
+              ],
+              "never_exempt": [
+                "malicious_upload",
+                "webshell_access"
+              ]
+            },
+            "evaluated_at": "2026-11-19T06:25:00Z",
+            "config_source": "config/assets.yaml + maintenance-windows.yaml + response-policy.yaml"
+          }
+        },
+        "triggered_by": null
+      },
+      {
+        "round": 3,
+        "tool": "search_knowledge",
+        "args": {
+          "query": "Web 上传点被写入 webshell 后如何研判与处置，是否需要封禁来源 IP",
+          "limit": 5,
+          "case_id": "CHAIN-CASE-17",
+          "attack_category": "Malicious_Upload"
+        },
+        "why": "已出现可疑行为，先取安全知识卡与已确认案例：用卡里的调查步骤决定补查哪个日志源，用错题修订提示复查易误判点",
+        "data_source": "hybrid_search",
+        "returned_log_ids": [
+          null,
+          null,
+          null
+        ],
+        "status": "ok",
+        "total": 3,
+        "response": {
+          "meta": {
+            "reference_time": null,
+            "total": 3,
+            "data_source": "hybrid_search",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/knowledge_cards(manifest-verified)+lexical",
+            "time_base": null,
+            "time_window_applied": null,
+            "scenarios": [],
+            "scenario_time_bases": [],
+            "degraded": true,
+            "retrieval_mode": "lexical_fallback",
+            "notes": [
+              "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+            ]
+          },
+          "items": [
+            {
+              "card_id": "KB-FUT-001",
+              "version": 4,
+              "card_type": "security_knowledge",
+              "title": "Web应用可疑文件上传行为识别与调查",
+              "attack_category": "Malicious_Upload",
+              "mitre_id": "T1505.003",
+              "key_indicators": [
+                "nginx_access 中同一 src_ip 在短时间内对上传 request_uri 发起异常密集的 POST 请求，request_method 与业务上传流程不符",
+                "上传审计中的文件名扩展名、Content-Type、文件大小与业务允许类型或历史分布不一致",
+                "上传响应 status、body_bytes_sent 或 request_time 偏离同一上传接口正常基线，需与应用上传结果核对",
+                "上传成功后出现对新资源 URI 的访问，访问时间、来源 IP 或 User-Agent 与正常文件访问模式不符",
+                "文件完整性审计显示 Web 可访问目录出现未经授权的新文件，且创建时间与上传请求时间吻合"
+              ],
+              "recommended_action": "block_ip_short_term",
+              "score": 0.1125,
+              "investigation_steps": [
+                "上传入口先按类型、内容和扫描结果决定能否发布。命中恶意规则时直接拒收，待判文件置于不可访问、不可执行的隔离区。",
+                "关联zeek_http记录，核对请求方法、请求时间、目标主机和上传请求特征",
+                "检查同一来源IP在上传前后是否访问异常管理接口或其他敏感路径",
+                "结合应用侧文件审核记录，确认上传文件是否符合业务类型和安全策略",
+                "在授权的安全检测环境中核实上传文件是否被服务器当作可执行资源处理，并检查相关访问审计记录"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "MITRE ATT&CK T1505.003 Web Shell; OWASP File Upload Cheat Sheet https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "文件名和声明类型仅是线索。已发布恶意文件应立即禁止访问。整 IP 封禁只针对可归属的入站攻击源并须审批。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-W3-MW-003",
+              "version": 1,
+              "card_type": "security_knowledge",
+              "title": "上传后在维护活动中访问脚本并出现外连：识别窗口内夹带的 WebShell",
+              "attack_category": "Malicious_Upload",
+              "mitre_id": "T1505.003",
+              "key_indicators": [
+                "清单外脚本被访问。",
+                "Web 进程出现异常子进程。"
+              ],
+              "recommended_action": "none",
+              "score": 0.0583,
+              "investigation_steps": [
+                "列出窗口内上传与新脚本访问。",
+                "与发布清单逐项比对。",
+                "按时间关联资产出站连接和进程审计。",
+                "缺失阶段保持未确认。"
+              ],
+              "analysis_rules": [
+                {
+                  "rule_id": "R1",
+                  "data_ids": [
+                    "D1",
+                    "D2"
+                  ],
+                  "condition": "同一资产在上传后出现对应脚本访问，随后主动连接发布清单外目的地。",
+                  "conclusion": "支持可疑多阶段链路；入站来源与出站目的地分别归因，连接本身不能确认远控指令执行。",
+                  "next_step": "用文件和进程审计核实。",
+                  "source_ids": [
+                    "SRC-MITRE-T1505-003",
+                    "SRC-REPO-WINDOWS"
+                  ]
+                }
+              ],
+              "required_data": [
+                {
+                  "data_id": "D1",
+                  "description": "Web 请求、状态与响应字节",
+                  "log_sources": [
+                    "nginx_access",
+                    "zeek_http"
+                  ],
+                  "fields": [
+                    "timestamp",
+                    "trace_id",
+                    "src_ip",
+                    "asset_id",
+                    "action_or_method",
+                    "uri_or_target",
+                    "payload_summary",
+                    "status_code",
+                    "bytes_out",
+                    "user_agent"
+                  ],
+                  "purpose": "查看原始编码请求及其时间顺序。",
+                  "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+                },
+                {
+                  "data_id": "D2",
+                  "description": "资产出站连接",
+                  "log_sources": [
+                    "zeek_conn"
+                  ],
+                  "fields": [
+                    "timestamp",
+                    "src_ip",
+                    "dest_ip",
+                    "asset_id",
+                    "dest_port",
+                    "action_or_method",
+                    "bytes_out"
+                  ],
+                  "purpose": "确认连接方向和时间顺序。",
+                  "if_missing": "缺少网络日志时只报告上传与访问阶段。"
+                }
+              ],
+              "source_reference": "https://attack.mitre.org/techniques/T1505/003/; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+              "sources": [
+                {
+                  "source_id": "SRC-MITRE-T1505-003",
+                  "title": "MITRE ATT&CK T1505.003 Web Shell",
+                  "uri": "https://attack.mitre.org/techniques/T1505/003/",
+                  "locator": "技术说明与 Detection",
+                  "accessed_at": "2026-11-29T08:00:00.000Z"
+                },
+                {
+                  "source_id": "SRC-REPO-WINDOWS",
+                  "title": "项目维护窗口配置",
+                  "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+                  "locator": "timezone、windows、never_exempt",
+                  "accessed_at": "2026-11-29T08:00:00.000Z"
+                }
+              ],
+              "applicability_limits": [
+                "合法发布也会新增脚本并访问依赖源。",
+                "关机属于禁止动作，须由人工在运维平台处理。"
+              ],
+              "error_revision_note": null,
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-W3-MW-001",
+              "version": 1,
+              "card_type": "security_knowledge",
+              "title": "维护窗口内出现注入、恶意上传或 WebShell 访问：never_exempt 行为照常告警",
+              "attack_category": "Malicious_Upload",
+              "mitre_id": null,
+              "key_indicators": [
+                "窗口内出现不可豁免类别。",
+                "UTC 与本地时间换算后才命中或脱离窗口。"
+              ],
+              "recommended_action": "none",
+              "score": 0.025,
+              "investigation_steps": [
+                "将时间换算到配置时区。",
+                "匹配资产、星期和起止时间，处理多个重叠条目。",
+                "逐条检查 never_exempt 与 allowed_actions。",
+                "保留告警并写明窗口只影响风险分。"
+              ],
+              "analysis_rules": [
+                {
+                  "rule_id": "R1",
+                  "data_ids": [
+                    "D1",
+                    "D2"
+                  ],
+                  "condition": "行为类别出现在当前匹配窗口条目的 never_exempt 中，且日志证据支持该行为。",
+                  "conclusion": "照常告警并按证据研判，不因窗口、豁免名单或运维账号而判为正常。",
+                  "next_step": "继续核查执行结果与后续活动。",
+                  "source_ids": [
+                    "SRC-REPO-WINDOWS"
+                  ]
+                }
+              ],
+              "required_data": [
+                {
+                  "data_id": "D1",
+                  "description": "Web 请求、状态与响应字节",
+                  "log_sources": [
+                    "nginx_access",
+                    "zeek_http"
+                  ],
+                  "fields": [
+                    "timestamp",
+                    "trace_id",
+                    "src_ip",
+                    "asset_id",
+                    "action_or_method",
+                    "uri_or_target",
+                    "payload_summary",
+                    "status_code",
+                    "bytes_out",
+                    "user_agent"
+                  ],
+                  "purpose": "查看原始编码请求及其时间顺序。",
+                  "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+                },
+                {
+                  "data_id": "D2",
+                  "description": "维护窗口、白名单与变更授权记录",
+                  "log_sources": [
+                    "authorization_context"
+                  ],
+                  "fields": [
+                    "asset_id",
+                    "window_start",
+                    "window_end",
+                    "timezone",
+                    "allowed_actions",
+                    "never_exempt",
+                    "authorized_src_ips",
+                    "authorization_scope"
+                  ],
+                  "purpose": "逐项核对时间、资产、来源和行为。",
+                  "if_missing": "缺少授权记录时按未获授权证明处理，不得仅凭时间段判正常。"
+                }
+              ],
+              "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+              "sources": [
+                {
+                  "source_id": "SRC-REPO-WINDOWS",
+                  "title": "项目维护窗口配置",
+                  "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+                  "locator": "timezone、windows、never_exempt",
+                  "accessed_at": "2026-11-29T08:00:00.000Z"
+                }
+              ],
+              "applicability_limits": [
+                "never_exempt 按窗口条目分别定义，例如周四 14:00-14:30 授权扫描条目只列出 malicious_upload 与 webshell_access，其中的 SQL 注入探测须另按授权来源和 vuln_scan 范围核对。",
+                "窗口是降权因子，不是免责依据。",
+                "配置可能更新，应读取调查时有效的版本。"
+              ],
+              "error_revision_note": null,
+              "corrected_steps": []
+            }
+          ]
+        },
+        "triggered_by": null,
+        "retrieval": {
+          "degraded": true,
+          "retrieval_mode": "lexical_fallback",
+          "backend": "data/knowledge_cards(manifest-verified)+lexical",
+          "hits": 3,
+          "notes": [
+            "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+          ]
+        }
+      },
+      {
+        "round": 4,
+        "tool": "query_logs",
+        "args": {
+          "case_id": "CHAIN-CASE-17",
+          "log_source": "zeek_http",
+          "limit": 50,
+          "trace_id": "CHAIN-CASE-17",
+          "time_window": "2h"
+        },
+        "why": "知识卡 KB-FUT-001 调查步骤 2「关联zeek_http记录，核对请求方法、请求时间、目标主机和上传请求特征」要求补查 zeek_http；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
+        "data_source": "dataset_replay",
+        "returned_log_ids": [
+          "LOG-20261119-1712"
+        ],
+        "status": "ok",
+        "total": 1,
+        "response": {
+          "meta": {
+            "reference_time": "2026-11-19T06:40:00+00:00",
+            "total": 1,
+            "data_source": "dataset_replay",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/full_chain_logs",
+            "time_base": "scenario_latest",
+            "time_window_applied": "2h",
+            "scenarios": [
+              "CHAIN-CASE-17"
+            ],
+            "scenario_time_bases": [
+              {
+                "trace_id": "CHAIN-CASE-17",
+                "reference_time": "2026-11-19T06:40:00+00:00",
+                "window_start": "2026-11-19T04:40:00+00:00",
+                "window_end": "2026-11-19T06:40:00+00:00",
+                "matched": 1
+              }
+            ],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": []
+          },
+          "items": [
+            {
+              "log_id": "LOG-20261119-1712",
+              "trace_id": "CHAIN-CASE-17",
+              "timestamp": "2026-11-19T06:15:30Z",
+              "log_source": "zeek_http",
+              "src_ip": "45.155.205.77",
+              "src_port": 52200,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": "C17a1b2c3d4e5f6017",
+              "bytes_out": 96,
+              "action_or_method": "GET",
+              "uri_or_target": "/uploads/shell.php",
+              "payload_summary": "host=shop.anheng-lab.cn",
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+              "attack_stage_hint": "exploitation"
+            }
+          ]
+        },
+        "triggered_by": {
+          "card_id": "KB-FUT-001",
+          "card_type": "security_knowledge",
+          "step_index": 2,
+          "step": "关联zeek_http记录，核对请求方法、请求时间、目标主机和上传请求特征",
+          "declared_log_sources": [],
+          "log_source": "zeek_http"
+        }
+      }
+    ]
+  },
+  "result": {
+    "case_id": "CHAIN-CASE-17",
+    "is_malicious": true,
+    "attack_type": "Path_Traversal_Privilege_After_Malicious_Upload",
+    "risk_level": "HIGH",
+    "attacker_ip": "45.155.205.77",
+    "victim_asset": "web-prod-01",
+    "evidence_log_ids": [
+      "LOG-20261119-1709",
+      "LOG-20261119-1710",
+      "LOG-20261119-1711",
+      "LOG-20261119-1712",
+      "LOG-20261119-1713"
+    ],
+    "attack_chain_summary": "攻击源 45.155.205.77 对 web-prod-01 实施：目录遍历/越权访问 1 次，恶意上传或 webshell 访问 5 次；攻击请求得到响应（未确认利用成功）。",
+    "recommended_action": "block_ip",
+    "requires_human_approval": true,
+    "unknown_items": "部分分类同时命中，时序不确定；主分类外的类别保留在 conclusion_basis；处置建议尚未经过人工审批，未提交处置申请；存在标注为 recon、exploitation、c2_callback 的日志，但缺少对应行为证据，仅作待查线索，未计入结论；知识检索处于降级模式（lexical_fallback，非混合检索），结论仅作本地验证参考；维护窗口 never_exempt 命中 LOG-20261119-1709、LOG-20261119-1710、LOG-20261119-1711、LOG-20261119-1712、LOG-20261119-1713，窗口不作为豁免依据。"
+  },
+  "conclusion_basis": {
+    "attack_type": {
+      "value": "Path_Traversal_Privilege_After_Malicious_Upload",
+      "segments": [
+        {
+          "code": "Path_Traversal_Privilege",
+          "log_ids": [
+            "LOG-20261119-1713"
+          ]
+        },
+        {
+          "code": "Malicious_Upload",
+          "log_ids": [
+            "LOG-20261119-1709",
+            "LOG-20261119-1710",
+            "LOG-20261119-1711",
+            "LOG-20261119-1712",
+            "LOG-20261119-1713"
+          ]
+        }
+      ]
+    },
+    "risk_level": {
+      "value": "HIGH",
+      "rule": "强特征请求得到响应（未确认利用成功）",
+      "log_ids": [
+        "LOG-20261119-1709",
+        "LOG-20261119-1710",
+        "LOG-20261119-1711",
+        "LOG-20261119-1712",
+        "LOG-20261119-1713"
+      ]
+    },
+    "attacker_ip": {
+      "value": "45.155.205.77",
+      "log_ids": [
+        "LOG-20261119-1709",
+        "LOG-20261119-1710",
+        "LOG-20261119-1711",
+        "LOG-20261119-1712",
+        "LOG-20261119-1713"
+      ]
+    },
+    "summary": {
+      "text": "攻击源 45.155.205.77 对 web-prod-01 实施：目录遍历/越权访问 1 次，恶意上传或 webshell 访问 5 次；攻击请求得到响应（未确认利用成功）。",
+      "stage_counts": {
+        "Malicious_Upload": 5,
+        "Path_Traversal_Privilege": 1
+      }
+    }
+  },
+  "context_decision": {
+    "available": true,
+    "authorized": false,
+    "checks": {
+      "账号已登记": true,
+      "账号类型可执行该操作": true,
+      "来源 IP 符合授权范围": true,
+      "目标资产在授权范围": true,
+      "全部行为在维护窗口内": false,
+      "资产已登记": true,
+      "所有扫描源、资产、时间窗和行为均在扫描授权范围": true,
+      "未命中窗口禁止豁免行为": false
+    },
+    "failed": [
+      "全部行为在维护窗口内",
+      "未命中窗口禁止豁免行为"
+    ],
+    "notes": [
+      "1 条账号行为落在维护窗口外（2026-11-19T06:35:00Z）",
+      "维护窗口 never_exempt 命中（窗口不构成豁免）：malicious_upload@LOG-20261119-1709、malicious_upload@LOG-20261119-1710、malicious_upload@LOG-20261119-1711、malicious_upload@LOG-20261119-1712、malicious_upload@LOG-20261119-…(共 204 字)"
+    ],
+    "subjects": [
+      "ops"
+    ],
+    "evidence": {
+      "account_type": "legit_operator",
+      "allowed_src_ips": [
+        "10.0.0.0/24",
+        "10.0.0.66",
+        "10.10.0.50"
+      ],
+      "allowed_assets": [
+        "web-prod-01",
+        "backup-01",
+        "nas-host-01"
+      ],
+      "source_scope_provided": true,
+      "asset_scope_provided": true,
+      "disposition_exempt": true,
+      "observed_src_ips": [
+        "10.0.0.66"
+      ],
+      "observed_assets": [
+        "web-prod-01"
+      ],
+      "evaluated_at": "2026-11-19T06:25:00Z",
+      "maintenance_windows": [
+        {
+          "asset_id": "web-prod-01",
+          "days": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "start": "02:00",
+          "end": "03:30",
+          "activity": "例行发布与备份",
+          "allowed_actions": [
+            "deploy",
+            "backup",
+            "restart"
+          ],
+          "never_exempt": [
+            "sql_injection",
+            "malicious_upload",
+            "webshell_access"
+          ]
+        },
+        {
+          "asset_id": "web-prod-01",
+          "days": [
+            "thu"
+          ],
+          "start": "14:00",
+          "end": "14:30",
+          "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+          "allowed_actions": [
+            "vuln_scan",
+            "probe"
+          ],
+          "authorized_src_ips": [
+            "10.0.0.77"
+          ],
+          "never_exempt": [
+            "malicious_upload",
+            "webshell_access"
+          ]
+        }
+      ],
+      "authorized_scan_logs": [
+        {
+          "log_id": "LOG-20261119-1701",
+          "src_ip": "10.0.0.77",
+          "asset_id": "web-prod-01",
+          "timestamp": "2026-11-19T06:05:00Z",
+          "window": {
+            "asset_id": "web-prod-01",
+            "days": [
+              "thu"
+            ],
+            "start": "14:00",
+            "end": "14:30",
+            "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+            "allowed_actions": [
+              "vuln_scan",
+              "probe"
+            ],
+            "authorized_src_ips": [
+              "10.0.0.77"
+            ],
+            "never_exempt": [
+              "malicious_upload",
+              "webshell_access"
+            ]
+          }
+        },
+        {
+          "log_id": "LOG-20261119-1702",
+          "src_ip": "10.0.0.77",
+          "asset_id": "web-prod-01",
+          "timestamp": "2026-11-19T06:05:10Z",
+          "window": {
+            "asset_id": "web-prod-01",
+            "days": [
+              "thu"
+            ],
+            "start": "14:00",
+            "end": "14:30",
+            "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+            "allowed_actions": [
+              "vuln_scan",
+              "probe"
+            ],
+            "authorized_src_ips": [
+              "10.0.0.77"
+            ],
+            "never_exempt": [
+              "malicious_upload",
+              "webshell_access"
+            ]
+          }
+        },
+        {
+          "log_id": "LOG-20261119-1703",
+          "src_ip": "10.0.0.77",
+          "asset_id": "web-prod-01",
+          "timestamp": "2026-11-19T06:05:20Z",
+          "window": {
+            "asset_id": "web-prod-01",
+            "days": [
+              "thu"
+            ],
+            "start": "14:00",
+            "end": "14:30",
+            "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+            "allowed_actions": [
+              "vuln_scan",
+              "probe"
+            ],
+            "authorized_src_ips": [
+              "10.0.0.77"
+            ],
+            "never_exempt": [
+              "malicious_upload",
+              "webshell_access"
+            ]
+          }
+        },
+        {
+          "log_id": "LOG-20261119-1704",
+          "src_ip": "10.0.0.77",
+          "asset_id": "web-prod-01",
+          "timestamp": "2026-11-19T06:05:30Z",
+          "window": {
+            "asset_id": "web-prod-01",
+            "days": [
+              "thu"
+            ],
+            "start": "14:00",
+            "end": "14:30",
+            "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+            "allowed_actions": [
+              "vuln_scan",
+              "probe"
+            ],
+            "authorized_src_ips": [
+              "10.0.0.77"
+            ],
+            "never_exempt": [
+              "malicious_upload",
+              "webshell_access"
+            ]
+          }
+        },
+        {
+          "log_id": "LOG-20261119-1705",
+          "src_ip": "10.0.0.77",
+          "asset_id": "web-prod-01",
+          "timestamp": "2026-11-19T06:06:00Z",
+          "window": {
+            "asset_id": "web-prod-01",
+            "days": [
+              "thu"
+            ],
+            "start": "14:00",
+            "end": "14:30",
+            "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+            "allowed_actions": [
+              "vuln_scan",
+              "probe"
+            ],
+            "authorized_src_ips": [
+              "10.0.0.77"
+            ],
+            "never_exempt": [
+              "malicious_upload",
+              "webshell_access"
+            ]
+          }
+        },
+        {
+          "log_id": "LOG-20261119-1706",
+          "src_ip": "10.0.0.77",
+          "asset_id": "web-prod-01",
+          "timestamp": "2026-11-19T06:08:00Z",
+          "window": {
+            "asset_id": "web-prod-01",
+            "days": [
+              "thu"
+            ],
+            "start": "14:00",
+            "end": "14:30",
+            "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+            "allowed_actions": [
+              "vuln_scan",
+              "probe"
+            ],
+            "authorized_src_ips": [
+              "10.0.0.77"
+            ],
+            "never_exempt": [
+              "malicious_upload",
+              "webshell_access"
+            ]
+          }
+        },
+        {
+          "log_id": "LOG-20261119-1707",
+          "src_ip": "10.0.0.77",
+          "asset_id": "web-prod-01",
+          "timestamp": "2026-11-19T06:10:00Z",
+          "window": {
+            "asset_id": "web-prod-01",
+            "days": [
+              "thu"
+            ],
+            "start": "14:00",
+            "end": "14:30",
+            "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+            "allowed_actions": [
+              "vuln_scan",
+              "probe"
+            ],
+            "authorized_src_ips": [
+              "10.0.0.77"
+            ],
+            "never_exempt": [
+              "malicious_upload",
+              "webshell_access"
+            ]
+          }
+        }
+      ],
+      "never_exempt_hits": [
+        {
+          "log_id": "LOG-20261119-1709",
+          "code": "malicious_upload",
+          "kinds": [
+            "Malicious_Upload"
+          ],
+          "window": {
+            "start": "14:00",
+            "end": "14:30",
+            "days": [
+              "thu"
+            ]
+          },
+          "timestamp": "2026-11-19T06:12:30Z"
+        },
+        {
+          "log_id": "LOG-20261119-1710",
+          "code": "malicious_upload",
+          "kinds": [
+            "Malicious_Upload"
+          ],
+          "window": {
+            "start": "14:00",
+            "end": "14:30",
+            "days": [
+              "thu"
+            ]
+          },
+          "timestamp": "2026-11-19T06:13:00Z"
+        },
+        {
+          "log_id": "LOG-20261119-1711",
+          "code": "malicious_upload",
+          "kinds": [
+            "Malicious_Upload"
+          ],
+          "window": {
+            "start": "14:00",
+            "end": "14:30",
+            "days": [
+              "thu"
+            ]
+          },
+          "timestamp": "2026-11-19T06:15:00Z"
+        },
+        {
+          "log_id": "LOG-20261119-1712",
+          "code": "malicious_upload",
+          "kinds": [
+            "Malicious_Upload"
+          ],
+          "window": {
+            "start": "14:00",
+            "end": "14:30",
+            "days": [
+              "thu"
+            ]
+          },
+          "timestamp": "2026-11-19T06:15:30Z"
+        },
+        {
+          "log_id": "LOG-20261119-1713",
+          "code": "malicious_upload",
+          "kinds": [
+            "Malicious_Upload"
+          ],
+          "window": {
+            "start": "14:00",
+            "end": "14:30",
+            "days": [
+              "thu"
+            ]
+          },
+          "timestamp": "2026-11-19T06:20:00Z"
+        }
+      ],
+      "per_log_in_window": {
+        "2026-11-19T06:35:00Z": false
+      }
+    }
+  },
+  "checks": {
+    "schema_valid": true,
+    "verify_ok": true,
+    "verify_problems": [],
+    "evidence_count": 5,
+    "evidence_all_registered": true,
+    "unregistered_evidence": [],
+    "requires_human_approval": true,
+    "recommended_action": "block_ip"
+  },
+  "evaluation": {
+    "truth_case_id": "CHAIN-CASE-17",
+    "malicious_match": true,
+    "risk_match": true,
+    "truth_attack_type": "Malicious_Upload_After_Scan",
+    "normalized_truth_attack_type": "Malicious_Upload_After_Scan",
+    "truth_normalization_rule": null,
+    "attack_type_exact_match": false,
+    "attack_type_covers_truth": false,
+    "attacker_ip_match": true,
+    "evidence_recall": 0.75,
+    "evidence_hit": 3,
+    "evidence_truth_total": 4,
+    "note": "仅作独立评测对照，未参与调查过程"
+  },
+  "rag": {
+    "retrieval_state": "degraded",
+    "state": "degraded",
+    "retrieval_mode": "lexical_fallback",
+    "backend": "data/knowledge_cards(manifest-verified)+lexical",
+    "degraded": true,
+    "hits": 3,
+    "error_code": null,
+    "error_message": null,
+    "notes": [
+      "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+    ],
+    "cards_used": [
+      {
+        "card_id": "KB-FUT-001",
+        "card_type": "security_knowledge",
+        "attack_category": "Malicious_Upload",
+        "score": 0.1125,
+        "has_error_revision_note": true
+      },
+      {
+        "card_id": "KB-W3-MW-003",
+        "card_type": "security_knowledge",
+        "attack_category": "Malicious_Upload",
+        "score": 0.0583,
+        "has_error_revision_note": false
+      },
+      {
+        "card_id": "KB-W3-MW-001",
+        "card_type": "security_knowledge",
+        "attack_category": "Malicious_Upload",
+        "score": 0.025,
+        "has_error_revision_note": false
+      }
+    ],
+    "card_triggered_queries": [
+      {
+        "round": 4,
+        "card_id": "KB-FUT-001",
+        "card_type": "security_knowledge",
+        "step_index": 2,
+        "step": "关联zeek_http记录，核对请求方法、请求时间、目标主机和上传请求特征",
+        "declared_log_sources": [],
+        "log_source": "zeek_http",
+        "returned_total": 1,
+        "new_log_ids": 0,
+        "status": "ok"
+      }
+    ],
+    "revision_checks": []
+  },
+  "evidence_plan": [
+    {
+      "group": "attack",
+      "log_ids": [
+        "LOG-20261119-1709",
+        "LOG-20261119-1710",
+        "LOG-20261119-1711",
+        "LOG-20261119-1712",
+        "LOG-20261119-1713"
+      ],
+      "count": 5
+    }
+  ]
+}

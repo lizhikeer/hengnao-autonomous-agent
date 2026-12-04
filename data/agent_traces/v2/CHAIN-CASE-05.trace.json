@@ -1,19 +1,19 @@
 {
   "case_id": "CHAIN-CASE-05",
   "run": {
-    "run_id": "20261119T102510Z",
-    "started_at": "2026-11-19T10:25:10.170777+00:00",
-    "finished_at": "2026-11-19T10:25:10.361666+00:00",
-    "duration_ms": 190,
+    "run_id": "20261130T005353Z",
+    "started_at": "2026-11-30T00:53:53.462857+00:00",
+    "finished_at": "2026-11-30T00:53:53.466871+00:00",
+    "duration_ms": 4,
     "controller": "rule_based_v2_controller",
     "origin": "local_replay",
     "env": {
       "data_source_mode": "dataset_replay",
-      "search_mode": "auto"
+      "search_mode": "lexical_fallback"
     },
     "code_version": {
-      "commit": "7ae6463",
-      "branch": "feature/w3-v2-investigation-rag-response",
+      "commit": "c54c36f",
+      "branch": "main",
       "dirty_worktree": true
     },
     "dataset": "data/full_chain_logs",
@@ -598,7 +598,7 @@
           "query": "目录遍历与编号越权批量读取数据如何研判与处置",
           "limit": 5,
           "case_id": "CHAIN-CASE-05",
-          "attack_category": "File_Upload_Traversal"
+          "attack_category": "Path_Traversal_Privilege"
         },
         "why": "已出现可疑行为，先取安全知识卡与已确认案例：用卡里的调查步骤决定补查哪个日志源，用错题修订提示复查易误判点",
         "data_source": "hybrid_search",
@@ -617,22 +617,85 @@
             "data_source": "hybrid_search",
             "mock": false,
             "backend_available": true,
-            "dataset": "bge-small-zh-v1.5+qdrant+fts5+rrf",
+            "dataset": "data/knowledge_cards(manifest-verified)+lexical",
             "time_base": null,
             "time_window_applied": null,
             "scenarios": [],
             "scenario_time_bases": [],
-            "degraded": false,
-            "retrieval_mode": "hybrid",
-            "notes": []
+            "degraded": true,
+            "retrieval_mode": "lexical_fallback",
+            "notes": [
+              "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+            ]
           },
           "items": [
             {
-              "card_id": "KB-FUT-003",
+              "card_id": "KB-XSS-003",
               "version": 3,
               "card_type": "security_knowledge",
+              "title": "文件包含与路径遍历异常访问行为识别",
+              "attack_category": "Path_Traversal_Privilege",
+              "mitre_id": "T1190",
+              "key_indicators": [
+                "nginx_access 中 request_uri 出现 ../ 或其 URL 编码形式，且访问目标偏离正常业务路由",
+                "请求路径出现 /.git/config、/.env 等敏感配置资源标识，需要核实服务器实际资源访问结果",
+                "同一来源 IP 反复访问非正常业务目录或文件资源，status 出现连续 403、404 或 500",
+                "多个请求呈现相似的异常路径变化和请求参数特征",
+                "服务器文件访问审计记录显示相关请求时间附近出现非预期文件读取行为"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.0643,
+              "investigation_steps": [
+                "检索 nginx_access，统计异常路径请求的来源 IP、request_uri、请求时间和 status",
+                "关联 zeek_http 记录，分析请求路径、参数和访问顺序",
+                "核对目标资源是否属于正常业务文件，并检查相关访问是否经过授权",
+                "结合服务器文件访问审计记录，确认是否存在越权读取或非预期文件访问",
+                "检查敏感配置文件是否实际暴露，并核实是否存在信息泄露影响"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "OWASP Web Security Testing Guide - Path Traversal; MITRE ATT&CK T1190 https://attack.mitre.org/techniques/T1190/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "正常文件下载、图片访问、静态资源加载和目录映射也可能产生相似路径特征。应结合业务路由规则、资源权限和实际访问结果排除误报。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-WSTG-009",
+              "version": 2,
+              "card_type": "security_knowledge",
+              "title": "水平越权访问异常识别与调查",
+              "attack_category": "Authorization_Failure",
+              "mitre_id": null,
+              "key_indicators": [
+                "普通用户访问记录中出现不属于其账户或组织的资源标识",
+                "同一账户在短时间内访问大量不同用户的资源",
+                "资源访问返回成功，但应用审计记录显示请求用户与资源所有者不一致",
+                "同一用户对多个资源执行异常读取、修改或删除操作"
+              ],
+              "recommended_action": "block_ip_short_term",
+              "score": 0.0524,
+              "investigation_steps": [
+                "核对请求用户身份、资源标识、请求时间和访问结果",
+                "通过应用授权日志确认请求用户是否具有目标资源的访问权限",
+                "检查资源所有者、所属组织和用户角色之间的关系",
+                "关联应用审计日志，判断是否存在未授权的数据读取或修改",
+                "排除管理员代办、共享资源和正常业务授权场景"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "OWASP Web Security Testing Guide v4.2 - Testing for Insecure Direct Object References; OWASP Top 10 A01:2021 Broken Access Control https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/05-Aut…(共 219 字)",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "共享资源、组织协作和管理员授权操作可能导致用户访问其他账户创建的资源。不能仅凭资源所有者与请求用户不同判定越权。 仅在日志与对象级授权审计确认发生未授权访问后，才对来源申请短时封禁；需保留对象、账户和请求证据并经人工审批。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-FUT-003",
+              "version": 4,
+              "card_type": "security_knowledge",
               "title": "路径穿越异常请求识别与调查",
-              "attack_category": "File_Upload_Traversal",
+              "attack_category": "Path_Traversal_Privilege",
               "mitre_id": "T1190",
               "key_indicators": [
                 "nginx_access 的 request_uri 或参数中出现目录跳转及其 URL 编码变体，且不符合应用正常路由格式",
@@ -641,8 +704,8 @@
                 "相关请求的 body_bytes_sent 与同一资源正常响应大小明显不同，需结合响应内容审计核实",
                 "文件访问审计显示请求时间附近读取了应用授权范围之外的文件资源"
               ],
-              "recommended_action": "rate_limit_ip",
-              "score": 1.0,
+              "recommended_action": "rate_limit",
+              "score": 0.0357,
               "investigation_steps": [
                 "检索nginx访问日志，定位包含异常路径特征的请求并统计来源IP、请求路径和状态码",
                 "关联zeek_http记录，核对请求时间、请求方法、目标主机和请求参数特征",
@@ -652,114 +715,53 @@
               ],
               "analysis_rules": [],
               "required_data": [],
-              "source_reference": "MITRE ATT&CK T1190 Exploit Public-Facing Application; OWASP Path Traversal",
+              "source_reference": "MITRE ATT&CK T1190 Exploit Public-Facing Application; OWASP Path Traversal https://attack.mitre.org/techniques/T1190/",
               "sources": [],
               "applicability_limits": [],
               "error_revision_note": "正常文件路径、URL编码和应用路由规则可能产生相似字符串。应结合服务器路径规范化后的实际访问结果和权限校验记录判断，避免仅凭单个特殊字符触发告警。T1190应在有证据表明存在针对公开应用的利用行为时使用。",
               "corrected_steps": []
             },
             {
-              "card_id": "KB-FUT-004",
-              "version": 3,
+              "card_id": "KB-WSTG-010",
+              "version": 2,
               "card_type": "security_knowledge",
-              "title": "Slowloris异常连接与服务资源耗尽识别",
-              "attack_category": "File_Upload_Traversal",
-              "mitre_id": "T1499.001",
+              "title": "垂直权限提升风险识别与调查",
+              "attack_category": "Privilege_Escalation",
+              "mitre_id": null,
               "key_indicators": [
-                "Web 服务 active_connections 或并发连接数持续高于正常业务基线，且与正常请求量增长不匹配",
-                "连接日志显示部分客户端连接 duration 异常增长，连接释放速度下降且请求处理未正常完成",
-                "nginx_access 的 request_time 或 upstream_response_time 持续升高，正常请求出现超时或 5xx 响应",
-                "同一 src_ip 或少量来源维持大量长连接，连接建立与请求完成数量明显失衡",
-                "异常连接时间窗口内 CPU、内存、文件描述符或服务可用性指标同步恶化"
+                "低权限账户访问通常仅允许管理员使用的业务接口",
+                "普通用户执行角色分配、账户管理或系统配置等敏感操作",
+                "账户角色或权限发生变化，但缺少对应的授权审批记录",
+                "应用审计日志显示操作成功，但执行账户不具备相应权限"
               ],
-              "recommended_action": "rate_limit_ip",
-              "score": 0.9684979838709676,
+              "recommended_action": "isolate_account",
+              "score": 0.0095,
               "investigation_steps": [
-                "检索zeek_conn连接记录，统计来源IP、连接持续时间和并发连接变化",
-                "关联nginx访问日志，检查异常时间窗口内请求数量、响应状态码和响应延迟",
-                "对比异常发生前后的正常业务访问基线，判断是否存在异常连接集中现象",
-                "核实服务器资源监控和业务运行情况，判断服务性能下降是否与连接异常相关",
-                "检查负载均衡、反向代理和服务端连接管理日志，确认异常连接的影响范围"
+                "核对异常操作发生时的账户身份和角色信息",
+                "对照权限矩阵确认该账户是否具有对应操作权限",
+                "检查角色变更记录和管理审批记录",
+                "关联应用审计日志，确认敏感操作是否实际执行成功",
+                "检查相关账户是否存在异常权限变更或配置错误"
               ],
               "analysis_rules": [],
               "required_data": [],
-              "source_reference": "MITRE ATT&CK T1499.001 OS Exhaustion Flood; OWASP Denial of Service Cheat Sheet",
+              "source_reference": "OWASP Web Security Testing Guide v4.2 - Testing for Privilege Escalation; OWASP Top 10 A01:2021 Broken Access Control https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/05-Authorization_Te…(共 206 字)",
               "sources": [],
               "applicability_limits": [],
-              "error_revision_note": "网络波动、客户端网络质量较差和业务高峰也可能造成连接持续时间增加。应结合并发连接数量、请求完成情况和服务器资源指标判断，不能仅凭连接时间长短认定攻击。该卡片属于服务可用性异常研判，与文件上传和路径遍历分类的关联需要维护者确认。",
-              "corrected_steps": []
-            },
-            {
-              "card_id": "KB-FUT-002",
-              "version": 3,
-              "card_type": "security_knowledge",
-              "title": "敏感目录与备份文件异常探测识别",
-              "attack_category": "File_Upload_Traversal",
-              "mitre_id": "T1083",
-              "key_indicators": [
-                "nginx_access 中同一 src_ip 在短时间内请求多个不同的敏感路径，request_uri 包含备份、配置或管理资源名称",
-                "同一来源连续请求大量不存在或禁止访问的 URI，status 集中出现 404/403，且路径枚举规律明显",
-                "请求的 request_method、User-Agent 和请求间隔高度重复，偏离正常浏览器访问行为",
-                "相同 src_ip 对多个无关目录持续探测，URI 数量和请求频率显著高于正常用户基线",
-                "探测序列中出现 status=200 或异常 body_bytes_sent，需确认敏感资源是否实际返回内容"
-              ],
-              "recommended_action": "rate_limit_ip",
-              "score": 0.9684979838709676,
-              "investigation_steps": [
-                "检索nginx访问日志，统计异常来源IP访问的路径数量、请求频率和状态码分布",
-                "关联zeek_http记录，核对请求时间、目标主机和异常路径特征",
-                "对比同一来源IP的正常业务访问记录，判断是否存在集中式资源探测行为",
-                "检查相关资源是否对外暴露，并核实是否存在敏感信息访问成功的记录",
-                "结合运维扫描计划、爬虫身份和业务访问白名单排除合法访问"
-              ],
-              "analysis_rules": [],
-              "required_data": [],
-              "source_reference": "MITRE ATT&CK T1083 File and Directory Discovery; OWASP Web Security Testing Guide",
-              "sources": [],
-              "applicability_limits": [],
-              "error_revision_note": "搜索引擎爬虫、网站监测程序和合法运维扫描也可能访问大量路径。应结合爬虫身份、授权扫描记录、请求规律和访问结果综合判断。",
-              "corrected_steps": []
-            },
-            {
-              "card_id": "KB-FUT-001",
-              "version": 3,
-              "card_type": "security_knowledge",
-              "title": "Web应用可疑文件上传行为识别与调查",
-              "attack_category": "File_Upload_Traversal",
-              "mitre_id": "T1505.003",
-              "key_indicators": [
-                "nginx_access 中同一 src_ip 在短时间内对上传 request_uri 发起异常密集的 POST 请求，request_method 与业务上传流程不符",
-                "上传审计中的文件名扩展名、Content-Type、文件大小与业务允许类型或历史分布不一致",
-                "上传响应 status、body_bytes_sent 或 request_time 偏离同一上传接口正常基线，需与应用上传结果核对",
-                "上传成功后出现对新资源 URI 的访问，访问时间、来源 IP 或 User-Agent 与正常文件访问模式不符",
-                "文件完整性审计显示 Web 可访问目录出现未经授权的新文件，且创建时间与上传请求时间吻合"
-              ],
-              "recommended_action": "block_ip_short_term",
-              "score": 0.9682539682539681,
-              "investigation_steps": [
-                "检索nginx访问日志，统计上传接口的请求来源、请求频率、状态码和访问路径",
-                "关联zeek_http记录，核对请求方法、请求时间、目标主机和上传请求特征",
-                "检查同一来源IP在上传前后是否访问异常管理接口或其他敏感路径",
-                "结合应用侧文件审核记录，确认上传文件是否符合业务类型和安全策略",
-                "在授权的安全检测环境中核实上传文件是否被服务器当作可执行资源处理，并检查相关访问审计记录"
-              ],
-              "analysis_rules": [],
-              "required_data": [],
-              "source_reference": "MITRE ATT&CK T1505.003 Web Shell; OWASP File Upload Cheat Sheet",
-              "sources": [],
-              "applicability_limits": [],
-              "error_revision_note": "正常业务可能上传压缩包、图片或其他特殊格式文件。不能仅凭文件扩展名或Content-Type判定为恶意文件，应结合业务白名单、上传后的访问行为和安全审核结果判断。T1505.003仅适用于有证据支持Web Shell行为的情况。 仅在确认恶意文件已上传并可被服务器执行，或存在 WebShell 证据后，才申请短时封禁；需保全文件、进程和访问证据并经人工审批。",
+              "error_revision_note": "临时授权、管理员代操作和业务角色调整可能产生类似日志。应结合审批记录、权限矩阵和实际操作结果判断。 仅在确认账户实施未授权高权限操作后申请账户隔离；需核实账户归属、授权变更和操作审计并经人工审批。",
               "corrected_steps": []
             }
           ]
         },
         "triggered_by": null,
         "retrieval": {
-          "degraded": false,
-          "retrieval_mode": "hybrid",
-          "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf",
+          "degraded": true,
+          "retrieval_mode": "lexical_fallback",
+          "backend": "data/knowledge_cards(manifest-verified)+lexical",
           "hits": 4,
-          "notes": []
+          "notes": [
+            "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+          ]
         }
       },
       {
@@ -772,7 +774,7 @@
           "trace_id": "CHAIN-CASE-05",
           "time_window": "2h"
         },
-        "why": "知识卡 KB-FUT-003 调查步骤 1「检索nginx访问日志，定位包含异常路径特征的请求并统计来源IP、请求路径和状态码」要求补查 nginx_access；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
+        "why": "知识卡 KB-XSS-003 调查步骤 1「检索 nginx_access，统计异常路径请求的来源 IP、request_uri、请求时间和 status」要求补查 nginx_access；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
         "data_source": "dataset_replay",
         "returned_log_ids": [
           "LOG-20261103-0501",
@@ -1144,10 +1146,10 @@
           ]
         },
         "triggered_by": {
-          "card_id": "KB-FUT-003",
+          "card_id": "KB-XSS-003",
           "card_type": "security_knowledge",
           "step_index": 1,
-          "step": "检索nginx访问日志，定位包含异常路径特征的请求并统计来源IP、请求路径和状态码",
+          "step": "检索 nginx_access，统计异常路径请求的来源 IP、request_uri、请求时间和 status",
           "declared_log_sources": [],
           "log_source": "nginx_access"
         }
@@ -1162,7 +1164,7 @@
           "trace_id": "CHAIN-CASE-05",
           "time_window": "2h"
         },
-        "why": "知识卡 KB-FUT-003 调查步骤 2「关联zeek_http记录，核对请求时间、请求方法、目标主机和请求参数特征」要求补查 zeek_http；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
+        "why": "知识卡 KB-XSS-003 调查步骤 2「关联 zeek_http 记录，分析请求路径、参数和访问顺序」要求补查 zeek_http；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
         "data_source": "dataset_replay",
         "returned_log_ids": [
           "LOG-20261103-0510"
@@ -1219,10 +1221,10 @@
           ]
         },
         "triggered_by": {
-          "card_id": "KB-FUT-003",
+          "card_id": "KB-XSS-003",
           "card_type": "security_knowledge",
           "step_index": 2,
-          "step": "关联zeek_http记录，核对请求时间、请求方法、目标主机和请求参数特征",
+          "step": "关联 zeek_http 记录，分析请求路径、参数和访问顺序",
           "declared_log_sources": [],
           "log_source": "zeek_http"
         }
@@ -1252,7 +1254,7 @@
     "attack_chain_summary": "攻击源 203.0.113.147 对 web-prod-01 实施：目录遍历/越权访问 11 次；攻击请求得到响应（未确认利用成功）。",
     "recommended_action": "block_ip",
     "requires_human_approval": true,
-    "unknown_items": "处置建议尚未经过人工审批，未提交处置申请；存在标注为 exploitation 的日志，但缺少对应行为证据，仅作待查线索，未计入结论。"
+    "unknown_items": "处置建议尚未经过人工审批，未提交处置申请；存在标注为 exploitation 的日志，但缺少对应行为证据，仅作待查线索，未计入结论；知识检索处于降级模式（lexical_fallback，非混合检索），结论仅作本地验证参考。"
   },
   "conclusion_basis": {
     "attack_type": {
@@ -1436,45 +1438,47 @@
     "note": "仅作独立评测对照，未参与调查过程"
   },
   "rag": {
-    "retrieval_state": "ok",
-    "state": "ok",
-    "retrieval_mode": "hybrid",
-    "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf",
-    "degraded": false,
+    "retrieval_state": "degraded",
+    "state": "degraded",
+    "retrieval_mode": "lexical_fallback",
+    "backend": "data/knowledge_cards(manifest-verified)+lexical",
+    "degraded": true,
     "hits": 4,
     "error_code": null,
     "error_message": null,
-    "notes": [],
+    "notes": [
+      "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+    ],
     "cards_used": [
+      {
+        "card_id": "KB-XSS-003",
+        "card_type": "security_knowledge",
+        "attack_category": "Path_Traversal_Privilege",
+        "score": 0.0643,
+        "has_error_revision_note": true
+      },
+      {
+        "card_id": "KB-WSTG-009",
+        "card_type": "security_knowledge",
+        "attack_category": "Authorization_Failure",
+        "score": 0.0524,
+        "has_error_revision_note": true
+      },
       {
         "card_id": "KB-FUT-003",
         "card_type": "security_knowledge",
-        "attack_category": "File_Upload_Traversal",
-        "score": 1.0,
-        "has_error_revision_note": true
-      },
-      {
-        "card_id": "KB-FUT-004",
-        "card_type": "security_knowledge",
-        "attack_category": "File_Upload_Traversal",
-        "score": 0.9684979838709676,
-        "has_error_revision_note": true
-      },
-      {
-        "card_id": "KB-FUT-002",
-        "card_type": "security_knowledge",
-        "attack_category": "File_Upload_Traversal",
-        "score": 0.9684979838709676,
+        "attack_category": "Path_Traversal_Privilege",
+        "score": 0.0357,
         "has_error_revision_note": true
       }
     ],
     "card_triggered_queries": [
       {
         "round": 4,
-        "card_id": "KB-FUT-003",
+        "card_id": "KB-XSS-003",
         "card_type": "security_knowledge",
         "step_index": 1,
-        "step": "检索nginx访问日志，定位包含异常路径特征的请求并统计来源IP、请求路径和状态码",
+        "step": "检索 nginx_access，统计异常路径请求的来源 IP、request_uri、请求时间和 status",
         "declared_log_sources": [],
         "log_source": "nginx_access",
         "returned_total": 16,
@@ -1483,10 +1487,10 @@
       },
       {
         "round": 5,
-        "card_id": "KB-FUT-003",
+        "card_id": "KB-XSS-003",
         "card_type": "security_knowledge",
         "step_index": 2,
-        "step": "关联zeek_http记录，核对请求时间、请求方法、目标主机和请求参数特征",
+        "step": "关联 zeek_http 记录，分析请求路径、参数和访问顺序",
         "declared_log_sources": [],
         "log_source": "zeek_http",
         "returned_total": 1,
@@ -1494,16 +1498,7 @@
         "status": "ok"
       }
     ],
-    "revision_checks": [
-      {
-        "card_id": "KB-FUT-002",
-        "note": "搜索引擎爬虫、网站监测程序和合法运维扫描也可能访问大量路径。应结合爬虫身份、授权扫描记录、请求规律和访问结果综合判断。",
-        "check": "benign_context_check",
-        "check_description": "按错题提示复查：先排除备份/合法运维/授权扫描等正常业务，再定性",
-        "outcome": "no_match",
-        "detail": "未命中授权扫描/维护窗口范围"
-      }
-    ]
+    "revision_checks": []
   },
   "evidence_plan": [
     {

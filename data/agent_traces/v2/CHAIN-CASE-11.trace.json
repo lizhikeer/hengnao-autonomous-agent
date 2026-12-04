@@ -1,0 +1,986 @@
+{
+  "case_id": "CHAIN-CASE-11",
+  "run": {
+    "run_id": "20261130T005355Z",
+    "started_at": "2026-11-30T00:53:55.142453+00:00",
+    "finished_at": "2026-11-30T00:53:55.150450+00:00",
+    "duration_ms": 7,
+    "controller": "rule_based_v2_controller",
+    "origin": "local_replay",
+    "env": {
+      "data_source_mode": "dataset_replay",
+      "search_mode": "lexical_fallback"
+    },
+    "code_version": {
+      "commit": "c54c36f",
+      "branch": "main",
+      "dirty_worktree": true
+    },
+    "dataset": "data/full_chain_logs",
+    "data_source": "dataset_replay",
+    "rounds": 5,
+    "seed": {
+      "case_id": "CHAIN-CASE-11",
+      "trace_id": "CHAIN-CASE-11"
+    },
+    "step_status_counts": {
+      "ok": 5,
+      "empty": 0,
+      "error": 0
+    }
+  },
+  "trace": {
+    "steps": [
+      {
+        "round": 1,
+        "tool": "query_logs",
+        "args": {
+          "case_id": "CHAIN-CASE-11",
+          "trace_id": "CHAIN-CASE-11",
+          "limit": 50
+        },
+        "why": "以线索 trace_id 拉取同一攻击故事链的全阶段日志",
+        "data_source": "dataset_replay",
+        "returned_log_ids": [
+          "LOG-20261117-1117",
+          "LOG-20261117-1118",
+          "LOG-20261117-1119",
+          "LOG-20261117-1120"
+        ],
+        "status": "ok",
+        "total": 4,
+        "response": {
+          "meta": {
+            "reference_time": "2026-11-18T00:10:00+00:00",
+            "total": 4,
+            "data_source": "dataset_replay",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/full_chain_logs",
+            "time_base": "scenario_latest",
+            "time_window_applied": "1h",
+            "scenarios": [
+              "CHAIN-CASE-11"
+            ],
+            "scenario_time_bases": [
+              {
+                "trace_id": "CHAIN-CASE-11",
+                "reference_time": "2026-11-18T00:10:00+00:00",
+                "window_start": "2026-11-17T23:10:00+00:00",
+                "window_end": "2026-11-18T00:10:00+00:00",
+                "matched": 4
+              }
+            ],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": []
+          },
+          "items": [
+            {
+              "log_id": "LOG-20261117-1117",
+              "trace_id": "CHAIN-CASE-11",
+              "timestamp": "2026-11-17T23:10:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.31",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 5120,
+              "action_or_method": "GET",
+              "uri_or_target": "/",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261117-1118",
+              "trace_id": "CHAIN-CASE-11",
+              "timestamp": "2026-11-17T23:40:22Z",
+              "log_source": "zeek_conn",
+              "src_ip": "198.51.100.140",
+              "src_port": 52310,
+              "dest_ip": "10.0.0.20",
+              "dest_port": 22,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": "C122233445566778",
+              "bytes_out": 2410,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.20:22",
+              "payload_summary": "conn_state=S0;duration=0.6",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "brute_force"
+            },
+            {
+              "log_id": "LOG-20261117-1119",
+              "trace_id": "CHAIN-CASE-11",
+              "timestamp": "2026-11-17T23:40:24Z",
+              "log_source": "auth_log",
+              "src_ip": "198.51.100.140",
+              "src_port": 52310,
+              "dest_ip": "nas-host-01",
+              "dest_port": 22,
+              "asset_id": "nas-host-01",
+              "user": "admin",
+              "session_id": null,
+              "bytes_out": null,
+              "action_or_method": "login_failure",
+              "uri_or_target": "sshd",
+              "payload_summary": "reason=invalid_password",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "brute_force"
+            },
+            {
+              "log_id": "LOG-20261117-1120",
+              "trace_id": "CHAIN-CASE-11",
+              "timestamp": "2026-11-18T00:10:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.40",
+              "src_port": 52000,
+              "dest_ip": "10.0.0.30",
+              "dest_port": 22,
+              "asset_id": "backup-01",
+              "user": null,
+              "session_id": "C123344556677889",
+              "bytes_out": 204800,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.30:22",
+              "payload_summary": "conn_state=SF;duration=12.4",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            }
+          ]
+        },
+        "triggered_by": null
+      },
+      {
+        "round": 2,
+        "tool": "get_context",
+        "args": {
+          "user": "admin",
+          "asset_id": "web-prod-01",
+          "at_time": "2026-11-17T23:40:24Z"
+        },
+        "why": "已见到认证/账号相关行为，需用行为基线与资产重要性区分定向打点与正常运维",
+        "data_source": "asset_context",
+        "returned_log_ids": [],
+        "status": "ok",
+        "total": 1,
+        "response": {
+          "meta": {
+            "reference_time": null,
+            "total": 1,
+            "data_source": "asset_context",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "config",
+            "time_base": null,
+            "time_window_applied": null,
+            "scenarios": [],
+            "scenario_time_bases": [],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": [
+              "账号 admin 不在资产上下文中（已配置账号：ops_*, ops）"
+            ]
+          },
+          "user_profile": null,
+          "asset_context": {
+            "asset_id": "web-prod-01",
+            "hostname": "生产 Web 前端",
+            "ip": "10.0.0.15",
+            "role": "web",
+            "importance": "HIGH",
+            "criticality": "high",
+            "exposed_to_internet": true,
+            "owner": "ops-team",
+            "department": "运维",
+            "services": [
+              "http",
+              "https"
+            ],
+            "log_sources": [
+              "nginx_access",
+              "zeek_http",
+              "zeek_conn"
+            ],
+            "blast_radius": "对外主站，封禁即业务中断",
+            "whitelisted": false,
+            "whitelist_reason": null,
+            "whitelisted_ips": [
+              "10.0.0.40",
+              "127.0.0.1",
+              "10.0.0.77"
+            ],
+            "maintenance_windows": [
+              {
+                "asset_id": "web-prod-01",
+                "days": [
+                  "mon",
+                  "tue",
+                  "wed",
+                  "thu",
+                  "fri",
+                  "sat",
+                  "sun"
+                ],
+                "start": "02:00",
+                "end": "03:30",
+                "activity": "例行发布与备份",
+                "allowed_actions": [
+                  "deploy",
+                  "backup",
+                  "restart"
+                ],
+                "never_exempt": [
+                  "sql_injection",
+                  "malicious_upload",
+                  "webshell_access"
+                ]
+              },
+              {
+                "asset_id": "web-prod-01",
+                "days": [
+                  "thu"
+                ],
+                "start": "14:00",
+                "end": "14:30",
+                "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+                "allowed_actions": [
+                  "vuln_scan",
+                  "probe"
+                ],
+                "authorized_src_ips": [
+                  "10.0.0.77"
+                ],
+                "never_exempt": [
+                  "malicious_upload",
+                  "webshell_access"
+                ]
+              }
+            ],
+            "timezone": "Asia/Shanghai",
+            "in_maintenance_window": false,
+            "matched_window": null,
+            "evaluated_at": "2026-11-17T23:40:24Z",
+            "config_source": "config/assets.yaml + maintenance-windows.yaml + response-policy.yaml"
+          }
+        },
+        "triggered_by": null
+      },
+      {
+        "round": 3,
+        "tool": "search_knowledge",
+        "args": {
+          "query": "多账号/单账号口令爆破后是否成功登录，如何研判与处置",
+          "limit": 5,
+          "case_id": "CHAIN-CASE-11",
+          "attack_category": "Brute_Force"
+        },
+        "why": "已出现可疑行为，先取安全知识卡与已确认案例：用卡里的调查步骤决定补查哪个日志源，用错题修订提示复查易误判点",
+        "data_source": "hybrid_search",
+        "returned_log_ids": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "status": "ok",
+        "total": 5,
+        "response": {
+          "meta": {
+            "reference_time": null,
+            "total": 5,
+            "data_source": "hybrid_search",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/knowledge_cards(manifest-verified)+lexical",
+            "time_base": null,
+            "time_window_applied": null,
+            "scenarios": [],
+            "scenario_time_bases": [],
+            "degraded": true,
+            "retrieval_mode": "lexical_fallback",
+            "notes": [
+              "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+            ]
+          },
+          "items": [
+            {
+              "card_id": "KB-BF-003",
+              "version": 4,
+              "card_type": "security_knowledge",
+              "title": "多账号登录失败后的异常认证与凭据复用核查",
+              "attack_category": "Brute_Force",
+              "mitre_id": "T1110.004",
+              "key_indicators": [
+                "同一 src_ip 在短时间内对多个 username 发起登录尝试，认证日志中账户分布广且单账户失败次数相对分散",
+                "多个账户在相近 timestamp 出现认证失败，且登录接口 request_uri、request_method 和 User-Agent 高度相似",
+                "nginx_access 中同一 src_ip 对登录 URI 产生异常 POST 频率，并出现 HTTP 401/403 或 429 集中响应",
+                "部分账户在连续失败后出现认证成功，auth_log 的 user、src_ip、result 和 timestamp 偏离该账户历史记录",
+                "成功登录后出现异常敏感资源访问或权限操作，需用 username 与审计日志关联确认"
+              ],
+              "recommended_action": "isolate_account",
+              "score": 0.1614,
+              "investigation_steps": [
+                "检索登录接口访问日志，统计来源IP、账户标识和认证请求时间分布",
+                "关联auth_log，识别多个账户是否存在集中失败或异常成功登录",
+                "对比相关账户的历史登录来源和正常访问时间，判断是否偏离行为基线",
+                "核查异常成功登录后的账户操作记录，评估是否存在账户被未授权使用的风险",
+                "联系账户所有者或管理员核实异常登录事件"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "MITRE ATT&CK T1110.004 Credential Stuffing; OWASP Credential Stuffing Prevention Cheat Sheet https://attack.mitre.org/techniques/T1110/004/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "多账号失败可定位批量口令尝试。确认撞库还需泄露凭据复用的独立证据。来源共享时先核对设备和账号，证实账户被盗用后再申请隔离。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-BF-001",
+              "version": 4,
+              "card_type": "security_knowledge",
+              "title": "Web后台口令爆破行为识别与调查",
+              "attack_category": "Brute_Force",
+              "mitre_id": "T1110.001",
+              "key_indicators": [
+                "同一 src_ip 在 5 分钟窗口内对相同登录 request_uri 发起大量 POST 请求，request_method、status（401/403）和时间分布明显偏离该接口基线",
+                "nginx_access 中同一 src_ip 对多个用户名标识发起登录请求，且失败次数、账户数量和请求速率同步升高",
+                "登录失败后出现 status=200 或认证成功事件，需与 auth_log 的 user、src_ip 和 timestamp 对齐核实",
+                "相同 src_ip 的 User-Agent、请求间隔和 URI 参数呈现高度重复的自动化特征",
+                "异常登录成功后，相关账户访问敏感 URI 或产生非日常操作审计事件"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.1409,
+              "investigation_steps": [
+                "检索异常时间窗口内的nginx访问日志，统计来源IP、登录路径、请求次数和状态码",
+                "关联认证日志，核对失败登录记录、账户名称和时间分布",
+                "检查异常来源IP是否同时访问其他敏感接口，判断是否存在连续探测行为",
+                "核对相关账户后续是否出现成功登录及异常操作记录",
+                "结合正常业务基线、测试任务和用户反馈排除误报"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "MITRE ATT&CK T1110.001 Password Guessing; OWASP Authentication Cheat Sheet https://nginx.org/en/docs/http/ngx_http_realip_module.html",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "共享出口可能聚合多个用户。源地址为代理或网关时，用可信代理记录或 NAT 映射关联客户端。缺少映射时标注来源未知，保留网关流量。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-BF-002",
+              "version": 4,
+              "card_type": "security_knowledge",
+              "title": "SSH与VPN远程登录暴力破解识别",
+              "attack_category": "Brute_Force",
+              "mitre_id": "T1110.001",
+              "key_indicators": [
+                "auth_log 在短时间内对同一 src_ip 记录多条 sshd/VPN authentication failure，包含 user、timestamp 和 result 字段",
+                "auth_log 中多个 user 从同一 src_ip 连续出现 Failed password 或认证失败事件，失败时间集中且账户分布异常",
+                "按认证服务端、源地址和时间关联已建立的连接。S0 表示未见应答，REJ 表示连接被拒，仅用于统计网络探测。",
+                "同一 id.orig_h 在短时间内连接多台目标主机或多个远程登录服务，连接次数偏离运维基线",
+                "认证失败序列后出现同源成功登录，需关联 auth_log 的认证结果与主机登录审计确认"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.1114,
+              "investigation_steps": [
+                "检索auth_log中的SSH和VPN认证事件，统计来源IP、账户及失败次数",
+                "关联zeek_conn连接记录，核对连接时间、目标主机和连接频率",
+                "检查同一来源IP是否对多台服务器或多个远程服务发起连接",
+                "核实异常登录成功记录对应的账户归属、登录时间和后续操作",
+                "结合运维排班、跳板机记录和授权信息排除正常运维行为"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "MITRE ATT&CK T1110.001 Password Guessing; OpenSSH Server Logging Documentation https://docs.zeek.org/en/current/scripts/base/protocols/conn/main.zeek.html",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "按来源和目标服务聚合多个账号的认证失败。成功登录后核对账号授权与会话内操作。缺少认证日志时只报告连接异常。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-WSTG-007",
+              "version": 2,
+              "card_type": "security_knowledge",
+              "title": "异常登录频率与账户破解风险识别",
+              "attack_category": "Credential_Access",
+              "mitre_id": "T1110",
+              "key_indicators": [
+                "同一来源 IP 在短时间内对单个账户产生大量认证失败记录",
+                "同一来源 IP 在短时间内尝试访问多个不同账户",
+                "同一账户在短时间内出现大量来自不同来源的认证失败记录",
+                "连续认证失败后出现异常登录成功事件",
+                "认证请求频率明显偏离正常用户登录行为基线"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.0932,
+              "investigation_steps": [
+                "按时间窗口统计来源 IP、账户标识和认证结果",
+                "区分针对单个账户的高频尝试与针对多个账户的异常尝试",
+                "关联 Web 访问日志，检查请求频率和客户端行为",
+                "确认连续失败后是否出现成功登录以及后续敏感操作",
+                "核对相关来源是否属于授权安全测试、企业代理或正常运维任务"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "OWASP Web Security Testing Guide v4.2 - Testing for Weak Lock Out Mechanism; MITRE ATT&CK T1110 Brute Force https://attack.mitre.org/techniques/T1110/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "共享网络出口、企业代理和用户集中登录可能导致同一来源出现较多认证失败。不能仅凭失败次数判定暴力破解，应结合账户数量、时间分布和后续成功登录行为。 对确认的异常登录频率可限速；不得仅因用户输错密码或共享出口 IP 触发账户隔离。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-W3-BF-001",
+              "version": 1,
+              "card_type": "security_knowledge",
+              "title": "SSH 登录失败频率较低且分散在多个账号：识别慢速口令猜测",
+              "attack_category": "Brute_Force",
+              "mitre_id": "T1110.003",
+              "key_indicators": [
+                "同一来源在较长时间范围内持续出现 SSH 认证失败。",
+                "多个账户的失败事件分散在不同时间，单个短窗口内不突出。",
+                "异常失败之后出现可关联的成功认证。"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.0886,
+              "investigation_steps": [
+                "检索 SSH 认证日志，按来源、目标主机和账户整理失败与成功事件。",
+                "分别用短窗口和长窗口统计失败次数、账户数与间隔分布，并与主机基线比较。",
+                "核对来源归属、运维安排和目标资产的登录要求。",
+                "查找失败序列之后的成功认证，记录缺失的数据及其影响。"
+              ],
+              "analysis_rules": [
+                {
+                  "rule_id": "R1",
+                  "data_ids": [
+                    "D1",
+                    "D2"
+                  ],
+                  "condition": "同一来源在较长时间内对 SSH 服务产生持续认证失败，涉及多个账户，且偏离正常运维基线。",
+                  "conclusion": "存在异常 SSH 认证失败模式，支持进一步调查口令猜测，但尚不能确认攻击成功。",
+                  "next_step": "核对账户授权、运维安排及是否存在可关联的成功认证和后续会话。",
+                  "source_ids": [
+                    "SRC-MITRE-T1110-003"
+                  ]
+                }
+              ],
+              "required_data": [
+                {
+                  "data_id": "D1",
+                  "description": "认证事件及账户、结果",
+                  "log_sources": [
+                    "auth_log"
+                  ],
+                  "fields": [
+                    "timestamp",
+                    "trace_id",
+                    "src_ip",
+                    "user",
+                    "asset_id",
+                    "action_or_method",
+                    "status_code",
+                    "payload_summary"
+                  ],
+                  "purpose": "按来源、主机、账户聚合失败与成功事件。",
+                  "if_missing": "缺少认证结果时只报告连接或认证异常，不认定口令猜测。"
+                },
+                {
+                  "data_id": "D2",
+                  "description": "相关主机网络连接",
+                  "log_sources": [
+                    "zeek_conn"
+                  ],
+                  "fields": [
+                    "timestamp",
+                    "src_ip",
+                    "dest_ip",
+                    "asset_id",
+                    "dest_port",
+                    "action_or_method",
+                    "bytes_out"
+                  ],
+                  "purpose": "核对认证对应的连接及登录后的新连接。",
+                  "if_missing": "注明网络侧证据缺失，不据此推断认证事件不存在。"
+                }
+              ],
+              "source_reference": "https://attack.mitre.org/techniques/T1110/003/",
+              "sources": [
+                {
+                  "source_id": "SRC-MITRE-T1110-003",
+                  "title": "MITRE ATT&CK T1110.003 Password Spraying",
+                  "uri": "https://attack.mitre.org/techniques/T1110/003/",
+                  "locator": "技术说明与 Detection",
+                  "accessed_at": "2026-11-29T08:00:00.000Z"
+                }
+              ],
+              "applicability_limits": [
+                "适用于 SSH 认证调查，不直接替代 Web、VPN 等认证协议的专用规则。",
+                "时间窗口和异常阈值应结合主机基线设定，不存在适用于所有环境的固定阈值。",
+                "共享出口、跳板机和授权运维可能产生相似现象，必须核实来源归属。"
+              ],
+              "error_revision_note": null,
+              "corrected_steps": []
+            }
+          ]
+        },
+        "triggered_by": null,
+        "retrieval": {
+          "degraded": true,
+          "retrieval_mode": "lexical_fallback",
+          "backend": "data/knowledge_cards(manifest-verified)+lexical",
+          "hits": 5,
+          "notes": [
+            "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+          ]
+        }
+      },
+      {
+        "round": 4,
+        "tool": "query_logs",
+        "args": {
+          "case_id": "CHAIN-CASE-11",
+          "log_source": "nginx_access",
+          "limit": 50,
+          "trace_id": "CHAIN-CASE-11",
+          "time_window": "2h"
+        },
+        "why": "知识卡 KB-BF-003 调查步骤 1「检索登录接口访问日志，统计来源IP、账户标识和认证请求时间分布」要求补查 nginx_access；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
+        "data_source": "dataset_replay",
+        "returned_log_ids": [
+          "LOG-20261117-1117"
+        ],
+        "status": "ok",
+        "total": 1,
+        "response": {
+          "meta": {
+            "reference_time": "2026-11-18T00:10:00+00:00",
+            "total": 1,
+            "data_source": "dataset_replay",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/full_chain_logs",
+            "time_base": "scenario_latest",
+            "time_window_applied": "2h",
+            "scenarios": [
+              "CHAIN-CASE-11"
+            ],
+            "scenario_time_bases": [
+              {
+                "trace_id": "CHAIN-CASE-11",
+                "reference_time": "2026-11-18T00:10:00+00:00",
+                "window_start": "2026-11-17T22:10:00+00:00",
+                "window_end": "2026-11-18T00:10:00+00:00",
+                "matched": 1
+              }
+            ],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": []
+          },
+          "items": [
+            {
+              "log_id": "LOG-20261117-1117",
+              "trace_id": "CHAIN-CASE-11",
+              "timestamp": "2026-11-17T23:10:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.31",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 5120,
+              "action_or_method": "GET",
+              "uri_or_target": "/",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              "attack_stage_hint": "benign"
+            }
+          ]
+        },
+        "triggered_by": {
+          "card_id": "KB-BF-003",
+          "card_type": "security_knowledge",
+          "step_index": 1,
+          "step": "检索登录接口访问日志，统计来源IP、账户标识和认证请求时间分布",
+          "declared_log_sources": [],
+          "log_source": "nginx_access"
+        }
+      },
+      {
+        "round": 5,
+        "tool": "query_logs",
+        "args": {
+          "case_id": "CHAIN-CASE-11",
+          "log_source": "auth_log",
+          "limit": 50,
+          "trace_id": "CHAIN-CASE-11",
+          "time_window": "2h"
+        },
+        "why": "知识卡 KB-BF-003 调查步骤 2「关联auth_log，识别多个账户是否存在集中失败或异常成功登录」要求补查 auth_log；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
+        "data_source": "dataset_replay",
+        "returned_log_ids": [
+          "LOG-20261117-1114",
+          "LOG-20261117-1115",
+          "LOG-20261117-1119"
+        ],
+        "status": "ok",
+        "total": 3,
+        "response": {
+          "meta": {
+            "reference_time": "2026-11-18T00:10:00+00:00",
+            "total": 3,
+            "data_source": "dataset_replay",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/full_chain_logs",
+            "time_base": "scenario_latest",
+            "time_window_applied": "2h",
+            "scenarios": [
+              "CHAIN-CASE-11"
+            ],
+            "scenario_time_bases": [
+              {
+                "trace_id": "CHAIN-CASE-11",
+                "reference_time": "2026-11-18T00:10:00+00:00",
+                "window_start": "2026-11-17T22:10:00+00:00",
+                "window_end": "2026-11-18T00:10:00+00:00",
+                "matched": 3
+              }
+            ],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": []
+          },
+          "items": [
+            {
+              "log_id": "LOG-20261117-1114",
+              "trace_id": "CHAIN-CASE-11",
+              "timestamp": "2026-11-17T22:15:46Z",
+              "log_source": "auth_log",
+              "src_ip": "198.51.100.140",
+              "src_port": 52270,
+              "dest_ip": "nas-host-01",
+              "dest_port": 22,
+              "asset_id": "nas-host-01",
+              "user": "ftpuser",
+              "session_id": null,
+              "bytes_out": null,
+              "action_or_method": "login_failure",
+              "uri_or_target": "sshd",
+              "payload_summary": "reason=invalid_password",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "brute_force"
+            },
+            {
+              "log_id": "LOG-20261117-1115",
+              "trace_id": "CHAIN-CASE-11",
+              "timestamp": "2026-11-17T22:30:00Z",
+              "log_source": "auth_log",
+              "src_ip": "10.0.0.66",
+              "src_port": 60918,
+              "dest_ip": "nas-host-01",
+              "dest_port": 22,
+              "asset_id": "nas-host-01",
+              "user": "ops",
+              "session_id": null,
+              "bytes_out": null,
+              "action_or_method": "login_success",
+              "uri_or_target": "sshd",
+              "payload_summary": null,
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261117-1119",
+              "trace_id": "CHAIN-CASE-11",
+              "timestamp": "2026-11-17T23:40:24Z",
+              "log_source": "auth_log",
+              "src_ip": "198.51.100.140",
+              "src_port": 52310,
+              "dest_ip": "nas-host-01",
+              "dest_port": 22,
+              "asset_id": "nas-host-01",
+              "user": "admin",
+              "session_id": null,
+              "bytes_out": null,
+              "action_or_method": "login_failure",
+              "uri_or_target": "sshd",
+              "payload_summary": "reason=invalid_password",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "brute_force"
+            }
+          ]
+        },
+        "triggered_by": {
+          "card_id": "KB-BF-003",
+          "card_type": "security_knowledge",
+          "step_index": 2,
+          "step": "关联auth_log，识别多个账户是否存在集中失败或异常成功登录",
+          "declared_log_sources": [],
+          "log_source": "auth_log"
+        }
+      }
+    ]
+  },
+  "result": {
+    "case_id": "CHAIN-CASE-11",
+    "is_malicious": false,
+    "attack_type": "insufficient_evidence",
+    "risk_level": "LOW",
+    "attacker_ip": "198.51.100.140",
+    "victim_asset": "web-prod-01",
+    "evidence_log_ids": [
+      "LOG-20261117-1114",
+      "LOG-20261117-1118",
+      "LOG-20261117-1119"
+    ],
+    "attack_chain_summary": "未确认攻击成立，也未取得充分的授权依据，不判定为正常，交人工复核。",
+    "recommended_action": "none",
+    "requires_human_approval": true,
+    "unknown_items": "证据不足未定论。缺失项：授权核对未通过：账号唯一；实际资产与上下文不匹配，不能复用其他资产窗口；同一批日志出现多个账号：admin, ftpuser, ops，无法用单一画像批准；3 条日志存在未解释的行为（阶段标注 brute_force，但无攻击载荷特征），不能据此确认攻击成立，也不能判为正常"
+  },
+  "conclusion_basis": {
+    "attack_type": {
+      "value": "insufficient_evidence",
+      "segments": []
+    },
+    "risk_level": {
+      "value": "LOW",
+      "rule": "未确认攻击",
+      "log_ids": []
+    },
+    "attacker_ip": {
+      "value": "198.51.100.140",
+      "log_ids": [
+        "LOG-20261117-1114",
+        "LOG-20261117-1118",
+        "LOG-20261117-1119"
+      ]
+    },
+    "summary": {
+      "text": "未确认攻击成立，也未取得充分的授权依据，不判定为正常，交人工复核。",
+      "stage_counts": {}
+    }
+  },
+  "context_decision": {
+    "available": true,
+    "authorized": false,
+    "checks": {
+      "账号唯一": false,
+      "资产已登记": true
+    },
+    "failed": [
+      "账号唯一"
+    ],
+    "notes": [
+      "实际资产与上下文不匹配，不能复用其他资产窗口",
+      "同一批日志出现多个账号：admin, ftpuser, ops，无法用单一画像批准"
+    ],
+    "subjects": [
+      "admin",
+      "ftpuser",
+      "ops"
+    ],
+    "evidence": {
+      "account_type": null,
+      "allowed_src_ips": [],
+      "allowed_assets": [],
+      "source_scope_provided": false,
+      "asset_scope_provided": false,
+      "disposition_exempt": null,
+      "observed_src_ips": [
+        "10.0.0.66",
+        "198.51.100.140"
+      ],
+      "observed_assets": [
+        "nas-host-01"
+      ],
+      "evaluated_at": "2026-11-17T22:15:46Z",
+      "maintenance_windows": [
+        {
+          "asset_id": "web-prod-01",
+          "days": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "start": "02:00",
+          "end": "03:30",
+          "activity": "例行发布与备份",
+          "allowed_actions": [
+            "deploy",
+            "backup",
+            "restart"
+          ],
+          "never_exempt": [
+            "sql_injection",
+            "malicious_upload",
+            "webshell_access"
+          ]
+        },
+        {
+          "asset_id": "web-prod-01",
+          "days": [
+            "thu"
+          ],
+          "start": "14:00",
+          "end": "14:30",
+          "activity": "安全测试组授权漏洞扫描（对应 CHAIN-CASE-09，授权源 IP 10.0.0.77）",
+          "allowed_actions": [
+            "vuln_scan",
+            "probe"
+          ],
+          "authorized_src_ips": [
+            "10.0.0.77"
+          ],
+          "never_exempt": [
+            "malicious_upload",
+            "webshell_access"
+          ]
+        }
+      ],
+      "authorized_scan_logs": [],
+      "never_exempt_hits": [],
+      "per_log_in_window": {
+        "2026-11-17T23:40:24Z": false,
+        "2026-11-17T22:15:46Z": false,
+        "2026-11-17T22:30:00Z": false
+      }
+    }
+  },
+  "checks": {
+    "schema_valid": true,
+    "verify_ok": true,
+    "verify_problems": [],
+    "evidence_count": 3,
+    "evidence_all_registered": true,
+    "unregistered_evidence": [],
+    "requires_human_approval": true,
+    "recommended_action": "none"
+  },
+  "evaluation": {
+    "truth_case_id": "CHAIN-CASE-11",
+    "malicious_match": false,
+    "risk_match": false,
+    "truth_attack_type": "Brute_Force",
+    "normalized_truth_attack_type": "Brute_Force",
+    "truth_normalization_rule": null,
+    "attack_type_exact_match": false,
+    "attack_type_covers_truth": false,
+    "attacker_ip_match": true,
+    "evidence_recall": 0.333,
+    "evidence_hit": 2,
+    "evidence_truth_total": 6,
+    "note": "仅作独立评测对照，未参与调查过程"
+  },
+  "rag": {
+    "retrieval_state": "degraded",
+    "state": "degraded",
+    "retrieval_mode": "lexical_fallback",
+    "backend": "data/knowledge_cards(manifest-verified)+lexical",
+    "degraded": true,
+    "hits": 5,
+    "error_code": null,
+    "error_message": null,
+    "notes": [
+      "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+    ],
+    "cards_used": [
+      {
+        "card_id": "KB-BF-003",
+        "card_type": "security_knowledge",
+        "attack_category": "Brute_Force",
+        "score": 0.1614,
+        "has_error_revision_note": true
+      },
+      {
+        "card_id": "KB-BF-001",
+        "card_type": "security_knowledge",
+        "attack_category": "Brute_Force",
+        "score": 0.1409,
+        "has_error_revision_note": true
+      },
+      {
+        "card_id": "KB-BF-002",
+        "card_type": "security_knowledge",
+        "attack_category": "Brute_Force",
+        "score": 0.1114,
+        "has_error_revision_note": true
+      }
+    ],
+    "card_triggered_queries": [
+      {
+        "round": 4,
+        "card_id": "KB-BF-003",
+        "card_type": "security_knowledge",
+        "step_index": 1,
+        "step": "检索登录接口访问日志，统计来源IP、账户标识和认证请求时间分布",
+        "declared_log_sources": [],
+        "log_source": "nginx_access",
+        "returned_total": 1,
+        "new_log_ids": 0,
+        "status": "ok"
+      },
+      {
+        "round": 5,
+        "card_id": "KB-BF-003",
+        "card_type": "security_knowledge",
+        "step_index": 2,
+        "step": "关联auth_log，识别多个账户是否存在集中失败或异常成功登录",
+        "declared_log_sources": [],
+        "log_source": "auth_log",
+        "returned_total": 3,
+        "new_log_ids": 2,
+        "status": "ok"
+      }
+    ],
+    "revision_checks": [
+      {
+        "card_id": "KB-BF-003",
+        "note": "多账号失败可定位批量口令尝试。确认撞库还需泄露凭据复用的独立证据。来源共享时先核对设备和账号，证实账户被盗用后再申请隔离。",
+        "check": "multi_account_bruteforce",
+        "check_description": "按错题提示复查：多账号连续失败同样可能是爆破，需结合来源与成功登录判断",
+        "outcome": "no_match",
+        "detail": "多账号失败未达门槛"
+      },
+      {
+        "card_id": "KB-WSTG-007",
+        "note": "共享网络出口、企业代理和用户集中登录可能导致同一来源出现较多认证失败。不能仅凭失败次数判定暴力破解，应结合账户数量、时间分布和后续成功登录行为。 对确认的异常登录频率可限速；不得仅因用户输错密码或共享出口 IP 触发账户隔离。",
+        "check": "login_retry_pattern",
+        "check_description": "按错题提示复查：失败次数/间隔节奏/后续是否登录成功，避免仅凭失败次数定性",
+        "outcome": "no_match",
+        "detail": "未同时满足低频、同源、后续成功登录"
+      }
+    ]
+  },
+  "evidence_plan": [
+    {
+      "group": "unexplained",
+      "log_ids": [
+        "LOG-20261117-1114",
+        "LOG-20261117-1118",
+        "LOG-20261117-1119"
+      ],
+      "count": 3
+    }
+  ]
+}

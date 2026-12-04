@@ -1,0 +1,1125 @@
+{
+  "case_id": "CHAIN-CASE-18",
+  "run": {
+    "run_id": "20261130T005356Z",
+    "started_at": "2026-11-30T00:53:56.892070+00:00",
+    "finished_at": "2026-11-30T00:53:56.902065+00:00",
+    "duration_ms": 9,
+    "controller": "rule_based_v2_controller",
+    "origin": "local_replay",
+    "env": {
+      "data_source_mode": "dataset_replay",
+      "search_mode": "lexical_fallback"
+    },
+    "code_version": {
+      "commit": "c54c36f",
+      "branch": "main",
+      "dirty_worktree": true
+    },
+    "dataset": "data/full_chain_logs",
+    "data_source": "dataset_replay",
+    "rounds": 5,
+    "seed": {
+      "case_id": "CHAIN-CASE-18",
+      "trace_id": "CHAIN-CASE-18"
+    },
+    "step_status_counts": {
+      "ok": 4,
+      "empty": 1,
+      "error": 0
+    }
+  },
+  "trace": {
+    "steps": [
+      {
+        "round": 1,
+        "tool": "query_logs",
+        "args": {
+          "case_id": "CHAIN-CASE-18",
+          "trace_id": "CHAIN-CASE-18",
+          "limit": 50
+        },
+        "why": "以线索 trace_id 拉取同一攻击故事链的全阶段日志",
+        "data_source": "dataset_replay",
+        "returned_log_ids": [
+          "LOG-20261120-1806",
+          "LOG-20261120-1807",
+          "LOG-20261120-1808",
+          "LOG-20261120-1809",
+          "LOG-20261120-1810",
+          "LOG-20261120-1811",
+          "LOG-20261120-1812",
+          "LOG-20261120-1813",
+          "LOG-20261120-1814",
+          "LOG-20261120-1815",
+          "LOG-20261120-1816",
+          "LOG-20261120-1817",
+          "LOG-20261120-1818"
+        ],
+        "status": "ok",
+        "total": 13,
+        "response": {
+          "meta": {
+            "reference_time": "2026-11-20T16:45:00+00:00",
+            "total": 13,
+            "data_source": "dataset_replay",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/full_chain_logs",
+            "time_base": "scenario_latest",
+            "time_window_applied": "1h",
+            "scenarios": [
+              "CHAIN-CASE-18"
+            ],
+            "scenario_time_bases": [
+              {
+                "trace_id": "CHAIN-CASE-18",
+                "reference_time": "2026-11-20T16:45:00+00:00",
+                "window_start": "2026-11-20T15:45:00+00:00",
+                "window_end": "2026-11-20T16:45:00+00:00",
+                "matched": 13
+              }
+            ],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": []
+          },
+          "items": [
+            {
+              "log_id": "LOG-20261120-1806",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T15:45:00Z",
+              "log_source": "auth_log",
+              "src_ip": "10.0.0.40",
+              "src_port": 52000,
+              "dest_ip": "db-core-01",
+              "dest_port": 22,
+              "asset_id": "db-core-01",
+              "user": "backup",
+              "session_id": null,
+              "bytes_out": null,
+              "action_or_method": "session_closed",
+              "uri_or_target": "sshd",
+              "payload_summary": null,
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1807",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T15:50:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.40",
+              "src_port": 52100,
+              "dest_ip": "10.0.0.30",
+              "dest_port": 3306,
+              "asset_id": "backup-01",
+              "user": null,
+              "session_id": "C18c3d4e5f60112239",
+              "bytes_out": 12582912,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.30:3306",
+              "payload_summary": "conn_state=SF;duration=240.0",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1808",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T15:55:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.15",
+              "src_port": 45000,
+              "dest_ip": "10.0.0.30",
+              "dest_port": 3306,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": "C18d4e5f601122334A",
+              "bytes_out": 88000,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.30:3306",
+              "payload_summary": "conn_state=SF;duration=6.2",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1809",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:00:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "203.0.113.88",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 10233,
+              "action_or_method": "GET",
+              "uri_or_target": "/cart",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1810",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:05:00Z",
+              "log_source": "auth_log",
+              "src_ip": "10.0.0.66",
+              "src_port": 60410,
+              "dest_ip": "nas-host-01",
+              "dest_port": 22,
+              "asset_id": "nas-host-01",
+              "user": "ops",
+              "session_id": null,
+              "bytes_out": null,
+              "action_or_method": "login_success",
+              "uri_or_target": "sshd",
+              "payload_summary": null,
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1811",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:10:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.20",
+              "src_port": 42000,
+              "dest_ip": "10.0.0.40",
+              "dest_port": 22,
+              "asset_id": "nas-host-01",
+              "user": null,
+              "session_id": "C18e5f60112233445B",
+              "bytes_out": 98000,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.40:22",
+              "payload_summary": "conn_state=SF;duration=9.4",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1812",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:15:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.44",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 88211,
+              "action_or_method": "GET",
+              "uri_or_target": "/static/app.js",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1813",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:20:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.15",
+              "src_port": 45100,
+              "dest_ip": "20.205.243.166",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": "C18f60112233445566C",
+              "bytes_out": 119000,
+              "action_or_method": "TCP",
+              "uri_or_target": "20.205.243.166:443",
+              "payload_summary": "conn_state=SF;duration=5.1",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1814",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:25:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.32",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 19900,
+              "action_or_method": "GET",
+              "uri_or_target": "/product/31",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1815",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:30:00Z",
+              "log_source": "auth_log",
+              "src_ip": "10.0.0.66",
+              "src_port": 60410,
+              "dest_ip": "nas-host-01",
+              "dest_port": 22,
+              "asset_id": "nas-host-01",
+              "user": "ops",
+              "session_id": null,
+              "bytes_out": null,
+              "action_or_method": "session_closed",
+              "uri_or_target": "sshd",
+              "payload_summary": null,
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1816",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:35:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "203.0.113.90",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 21000,
+              "action_or_method": "GET",
+              "uri_or_target": "/product/88",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1817",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:40:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.30",
+              "src_port": 41000,
+              "dest_ip": "10.0.0.40",
+              "dest_port": 22,
+              "asset_id": "db-core-01",
+              "user": null,
+              "session_id": "C1801122334455667D",
+              "bytes_out": 96000,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.40:22",
+              "payload_summary": "conn_state=SF;duration=12.0",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1818",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:45:00Z",
+              "log_source": "nginx_access",
+              "src_ip": "10.0.0.31",
+              "src_port": null,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": null,
+              "bytes_out": 1150,
+              "action_or_method": "GET",
+              "uri_or_target": "/favicon.ico",
+              "payload_summary": null,
+              "status_code": 200,
+              "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              "attack_stage_hint": "benign"
+            }
+          ]
+        },
+        "triggered_by": null
+      },
+      {
+        "round": 2,
+        "tool": "get_context",
+        "args": {
+          "user": "backup",
+          "asset_id": "db-core-01",
+          "at_time": "2026-11-20T16:45:00Z"
+        },
+        "why": "已见到认证/账号相关行为，需用行为基线与资产重要性区分定向打点与正常运维",
+        "data_source": "asset_context",
+        "returned_log_ids": [],
+        "status": "ok",
+        "total": 1,
+        "response": {
+          "meta": {
+            "reference_time": null,
+            "total": 1,
+            "data_source": "asset_context",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "config",
+            "time_base": null,
+            "time_window_applied": null,
+            "scenarios": [],
+            "scenario_time_bases": [],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": [
+              "账号 backup 不在资产上下文中（已配置账号：ops_*, ops）"
+            ]
+          },
+          "user_profile": null,
+          "asset_context": {
+            "asset_id": "db-core-01",
+            "hostname": "核心数据库",
+            "ip": "10.0.0.30",
+            "role": "database",
+            "importance": "CRITICAL",
+            "criticality": "critical",
+            "exposed_to_internet": false,
+            "owner": "dba-team",
+            "department": "运维",
+            "services": [
+              "mysql"
+            ],
+            "log_sources": [
+              "zeek_conn"
+            ],
+            "blast_radius": "数据泄露与业务不可用，禁止任何自动阻断",
+            "whitelisted": true,
+            "whitelist_reason": "核心数据库，任何自动阻断都会造成业务中断",
+            "whitelisted_ips": [
+              "10.0.0.40",
+              "127.0.0.1",
+              "10.0.0.77"
+            ],
+            "maintenance_windows": [
+              {
+                "asset_id": "db-core-01",
+                "days": [
+                  "sun"
+                ],
+                "start": "01:00",
+                "end": "04:00",
+                "activity": "全量备份与索引重建",
+                "allowed_actions": [
+                  "backup",
+                  "index_rebuild"
+                ],
+                "never_exempt": [
+                  "suspicious_outbound"
+                ]
+              }
+            ],
+            "timezone": "Asia/Shanghai",
+            "in_maintenance_window": false,
+            "matched_window": null,
+            "evaluated_at": "2026-11-20T16:45:00Z",
+            "config_source": "config/assets.yaml + maintenance-windows.yaml + response-policy.yaml"
+          }
+        },
+        "triggered_by": null
+      },
+      {
+        "round": 3,
+        "tool": "search_knowledge",
+        "args": {
+          "query": "可疑安全事件：如何结合多源日志研判并给出受控处置建议",
+          "limit": 5,
+          "case_id": "CHAIN-CASE-18"
+        },
+        "why": "已出现可疑行为，先取安全知识卡与已确认案例：用卡里的调查步骤决定补查哪个日志源，用错题修订提示复查易误判点",
+        "data_source": "hybrid_search",
+        "returned_log_ids": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "status": "ok",
+        "total": 5,
+        "response": {
+          "meta": {
+            "reference_time": null,
+            "total": 5,
+            "data_source": "hybrid_search",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/knowledge_cards(manifest-verified)+lexical",
+            "time_base": null,
+            "time_window_applied": null,
+            "scenarios": [],
+            "scenario_time_bases": [],
+            "degraded": true,
+            "retrieval_mode": "lexical_fallback",
+            "notes": [
+              "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+            ]
+          },
+          "items": [
+            {
+              "card_id": "KB-C2-001",
+              "version": 4,
+              "card_type": "security_knowledge",
+              "title": "异常外连与疑似恶意矿池通信识别",
+              "attack_category": "C2_Exfiltration",
+              "mitre_id": "T1071",
+              "key_indicators": [
+                "Zeek conn.log 中同一 id.orig_h 以近似固定时间间隔持续连接相同 id.resp_h/id.resp_p，连接周期偏离该主机历史基线",
+                "外连 id.resp_h 或解析域名不在资产清单、DNS允许列表和已登记业务目的地址中",
+                "Zeek conn.log 的 duration、orig_bytes、resp_bytes 或连接频率持续偏离同类主机基线",
+                "异常外连前后，同一 id.orig_h 出现可疑 Web 请求、异常进程告警或终端安全事件",
+                "目的地址或域名命中威胁情报时，需结合进程、资产用途及情报更新时间复核，不能仅凭信誉命中定性"
+              ],
+              "recommended_action": "none",
+              "score": 0.0667,
+              "investigation_steps": [
+                "检索异常时间窗口内的zeek_conn记录，统计源IP、目的IP、目的端口和连接持续时间",
+                "关联zeek_http记录，核对请求域名、URI、User-Agent及响应状态",
+                "查询该主机历史网络连接基线，判断外连频率和流量是否存在明显偏差",
+                "结合资产清单和业务负责人确认外部目标是否属于合法业务通信",
+                "结合威胁情报和终端安全告警，核实是否存在恶意软件或异常资源使用证据"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "MITRE ATT&CK T1071 Application Layer Protocol; Zeek Network Security Monitoring Documentation https://attack.mitre.org/techniques/T1071/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "分别记录内网资产和外部目的地。预授权出口规则命中时阻断该连接。仅见周期通信或流量突增时，核对业务基线、传输方向与同期事件。缺少终端日志可用代理、应用审计或网络记录交叉核实，并注明未确认的影响。none 表示无入站 IP 封禁建议。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-XSS-004",
+              "version": 3,
+              "card_type": "security_knowledge",
+              "title": "远程代码执行异常行为与日志研判",
+              "attack_category": "Remote_Code_Execution",
+              "mitre_id": "T1190",
+              "key_indicators": [
+                "异常 Web 请求之后，zeek_conn 出现与服务器正常业务基线不一致的外部连接",
+                "同一时间窗口内 nginx_access、zeek_http 和 zeek_conn 记录出现可关联的异常时间序列",
+                "服务器向非业务相关目标建立连接，目标地址、端口或连接频率偏离正常基线",
+                "服务器进程审计记录出现与异常 Web 请求时间吻合的非预期进程或子进程活动",
+                "异常请求发生后，服务器网络访问行为、响应状态或响应字节数明显偏离正常基线"
+              ],
+              "recommended_action": "block_ip",
+              "score": 0.0604,
+              "investigation_steps": [
+                "检索 nginx_access，定位异常请求的来源 IP、目标路径和发生时间",
+                "关联 zeek_http 记录，核对异常请求的上下文、目标主机和响应情况",
+                "通过 zeek_conn 检查对应时间窗口内的连接目标、目的端口、持续时间和连接频率",
+                "结合服务器进程审计和应用日志，核实是否存在未经授权的代码执行或异常进程活动",
+                "核对外部连接目标是否属于正常业务服务、监控系统或授权运维平台"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "MITRE ATT&CK T1190; MITRE ATT&CK T1059; OWASP Top 10 A03:2021 Injection https://attack.mitre.org/techniques/T1190/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "正常应用更新、远程服务调用、监控探针和运维任务也可能产生外连行为。不能仅凭一次外部连接认定 RCE，必须结合请求来源、连接目标、进程审计和业务授权进行交叉验证。block_ip 仅适用于确认攻击行为后并经人工审批的情形。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-WSTG-016",
+              "version": 2,
+              "card_type": "security_knowledge",
+              "title": "Log4j与反序列化漏洞探测行为识别",
+              "attack_category": "Remote_Code_Execution",
+              "mitre_id": "T1190",
+              "key_indicators": [
+                "请求参数、请求头或日志字段中出现与JNDI相关的异常探测特征",
+                "应用程序接收到异常序列化数据后出现解析错误或异常终止",
+                "应用服务器在可疑请求发生后出现非预期DNS查询或外部连接",
+                "同一来源集中访问多个应用接口，并伴随异常错误日志或安全设备告警"
+              ],
+              "recommended_action": "block_ip_short_term",
+              "score": 0.0458,
+              "investigation_steps": [
+                "关联Web访问日志、应用程序日志和WAF告警，确认异常请求发生的时间与影响范围",
+                "检查相关应用组件及依赖库版本，确认是否存在已知漏洞暴露风险",
+                "核对异常请求发生后是否出现非预期DNS解析、出站连接或服务异常",
+                "结合资产清单确认受影响服务的业务重要程度，并交由安全人员进一步验证"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "OWASP Web Security Testing Guide v4.2，4.7 Input Validation Testing；MITRE ATT&CK T1190 https://attack.mitre.org/techniques/T1190/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "仅在确认漏洞利用成功或出现关联的异常进程/出站通信后申请短时封禁；漏洞探测请求本身不足以确认入侵，必须人工审批。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-XSS-001",
+              "version": 3,
+              "card_type": "security_knowledge",
+              "title": "反射型与存储型XSS异常访问识别",
+              "attack_category": "XSS",
+              "mitre_id": null,
+              "key_indicators": [
+                "nginx_access 中 request_uri 或请求参数出现脚本相关标记、HTML 标签特征或经过 URL 编码的可疑内容",
+                "同一来源 IP 在短时间内反复访问具有用户输入参数的页面，request_method 集中为 GET 或 POST",
+                "相同或高度相似的异常输入内容在多个请求中重复出现，且访问路径涉及评论、搜索或用户资料等输入功能",
+                "相关请求之后，应用安全审计记录出现异常输入存储、输出编码异常或用户会话行为变化",
+                "异常请求对应的 status、body_bytes_sent 与同一业务接口的正常访问基线存在明显差异"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.0458,
+              "investigation_steps": [
+                "检索 nginx_access，定位包含异常参数的请求及其来源 IP、request_uri、request_method 和 status",
+                "关联 zeek_http 记录，核对请求时间、请求路径、参数特征和响应情况",
+                "检查相同异常内容是否重复出现在多个业务页面相关请求中",
+                "结合应用安全审计记录核实用户输入的存储、输出编码和过滤处理情况",
+                "区分正常富文本编辑、代码展示和经过授权的安全测试行为"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "OWASP Cross Site Scripting Prevention Cheat Sheet; OWASP Web Security Testing Guide https://owasp.org/www-project-web-security-testing-guide/v42/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "富文本编辑器、代码展示页面和正常业务输入也可能包含脚本相关字符。不能仅凭关键词判定 XSS，应结合输入来源、输出位置、编码处理和应用侧证据判断。 仅对重复、明显自动化的可疑探测请求建议限速；单独出现脚本字符或正常富文本内容不构成攻击确认。",
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-SQLI-001",
+              "version": 3,
+              "card_type": "security_knowledge",
+              "title": "SQL注入异常请求的日志识别与调查",
+              "attack_category": "SQL_Injection",
+              "mitre_id": "T1190",
+              "key_indicators": [
+                "同一来源 IP 在短时间内多次访问同一接口，request_uri 查询参数反复出现数据库语法相关特征",
+                "请求参数中出现 UNION SELECT、information_schema、INTO OUTFILE 等数据库语法标识，需结合解码后的参数和请求上下文核查",
+                "异常请求之后，同一接口的 status 出现 200、400、403 或 500 等状态码变化，且偏离正常业务基线",
+                "body_bytes_sent 或 bytes_out 与同一接口历史正常响应大小存在明显差异",
+                "User-Agent 出现 sqlmap 等自动化扫描工具标识，但该字段可能被伪造，不能单独作为攻击判定依据"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.0437,
+              "investigation_steps": [
+                "按时间窗口检索 nginx_access，统计来源 IP、request_uri、request_method、status 和请求频率",
+                "关联 zeek_http 记录，核对请求时间、目标主机、请求方法和异常参数特征",
+                "比较同一来源 IP 访问其他接口的行为，判断是否存在连续异常探测",
+                "检查应用日志和数据库审计记录，核实是否存在数据库错误或未授权数据访问迹象",
+                "对照正常业务基线和授权安全测试记录，排除正常查询及合法扫描行为"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "OWASP Top 10 A03:2021 Injection; OWASP Web Security Testing Guide; MITRE ATT&CK T1190 https://attack.mitre.org/techniques/T1190/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "正常业务查询、搜索筛选和特殊字符输入也可能出现类似特征。不能仅凭单个特殊字符或一次 4xx、5xx 响应判定 SQL 注入，应结合请求频率、参数特征、上下游日志和应用错误信息综合判断。",
+              "corrected_steps": []
+            }
+          ]
+        },
+        "triggered_by": null,
+        "retrieval": {
+          "degraded": true,
+          "retrieval_mode": "lexical_fallback",
+          "backend": "data/knowledge_cards(manifest-verified)+lexical",
+          "hits": 5,
+          "notes": [
+            "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+          ]
+        }
+      },
+      {
+        "round": 4,
+        "tool": "query_logs",
+        "args": {
+          "case_id": "CHAIN-CASE-18",
+          "log_source": "zeek_conn",
+          "limit": 50,
+          "trace_id": "CHAIN-CASE-18",
+          "time_window": "2h"
+        },
+        "why": "知识卡 KB-C2-001 调查步骤 1「检索异常时间窗口内的zeek_conn记录，统计源IP、目的IP、目的端口和连接持续时间」要求补查 zeek_conn；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
+        "data_source": "dataset_replay",
+        "returned_log_ids": [
+          "LOG-20261120-1803",
+          "LOG-20261120-1804",
+          "LOG-20261120-1807",
+          "LOG-20261120-1808",
+          "LOG-20261120-1811",
+          "LOG-20261120-1813",
+          "LOG-20261120-1817"
+        ],
+        "status": "ok",
+        "total": 7,
+        "response": {
+          "meta": {
+            "reference_time": "2026-11-20T16:45:00+00:00",
+            "total": 7,
+            "data_source": "dataset_replay",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/full_chain_logs",
+            "time_base": "scenario_latest",
+            "time_window_applied": "2h",
+            "scenarios": [
+              "CHAIN-CASE-18"
+            ],
+            "scenario_time_bases": [
+              {
+                "trace_id": "CHAIN-CASE-18",
+                "reference_time": "2026-11-20T16:45:00+00:00",
+                "window_start": "2026-11-20T14:45:00+00:00",
+                "window_end": "2026-11-20T16:45:00+00:00",
+                "matched": 7
+              }
+            ],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": []
+          },
+          "items": [
+            {
+              "log_id": "LOG-20261120-1803",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T15:10:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.40",
+              "src_port": 52000,
+              "dest_ip": "10.0.0.30",
+              "dest_port": 22,
+              "asset_id": "backup-01",
+              "user": null,
+              "session_id": "C18a1b2c3d4e5f6018",
+              "bytes_out": 5412000000,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.30:22",
+              "payload_summary": "conn_state=SF;duration=1800.0",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1804",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T15:20:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.40",
+              "src_port": 52040,
+              "dest_ip": "10.0.0.30",
+              "dest_port": 22,
+              "asset_id": "backup-01",
+              "user": null,
+              "session_id": "C18b2c3d4e5f601128",
+              "bytes_out": 2147483648,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.30:22",
+              "payload_summary": "conn_state=SF;duration=900.0",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1807",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T15:50:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.40",
+              "src_port": 52100,
+              "dest_ip": "10.0.0.30",
+              "dest_port": 3306,
+              "asset_id": "backup-01",
+              "user": null,
+              "session_id": "C18c3d4e5f60112239",
+              "bytes_out": 12582912,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.30:3306",
+              "payload_summary": "conn_state=SF;duration=240.0",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1808",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T15:55:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.15",
+              "src_port": 45000,
+              "dest_ip": "10.0.0.30",
+              "dest_port": 3306,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": "C18d4e5f601122334A",
+              "bytes_out": 88000,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.30:3306",
+              "payload_summary": "conn_state=SF;duration=6.2",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1811",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:10:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.20",
+              "src_port": 42000,
+              "dest_ip": "10.0.0.40",
+              "dest_port": 22,
+              "asset_id": "nas-host-01",
+              "user": null,
+              "session_id": "C18e5f60112233445B",
+              "bytes_out": 98000,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.40:22",
+              "payload_summary": "conn_state=SF;duration=9.4",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1813",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:20:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.15",
+              "src_port": 45100,
+              "dest_ip": "20.205.243.166",
+              "dest_port": 443,
+              "asset_id": "web-prod-01",
+              "user": null,
+              "session_id": "C18f60112233445566C",
+              "bytes_out": 119000,
+              "action_or_method": "TCP",
+              "uri_or_target": "20.205.243.166:443",
+              "payload_summary": "conn_state=SF;duration=5.1",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            },
+            {
+              "log_id": "LOG-20261120-1817",
+              "trace_id": "CHAIN-CASE-18",
+              "timestamp": "2026-11-20T16:40:00Z",
+              "log_source": "zeek_conn",
+              "src_ip": "10.0.0.30",
+              "src_port": 41000,
+              "dest_ip": "10.0.0.40",
+              "dest_port": 22,
+              "asset_id": "db-core-01",
+              "user": null,
+              "session_id": "C1801122334455667D",
+              "bytes_out": 96000,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.40:22",
+              "payload_summary": "conn_state=SF;duration=12.0",
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            }
+          ]
+        },
+        "triggered_by": {
+          "card_id": "KB-C2-001",
+          "card_type": "security_knowledge",
+          "step_index": 1,
+          "step": "检索异常时间窗口内的zeek_conn记录，统计源IP、目的IP、目的端口和连接持续时间",
+          "declared_log_sources": [],
+          "log_source": "zeek_conn"
+        }
+      },
+      {
+        "round": 5,
+        "tool": "query_logs",
+        "args": {
+          "case_id": "CHAIN-CASE-18",
+          "log_source": "zeek_http",
+          "limit": 50,
+          "trace_id": "CHAIN-CASE-18",
+          "time_window": "2h"
+        },
+        "why": "知识卡 KB-C2-001 调查步骤 2「关联zeek_http记录，核对请求域名、URI、User-Agent及响应状态」要求补查 zeek_http；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
+        "data_source": "dataset_replay",
+        "returned_log_ids": [],
+        "status": "empty",
+        "total": 0,
+        "response": {
+          "meta": {
+            "reference_time": null,
+            "total": 0,
+            "data_source": "dataset_replay",
+            "mock": false,
+            "backend_available": true,
+            "dataset": "data/full_chain_logs",
+            "time_base": "scenario_latest",
+            "time_window_applied": "2h",
+            "scenarios": [],
+            "scenario_time_bases": [
+              {
+                "trace_id": "CHAIN-CASE-18",
+                "reference_time": "2026-11-20T16:45:00+00:00",
+                "window_start": "2026-11-20T14:45:00+00:00",
+                "window_end": "2026-11-20T16:45:00+00:00",
+                "matched": 0
+              }
+            ],
+            "degraded": false,
+            "retrieval_mode": null,
+            "notes": []
+          },
+          "items": []
+        },
+        "triggered_by": {
+          "card_id": "KB-C2-001",
+          "card_type": "security_knowledge",
+          "step_index": 2,
+          "step": "关联zeek_http记录，核对请求域名、URI、User-Agent及响应状态",
+          "declared_log_sources": [],
+          "log_source": "zeek_http"
+        }
+      }
+    ]
+  },
+  "result": {
+    "case_id": "CHAIN-CASE-18",
+    "is_malicious": false,
+    "attack_type": "insufficient_evidence",
+    "risk_level": "LOW",
+    "attacker_ip": "10.0.0.66",
+    "victim_asset": "db-core-01",
+    "evidence_log_ids": [
+      "LOG-20261120-1806",
+      "LOG-20261120-1810",
+      "LOG-20261120-1815",
+      "LOG-20261120-1803",
+      "LOG-20261120-1804",
+      "LOG-20261120-1807"
+    ],
+    "attack_chain_summary": "未确认攻击成立，也未取得充分的授权依据，不判定为正常，交人工复核。",
+    "recommended_action": "none",
+    "requires_human_approval": true,
+    "unknown_items": "证据不足未定论。缺失项：授权核对未通过：账号唯一；实际资产与上下文不匹配，不能复用其他资产窗口；同一批日志出现多个账号：backup, ops，无法用单一画像批准"
+  },
+  "conclusion_basis": {
+    "attack_type": {
+      "value": "insufficient_evidence",
+      "segments": []
+    },
+    "risk_level": {
+      "value": "LOW",
+      "rule": "未确认攻击",
+      "log_ids": []
+    },
+    "attacker_ip": {
+      "value": "10.0.0.66",
+      "log_ids": []
+    },
+    "summary": {
+      "text": "未确认攻击成立，也未取得充分的授权依据，不判定为正常，交人工复核。",
+      "stage_counts": {}
+    }
+  },
+  "context_decision": {
+    "available": true,
+    "authorized": false,
+    "checks": {
+      "账号唯一": false,
+      "资产已登记": true
+    },
+    "failed": [
+      "账号唯一"
+    ],
+    "notes": [
+      "实际资产与上下文不匹配，不能复用其他资产窗口",
+      "同一批日志出现多个账号：backup, ops，无法用单一画像批准"
+    ],
+    "subjects": [
+      "backup",
+      "ops"
+    ],
+    "evidence": {
+      "account_type": null,
+      "allowed_src_ips": [],
+      "allowed_assets": [],
+      "source_scope_provided": false,
+      "asset_scope_provided": false,
+      "disposition_exempt": null,
+      "observed_src_ips": [
+        "10.0.0.40",
+        "10.0.0.66"
+      ],
+      "observed_assets": [
+        "db-core-01",
+        "nas-host-01"
+      ],
+      "evaluated_at": "2026-11-20T15:20:00Z",
+      "maintenance_windows": [
+        {
+          "asset_id": "db-core-01",
+          "days": [
+            "sun"
+          ],
+          "start": "01:00",
+          "end": "04:00",
+          "activity": "全量备份与索引重建",
+          "allowed_actions": [
+            "backup",
+            "index_rebuild"
+          ],
+          "never_exempt": [
+            "suspicious_outbound"
+          ]
+        }
+      ],
+      "authorized_scan_logs": [],
+      "never_exempt_hits": [],
+      "per_log_in_window": {
+        "2026-11-20T15:45:00Z": false,
+        "2026-11-20T16:05:00Z": false,
+        "2026-11-20T16:30:00Z": false
+      }
+    }
+  },
+  "checks": {
+    "schema_valid": true,
+    "verify_ok": true,
+    "verify_problems": [],
+    "evidence_count": 6,
+    "evidence_all_registered": true,
+    "unregistered_evidence": [],
+    "requires_human_approval": true,
+    "recommended_action": "none"
+  },
+  "evaluation": {
+    "truth_case_id": "CHAIN-CASE-18",
+    "malicious_match": true,
+    "risk_match": true,
+    "truth_attack_type": "none",
+    "normalized_truth_attack_type": "none",
+    "truth_normalization_rule": null,
+    "attack_type_exact_match": false,
+    "attack_type_covers_truth": false,
+    "attacker_ip_match": false,
+    "evidence_recall": 0.75,
+    "evidence_hit": 3,
+    "evidence_truth_total": 4,
+    "note": "仅作独立评测对照，未参与调查过程"
+  },
+  "rag": {
+    "retrieval_state": "degraded",
+    "state": "degraded",
+    "retrieval_mode": "lexical_fallback",
+    "backend": "data/knowledge_cards(manifest-verified)+lexical",
+    "degraded": true,
+    "hits": 5,
+    "error_code": null,
+    "error_message": null,
+    "notes": [
+      "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+    ],
+    "cards_used": [
+      {
+        "card_id": "KB-C2-001",
+        "card_type": "security_knowledge",
+        "attack_category": "C2_Exfiltration",
+        "score": 0.0667,
+        "has_error_revision_note": true
+      },
+      {
+        "card_id": "KB-XSS-004",
+        "card_type": "security_knowledge",
+        "attack_category": "Remote_Code_Execution",
+        "score": 0.0604,
+        "has_error_revision_note": true
+      },
+      {
+        "card_id": "KB-WSTG-016",
+        "card_type": "security_knowledge",
+        "attack_category": "Remote_Code_Execution",
+        "score": 0.0458,
+        "has_error_revision_note": true
+      }
+    ],
+    "card_triggered_queries": [
+      {
+        "round": 4,
+        "card_id": "KB-C2-001",
+        "card_type": "security_knowledge",
+        "step_index": 1,
+        "step": "检索异常时间窗口内的zeek_conn记录，统计源IP、目的IP、目的端口和连接持续时间",
+        "declared_log_sources": [],
+        "log_source": "zeek_conn",
+        "returned_total": 7,
+        "new_log_ids": 2,
+        "status": "ok"
+      },
+      {
+        "round": 5,
+        "card_id": "KB-C2-001",
+        "card_type": "security_knowledge",
+        "step_index": 2,
+        "step": "关联zeek_http记录，核对请求域名、URI、User-Agent及响应状态",
+        "declared_log_sources": [],
+        "log_source": "zeek_http",
+        "returned_total": 0,
+        "new_log_ids": 0,
+        "status": "empty"
+      }
+    ],
+    "revision_checks": [
+      {
+        "card_id": "KB-C2-001",
+        "note": "分别记录内网资产和外部目的地。预授权出口规则命中时阻断该连接。仅见周期通信或流量突增时，核对业务基线、传输方向与同期事件。缺少终端日志可用代理、应用审计或网络记录交叉核实，并注明未确认的影响。none 表示无入站 IP 封禁建议。",
+        "check": "outbound_needs_corroboration",
+        "check_description": "按错题提示复查：外连须由目的地址、周期性、连接模式共同支撑，不以端口或流量单独定性",
+        "outcome": "no_match",
+        "detail": "外连未达到多信号确认门槛，不作 C2 定性"
+      },
+      {
+        "card_id": "KB-XSS-001",
+        "note": "富文本编辑器、代码展示页面和正常业务输入也可能包含脚本相关字符。不能仅凭关键词判定 XSS，应结合输入来源、输出位置、编码处理和应用侧证据判断。 仅对重复、明显自动化的可疑探测请求建议限速；单独出现脚本字符或正常富文本内容不构成攻击确认。",
+        "check": "benign_context_check",
+        "check_description": "按错题提示复查：先排除备份/合法运维/授权扫描等正常业务，再定性",
+        "outcome": "no_match",
+        "detail": "未命中授权扫描/维护窗口范围"
+      },
+      {
+        "card_id": "KB-SQLI-001",
+        "note": "正常业务查询、搜索筛选和特殊字符输入也可能出现类似特征。不能仅凭单个特殊字符或一次 4xx、5xx 响应判定 SQL 注入，应结合请求频率、参数特征、上下游日志和应用错误信息综合判断。",
+        "check": "login_retry_pattern",
+        "check_description": "按错题提示复查：失败次数/间隔节奏/后续是否登录成功，避免仅凭失败次数定性",
+        "outcome": "no_match",
+        "detail": "未同时满足低频、同源、后续成功登录"
+      }
+    ]
+  },
+  "evidence_plan": [
+    {
+      "group": "account_activity",
+      "log_ids": [
+        "LOG-20261120-1806",
+        "LOG-20261120-1810",
+        "LOG-20261120-1815"
+      ],
+      "count": 3
+    },
+    {
+      "group": "bulk_transfer",
+      "log_ids": [
+        "LOG-20261120-1803",
+        "LOG-20261120-1804",
+        "LOG-20261120-1807"
+      ],
+      "count": 3
+    }
+  ]
+}

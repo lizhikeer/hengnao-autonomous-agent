@@ -1,0 +1,19 @@
+{
+  "case_id": "CHAIN-CASE-17",
+  "is_malicious": true,
+  "attack_type": "Path_Traversal_Privilege_After_Malicious_Upload",
+  "risk_level": "HIGH",
+  "attacker_ip": "45.155.205.77",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261119-1709",
+    "LOG-20261119-1710",
+    "LOG-20261119-1711",
+    "LOG-20261119-1712",
+    "LOG-20261119-1713"
+  ],
+  "attack_chain_summary": "攻击源 45.155.205.77 对 web-prod-01 实施：目录遍历/越权访问 1 次，恶意上传或 webshell 访问 5 次；攻击请求得到响应（未确认利用成功）。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "部分分类同时命中，时序不确定；主分类外的类别保留在 conclusion_basis；处置建议尚未经过人工审批，未提交处置申请；存在标注为 recon、exploitation、c2_callback 的日志，但缺少对应行为证据，仅作待查线索，未计入结论；知识检索处于降级模式（lexical_fallback，非混合检索），结论仅作本地验证参考；维护窗口 never_exempt 命中 LOG-20261119-1709、LOG-20261119-1710、LOG-20261119-1711、LOG-20261119-1712、LOG-20261119-1713，窗口不作为豁免依据。"
+}
