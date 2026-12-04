@@ -1,0 +1,284 @@
+{
+  "schema_version": "1.1",
+  "tenant_id": "default",
+  "version": 2,
+  "card_id": "MEM-DEV-017",
+  "card_type": "verified_error_revision",
+  "title": "同一来源尝试多个账号时，授权核对未通过不等于证据不足",
+  "summary": "外部来源对多个系统账号逐个尝试失败，日志里没有任何一个账号被该来源成功使用。账号多、画像对不上，正好说明不是单一合法用户，应继续按攻击证据判断，而不是以“无法用单一画像批准”为由弃权。",
+  "investigation_goal": "多个账号的认证失败无法对应单一合法画像时，应当判为攻击还是弃权？",
+  "trigger_conditions": [
+    "同一外部来源依次尝试多个不同账号，且全部失败。",
+    "授权核对提示账号与画像不匹配，但没有任何授权记录支持该来源。",
+    "同一时段另有来自内网的合法运维登录。"
+  ],
+  "required_data": [
+    {
+      "data_id": "D1",
+      "description": "同一资产、同一来源的认证与网络连接日志",
+      "log_sources": [
+        "auth_log",
+        "zeek_conn"
+      ],
+      "fields": [
+        "timestamp",
+        "trace_id",
+        "src_ip",
+        "dest_ip",
+        "dest_port",
+        "asset_id",
+        "user",
+        "action_or_method",
+        "payload_summary"
+      ],
+      "purpose": "按来源地址在长时间窗内聚合认证失败与对应短连接。",
+      "if_missing": "列出缺失日志源，保留未知项，不用单条记录推断未观察到的阶段。"
+    },
+    {
+      "data_id": "D2",
+      "description": "资产台账（访问方式、IP 映射、关键性）",
+      "log_sources": [
+        "authorization_context"
+      ],
+      "fields": [
+        "asset_id",
+        "ip",
+        "type",
+        "notes",
+        "criticality"
+      ],
+      "purpose": "核对被攻击主机的真实身份及其登录约束。",
+      "if_missing": "无法确认主机身份时，注明资产归属待核，不沿用单条日志的 asset_id。"
+    }
+  ],
+  "analysis_rules": [
+    {
+      "rule_id": "R1",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "外部来源、多个账号、全部失败，且没有授权记录。",
+      "conclusion": "授权核对未通过只说明无法证明正常，不能当作攻击不成立或证据不足；应按行为证据判定攻击尝试。",
+      "next_step": "以来源 IP 区分攻击行为与同时段合法登录，分别记录。",
+      "source_ids": [
+        "SRC-LOGS",
+        "SRC-RUN"
+      ]
+    },
+    {
+      "rule_id": "R2",
+      "data_ids": [
+        "D1",
+        "D2"
+      ],
+      "condition": "合法运维账号的成功登录来自内网来源，与攻击来源不同。",
+      "conclusion": "两者不能互相证明：内网成功登录不能为外部来源开脱，也不能被算作该来源得手。",
+      "next_step": "在未确认项写明攻击来源没有成功登录。",
+      "source_ids": [
+        "SRC-LOGS"
+      ]
+    }
+  ],
+  "applicability_limits": [
+    "本卡来自项目开发集场景的本地回放，不代表恒脑平台实跑。",
+    "仅适用于所列现象；阈值和账号清单须按实际环境基线复核，不得把单字段当充分结论。"
+  ],
+  "attack_category": "Brute_Force",
+  "related_attack_categories": [
+    "Valid_Accounts"
+  ],
+  "mitre_id": null,
+  "applicable_log_sources": [
+    "auth_log",
+    "zeek_conn"
+  ],
+  "keywords": [
+    "授权核对",
+    "多账号",
+    "画像不匹配",
+    "弃权纠错",
+    "来源区分"
+  ],
+  "key_indicators": [
+    "同一外部来源依次尝试多个不同账号，且全部失败。",
+    "授权核对提示账号与画像不匹配，但没有任何授权记录支持该来源。",
+    "同一时段另有来自内网的合法运维登录。"
+  ],
+  "investigation_steps": [
+    "提取同一来源的全部认证事件，按账号汇总，不把某个账号的画像当作整个来源的画像。",
+    "核对该来源是否在授权来源与授权窗口内；没有记录时按未授权处理。",
+    "把同时段内网合法登录单独列出，并按来源 IP 区分，不与攻击来源混合。"
+  ],
+  "recommended_action": "block_ip_short_term",
+  "error_revision_note": "V2 回放在授权核对提示“同一批日志出现多个账号，无法用单一画像批准”后直接弃权，把“无法证明正常”当成了“无法证明攻击”，与此前“多账号爆破被误判弃权”的错题同类。",
+  "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_11_slow_brute.json; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/config/assets.yaml",
+  "sources": [
+    {
+      "source_id": "SRC-LOGS",
+      "title": "开发场景原始日志",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_11_slow_brute.json",
+      "locator": "按 evidence_refs.source_id 定位记录",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-RUN",
+      "title": "当前调查器在开发集上的本地回放（2026-12-02）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "locator": "investigate(case)；SECLOG_DATA_SOURCE=dataset_replay，SECLOG_SEARCH_MODE=lexical_fallback",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-ASSETS",
+      "title": "项目资产台账",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/config/assets.yaml",
+      "locator": "nas-host-01：ip、type、notes（仅开放密钥登录）",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    }
+  ],
+  "review_status": "pending",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "valid_from": "2026-12-02T00:00:00.000Z",
+  "valid_until": null,
+  "dataset_split": "development",
+  "created_at": "2026-12-02T00:00:00.000Z",
+  "updated_at": "2026-12-04T00:00:00.000Z",
+  "origin": {
+    "case_id": "CHAIN-CASE-11",
+    "investigation_id": "CHAIN-CASE-11",
+    "event_id": null,
+    "judgement_id": null,
+    "source_feedback_id": null,
+    "agent_run_id": null,
+    "trace_id": "CHAIN-CASE-11",
+    "attack_chain_id": null,
+    "scenario_ids": [
+      "CHAIN-CASE-11"
+    ]
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "E1001",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1104",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1104",
+      "observed_at": "2026-11-17T18:41:14.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T18:41:14Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=admin uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "333e9fcb33b6d02202a25dabc22896727a734e4e3cb7fee97d881e8265d7bbad"
+    },
+    {
+      "evidence_id": "E1002",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1110",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1110",
+      "observed_at": "2026-11-17T20:48:12.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T20:48:12Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=ops uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "b404376ad9aaef6bc29b9b643eda838f8b1d914c2015be7e67aab583a05339e9"
+    },
+    {
+      "evidence_id": "E1003",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1114",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1114",
+      "observed_at": "2026-11-17T22:15:46.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T22:15:46Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=ftpuser uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "1a253a68e632cc797ae7f1df55911f8418fab45a07a9869decf4d0f8a82b3c67"
+    },
+    {
+      "evidence_id": "E1004",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1119",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1119",
+      "observed_at": "2026-11-17T23:40:24.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T23:40:24Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=admin uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "85495ecf2fe23139a9873755c2492f08247728a5cca76de3e49debe45c222f0f"
+    },
+    {
+      "evidence_id": "E1005",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1115",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1115",
+      "observed_at": "2026-11-17T22:30:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T22:30:00Z asset_id=nas-host-01 src_ip=10.0.0.66 dest_ip=nas-host-01 dest_port=22 action_or_method=login_success user=ops uri_or_target=sshd",
+      "snapshot_sha256": "e9cbeac5ddfdddf7dd8ca2f00cf871221fe922bf995bb67a54e1f4504bc096a0"
+    }
+  ],
+  "case_details": {
+    "symptom_summary": "同一来源尝试多个账号时，授权核对未通过不等于证据不足",
+    "environment_summary": "项目开发集 dataset_replay；rule_based 控制器本地回放；非恒脑平台模型实跑。",
+    "investigation_summary": [
+      "提取同一来源的全部认证事件，按账号汇总，不把某个账号的画像当作整个来源的画像。",
+      "核对该来源是否在授权来源与授权窗口内；没有记录时按未授权处理。",
+      "把同时段内网合法登录单独列出，并按来源 IP 区分，不与攻击来源混合。"
+    ],
+    "original_judgement": "insufficient_evidence（V2 回放输出）",
+    "final_judgement": "授权核对未通过不影响行为证据；外部来源多账号失败应判为攻击尝试，并写明未证实失陷。",
+    "outcome": "confirmed_attack",
+    "risk_level": "high",
+    "dimension_labels": {
+      "diagnosis": "incorrect",
+      "evidence": "incorrect",
+      "response": "incorrect"
+    },
+    "error_reason": "V2 回放在授权核对提示“同一批日志出现多个账号，无法用单一画像批准”后直接弃权，把“无法证明正常”当成了“无法证明攻击”，与此前“多账号爆破被误判弃权”的错题同类。",
+    "corrected_steps": [
+      "提取同一来源的全部认证事件，按账号汇总，不把某个账号的画像当作整个来源的画像。",
+      "核对该来源是否在授权来源与授权窗口内；没有记录时按未授权处理。",
+      "把同时段内网合法登录单独列出，并按来源 IP 区分，不与攻击来源混合。"
+    ],
+    "lessons": [
+      "“无法证明正常”和“无法证明攻击”是两个独立的问题，必须分别用证据回答。",
+      "合法登录与攻击行为要按来源分开，不能互相抵消。"
+    ],
+    "investigation_trace": [
+      {
+        "step_id": "S1",
+        "question": "多个账号的认证失败无法对应单一合法画像时，应当判为攻击还是弃权？",
+        "action": "提取同一来源的全部认证事件，按账号汇总，不把某个账号的画像当作整个来源的画像。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004",
+          "E1005"
+        ],
+        "rule_ids": [
+          "R1"
+        ],
+        "observation": "外部来源、多个账号、全部失败，且没有授权记录。",
+        "conclusion": "授权核对未通过只说明无法证明正常，不能当作攻击不成立或证据不足；应按行为证据判定攻击尝试。",
+        "next_step": "核对该来源是否在授权来源与授权窗口内；没有记录时按未授权处理。"
+      },
+      {
+        "step_id": "S2",
+        "question": "多个账号的认证失败无法对应单一合法画像时，应当判为攻击还是弃权？",
+        "action": "核对该来源是否在授权来源与授权窗口内；没有记录时按未授权处理。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004",
+          "E1005"
+        ],
+        "rule_ids": [
+          "R2"
+        ],
+        "observation": "合法运维账号的成功登录来自内网来源，与攻击来源不同。",
+        "conclusion": "两者不能互相证明：内网成功登录不能为外部来源开脱，也不能被算作该来源得手。",
+        "next_step": "把同时段内网合法登录单独列出，并按来源 IP 区分，不与攻击来源混合。"
+      }
+    ],
+    "verification": {
+      "method": "controlled_experiment",
+      "reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "notes": "2026-12-02 在 main c54c36f 上用 InvestigationSession 回放开发场景并与开发集标准答案逐项比对；该回放不是恒脑平台模型实跑。"
+    },
+    "response_summary": "V2 回放未提交处置申请；本卡仅沉淀调查结论与纠错方法，处置须人工审批。",
+    "response_result": "not_executed"
+  }
+}

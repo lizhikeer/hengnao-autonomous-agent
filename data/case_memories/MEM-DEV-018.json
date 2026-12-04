@@ -1,0 +1,271 @@
+{
+  "schema_version": "1.1",
+  "tenant_id": "default",
+  "version": 2,
+  "card_id": "MEM-DEV-018",
+  "card_type": "verified_error_revision",
+  "title": "受害主机与证据：以台账 IP 映射和认证日志为准，并列出所有失败记录",
+  "summary": "短连接日志的 asset_id 标成 web-prod-01，而目的 IP 10.0.0.20 在台账中是 nas-host-01，认证日志也记录在 nas-host-01。V2 回放沿用了连接日志里的资产号，且只收录最后一轮的 2 条记录，漏掉前面的失败。",
+  "investigation_goal": "受害主机是哪台？哪些记录应作为证据？",
+  "trigger_conditions": [
+    "网络连接日志的 asset_id 与目的 IP 在台账中对应的资产不一致。",
+    "认证日志记录的目标主机与网络日志所标资产不同。",
+    "同一攻击来源的多轮失败只有最后一轮被收录为证据。"
+  ],
+  "required_data": [
+    {
+      "data_id": "D1",
+      "description": "同一资产、同一来源的认证与网络连接日志",
+      "log_sources": [
+        "auth_log",
+        "zeek_conn"
+      ],
+      "fields": [
+        "timestamp",
+        "trace_id",
+        "src_ip",
+        "dest_ip",
+        "dest_port",
+        "asset_id",
+        "user",
+        "action_or_method",
+        "payload_summary"
+      ],
+      "purpose": "按来源地址在长时间窗内聚合认证失败与对应短连接。",
+      "if_missing": "列出缺失日志源，保留未知项，不用单条记录推断未观察到的阶段。"
+    },
+    {
+      "data_id": "D2",
+      "description": "资产台账（访问方式、IP 映射、关键性）",
+      "log_sources": [
+        "authorization_context"
+      ],
+      "fields": [
+        "asset_id",
+        "ip",
+        "type",
+        "notes",
+        "criticality"
+      ],
+      "purpose": "核对被攻击主机的真实身份及其登录约束。",
+      "if_missing": "无法确认主机身份时，注明资产归属待核，不沿用单条日志的 asset_id。"
+    }
+  ],
+  "analysis_rules": [
+    {
+      "rule_id": "R1",
+      "data_ids": [
+        "D1",
+        "D2"
+      ],
+      "condition": "zeek_conn 的 asset_id 为 web-prod-01，但目的 IP 10.0.0.20 对应台账的 nas-host-01，auth_log 也记录 nas-host-01。",
+      "conclusion": "受害主机应判为 nas-host-01；网络日志的资产标签不能覆盖台账与认证日志。",
+      "next_step": "以台账 IP 映射校验每条记录的资产归属；不一致时在未确认项说明。",
+      "source_ids": [
+        "SRC-LOGS",
+        "SRC-RUN"
+      ]
+    },
+    {
+      "rule_id": "R2",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "同一来源在整段时间内有多轮失败。",
+      "conclusion": "证据应包含所有认证失败记录，不能只收最后一轮。",
+      "next_step": "汇总证据编号后再提交审批单，并附缺失说明。",
+      "source_ids": [
+        "SRC-RUN"
+      ]
+    }
+  ],
+  "applicability_limits": [
+    "本卡来自项目开发集场景的本地回放，不代表恒脑平台实跑。",
+    "仅适用于所列现象；阈值和账号清单须按实际环境基线复核，不得把单字段当充分结论。"
+  ],
+  "attack_category": "Brute_Force",
+  "related_attack_categories": [
+    "Credential_Access"
+  ],
+  "mitre_id": null,
+  "applicable_log_sources": [
+    "auth_log",
+    "zeek_conn"
+  ],
+  "keywords": [
+    "受害资产",
+    "IP 映射",
+    "证据完整性",
+    "asset_id 不一致"
+  ],
+  "key_indicators": [
+    "网络连接日志的 asset_id 与目的 IP 在台账中对应的资产不一致。",
+    "认证日志记录的目标主机与网络日志所标资产不同。",
+    "同一攻击来源的多轮失败只有最后一轮被收录为证据。"
+  ],
+  "investigation_steps": [
+    "对每条日志用 dest_ip 与台账 IP 校验 asset_id，不一致时以台账和认证日志为准。",
+    "汇总该来源的全部认证失败和对应连接，逐条列入 evidence_log_ids。",
+    "处置申请中的目标资产、IP 与证据编号必须相互一致，再提交审批。"
+  ],
+  "recommended_action": "block_ip_short_term",
+  "error_revision_note": "V2 回放输出 victim_asset=web-prod-01，证据只含 LOG-20261117-1118 与 1119，漏掉前面各轮失败记录，对照开发集答案只覆盖 6 条标准证据中的 2 条。",
+  "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_11_slow_brute.json; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/config/assets.yaml",
+  "sources": [
+    {
+      "source_id": "SRC-LOGS",
+      "title": "开发场景原始日志",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_11_slow_brute.json",
+      "locator": "按 evidence_refs.source_id 定位记录",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-RUN",
+      "title": "当前调查器在开发集上的本地回放（2026-12-02）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "locator": "investigate(case)；SECLOG_DATA_SOURCE=dataset_replay，SECLOG_SEARCH_MODE=lexical_fallback",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-ASSETS",
+      "title": "项目资产台账",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/config/assets.yaml",
+      "locator": "nas-host-01：ip、type、notes（仅开放密钥登录）",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    }
+  ],
+  "review_status": "pending",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "valid_from": "2026-12-02T00:00:00.000Z",
+  "valid_until": null,
+  "dataset_split": "development",
+  "created_at": "2026-12-02T00:00:00.000Z",
+  "updated_at": "2026-12-04T00:00:00.000Z",
+  "origin": {
+    "case_id": "CHAIN-CASE-11",
+    "investigation_id": "CHAIN-CASE-11",
+    "event_id": null,
+    "judgement_id": null,
+    "source_feedback_id": null,
+    "agent_run_id": null,
+    "trace_id": "CHAIN-CASE-11",
+    "attack_chain_id": null,
+    "scenario_ids": [
+      "CHAIN-CASE-11"
+    ]
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "E1001",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1101",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1101",
+      "observed_at": "2026-11-17T18:00:05.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T18:00:05Z asset_id=web-prod-01 src_ip=198.51.100.140 dest_ip=10.0.0.20 dest_port=22 action_or_method=TCP session_id=C11a0b1c2d3e4f501 uri_or_target=10.0.0.20:22 payload_summary=conn_state=S0;duration=0.6 bytes_out=2400",
+      "snapshot_sha256": "c38f5b816ca284e583473ce128aefbe51fda4d49d0924ba89d9f25ba420b06dc"
+    },
+    {
+      "evidence_id": "E1002",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1102",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1102",
+      "observed_at": "2026-11-17T18:00:07.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T18:00:07Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=root uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "4153c63426c4259595ef5775b5e58e74bedc020fd40ff7e662f30bd1e36289d6"
+    },
+    {
+      "evidence_id": "E1003",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1118",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1118",
+      "observed_at": "2026-11-17T23:40:22.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T23:40:22Z asset_id=web-prod-01 src_ip=198.51.100.140 dest_ip=10.0.0.20 dest_port=22 action_or_method=TCP session_id=C122233445566778 uri_or_target=10.0.0.20:22 payload_summary=conn_state=S0;duration=0.6 bytes_out=2410",
+      "snapshot_sha256": "6ca93cb2b94a1a4e3f2748774972ba7b0f5ff0d1d4087f342b513879577bf187"
+    },
+    {
+      "evidence_id": "E1004",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1119",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1119",
+      "observed_at": "2026-11-17T23:40:24.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T23:40:24Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=admin uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "85495ecf2fe23139a9873755c2492f08247728a5cca76de3e49debe45c222f0f"
+    }
+  ],
+  "case_details": {
+    "symptom_summary": "受害主机与证据：以台账 IP 映射和认证日志为准，并列出所有失败记录",
+    "environment_summary": "项目开发集 dataset_replay；rule_based 控制器本地回放；非恒脑平台模型实跑。",
+    "investigation_summary": [
+      "对每条日志用 dest_ip 与台账 IP 校验 asset_id，不一致时以台账和认证日志为准。",
+      "汇总该来源的全部认证失败和对应连接，逐条列入 evidence_log_ids。",
+      "处置申请中的目标资产、IP 与证据编号必须相互一致，再提交审批。"
+    ],
+    "original_judgement": "victim_asset=web-prod-01，证据 2 条（V2 回放输出）",
+    "final_judgement": "受害主机为 nas-host-01，证据应覆盖该来源的全部认证失败记录。",
+    "outcome": "confirmed_attack",
+    "risk_level": "high",
+    "dimension_labels": {
+      "diagnosis": "incorrect",
+      "evidence": "incorrect",
+      "response": "unknown"
+    },
+    "error_reason": "V2 回放输出 victim_asset=web-prod-01，证据只含 LOG-20261117-1118 与 1119，漏掉前面各轮失败记录，对照开发集答案只覆盖 6 条标准证据中的 2 条。",
+    "corrected_steps": [
+      "对每条日志用 dest_ip 与台账 IP 校验 asset_id，不一致时以台账和认证日志为准。",
+      "汇总该来源的全部认证失败和对应连接，逐条列入 evidence_log_ids。",
+      "处置申请中的目标资产、IP 与证据编号必须相互一致，再提交审批。"
+    ],
+    "lessons": [
+      "资产号应以台账 IP 映射和认证日志为准，单条日志的标签可能是错的。",
+      "证据要覆盖整个攻击过程，不能只截取最后一段。"
+    ],
+    "investigation_trace": [
+      {
+        "step_id": "S1",
+        "question": "受害主机是哪台？哪些记录应作为证据？",
+        "action": "对每条日志用 dest_ip 与台账 IP 校验 asset_id，不一致时以台账和认证日志为准。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004"
+        ],
+        "rule_ids": [
+          "R1"
+        ],
+        "observation": "zeek_conn 的 asset_id 为 web-prod-01，但目的 IP 10.0.0.20 对应台账的 nas-host-01，auth_log 也记录 nas-host-01。",
+        "conclusion": "受害主机应判为 nas-host-01；网络日志的资产标签不能覆盖台账与认证日志。",
+        "next_step": "汇总该来源的全部认证失败和对应连接，逐条列入 evidence_log_ids。"
+      },
+      {
+        "step_id": "S2",
+        "question": "受害主机是哪台？哪些记录应作为证据？",
+        "action": "汇总该来源的全部认证失败和对应连接，逐条列入 evidence_log_ids。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004"
+        ],
+        "rule_ids": [
+          "R2"
+        ],
+        "observation": "同一来源在整段时间内有多轮失败。",
+        "conclusion": "证据应包含所有认证失败记录，不能只收最后一轮。",
+        "next_step": "处置申请中的目标资产、IP 与证据编号必须相互一致，再提交审批。"
+      }
+    ],
+    "verification": {
+      "method": "controlled_experiment",
+      "reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "notes": "2026-12-02 在 main c54c36f 上用 InvestigationSession 回放开发场景并与开发集标准答案逐项比对；该回放不是恒脑平台模型实跑。"
+    },
+    "response_summary": "V2 回放未提交处置申请；本卡仅沉淀调查结论与纠错方法，处置须人工审批。",
+    "response_result": "not_executed"
+  }
+}
