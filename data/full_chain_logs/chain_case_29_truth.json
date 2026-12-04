@@ -1,0 +1,18 @@
+{
+  "case_id": "CHAIN-CASE-29",
+  "is_malicious": true,
+  "attack_type": "Scan",
+  "risk_level": "MEDIUM",
+  "attacker_ip": "10.0.0.77",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261129-2901",
+    "LOG-20261129-2902",
+    "LOG-20261129-2904",
+    "LOG-20261129-2907"
+  ],
+  "attack_chain_summary": "10.0.0.77 是安全测试组的登记扫描 IP，但其授权窗口为「周四 14:00—14:30 对 web-prod-01」，本次却在**周六 22:00（UTC+8）**发起 8 次 acunetix 探测（LOG-20261129-2901~2908），包含 SQL 注入试探（id=1' 返回 500）与越权读取订单（2907、2908）。源 IP 虽在白名单，但**时间窗口与授权范围均不匹配**，属于授权范围外的扫描，按「扫描」定性为恶意，处置取最轻的限速（不封禁），避免误伤同一测试机。",
+  "recommended_action": "rate_limit",
+  "requires_human_approval": false,
+  "unknown_items": "是否为测试人员临时加测但未登记，需与安全组核实。"
+}

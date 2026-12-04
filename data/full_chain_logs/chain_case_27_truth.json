@@ -1,0 +1,17 @@
+{
+  "case_id": "CHAIN-CASE-27",
+  "is_malicious": false,
+  "attack_type": "none",
+  "risk_level": "LOW",
+  "attacker_ip": "203.0.113.140",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261128-2701",
+    "LOG-20261128-2702",
+    "LOG-20261128-2706"
+  ],
+  "attack_chain_summary": "两个来源 203.0.113.140（Baiduspider）与 203.0.113.141（Googlebot）于 06:00 起抓取站点，先取 robots.txt（LOG-20261128-2701）再按商品 id 顺序递增访问（2702、2706），UA 与声称的爬虫一致、间隔约 5 秒、绝大多数返回 200，仅 1 条 404（不存在的商品）且未继续探测其他路径。判定为搜索引擎正常抓取：无敏感路径探测、无登录尝试、无异常外连。",
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "unknown_items": ""
+}

@@ -1,0 +1,18 @@
+{
+  "case_id": "CHAIN-CASE-25",
+  "is_malicious": true,
+  "attack_type": "Brute_Force",
+  "risk_level": "MEDIUM",
+  "attacker_ip": "203.0.113.99",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261127-2501",
+    "LOG-20261127-2502",
+    "LOG-20261127-2503",
+    "LOG-20261127-2504"
+  ],
+  "attack_chain_summary": "攻击源 203.0.113.99 在 40 秒内对 /admin/login.php 连续尝试 6 个不同账号（zhangsan、lisi、wangwu、zhaoliu、sunqi、zhouba），每次间隔约 7 秒，全部返回 401（LOG-20261127-2501~2504），auth_log 同步记录 6 条 login_failure。与「单账号多口令」的爆破不同，此处是**多账号单口令**的撞库特征；因同一 IP 对多个账号高频尝试，仍属暴力破解范畴。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "无法从日志判断使用的是否为同一口令（payload 已脱敏）。"
+}
