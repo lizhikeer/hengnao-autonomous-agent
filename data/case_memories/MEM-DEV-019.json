@@ -1,0 +1,250 @@
+{
+  "schema_version": "1.1",
+  "tenant_id": "default",
+  "version": 2,
+  "card_id": "MEM-DEV-019",
+  "card_type": "verified_error_revision",
+  "title": "响应状态和大小固定时如何核验时间盲注",
+  "summary": "出现疑似时间盲注及后续导出请求。Web 状态码与响应字节可定位异常，查询是否执行、读取内容及导出结果待审计确认。",
+  "investigation_goal": "哪些证据能分别支持注入尝试、数据库执行及未授权导出？",
+  "trigger_conditions": [
+    "异常数据库请求与后续大体积导出响应在同一时间窗出现。"
+  ],
+  "required_data": [
+    {
+      "data_id": "D1",
+      "description": "Web 访问日志（含原始 URL 编码的请求）",
+      "log_sources": [
+        "nginx_access",
+        "zeek_http"
+      ],
+      "fields": [
+        "timestamp",
+        "src_ip",
+        "asset_id",
+        "uri_or_target",
+        "status_code",
+        "bytes_out",
+        "user_agent"
+      ],
+      "purpose": "逐条解码请求并对比同接口的响应大小。",
+      "if_missing": "缺少请求原文时不能判断参数内容。"
+    }
+  ],
+  "analysis_rules": [
+    {
+      "rule_id": "R1",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "请求表现出时间盲注线索且状态与响应大小无明显变化。",
+      "conclusion": "支持进一步调查时间盲注，缺少耗时与执行记录时保留为尝试。",
+      "next_step": "对照同接口正常请求耗时。缺少耗时或数据库审计时，将时间盲注列为尝试。",
+      "source_ids": [
+        "SRC-LOGS",
+        "SRC-HANDOVER"
+      ]
+    },
+    {
+      "rule_id": "R2",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "同源随后访问导出接口并返回大体积响应。",
+      "conclusion": "确认观察到导出响应，实际读取内容与导出授权待核实。",
+      "next_step": "关联导出请求、应用访问审计与实际返回数据，分别记录请求、查询执行和影响范围。",
+      "source_ids": [
+        "SRC-LOGS"
+      ]
+    }
+  ],
+  "applicability_limits": [
+    "本卡来自项目开发集场景的本地回放，不代表恒脑平台实跑。",
+    "仅适用于所列现象；阈值和账号清单须按实际环境基线复核，不得把单字段当充分结论。",
+    "统一日志不含请求耗时字段；没有耗时数据时，只能写“尝试已出现，延迟是否生效待确认”。",
+    "响应变大只为选定待核对的请求，不能确定内容或访问权限。"
+  ],
+  "attack_category": "SQL_Injection",
+  "related_attack_categories": [
+    "Scan"
+  ],
+  "mitre_id": null,
+  "applicable_log_sources": [
+    "nginx_access",
+    "zeek_http"
+  ],
+  "keywords": [
+    "时间盲注",
+    "URL 编码",
+    "SLEEP",
+    "响应大小恒定",
+    "解码"
+  ],
+  "key_indicators": [
+    "相似请求响应大小固定，后续导出访问的响应量明显变化。"
+  ],
+  "investigation_steps": [
+    "按相同资产、接口和时间排列可疑请求，核对字段采集范围及原始请求记录。",
+    "对照同接口正常请求耗时。缺少耗时或数据库审计时，将时间盲注列为尝试。",
+    "关联导出请求、应用访问审计与实际返回数据，分别记录请求、查询执行和影响范围。"
+  ],
+  "recommended_action": "none",
+  "error_revision_note": "复核时应串联可疑请求与后续导出响应，并明确哪些影响仍需应用或数据库审计确认。",
+  "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_12_time_blind_sqli.json; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/docs/%E4%BA%A4%E6%8E%A5%E8%AF%B4%E6%98%8E_W3%E5%88%B0W4.md",
+  "sources": [
+    {
+      "source_id": "SRC-LOGS",
+      "title": "开发场景原始日志",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_12_time_blind_sqli.json",
+      "locator": "按 evidence_refs.source_id 定位记录",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-RUN",
+      "title": "当前调查器在开发集上的本地回放（2026-12-02）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "locator": "investigate(case)；SECLOG_DATA_SOURCE=dataset_replay，SECLOG_SEARCH_MODE=lexical_fallback",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-HANDOVER",
+      "title": "W3→W4 交接说明：URL 编码踩坑记录",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/docs/%E4%BA%A4%E6%8E%A5%E8%AF%B4%E6%98%8E_W3%E5%88%B0W4.md",
+      "locator": "三、踩过的坑 第 2 条（URL 编码不解决，规则等于没写）",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    }
+  ],
+  "review_status": "pending",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "valid_from": "2026-12-02T00:00:00.000Z",
+  "valid_until": null,
+  "dataset_split": "development",
+  "created_at": "2026-12-02T00:00:00.000Z",
+  "updated_at": "2026-12-04T00:00:00.000Z",
+  "origin": {
+    "case_id": "CHAIN-CASE-12",
+    "investigation_id": "CHAIN-CASE-12",
+    "event_id": null,
+    "judgement_id": null,
+    "source_feedback_id": null,
+    "agent_run_id": null,
+    "trace_id": "CHAIN-CASE-12",
+    "attack_chain_id": null,
+    "scenario_ids": [
+      "CHAIN-CASE-12"
+    ]
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "E1001",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1203",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1203",
+      "observed_at": "2026-11-17T09:01:10.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:01:10Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1 status_code=200 bytes_out=36",
+      "snapshot_sha256": "03410cb73c7207fcf86d50ae6e40ee5bce40d8df6a3ff2844cb5e9959f85e1d3"
+    },
+    {
+      "evidence_id": "E1002",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1204",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1204",
+      "observed_at": "2026-11-17T09:01:40.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:01:40Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1%27%20AND%20SLEEP%285%29--%20 status_code=200 bytes_out=36",
+      "snapshot_sha256": "486a66451d57606d415308f8dacf3bfb3888e2a995226655c9d0bc6e240ff27f"
+    },
+    {
+      "evidence_id": "E1003",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1205",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1205",
+      "observed_at": "2026-11-17T09:03:20.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:03:20Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1%27%20AND%20IF%28ASCII%28SUBSTR%28database%28%29%2C1%2C1%29%29%3E100%2CSLEEP%285%29%2C0%29--%20 status_code=200 bytes_out=36",
+      "snapshot_sha256": "e30e201a4194d6fa19902dc583fa8e6bbedc712f3b967bdae839480a1f75113d"
+    },
+    {
+      "evidence_id": "E1004",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1206",
+      "locator": "data/full_chain_logs/chain_case_12_time_blind_sqli.json#LOG-20261117-1206",
+      "observed_at": "2026-11-17T09:05:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T09:05:00Z asset_id=web-prod-01 src_ip=203.0.113.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/api/user?id=1%20UNION%20SELECT%20username,password%20FROM%20users-- status_code=200 bytes_out=2140",
+      "snapshot_sha256": "8cf4cf26e19301e2200360ee8b6166e563ab63097d454df639638bfffd769c91"
+    }
+  ],
+  "case_details": {
+    "symptom_summary": "响应状态和大小固定时如何核验时间盲注",
+    "environment_summary": "项目开发集 dataset_replay；rule_based 控制器本地回放；非恒脑平台模型实跑。",
+    "investigation_summary": [
+      "按相同资产、接口和时间排列可疑请求，核对字段采集范围及原始请求记录。",
+      "对照同接口正常请求耗时。缺少耗时或数据库审计时，将时间盲注列为尝试。",
+      "关联导出请求、应用访问审计与实际返回数据，分别记录请求、查询执行和影响范围。"
+    ],
+    "original_judgement": "零线索（修复前检测输出，按交接说明记录）",
+    "final_judgement": "出现疑似时间盲注及后续导出请求。Web 状态码与响应字节可定位异常，查询是否执行、读取内容及导出结果待审计确认。",
+    "outcome": "confirmed_attack",
+    "risk_level": "high",
+    "dimension_labels": {
+      "diagnosis": "incorrect",
+      "evidence": "incorrect",
+      "response": "not_applicable"
+    },
+    "error_reason": "复核时应串联可疑请求与后续导出响应，并明确哪些影响仍需应用或数据库审计确认。",
+    "corrected_steps": [
+      "按相同资产、接口和时间排列可疑请求，核对字段采集范围及原始请求记录。",
+      "对照同接口正常请求耗时。缺少耗时或数据库审计时，将时间盲注列为尝试。",
+      "关联导出请求、应用访问审计与实际返回数据，分别记录请求、查询执行和影响范围。"
+    ],
+    "lessons": [
+      "出现疑似时间盲注及后续导出请求。Web 状态码与响应字节可定位异常，查询是否执行、读取内容及导出结果待审计确认。"
+    ],
+    "investigation_trace": [
+      {
+        "step_id": "S1",
+        "question": "哪些证据能分别支持注入尝试、数据库执行及未授权导出？",
+        "action": "按相同资产、接口和时间排列可疑请求，核对字段采集范围及原始请求记录。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004"
+        ],
+        "rule_ids": [
+          "R1"
+        ],
+        "observation": "请求表现出时间盲注线索且状态与响应大小无明显变化。",
+        "conclusion": "支持进一步调查时间盲注，缺少耗时与执行记录时保留为尝试。",
+        "next_step": "对照同接口正常请求耗时。缺少耗时或数据库审计时，将时间盲注列为尝试。"
+      },
+      {
+        "step_id": "S2",
+        "question": "哪些证据能分别支持注入尝试、数据库执行及未授权导出？",
+        "action": "对照同接口正常请求耗时。缺少耗时或数据库审计时，将时间盲注列为尝试。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004"
+        ],
+        "rule_ids": [
+          "R2"
+        ],
+        "observation": "同源随后访问导出接口并返回大体积响应。",
+        "conclusion": "确认观察到导出响应，实际读取内容与导出授权待核实。",
+        "next_step": "关联导出请求、应用访问审计与实际返回数据，分别记录请求、查询执行和影响范围。"
+      }
+    ],
+    "verification": {
+      "method": "human_evidence_review",
+      "reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/docs/%E4%BA%A4%E6%8E%A5%E8%AF%B4%E6%98%8E_W3%E5%88%B0W4.md",
+      "notes": "依据交接说明记载的修复前现象，并人工核对 CASE-12 原始日志中的编码请求与响应字节；修复前的版本未复现，当前 main 已能识别该场景。"
+    },
+    "response_summary": "仅记录回放中的调查建议；没有处置执行结果。",
+    "response_result": "not_executed"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "workflow_id": null,
+  "workflow_url": null,
+  "name": "SecLog_V3_只读调查",
+  "history_version": 7,
+  "history_version_after_runs": 7,
+  "saved_time_as_displayed": "2026-11-29 06:30:23",
+  "visibility": "private_draft",
+  "read_only_mcp": "https://seclog.91666.icu:18443/investigation/",
+  "verification_endpoint": "https://seclog.91666.icu:18443/tools/verify_results",
+  "model": {
+    "investigation": "HengNao-v4（快速决策）256K",
+    "formatter": "HengNao-v4（快速决策）256K",
+    "temperature": 0.1,
+    "max_tokens": 2048,
+    "top_k": -1,
+    "top_p": 1
+  },
+  "fingerprints": {
+    "investigation_prompt_sha256": "c0bb93171b43f8439568a1b26c16eab57bac184723f7afac77391c87a259f17f",
+    "formatter_prompt_sha256": "eaab1295fcfa679180d70a95ffb6d212ace51f1e068700e7b8adb738f7c57f8b",
+    "guided_json_sha256": "edc3f1b7f98b843f9213e766689fe0276985a76f32cf3b5976827d0cb12f957e"
+  },
+  "fingerprint_encoding": "UTF-8; prompt without terminal newline; guided JSON original compact form",
+  "graph": [
+    "aip-start",
+    "node0",
+    "node1",
+    "node6",
+    "node2",
+    "node5",
+    "aip-end"
+  ],
+  "workflow_frozen_for_this_run": true,
+  "approved_knowledge_snapshot_verified": false,
+  "evaluation": "development_only"
+}

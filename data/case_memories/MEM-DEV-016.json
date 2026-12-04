@@ -1,0 +1,347 @@
+{
+  "schema_version": "1.1",
+  "tenant_id": "default",
+  "version": 2,
+  "card_id": "MEM-DEV-016",
+  "card_type": "verified_error_revision",
+  "title": "长周期低频 SSH 口令尝试：短窗口阈值未触发或无攻击载荷，不能作为弃权理由",
+  "summary": "同一外部来源每隔约 40 分钟尝试一次账号，数小时内累计 8 次认证失败（7 个不同账号），并与短连接一一对应。单条看均为孤立失败，按来源做长周期聚合才能识别。",
+  "investigation_goal": "同一外部来源在数小时内持续分散的 SSH 认证失败，是否构成低频口令爆破？",
+  "trigger_conditions": [
+    "同一外部来源在数小时内多次对同一 SSH 服务认证失败，间隔数十分钟。",
+    "失败涉及多个不同账号（个别账号重复），且每次伴随 conn_state=S0 的短连接。",
+    "目标主机台账注明仅允许密钥登录，却出现密码认证失败。"
+  ],
+  "required_data": [
+    {
+      "data_id": "D1",
+      "description": "同一资产、同一来源的认证与网络连接日志",
+      "log_sources": [
+        "auth_log",
+        "zeek_conn"
+      ],
+      "fields": [
+        "timestamp",
+        "trace_id",
+        "src_ip",
+        "dest_ip",
+        "dest_port",
+        "asset_id",
+        "user",
+        "action_or_method",
+        "payload_summary"
+      ],
+      "purpose": "按来源地址在长时间窗内聚合认证失败与对应短连接。",
+      "if_missing": "列出缺失日志源，保留未知项，不用单条记录推断未观察到的阶段。"
+    },
+    {
+      "data_id": "D2",
+      "description": "资产台账（访问方式、IP 映射、关键性）",
+      "log_sources": [
+        "authorization_context"
+      ],
+      "fields": [
+        "asset_id",
+        "ip",
+        "type",
+        "notes",
+        "criticality"
+      ],
+      "purpose": "核对被攻击主机的真实身份及其登录约束。",
+      "if_missing": "无法确认主机身份时，注明资产归属待核，不沿用单条日志的 asset_id。"
+    }
+  ],
+  "analysis_rules": [
+    {
+      "rule_id": "R1",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "同一来源在数小时内对同一主机出现 8 次密码认证失败，涉及 7 个不同账号，间隔约 41~85 分钟，每次对应一个短连接。",
+      "conclusion": "支持低频口令爆破；5 分钟窗口规则未触发不能否定该结论。",
+      "next_step": "按来源聚合全部认证失败，逐条列为证据；再核对是否存在来自同一来源的成功登录。",
+      "source_ids": [
+        "SRC-LOGS",
+        "SRC-RUN"
+      ]
+    },
+    {
+      "rule_id": "R2",
+      "data_ids": [
+        "D2"
+      ],
+      "condition": "台账注明目标主机仅开放密钥登录。",
+      "conclusion": "任何密码认证失败都属于高危信号，而不是普通噪声。",
+      "next_step": "判定攻击成立但不确认失陷；按台账选择短时封禁并提交人工审批。",
+      "source_ids": [
+        "SRC-ASSETS"
+      ]
+    }
+  ],
+  "applicability_limits": [
+    "本卡来自项目开发集场景的本地回放，不代表恒脑平台实跑。",
+    "仅适用于所列现象；阈值和账号清单须按实际环境基线复核，不得把单字段当充分结论。",
+    "没有来自该来源的成功登录时，只能判定攻击尝试，失陷情况应写入未确认项。"
+  ],
+  "attack_category": "Brute_Force",
+  "related_attack_categories": [
+    "Credential_Access"
+  ],
+  "mitre_id": null,
+  "applicable_log_sources": [
+    "auth_log",
+    "zeek_conn"
+  ],
+  "keywords": [
+    "低频爆破",
+    "长周期聚合",
+    "SSH",
+    "仅密钥登录",
+    "弃权纠错"
+  ],
+  "key_indicators": [
+    "同一外部来源在数小时内多次对同一 SSH 服务认证失败，间隔数十分钟。",
+    "失败涉及多个不同账号（个别账号重复），且每次伴随 conn_state=S0 的短连接。",
+    "目标主机台账注明仅允许密钥登录，却出现密码认证失败。"
+  ],
+  "investigation_steps": [
+    "以来源 IP 为主键，在不少于 6 小时的窗口内聚合 auth_log 的失败事件，统计账号数与间隔。",
+    "核对 zeek_conn 中同一来源的短连接（conn_state=S0）是否与认证失败一一对应。",
+    "读取资产台账：仅允许密钥登录的主机上出现密码失败即为高危信号。",
+    "查找同一来源的成功登录；没有时在未确认项写明“未证实失陷”。"
+  ],
+  "recommended_action": "block_ip_short_term",
+  "error_revision_note": "V2 回放将该场景判为 insufficient_evidence、risk=LOW，理由是“阶段标注 brute_force，但无攻击载荷特征”等；它按单条孤立失败判断，没有做长周期聚合，也没有使用台账里的“仅密钥登录”约束。",
+  "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_11_slow_brute.json; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/config/assets.yaml",
+  "sources": [
+    {
+      "source_id": "SRC-LOGS",
+      "title": "开发场景原始日志",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/data/full_chain_logs/chain_case_11_slow_brute.json",
+      "locator": "按 evidence_refs.source_id 定位记录",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-RUN",
+      "title": "当前调查器在开发集上的本地回放（2026-12-02）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "locator": "investigate(case)；SECLOG_DATA_SOURCE=dataset_replay，SECLOG_SEARCH_MODE=lexical_fallback",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-ASSETS",
+      "title": "项目资产台账",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/config/assets.yaml",
+      "locator": "nas-host-01：ip、type、notes（仅开放密钥登录）",
+      "accessed_at": "2026-12-02T00:00:00.000Z"
+    }
+  ],
+  "review_status": "pending",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "valid_from": "2026-12-02T00:00:00.000Z",
+  "valid_until": null,
+  "dataset_split": "development",
+  "created_at": "2026-12-02T00:00:00.000Z",
+  "updated_at": "2026-12-04T00:00:00.000Z",
+  "origin": {
+    "case_id": "CHAIN-CASE-11",
+    "investigation_id": "CHAIN-CASE-11",
+    "event_id": null,
+    "judgement_id": null,
+    "source_feedback_id": null,
+    "agent_run_id": null,
+    "trace_id": "CHAIN-CASE-11",
+    "attack_chain_id": null,
+    "scenario_ids": [
+      "CHAIN-CASE-11"
+    ]
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "E1001",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1101",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1101",
+      "observed_at": "2026-11-17T18:00:05.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T18:00:05Z asset_id=web-prod-01 src_ip=198.51.100.140 dest_ip=10.0.0.20 dest_port=22 action_or_method=TCP session_id=C11a0b1c2d3e4f501 uri_or_target=10.0.0.20:22 payload_summary=conn_state=S0;duration=0.6 bytes_out=2400",
+      "snapshot_sha256": "c38f5b816ca284e583473ce128aefbe51fda4d49d0924ba89d9f25ba420b06dc"
+    },
+    {
+      "evidence_id": "E1002",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1102",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1102",
+      "observed_at": "2026-11-17T18:00:07.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T18:00:07Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=root uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "4153c63426c4259595ef5775b5e58e74bedc020fd40ff7e662f30bd1e36289d6"
+    },
+    {
+      "evidence_id": "E1003",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1104",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1104",
+      "observed_at": "2026-11-17T18:41:14.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T18:41:14Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=admin uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "333e9fcb33b6d02202a25dabc22896727a734e4e3cb7fee97d881e8265d7bbad"
+    },
+    {
+      "evidence_id": "E1004",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1106",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1106",
+      "observed_at": "2026-11-17T19:22:32.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T19:22:32Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=oracle uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "e47ee733004fef5e5f809a47a923964c177f1f63e2dda43c809a95391a280fcf"
+    },
+    {
+      "evidence_id": "E1005",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1108",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1108",
+      "observed_at": "2026-11-17T20:05:43.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T20:05:43Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=test uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "ef9ae3807a6c47985e87d6339c0e5fe3d3cd07b7de2faf1ad3a84ab33f7e0668"
+    },
+    {
+      "evidence_id": "E1006",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1110",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1110",
+      "observed_at": "2026-11-17T20:48:12.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T20:48:12Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=ops uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "b404376ad9aaef6bc29b9b643eda838f8b1d914c2015be7e67aab583a05339e9"
+    },
+    {
+      "evidence_id": "E1007",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1112",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1112",
+      "observed_at": "2026-11-17T21:33:07.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T21:33:07Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=postgres uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "bc0378b952347e96f8698435892a59fc6d99b6092b4b8f6e4567ce373c5d6038"
+    },
+    {
+      "evidence_id": "E1008",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1114",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1114",
+      "observed_at": "2026-11-17T22:15:46.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T22:15:46Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=ftpuser uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "1a253a68e632cc797ae7f1df55911f8418fab45a07a9869decf4d0f8a82b3c67"
+    },
+    {
+      "evidence_id": "E1009",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1118",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1118",
+      "observed_at": "2026-11-17T23:40:22.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T23:40:22Z asset_id=web-prod-01 src_ip=198.51.100.140 dest_ip=10.0.0.20 dest_port=22 action_or_method=TCP session_id=C122233445566778 uri_or_target=10.0.0.20:22 payload_summary=conn_state=S0;duration=0.6 bytes_out=2410",
+      "snapshot_sha256": "6ca93cb2b94a1a4e3f2748774972ba7b0f5ff0d1d4087f342b513879577bf187"
+    },
+    {
+      "evidence_id": "E1010",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261117-1119",
+      "locator": "data/full_chain_logs/chain_case_11_slow_brute.json#LOG-20261117-1119",
+      "observed_at": "2026-11-17T23:40:24.000Z",
+      "snapshot_summary": "timestamp=2026-11-17T23:40:24Z asset_id=nas-host-01 src_ip=198.51.100.140 dest_ip=nas-host-01 dest_port=22 action_or_method=login_failure user=admin uri_or_target=sshd payload_summary=reason=invalid_password",
+      "snapshot_sha256": "85495ecf2fe23139a9873755c2492f08247728a5cca76de3e49debe45c222f0f"
+    }
+  ],
+  "case_details": {
+    "symptom_summary": "长周期低频 SSH 口令尝试：短窗口阈值未触发或无攻击载荷，不能作为弃权理由",
+    "environment_summary": "项目开发集 dataset_replay；rule_based 控制器本地回放；非恒脑平台模型实跑。",
+    "investigation_summary": [
+      "以来源 IP 为主键，在不少于 6 小时的窗口内聚合 auth_log 的失败事件，统计账号数与间隔。",
+      "核对 zeek_conn 中同一来源的短连接（conn_state=S0）是否与认证失败一一对应。",
+      "读取资产台账：仅允许密钥登录的主机上出现密码失败即为高危信号。",
+      "查找同一来源的成功登录；没有时在未确认项写明“未证实失陷”。"
+    ],
+    "original_judgement": "insufficient_evidence（V2 回放输出，recommended_action=none）",
+    "final_judgement": "判定为低频口令爆破，攻击成立但未证实失陷，建议短时封禁并提交人工审批。",
+    "outcome": "confirmed_attack",
+    "risk_level": "high",
+    "dimension_labels": {
+      "diagnosis": "incorrect",
+      "evidence": "incorrect",
+      "response": "incorrect"
+    },
+    "error_reason": "V2 回放将该场景判为 insufficient_evidence、risk=LOW，理由是“阶段标注 brute_force，但无攻击载荷特征”等；它按单条孤立失败判断，没有做长周期聚合，也没有使用台账里的“仅密钥登录”约束。",
+    "corrected_steps": [
+      "以来源 IP 为主键，在不少于 6 小时的窗口内聚合 auth_log 的失败事件，统计账号数与间隔。",
+      "核对 zeek_conn 中同一来源的短连接（conn_state=S0）是否与认证失败一一对应。",
+      "读取资产台账：仅允许密钥登录的主机上出现密码失败即为高危信号。",
+      "查找同一来源的成功登录；没有时在未确认项写明“未证实失陷”。"
+    ],
+    "lessons": [
+      "慢速攻击要用来源和长时间窗聚合，不能照搬短窗口规则。",
+      "没有攻击载荷不等于证据不足：口令爆破的证据是认证失败的数量、账号分布和时间规律。"
+    ],
+    "investigation_trace": [
+      {
+        "step_id": "S1",
+        "question": "同一外部来源在数小时内持续分散的 SSH 认证失败，是否构成低频口令爆破？",
+        "action": "以来源 IP 为主键，在不少于 6 小时的窗口内聚合 auth_log 的失败事件，统计账号数与间隔。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004",
+          "E1005",
+          "E1006",
+          "E1007",
+          "E1008",
+          "E1009",
+          "E1010"
+        ],
+        "rule_ids": [
+          "R1"
+        ],
+        "observation": "同一来源在数小时内对同一主机出现 8 次密码认证失败，涉及 7 个不同账号，间隔约 41~85 分钟，每次对应一个短连接。",
+        "conclusion": "支持低频口令爆破；5 分钟窗口规则未触发不能否定该结论。",
+        "next_step": "核对 zeek_conn 中同一来源的短连接（conn_state=S0）是否与认证失败一一对应。"
+      },
+      {
+        "step_id": "S2",
+        "question": "同一外部来源在数小时内持续分散的 SSH 认证失败，是否构成低频口令爆破？",
+        "action": "核对 zeek_conn 中同一来源的短连接（conn_state=S0）是否与认证失败一一对应。",
+        "evidence_ids": [
+          "E1001",
+          "E1002",
+          "E1003",
+          "E1004",
+          "E1005",
+          "E1006",
+          "E1007",
+          "E1008",
+          "E1009",
+          "E1010"
+        ],
+        "rule_ids": [
+          "R2"
+        ],
+        "observation": "台账注明目标主机仅开放密钥登录。",
+        "conclusion": "任何密码认证失败都属于高危信号，而不是普通噪声。",
+        "next_step": "读取资产台账：仅允许密钥登录的主机上出现密码失败即为高危信号。"
+      }
+    ],
+    "verification": {
+      "method": "controlled_experiment",
+      "reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/c54c36f/scripts/run_e2e_pipeline.py",
+      "notes": "2026-12-02 在 main c54c36f 上用 InvestigationSession 回放开发场景并与开发集标准答案逐项比对；该回放不是恒脑平台模型实跑。"
+    },
+    "response_summary": "V2 回放未提交处置申请；本卡仅沉淀调查结论与纠错方法，处置须人工审批。",
+    "response_result": "not_executed"
+  }
+}

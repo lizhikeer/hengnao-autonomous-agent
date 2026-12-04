@@ -13,7 +13,7 @@ from __future__ import annotations
 #: 首期七类 → 知识卡 attack_category（与 PR #40 修订后的新版知识卡类别对齐）
 RELATED_CATEGORIES: dict[str, tuple[str, ...]] = {
     "Scan": ("Information_Gathering", "Discovery"),
-    "Brute_Force": ("Credential_Access",),
+    "Brute_Force": ("Credential_Access", "Valid_Accounts"),
     "XSS_RCE": ("XSS", "Command_Injection", "Remote_Code_Execution"),
     "File_Upload_Traversal": ("Malicious_Upload", "Path_Traversal_Privilege"),
     "Path_Traversal_Privilege": (

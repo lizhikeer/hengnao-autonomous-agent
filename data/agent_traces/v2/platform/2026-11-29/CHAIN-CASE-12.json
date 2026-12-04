@@ -1,0 +1,25 @@
+{
+  "case_id": "CHAIN-CASE-12",
+  "is_malicious": true,
+  "attack_type": "SQL_Injection",
+  "risk_level": "CRITICAL",
+  "attacker_ip": "203.0.113.61",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261117-1201",
+    "LOG-20261117-1202",
+    "LOG-20261117-1203",
+    "LOG-20261117-1204",
+    "LOG-20261117-1205",
+    "LOG-20261117-1206",
+    "LOG-20261117-1207",
+    "LOG-20261117-1208",
+    "LOG-20261117-1211",
+    "LOG-20261117-1214",
+    "LOG-20261117-1217"
+  ],
+  "attack_chain_summary": "模拟阶段1_侦察阶段2_利用阶段3_数据外泄",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "1) 未检索到应用层错误日志或数据库审计日志来确认SQL注入是否触发后端异常；2) 无法确认泄露的username/password及orders数据的具体内容敏感等级；3) 未查到攻击者后续使用窃取凭证的登录行为；4) 内网连接10.0.0.15->10.0.0.30:3306( LOG-20261117-1212)为资产自身数据库连接，与攻击无直接关联。"
+}

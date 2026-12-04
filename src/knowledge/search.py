@@ -147,9 +147,7 @@ class KnowledgeService:
             return result
         now = utc_now()
         not_yet_valid = card["valid_from"] > now
-        if not_yet_valid or (
-            card["valid_until"] is not None and card["valid_until"] <= now
-        ):
+        if not_yet_valid or (card["valid_until"] is not None and card["valid_until"] <= now):
             return {
                 **result,
                 "status": "outside_validity",
@@ -253,7 +251,7 @@ class KnowledgeService:
                 raise ValueError(f"{name} 必须是字符串数组")
         self.vectors.initialize()
         if not baseline:
-            query = expand_query(query)
+            query = expand_query(query, category=category)
         vector, now, profile = self.encoder.encode_query(query), utc_now(), self.encoder.profile
         # 旧点清理可能滞后；有限扩大候选池，补足被最终复核排除的结果。
         depth = max(20, top_k * 2)
@@ -321,7 +319,7 @@ class KnowledgeService:
                 if len(results) == top_k and not category:
                     break
             if len(results) >= top_k or depth >= 200:
-                if category and top_k > 1 and not baseline:
+                if category and top_k >= 5 and not baseline:
                     # V2 已明确调查类别时，给该类别的审核案例保留最多一半名额。
                     # 先排除同案，再按原排名取案例，剩余名额仍按融合分补齐。
                     cases = [r for r in results if r["card_type"] != "security_knowledge"][

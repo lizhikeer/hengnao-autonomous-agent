@@ -1,19 +1,19 @@
 {
   "case_id": "CHAIN-CASE-09",
   "run": {
-    "run_id": "20261119T102511Z",
-    "started_at": "2026-11-19T10:25:11.368464+00:00",
-    "finished_at": "2026-11-19T10:25:11.698517+00:00",
-    "duration_ms": 330,
+    "run_id": "20261130T005354Z",
+    "started_at": "2026-11-30T00:53:54.568500+00:00",
+    "finished_at": "2026-11-30T00:53:54.574564+00:00",
+    "duration_ms": 6,
     "controller": "rule_based_v2_controller",
     "origin": "local_replay",
     "env": {
       "data_source_mode": "dataset_replay",
-      "search_mode": "auto"
+      "search_mode": "lexical_fallback"
     },
     "code_version": {
-      "commit": "7ae6463",
-      "branch": "feature/w3-v2-investigation-rag-response",
+      "commit": "c54c36f",
+      "branch": "main",
       "dirty_worktree": true
     },
     "dataset": "data/full_chain_logs",
@@ -24,8 +24,8 @@
       "trace_id": "CHAIN-CASE-09"
     },
     "step_status_counts": {
-      "ok": 4,
-      "empty": 1,
+      "ok": 5,
+      "empty": 0,
       "error": 0
     }
   },
@@ -637,7 +637,8 @@
         "args": {
           "query": "可疑漏洞扫描探测如何研判，是否需要限速",
           "limit": 5,
-          "case_id": "CHAIN-CASE-09"
+          "case_id": "CHAIN-CASE-09",
+          "attack_category": "Scan"
         },
         "why": "已出现可疑行为，先取安全知识卡与已确认案例：用卡里的调查步骤决定补查哪个日志源，用错题修订提示复查易误判点",
         "data_source": "hybrid_search",
@@ -657,79 +658,21 @@
             "data_source": "hybrid_search",
             "mock": false,
             "backend_available": true,
-            "dataset": "bge-small-zh-v1.5+qdrant+fts5+rrf",
+            "dataset": "data/knowledge_cards(manifest-verified)+lexical",
             "time_base": null,
             "time_window_applied": null,
             "scenarios": [],
             "scenario_time_bases": [],
-            "degraded": false,
-            "retrieval_mode": "hybrid",
-            "notes": []
+            "degraded": true,
+            "retrieval_mode": "lexical_fallback",
+            "notes": [
+              "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+            ]
           },
           "items": [
             {
-              "card_id": "KB-WSTG-016",
-              "version": 1,
-              "card_type": "security_knowledge",
-              "title": "Log4j与反序列化漏洞探测行为识别",
-              "attack_category": "Remote_Code_Execution",
-              "mitre_id": "T1190",
-              "key_indicators": [
-                "请求参数、请求头或日志字段中出现与JNDI相关的异常探测特征",
-                "应用程序接收到异常序列化数据后出现解析错误或异常终止",
-                "应用服务器在可疑请求发生后出现非预期DNS查询或外部连接",
-                "同一来源集中访问多个应用接口，并伴随异常错误日志或安全设备告警"
-              ],
-              "recommended_action": "block_ip_short_term",
-              "score": 1.0,
-              "investigation_steps": [
-                "关联Web访问日志、应用程序日志和WAF告警，确认异常请求发生的时间与影响范围",
-                "检查相关应用组件及依赖库版本，确认是否存在已知漏洞暴露风险",
-                "核对异常请求发生后是否出现非预期DNS解析、出站连接或服务异常",
-                "结合资产清单确认受影响服务的业务重要程度，并交由安全人员进一步验证"
-              ],
-              "analysis_rules": [],
-              "required_data": [],
-              "source_reference": "OWASP Web Security Testing Guide v4.2，4.7 Input Validation Testing；MITRE ATT&CK T1190",
-              "sources": [],
-              "applicability_limits": [],
-              "error_revision_note": "仅在确认漏洞利用成功或出现关联的异常进程/出站通信后申请短时封禁；漏洞探测请求本身不足以确认入侵，必须人工审批。",
-              "corrected_steps": []
-            },
-            {
-              "card_id": "KB-SQLI-004",
-              "version": 2,
-              "card_type": "security_knowledge",
-              "title": "SQL自动化扫描工具访问特征识别",
-              "attack_category": "SQL_Injection",
-              "mitre_id": "T1595",
-              "key_indicators": [
-                "同一来源 IP 在较短时间内连续访问多个带查询参数或表单输入的接口，request_uri 呈现批量探测特征",
-                "request_method 集中为 GET 或 POST，多个请求路径和参数组合高度相似",
-                "User-Agent 出现 sqlmap 等扫描工具标识，或多个请求具有一致的自动化请求头特征",
-                "同一来源对多个接口产生连续的 200、403、404 或 500 响应，需要结合接口分布和请求序列判断",
-                "同一时间窗口内请求数量、请求路径数量和 body_bytes_sent 分布明显偏离该来源的正常访问基线"
-              ],
-              "recommended_action": "rate_limit_ip",
-              "score": 0.9760624679979518,
-              "investigation_steps": [
-                "统计来源 IP 在指定时间段内访问的接口数量、请求频率和请求方法",
-                "分析 nginx_access 中的 User-Agent、status 和 request_uri 分布",
-                "关联 zeek_http 记录，检查请求序列是否表现出自动化工具探测特征",
-                "核对来源 IP 是否属于授权安全测试人员或内部扫描任务",
-                "结合应用日志判断是否存在进一步的漏洞利用或异常数据访问迹象"
-              ],
-              "analysis_rules": [],
-              "required_data": [],
-              "source_reference": "OWASP Web Security Testing Guide; MITRE ATT&CK T1595 Active Scanning",
-              "sources": [],
-              "applicability_limits": [],
-              "error_revision_note": "合法漏洞扫描、安全测试和自动化运维也可能产生类似流量。User-Agent 可以被伪造，不能单独作为识别依据，必须核对测试授权、来源身份和整体请求行为。",
-              "corrected_steps": []
-            },
-            {
               "card_id": "KB-WSTG-017",
-              "version": 1,
+              "version": 2,
               "card_type": "security_knowledge",
               "title": "内网主机异常端口扫描与横向探测识别",
               "attack_category": "Discovery",
@@ -741,7 +684,7 @@
                 "扫描行为发生后，相关目标主机出现异常认证或服务访问记录"
               ],
               "recommended_action": "rate_limit",
-              "score": 0.961166253101737,
+              "score": 0.1088,
               "investigation_steps": [
                 "提取异常时间段的网络连接记录，统计来源主机、目标主机、端口和连接结果",
                 "结合资产清单确认来源主机是否具有合法的网络扫描或运维职责",
@@ -750,15 +693,46 @@
               ],
               "analysis_rules": [],
               "required_data": [],
-              "source_reference": "MITRE ATT&CK T1046 Network Service Discovery；OWASP Web Security Testing Guide v4.2",
+              "source_reference": "MITRE ATT&CK T1046 Network Service Discovery；OWASP Web Security Testing Guide v4.2 https://attack.mitre.org/techniques/T1046/",
               "sources": [],
               "applicability_limits": [],
               "error_revision_note": "对未授权且明显自动化的端口探测来源限速；授权扫描器、运维巡检和资产发现任务应先核验。",
               "corrected_steps": []
             },
             {
+              "card_id": "KB-FUT-002",
+              "version": 4,
+              "card_type": "security_knowledge",
+              "title": "敏感目录与备份文件异常探测识别",
+              "attack_category": "Scan",
+              "mitre_id": "T1595.003",
+              "key_indicators": [
+                "nginx_access 中同一 src_ip 在短时间内请求多个不同的敏感路径，request_uri 包含备份、配置或管理资源名称",
+                "同一来源连续请求大量不存在或禁止访问的 URI，status 集中出现 404/403，且路径枚举规律明显",
+                "请求的 request_method、User-Agent 和请求间隔高度重复，偏离正常浏览器访问行为",
+                "相同 src_ip 对多个无关目录持续探测，URI 数量和请求频率显著高于正常用户基线",
+                "探测序列中出现 status=200 或异常 body_bytes_sent，需确认敏感资源是否实际返回内容"
+              ],
+              "recommended_action": "rate_limit",
+              "score": 0.0882,
+              "investigation_steps": [
+                "检索nginx访问日志，统计异常来源IP访问的路径数量、请求频率和状态码分布",
+                "关联zeek_http记录，核对请求时间、目标主机和异常路径特征",
+                "对比同一来源IP的正常业务访问记录，判断是否存在集中式资源探测行为",
+                "检查相关资源是否对外暴露，并核实是否存在敏感信息访问成功的记录",
+                "结合运维扫描计划、爬虫身份和业务访问白名单排除合法访问"
+              ],
+              "analysis_rules": [],
+              "required_data": [],
+              "source_reference": "MITRE ATT&CK T1595.003 Wordlist Scanning https://attack.mitre.org/techniques/T1595/003/",
+              "sources": [],
+              "applicability_limits": [],
+              "error_revision_note": "搜索引擎爬虫、网站监测程序和合法运维扫描也可能访问大量路径。应结合爬虫身份、授权扫描记录、请求规律和访问结果综合判断。",
+              "corrected_steps": []
+            },
+            {
               "card_id": "KB-WSTG-003",
-              "version": 1,
+              "version": 2,
               "card_type": "security_knowledge",
               "title": "Web 应用技术栈指纹异常识别",
               "attack_category": "Information_Gathering",
@@ -770,7 +744,7 @@
                 "相同来源在完成技术信息收集后继续出现异常接口访问"
               ],
               "recommended_action": "rate_limit",
-              "score": 0.953125,
+              "score": 0.0588,
               "investigation_steps": [
                 "统计来源 IP 在指定时间窗口内的请求数量和资源类型",
                 "检查请求路径、User-Agent、请求频率和响应状态码",
@@ -780,50 +754,197 @@
               ],
               "analysis_rules": [],
               "required_data": [],
-              "source_reference": "OWASP Web Security Testing Guide v4.2 - Fingerprint Web Application Framework",
+              "source_reference": "OWASP Web Security Testing Guide v4.2 - Fingerprint Web Application Framework https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/01-Information_Gathering/",
               "sources": [],
               "applicability_limits": [],
               "error_revision_note": "搜索引擎、监控系统和授权资产扫描也可能产生类似访问行为。User-Agent 可以被伪造，不能单独作为攻击判定依据。 仅在确认来源为未授权自动化枚举且请求频率异常时限速；正常爬虫、资产盘点和授权测试应排除。",
               "corrected_steps": []
             },
             {
-              "card_id": "KB-WSTG-015",
+              "card_id": "KB-W3-MW-002",
               "version": 1,
               "card_type": "security_knowledge",
-              "title": "时间盲注异常请求与数据库延迟识别",
-              "attack_category": "SQL_Injection",
-              "mitre_id": "T1190",
+              "title": "授权扫描窗口内夹带超范围请求：处置豁免与行为授权分开核对",
+              "attack_category": "Discovery",
+              "mitre_id": null,
               "key_indicators": [
-                "同一来源在短时间内连续请求相同接口，响应耗时呈现异常规律性变化",
-                "请求参数存在异常输入特征，并伴随数据库执行时间明显增加",
-                "应用访问日志中的响应延迟与数据库审计日志中的执行耗时存在关联",
-                "同一接口出现大量相似请求，且请求间隔和响应时间具有明显规律"
+                "同一授权来源出现允许清单以外的动作。",
+                "扫描持续到窗口结束之后。"
               ],
-              "recommended_action": "rate_limit",
-              "score": 0.9313519813519814,
+              "recommended_action": "none",
+              "score": 0.0529,
               "investigation_steps": [
-                "提取异常时间段的请求记录，比较相同接口的响应耗时分布",
-                "关联数据库审计日志，检查是否存在异常查询或执行时间显著增加的记录",
-                "分析请求来源、参数变化和访问频率，识别自动化探测行为",
-                "结合正常业务基线排除数据库负载升高、网络波动和正常慢查询等因素"
+                "读取窗口条目与处置白名单。",
+                "对每条请求分别核对来源、资产、时间、动作。",
+                "单列超范围和不可豁免请求。",
+                "结论中分开写行为是否授权与能否处置。"
               ],
-              "analysis_rules": [],
-              "required_data": [],
-              "source_reference": "OWASP Web Security Testing Guide v4.2，4.7 Input Validation Testing；MITRE ATT&CK T1190",
-              "sources": [],
-              "applicability_limits": [],
-              "error_revision_note": "对具有重复自动化特征的盲注探测请求限速；响应延迟还可能由慢查询、负载或网络问题造成，需关联数据库审计。",
+              "analysis_rules": [
+                {
+                  "rule_id": "R1",
+                  "data_ids": [
+                    "D1",
+                    "D2"
+                  ],
+                  "condition": "请求的来源、资产、时间和动作任一项超出授权，或属于该条目的 never_exempt。",
+                  "conclusion": "该请求不能按授权扫描排除，应单独研判。",
+                  "next_step": "把超范围请求与授权内请求分组并附证据。",
+                  "source_ids": [
+                    "SRC-REPO-WINDOWS",
+                    "SRC-REPO-POLICY"
+                  ]
+                }
+              ],
+              "required_data": [
+                {
+                  "data_id": "D1",
+                  "description": "Web 请求、状态与响应字节",
+                  "log_sources": [
+                    "nginx_access",
+                    "zeek_http"
+                  ],
+                  "fields": [
+                    "timestamp",
+                    "trace_id",
+                    "src_ip",
+                    "asset_id",
+                    "action_or_method",
+                    "uri_or_target",
+                    "payload_summary",
+                    "status_code",
+                    "bytes_out",
+                    "user_agent"
+                  ],
+                  "purpose": "查看原始编码请求及其时间顺序。",
+                  "if_missing": "缺少请求参数或正文时注明无法判断载荷内容。"
+                },
+                {
+                  "data_id": "D2",
+                  "description": "维护窗口、白名单与变更授权记录",
+                  "log_sources": [
+                    "authorization_context"
+                  ],
+                  "fields": [
+                    "asset_id",
+                    "window_start",
+                    "window_end",
+                    "timezone",
+                    "allowed_actions",
+                    "never_exempt",
+                    "authorized_src_ips",
+                    "authorization_scope"
+                  ],
+                  "purpose": "逐项核对时间、资产、来源和行为。",
+                  "if_missing": "缺少授权记录时按未获授权证明处理，不得仅凭时间段判正常。"
+                }
+              ],
+              "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+              "sources": [
+                {
+                  "source_id": "SRC-REPO-POLICY",
+                  "title": "项目处置授权策略",
+                  "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml",
+                  "locator": "actions、allowlist、approval、lifecycle",
+                  "accessed_at": "2026-11-29T08:00:00.000Z"
+                },
+                {
+                  "source_id": "SRC-REPO-WINDOWS",
+                  "title": "项目维护窗口配置",
+                  "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/maintenance-windows.yaml",
+                  "locator": "timezone、windows、never_exempt",
+                  "accessed_at": "2026-11-29T08:00:00.000Z"
+                }
+              ],
+              "applicability_limits": [
+                "当前配置登记的授权扫描来源仅对应指定资产与时段，不能推广到其他环境。",
+                "来源地址可能被代理或 NAT 复用。"
+              ],
+              "error_revision_note": null,
+              "corrected_steps": []
+            },
+            {
+              "card_id": "KB-W3-NET-003",
+              "version": 1,
+              "card_type": "security_knowledge",
+              "title": "可疑登录或外连后出现内网新连接：核查横向移动路径",
+              "attack_category": "Discovery",
+              "mitre_id": "T1021.004",
+              "key_indicators": [
+                "首次出现的内网管理连接。",
+                "连接后紧随成功认证。"
+              ],
+              "recommended_action": "none",
+              "score": 0.0206,
+              "investigation_steps": [
+                "确定起点资产和时间。",
+                "列出之后的内网连接。",
+                "逐一匹配认证事件并核对授权。",
+                "按跳记录已确认与未确认部分。"
+              ],
+              "analysis_rules": [
+                {
+                  "rule_id": "R1",
+                  "data_ids": [
+                    "D2"
+                  ],
+                  "condition": "可疑时间点后出现该资产到内网目标的新连接。",
+                  "conclusion": "支持内网探测或访问线索，仅有连接不能确认横向移动成功。",
+                  "next_step": "在目标资产查对应认证事件。",
+                  "source_ids": [
+                    "SRC-MITRE-T1021-004"
+                  ]
+                }
+              ],
+              "required_data": [
+                {
+                  "data_id": "D2",
+                  "description": "网络连接记录",
+                  "log_sources": [
+                    "zeek_conn"
+                  ],
+                  "fields": [
+                    "timestamp",
+                    "src_ip",
+                    "dest_ip",
+                    "asset_id",
+                    "dest_port",
+                    "action_or_method",
+                    "bytes_out",
+                    "trace_id"
+                  ],
+                  "purpose": "统计连接目的地、频率与字节量。",
+                  "if_missing": "注明无法评估流量规模与连接对象。"
+                }
+              ],
+              "source_reference": "https://attack.mitre.org/techniques/T1021/004/",
+              "sources": [
+                {
+                  "source_id": "SRC-MITRE-T1021-004",
+                  "title": "MITRE ATT&CK T1021.004 Remote Services: SSH",
+                  "uri": "https://attack.mitre.org/techniques/T1021/004/",
+                  "locator": "技术说明与 Detection",
+                  "accessed_at": "2026-11-29T08:00:00.000Z"
+                }
+              ],
+              "applicability_limits": [
+                "跳板机和运维自动化天然连接多台主机。",
+                "NAT 会掩盖真实来源。",
+                "台账注明跳板机仅开放密钥登录，其上的密码认证失败需要重点核查。"
+              ],
+              "error_revision_note": null,
               "corrected_steps": []
             }
           ]
         },
         "triggered_by": null,
         "retrieval": {
-          "degraded": false,
-          "retrieval_mode": "hybrid",
-          "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf",
+          "degraded": true,
+          "retrieval_mode": "lexical_fallback",
+          "backend": "data/knowledge_cards(manifest-verified)+lexical",
           "hits": 5,
-          "notes": []
+          "notes": [
+            "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+          ]
         }
       },
       {
@@ -831,38 +952,22 @@
         "tool": "query_logs",
         "args": {
           "case_id": "CHAIN-CASE-09",
-          "log_source": "nginx_access",
+          "log_source": "zeek_conn",
           "limit": 50,
           "trace_id": "CHAIN-CASE-09",
           "time_window": "2h"
         },
-        "why": "知识卡 KB-WSTG-016 调查步骤 1「关联Web访问日志、应用程序日志和WAF告警，确认异常请求发生的时间与影响范围」要求补查 nginx_access；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
+        "why": "知识卡 KB-WSTG-017 调查步骤 1「提取异常时间段的网络连接记录，统计来源主机、目标主机、端口和连接结果」要求补查 zeek_conn；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
         "data_source": "dataset_replay",
         "returned_log_ids": [
-          "LOG-20261105-0901",
-          "LOG-20261105-0902",
-          "LOG-20261105-0903",
-          "LOG-20261105-0904",
-          "LOG-20261105-0905",
-          "LOG-20261105-0906",
-          "LOG-20261105-0907",
-          "LOG-20261105-0908",
-          "LOG-20261105-0909",
-          "LOG-20261105-0910",
-          "LOG-20261105-0911",
-          "LOG-20261105-0912",
-          "LOG-20261105-0914",
-          "LOG-20261105-0915",
-          "LOG-20261105-0916",
-          "LOG-20261105-0917",
-          "LOG-20261105-0919"
+          "LOG-20261105-0913"
         ],
         "status": "ok",
-        "total": 17,
+        "total": 1,
         "response": {
           "meta": {
             "reference_time": "2026-11-05T06:30:00+00:00",
-            "total": 17,
+            "total": 1,
             "data_source": "dataset_replay",
             "mock": false,
             "backend_available": true,
@@ -878,7 +983,7 @@
                 "reference_time": "2026-11-05T06:30:00+00:00",
                 "window_start": "2026-11-05T04:30:00+00:00",
                 "window_end": "2026-11-05T06:30:00+00:00",
-                "matched": 17
+                "matched": 1
               }
             ],
             "degraded": false,
@@ -887,354 +992,34 @@
           },
           "items": [
             {
-              "log_id": "LOG-20261105-0901",
+              "log_id": "LOG-20261105-0913",
               "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:05Z",
-              "log_source": "nginx_access",
+              "timestamp": "2026-11-05T06:07:00Z",
+              "log_source": "zeek_conn",
               "src_ip": "10.0.0.77",
-              "src_port": null,
+              "src_port": 53010,
               "dest_ip": "10.0.0.15",
               "dest_port": 443,
               "asset_id": "web-prod-01",
               "user": null,
               "session_id": null,
-              "bytes_out": 5120,
-              "action_or_method": "GET",
-              "uri_or_target": "/",
-              "payload_summary": null,
-              "status_code": 200,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
+              "bytes_out": 62000,
+              "action_or_method": "TCP",
+              "uri_or_target": "10.0.0.15:443",
+              "payload_summary": "conn_state=SF;duration=41.2",
+              "status_code": null,
+              "user_agent": null,
               "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0902",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:08Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 153,
-              "action_or_method": "GET",
-              "uri_or_target": "/.env",
-              "payload_summary": null,
-              "status_code": 404,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0903",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:10Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 153,
-              "action_or_method": "GET",
-              "uri_or_target": "/admin/",
-              "payload_summary": null,
-              "status_code": 403,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0904",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:12Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 412,
-              "action_or_method": "GET",
-              "uri_or_target": "/api/user?id=1'",
-              "payload_summary": null,
-              "status_code": 500,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0905",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:15Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 36,
-              "action_or_method": "GET",
-              "uri_or_target": "/api/user?id=1%20AND%201=1",
-              "payload_summary": null,
-              "status_code": 200,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0906",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:18Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 640,
-              "action_or_method": "POST",
-              "uri_or_target": "/comment.php",
-              "payload_summary": "content=<script>alert(1)</script>&post=88",
-              "status_code": 200,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0907",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:22Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 153,
-              "action_or_method": "GET",
-              "uri_or_target": "/download.php?file=../../etc/passwd",
-              "payload_summary": null,
-              "status_code": 403,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0908",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:26Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 153,
-              "action_or_method": "GET",
-              "uri_or_target": "/uploads/scan_probe.txt",
-              "payload_summary": null,
-              "status_code": 404,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0909",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:31Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 153,
-              "action_or_method": "GET",
-              "uri_or_target": "/server-status",
-              "payload_summary": null,
-              "status_code": 403,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0910",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:00:35Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 153,
-              "action_or_method": "GET",
-              "uri_or_target": "/backup.zip",
-              "payload_summary": null,
-              "status_code": 404,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0911",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:05:00Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.31",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 20500,
-              "action_or_method": "GET",
-              "uri_or_target": "/product/55",
-              "payload_summary": null,
-              "status_code": 200,
-              "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-              "attack_stage_hint": "benign"
-            },
-            {
-              "log_id": "LOG-20261105-0912",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:06:00Z",
-              "log_source": "nginx_access",
-              "src_ip": "203.0.113.88",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 10233,
-              "action_or_method": "GET",
-              "uri_or_target": "/cart",
-              "payload_summary": null,
-              "status_code": 200,
-              "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15",
-              "attack_stage_hint": "benign"
-            },
-            {
-              "log_id": "LOG-20261105-0914",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:10:00Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 3120,
-              "action_or_method": "GET",
-              "uri_or_target": "/api/order?user_id=1001",
-              "payload_summary": null,
-              "status_code": 200,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0915",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:12:00Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.44",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 88211,
-              "action_or_method": "GET",
-              "uri_or_target": "/static/app.js",
-              "payload_summary": null,
-              "status_code": 200,
-              "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-              "attack_stage_hint": "benign"
-            },
-            {
-              "log_id": "LOG-20261105-0916",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:15:00Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.32",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 1150,
-              "action_or_method": "GET",
-              "uri_or_target": "/favicon.ico",
-              "payload_summary": null,
-              "status_code": 200,
-              "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Mobile/15E148 Safari/604.1",
-              "attack_stage_hint": "benign"
-            },
-            {
-              "log_id": "LOG-20261105-0917",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:20:00Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.77",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 12,
-              "action_or_method": "GET",
-              "uri_or_target": "/uploads/scan_probe.txt",
-              "payload_summary": null,
-              "status_code": 200,
-              "user_agent": "Acunetix-Aspect/1.0 (Acunetix Web Vulnerability Scanner)",
-              "attack_stage_hint": "recon"
-            },
-            {
-              "log_id": "LOG-20261105-0919",
-              "trace_id": "CHAIN-CASE-09",
-              "timestamp": "2026-11-05T06:30:00Z",
-              "log_source": "nginx_access",
-              "src_ip": "10.0.0.31",
-              "src_port": null,
-              "dest_ip": "10.0.0.15",
-              "dest_port": 443,
-              "asset_id": "web-prod-01",
-              "user": null,
-              "session_id": null,
-              "bytes_out": 20100,
-              "action_or_method": "GET",
-              "uri_or_target": "/product/56",
-              "payload_summary": null,
-              "status_code": 200,
-              "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-              "attack_stage_hint": "benign"
             }
           ]
         },
         "triggered_by": {
-          "card_id": "KB-WSTG-016",
+          "card_id": "KB-WSTG-017",
           "card_type": "security_knowledge",
           "step_index": 1,
-          "step": "关联Web访问日志、应用程序日志和WAF告警，确认异常请求发生的时间与影响范围",
+          "step": "提取异常时间段的网络连接记录，统计来源主机、目标主机、端口和连接结果",
           "declared_log_sources": [],
-          "log_source": "nginx_access"
+          "log_source": "zeek_conn"
         }
       },
       {
@@ -1242,49 +1027,74 @@
         "tool": "query_logs",
         "args": {
           "case_id": "CHAIN-CASE-09",
-          "log_source": "zeek_dns",
+          "log_source": "auth_log",
           "limit": 50,
           "trace_id": "CHAIN-CASE-09",
           "time_window": "2h"
         },
-        "why": "知识卡 KB-WSTG-016 调查步骤 3「核对异常请求发生后是否出现非预期DNS解析、出站连接或服务异常」要求补查 zeek_dns；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
+        "why": "知识卡 KB-WSTG-017 调查步骤 3「关联终端告警、认证日志和目标主机日志，判断是否存在后续异常访问」要求补查 auth_log；定向复核比首轮 trace 级查询更细，可暴露被截断或缺失的日志源",
         "data_source": "dataset_replay",
-        "returned_log_ids": [],
-        "status": "empty",
-        "total": 0,
+        "returned_log_ids": [
+          "LOG-20261105-0918"
+        ],
+        "status": "ok",
+        "total": 1,
         "response": {
           "meta": {
-            "reference_time": null,
-            "total": 0,
+            "reference_time": "2026-11-05T06:30:00+00:00",
+            "total": 1,
             "data_source": "dataset_replay",
             "mock": false,
             "backend_available": true,
             "dataset": "data/full_chain_logs",
             "time_base": "scenario_latest",
             "time_window_applied": "2h",
-            "scenarios": [],
+            "scenarios": [
+              "CHAIN-CASE-09"
+            ],
             "scenario_time_bases": [
               {
                 "trace_id": "CHAIN-CASE-09",
                 "reference_time": "2026-11-05T06:30:00+00:00",
                 "window_start": "2026-11-05T04:30:00+00:00",
                 "window_end": "2026-11-05T06:30:00+00:00",
-                "matched": 0
+                "matched": 1
               }
             ],
             "degraded": false,
             "retrieval_mode": null,
             "notes": []
           },
-          "items": []
+          "items": [
+            {
+              "log_id": "LOG-20261105-0918",
+              "trace_id": "CHAIN-CASE-09",
+              "timestamp": "2026-11-05T06:25:00Z",
+              "log_source": "auth_log",
+              "src_ip": "10.0.0.66",
+              "src_port": 60122,
+              "dest_ip": "10.0.0.15",
+              "dest_port": 22,
+              "asset_id": "web-prod-01",
+              "user": "ops",
+              "session_id": null,
+              "bytes_out": null,
+              "action_or_method": "login_success",
+              "uri_or_target": "sshd",
+              "payload_summary": null,
+              "status_code": null,
+              "user_agent": null,
+              "attack_stage_hint": "benign"
+            }
+          ]
         },
         "triggered_by": {
-          "card_id": "KB-WSTG-016",
+          "card_id": "KB-WSTG-017",
           "card_type": "security_knowledge",
           "step_index": 3,
-          "step": "核对异常请求发生后是否出现非预期DNS解析、出站连接或服务异常",
+          "step": "关联终端告警、认证日志和目标主机日志，判断是否存在后续异常访问",
           "declared_log_sources": [],
-          "log_source": "zeek_dns"
+          "log_source": "auth_log"
         }
       }
     ]
@@ -1314,7 +1124,7 @@
     "attack_chain_summary": "漏洞扫描源 10.0.0.77 对已登记资产进行探测；逐条核对来源、目标、授权时间窗及禁止行为（账号已登记、账号类型可执行该操作、来源 IP 符合授权范围、目标资产在授权范围、全部行为在维护窗口内、资产已登记、所有扫描源、资产、时间窗和行为均在扫描授权范围），未发现需告警的利用或禁止行为，判定为授权安全测试。",
     "recommended_action": "none",
     "requires_human_approval": false,
-    "unknown_items": ""
+    "unknown_items": "知识检索处于降级模式（lexical_fallback，非混合检索），结论仅作本地验证参考。"
   },
   "conclusion_basis": {
     "attack_type": {
@@ -1793,72 +1603,82 @@
     "note": "仅作独立评测对照，未参与调查过程"
   },
   "rag": {
-    "retrieval_state": "ok",
-    "state": "ok",
-    "retrieval_mode": "hybrid",
-    "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf",
-    "degraded": false,
+    "retrieval_state": "degraded",
+    "state": "degraded",
+    "retrieval_mode": "lexical_fallback",
+    "backend": "data/knowledge_cards(manifest-verified)+lexical",
+    "degraded": true,
     "hits": 5,
     "error_code": null,
     "error_message": null,
-    "notes": [],
+    "notes": [
+      "检索为降级模式（lexical_fallback）：lexical_fallback explicitly configured"
+    ],
     "cards_used": [
-      {
-        "card_id": "KB-WSTG-016",
-        "card_type": "security_knowledge",
-        "attack_category": "Remote_Code_Execution",
-        "score": 1.0,
-        "has_error_revision_note": true
-      },
-      {
-        "card_id": "KB-SQLI-004",
-        "card_type": "security_knowledge",
-        "attack_category": "SQL_Injection",
-        "score": 0.9760624679979518,
-        "has_error_revision_note": true
-      },
       {
         "card_id": "KB-WSTG-017",
         "card_type": "security_knowledge",
         "attack_category": "Discovery",
-        "score": 0.961166253101737,
+        "score": 0.1088,
+        "has_error_revision_note": true
+      },
+      {
+        "card_id": "KB-FUT-002",
+        "card_type": "security_knowledge",
+        "attack_category": "Scan",
+        "score": 0.0882,
+        "has_error_revision_note": true
+      },
+      {
+        "card_id": "KB-WSTG-003",
+        "card_type": "security_knowledge",
+        "attack_category": "Information_Gathering",
+        "score": 0.0588,
         "has_error_revision_note": true
       }
     ],
     "card_triggered_queries": [
       {
         "round": 4,
-        "card_id": "KB-WSTG-016",
+        "card_id": "KB-WSTG-017",
         "card_type": "security_knowledge",
         "step_index": 1,
-        "step": "关联Web访问日志、应用程序日志和WAF告警，确认异常请求发生的时间与影响范围",
+        "step": "提取异常时间段的网络连接记录，统计来源主机、目标主机、端口和连接结果",
         "declared_log_sources": [],
-        "log_source": "nginx_access",
-        "returned_total": 17,
+        "log_source": "zeek_conn",
+        "returned_total": 1,
         "new_log_ids": 0,
         "status": "ok"
       },
       {
         "round": 5,
-        "card_id": "KB-WSTG-016",
+        "card_id": "KB-WSTG-017",
         "card_type": "security_knowledge",
         "step_index": 3,
-        "step": "核对异常请求发生后是否出现非预期DNS解析、出站连接或服务异常",
+        "step": "关联终端告警、认证日志和目标主机日志，判断是否存在后续异常访问",
         "declared_log_sources": [],
-        "log_source": "zeek_dns",
-        "returned_total": 0,
+        "log_source": "auth_log",
+        "returned_total": 1,
         "new_log_ids": 0,
-        "status": "empty"
+        "status": "ok"
       }
     ],
     "revision_checks": [
       {
-        "card_id": "KB-SQLI-004",
-        "note": "合法漏洞扫描、安全测试和自动化运维也可能产生类似流量。User-Agent 可以被伪造，不能单独作为识别依据，必须核对测试授权、来源身份和整体请求行为。",
+        "card_id": "KB-FUT-002",
+        "note": "搜索引擎爬虫、网站监测程序和合法运维扫描也可能访问大量路径。应结合爬虫身份、授权扫描记录、请求规律和访问结果综合判断。",
         "check": "benign_context_check",
         "check_description": "按错题提示复查：先排除备份/合法运维/授权扫描等正常业务，再定性",
         "outcome": "authorized_context",
         "detail": "13 条日志命中授权扫描范围"
+      },
+      {
+        "card_id": "KB-WSTG-003",
+        "note": "搜索引擎、监控系统和授权资产扫描也可能产生类似访问行为。User-Agent 可以被伪造，不能单独作为攻击判定依据。 仅在确认来源为未授权自动化枚举且请求频率异常时限速；正常爬虫、资产盘点和授权测试应排除。",
+        "check": "login_retry_pattern",
+        "check_description": "按错题提示复查：失败次数/间隔节奏/后续是否登录成功，避免仅凭失败次数定性",
+        "outcome": "no_match",
+        "detail": "未同时满足低频、同源、后续成功登录"
       }
     ]
   },

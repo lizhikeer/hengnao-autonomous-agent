@@ -1,0 +1,17 @@
+{
+  "case_id": "CHAIN-CASE-24",
+  "is_malicious": true,
+  "attack_type": "Path_Traversal_Privilege_After_Scan",
+  "risk_level": "HIGH",
+  "attacker_ip": "45.155.205.140",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261127-2404",
+    "LOG-20261127-2405",
+    "LOG-20261127-2406"
+  ],
+  "attack_chain_summary": "攻击源 45.155.205.140 先探测 /.git/config（LOG-20261127-2401），随后针对 Apache 2.4.49 的 CVE-2021-41773 发起编码路径穿越：/cgi-bin/.%2e/.%2e/.%2e/etc/passwd 与 /etc/shadow 首轮被 403 拦截（2402、2403），改用 /icons/ 与 %2e%2e 变体后返回 200 并读出 1180 字节的 passwd（2404、2405）；03:12 进一步以穿越路径调用 /bin/sh 并执行 id 命令（2406，响应 12 字节），说明已达成远程命令执行。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "命令执行的具体权限级别与是否落盘后门待主机侧确认。"
+}

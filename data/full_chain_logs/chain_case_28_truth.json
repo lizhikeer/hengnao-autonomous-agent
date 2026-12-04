@@ -1,0 +1,18 @@
+{
+  "case_id": "CHAIN-CASE-28",
+  "is_malicious": false,
+  "attack_type": "none",
+  "risk_level": "LOW",
+  "attacker_ip": "10.0.0.45",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261129-2801",
+    "LOG-20261129-2802",
+    "LOG-20261129-2809",
+    "LOG-20261129-2810"
+  ],
+  "attack_chain_summary": "07:00 运维 ops_li 通过 /admin/config_save.php 把 upload_max_size 改成 0（LOG-20261129-2801），导致 30 秒后全站接口批量返回 500/502（2802~2808，共 7 条，来自 5 个不同客户端 IP）；07:05 同一账号把配置改回 20（2809），07:06 起恢复正常 200（2810、2811）。判定为运维误配置引发的故障：错误率突增但来源分散、无攻击载荷、无登录失败、且由登记运维账号在 5 分钟内自行回滚，属正常故障处置而非攻击。",
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "unknown_items": ""
+}

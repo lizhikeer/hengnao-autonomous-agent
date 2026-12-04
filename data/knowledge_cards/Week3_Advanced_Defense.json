@@ -3,7 +3,7 @@
     "schema_version": "1.1",
     "tenant_id": "default",
     "card_id": "KB-W3-BF-001",
-    "version": 1,
+    "version": 2,
     "card_type": "security_knowledge",
     "title": "SSH 登录失败频率较低且分散在多个账号：识别慢速口令猜测",
     "summary": "按来源地址、目标主机、账户和滚动时间窗口聚合 SSH 认证事件，识别低频、持续、多账户的异常失败。失败事件只能触发调查；是否发生账户失陷还需成功认证及后续活动证据。",
@@ -71,13 +71,14 @@
       "适用于 SSH 认证调查，不直接替代 Web、VPN 等认证协议的专用规则。",
       "时间窗口和异常阈值应结合主机基线设定，不存在适用于所有环境的固定阈值。",
       "共享出口、跳板机和授权运维可能产生相似现象，必须核实来源归属。",
-      "认证失败不等于账户失陷，必须有成功认证及后续活动证据。"
+      "认证失败不等于账户失陷，必须有成功认证及后续活动证据。",
+      "低频多账号失败支持口令猜测；未观察到凭据模式时用父类 T1110。Zeek 连接结果不作为认证失败证据。"
     ],
     "attack_category": "Brute_Force",
     "related_attack_categories": [
       "Valid_Accounts"
     ],
-    "mitre_id": "T1110.003",
+    "mitre_id": "T1110",
     "applicable_log_sources": [
       "auth_log",
       "zeek_conn"
@@ -102,7 +103,7 @@
     ],
     "recommended_action": "rate_limit",
     "error_revision_note": "",
-    "source_reference": "https://attack.mitre.org/techniques/T1110/003/",
+    "source_reference": "https://attack.mitre.org/techniques/T1110/",
     "sources": [
       {
         "source_id": "SRC-MITRE-T1110-003",
@@ -119,7 +120,7 @@
     "valid_until": null,
     "dataset_split": "knowledge",
     "created_at": "2026-11-29T08:00:00.000Z",
-    "updated_at": "2026-11-29T08:00:00.000Z"
+    "updated_at": "2026-12-04T00:00:00.000Z"
   },
   {
     "schema_version": "1.1",
@@ -222,7 +223,7 @@
     "schema_version": "1.1",
     "tenant_id": "default",
     "card_id": "KB-W3-BF-003",
-    "version": 1,
+    "version": 2,
     "card_type": "security_knowledge",
     "title": "低频认证失败后出现成功登录：怎样核验账户是否被接管",
     "summary": "关联失败序列、首次成功认证及其后的连接和访问行为，对照账户归属与常用来源，区分本人重试、凭据被冒用和证据不足。",
@@ -302,7 +303,8 @@
     "applicability_limits": [
       "成功认证本身不证明失陷。",
       "运维账号通配白名单只限制自动隔离，不代表其全部行为已获授权，还需核对来源与资产范围。",
-      "isolate_account 需人工审批并确认账号归属人。"
+      "isolate_account 需人工审批并确认账号归属人。",
+      "共享出口、跳板机和用户重试都可能产生失败后成功。结合认证方式、来源和后续动作确认；账号隔离只提交人工审批。"
     ],
     "attack_category": "Valid_Accounts",
     "related_attack_categories": [
@@ -331,7 +333,7 @@
     ],
     "recommended_action": "isolate_account",
     "error_revision_note": "",
-    "source_reference": "https://attack.mitre.org/techniques/T1110/003/; https://attack.mitre.org/techniques/T1021/004/; https://github.com/lizhikeer/hengnao-autonomous-agent/blob/a763cc6/config/response-policy.yaml",
+    "source_reference": "https://attack.mitre.org/techniques/T1078/",
     "sources": [
       {
         "source_id": "SRC-MITRE-T1110-003",
@@ -362,13 +364,13 @@
     "valid_until": null,
     "dataset_split": "knowledge",
     "created_at": "2026-11-29T08:00:00.000Z",
-    "updated_at": "2026-11-29T08:00:00.000Z"
+    "updated_at": "2026-12-04T00:00:00.000Z"
   },
   {
     "schema_version": "1.1",
     "tenant_id": "default",
     "card_id": "KB-W3-SQLI-001",
-    "version": 1,
+    "version": 2,
     "card_type": "security_knowledge",
     "title": "参数含时间延迟函数或条件延迟结构：怎样核实时间盲注是否生效",
     "summary": "从 Web 请求提取延迟函数与条件结构，再用请求耗时和数据库审计对照同接口基线。把发现尝试与确认生效分开判断。",
@@ -447,7 +449,8 @@
     "applicability_limits": [
       "不同数据库的延迟函数不同，关键词清单不完整。",
       "锁等待、网络拥塞和慢查询也会造成延迟。",
-      "不得为复现而对生产系统重放注入载荷。"
+      "不得为复现而对生产系统重放注入载荷。",
+      "响应耗时需与同接口正常基线或数据库审计核对。缺失耗时、查询或授权核验时不能宣称读取或导出成功。"
     ],
     "attack_category": "SQL_Injection",
     "related_attack_categories": [],
@@ -474,7 +477,7 @@
     ],
     "recommended_action": "rate_limit",
     "error_revision_note": "",
-    "source_reference": "https://community.owasp.org/attacks/Blind_SQL_Injection; https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.2-Testing_for_MySQL/",
+    "source_reference": "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection/",
     "sources": [
       {
         "source_id": "SRC-OWASP-BLIND-SQLI",
@@ -498,7 +501,7 @@
     "valid_until": null,
     "dataset_split": "knowledge",
     "created_at": "2026-11-29T08:00:00.000Z",
-    "updated_at": "2026-11-29T08:00:00.000Z"
+    "updated_at": "2026-12-04T00:00:00.000Z"
   },
   {
     "schema_version": "1.1",
@@ -1779,7 +1782,7 @@
     "schema_version": "1.1",
     "tenant_id": "default",
     "card_id": "KB-W3-NET-002",
-    "version": 1,
+    "version": 2,
     "card_type": "security_knowledge",
     "title": "高频小包持续外传：单次字节很小时按目的地累计识别",
     "summary": "单条连接字节少不代表总量小。按资产和目的地在多个时间窗口累计连接数与字节数，结合周期性和业务归属研判。",
@@ -1853,7 +1856,8 @@
     "applicability_limits": [
       "统一规范将 bytes_out 定义为服务端响应字节数，在流日志中使用前须核实清洗映射，不能直接当作内网上行量。",
       "监控、心跳和备份会产生规律流量。",
-      "没有请求正文不等于证据不足，但结论限于流层行为。"
+      "没有请求正文不等于证据不足，但结论限于流层行为。",
+      "流量累计仅定位待查方向。没有 DNS 数据或其他协议证据时，不能从小流量直接推断通道或传输内容。"
     ],
     "attack_category": "C2_Exfiltration",
     "related_attack_categories": [
@@ -1882,7 +1886,7 @@
     ],
     "recommended_action": "none",
     "error_revision_note": "",
-    "source_reference": "https://attack.mitre.org/techniques/T1071/004/",
+    "source_reference": "https://attack.mitre.org/tactics/TA0010/",
     "sources": [
       {
         "source_id": "SRC-MITRE-T1071-004",
@@ -1899,7 +1903,7 @@
     "valid_until": null,
     "dataset_split": "knowledge",
     "created_at": "2026-11-29T08:00:00.000Z",
-    "updated_at": "2026-11-29T08:00:00.000Z"
+    "updated_at": "2026-12-04T00:00:00.000Z"
   },
   {
     "schema_version": "1.1",

@@ -1,0 +1,17 @@
+{
+  "case_id": "CHAIN-CASE-26",
+  "is_malicious": false,
+  "attack_type": "none",
+  "risk_level": "LOW",
+  "attacker_ip": "10.0.0.45",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261128-2601",
+    "LOG-20261128-2609",
+    "LOG-20261128-2610"
+  ],
+  "attack_chain_summary": "10.0.0.45（办公网运维机）于 02:00 起以 ApacheJMeter/5.5 对订单与用户接口发起压测，约 1 秒 1 次、全部返回 200（LOG-20261128-2601 起），并建立一条持续 600 秒的长连接（2609）；02:05 该机以 ops_li 账号正常登录后台（2610）。判定依据：UA 为压测工具、目标为已登记接口、无 404 探测、无登录失败、无越权参数、无外连，属计划内性能压测。",
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "unknown_items": ""
+}

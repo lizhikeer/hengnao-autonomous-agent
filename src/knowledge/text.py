@@ -45,8 +45,17 @@ def match_query(text: str) -> str:
     return " OR ".join('"' + term.replace('"', '""') + '"' for term in terms(text)[:64])
 
 
-def expand_query(text: str) -> str:
+def expand_query(text: str, *, category: str | None = None) -> str:
     """把调查人员的网络现象描述映射到索引术语，保留原问题及不确定性。"""
+    if category == "Brute_Force":
+        if any(word in text for word in ("成功", "本人", "接管", "失陷")):
+            return text + " 账户接管 有效账户 成功认证 会话行为"
+        if any(word in text for word in ("低频", "零散", "多小时", "间隔", "阈值")):
+            return text + " 低频口令猜测 长窗口 SSH 认证失败 聚合 多账号"
+    if category == "SQL_Injection" and any(
+        word in text for word in ("耗时", "延迟", "时间盲注", "响应时间")
+    ):
+        return text + " 时间盲注 请求耗时 数据库审计 响应延迟基线"
     periodic = any(word in text for word in ("定期", "周期", "等间隔", "固定间隔"))
     outbound = any(word in text for word in ("外部", "外连", "出站", "外联", "公网"))
     if periodic and outbound:

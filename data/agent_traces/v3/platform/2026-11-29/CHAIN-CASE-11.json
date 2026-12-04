@@ -1,0 +1,30 @@
+{
+  "case_id": "CHAIN-CASE-11",
+  "is_malicious": true,
+  "attack_type": "Brute_Force",
+  "risk_level": "HIGH",
+  "attacker_ip": "198.51.100.140",
+  "victim_asset": "nas-host-01",
+  "evidence_log_ids": [
+    "LOG-20261117-1102",
+    "LOG-20261117-1104",
+    "LOG-20261117-1106",
+    "LOG-20261117-1108",
+    "LOG-20261117-1110",
+    "LOG-20261117-1112",
+    "LOG-20261117-1114",
+    "LOG-20261117-1119",
+    "LOG-20261117-1101",
+    "LOG-20261117-1103",
+    "LOG-20261117-1105",
+    "LOG-20261117-1107",
+    "LOG-20261117-1109",
+    "LOG-20261117-1111",
+    "LOG-20261117-1113",
+    "LOG-20261117-1118"
+  ],
+  "attack_chain_summary": "攻击者 198.51.100.140 于 2026-11-17T18:00:05Z 至 23:40:24Z（跨度约6小时）对资产 nas-host-01（运维跳板机）通过 SSH 端口 22 进行同源密码暴力破解。auth_log 与 zeek_conn 交叉关联证实 8 次登录失败，依次尝试 root、admin、oracle、test、ops、postgres、ftpuser 共 7 个不同账号，连接状态均为 S0（SYN 未建立完整会话）。nas-host-01 为暴露于公网的高危跳板资产，维护窗口仅授权 ssh_key_login，密码认证违反策略；never_exempt 明确包含 failed_login_spike 与 brute_force。未发现攻击者成功登录的证据，但攻击持续时间长、尝试账号多，且该主机一旦失陷等于内网门户失守，风险定为 HIGH。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "知识检索未命中任何卡片（降级为 lexical_fallback）。仅查询 auth_log 与 zeek_conn 两个核心来源。无 SSH 登录成功日志来自攻击者 IP。未验证是否已存在内网横向移动痕迹。"
+}

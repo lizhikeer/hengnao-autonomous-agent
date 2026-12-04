@@ -1,0 +1,16 @@
+{
+  "case_id": "CHAIN-CASE-19",
+  "is_malicious": false,
+  "attack_type": "insufficient_evidence",
+  "risk_level": "LOW",
+  "attacker_ip": "10.0.0.45",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261120-1904",
+    "LOG-20261120-1906"
+  ],
+  "attack_chain_summary": "未确认攻击成立，也未取得充分的授权依据，不判定为正常，交人工复核。",
+  "recommended_action": "none",
+  "requires_human_approval": true,
+  "unknown_items": "证据不足未定论。缺失项：授权核对未通过：全部行为在维护窗口内；11 条账号行为落在维护窗口外（2026-11-20T07:30:00Z, 2026-11-20T07:30:20Z, 2026-11-20T07:31:00Z）；2 条日志存在未解释的行为（阶段标注 benign，但无攻击载荷特征），不能据此确认攻击成立，也不能判为正常"
+}

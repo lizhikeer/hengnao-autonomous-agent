@@ -60,7 +60,7 @@ items = hybrid_search("密码爆破后如何查证", top_k=5, filters={"attack_c
 
 REST 和 MCP 可传 `case_id` 排除当前调查及同场景案例。工具返回卡片版本、调查步骤、命中规则及其数据要求和来源。七类调查分类可用于过滤，`Scan` 同时匹配 `Information_Gathering` 和 `Discovery` 卡片。
 
-REST 与 MCP 根据 `case_id` 排除该调查历次日志查询关联的全部 `trace_id`。调用方也可显式传入 `trace_id`。缺少案件编号或日志链关联时，只返回知识卡。多阶段案例可用 `related_attack_categories` 登记其他适用类别；限定类别时最多为已审核案例预留一半名额。
+REST 与 MCP 根据 `case_id` 排除该调查历次日志查询关联的全部 `trace_id`。调用方也可显式传入 `trace_id`。缺少案件编号或日志链关联时，只返回知识卡。多阶段案例可用 `related_attack_categories` 登记其他适用类别。限定类别且请求至少五条结果时，最多为已审核案例预留一半名额。
 
 ## 案例审核与检索评测
 

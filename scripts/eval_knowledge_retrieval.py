@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.knowledge.config import KnowledgeConfig  # noqa: E402
-from src.knowledge.loader import scenario_key  # noqa: E402
+from src.knowledge.loader import SourceManifest, scenario_key, scenario_references  # noqa: E402
 from src.knowledge.search import KnowledgeService  # noqa: E402
 
 # 开发回归题只描述观察现象。正例检索使用独立查询，在隔离检查中另行传入来源案件。
@@ -82,31 +82,36 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", help="验证已部署的 REST 服务，例如 https://host:port")
     parser.add_argument(
-        "--extra-queries", type=Path, help="追加开发评测题 JSON，每项包含 query 和 expected"
+        "--extra-queries",
+        type=Path,
+        action="append",
+        default=[],
+        help="追加开发评测题 JSON，含 query、expected，可附 attack_category 和 scenario_id",
     )
     args = parser.parse_args()
     if args.url:
         verify_endpoint(args.url)
         return
     config = KnowledgeConfig.from_env()
-    queries = list(QUERIES)
-    if args.extra_queries:
-        for item in json.loads(args.extra_queries.read_text("utf-8")):
-            queries.append((item["query"], item["expected"]))
+    queries = [(query, expected, {}, None) for query, expected in QUERIES]
+    for path in args.extra_queries:
+        for item in json.loads(path.read_text("utf-8")):
+            category = item.get("attack_category")
+            filters = {"attack_category": category} if category else {}
+            queries.append((item["query"], item["expected"], filters, item.get("scenario_id")))
+    blocked = SourceManifest(ROOT / "data/case_memories/manifest.json", ROOT).excluded_scenarios
+    if any(scenario and scenario_key(scenario) in blocked for _, _, _, scenario in queries):
+        raise ValueError("独立盲测场景禁止用于开发检索调参")
     service = KnowledgeService(config)
     try:
         active = service.store.db.execute(
-            "SELECT card_id, origin_json FROM kb_searchable_versions WHERE tenant_id=?",
+            "SELECT card_id, version, origin_json FROM kb_searchable_versions WHERE tenant_id=?",
             (config.tenant_id,),
         ).fetchall()
         ids = {row["card_id"] for row in active}
-        missing = {expected for _, expected in queries} - ids
+        missing = {expected for _, expected, _, _ in queries} - ids
         if missing:
             raise ValueError(f"测试库缺少已发布的目标卡：{sorted(missing)}")
-        excluded = json.loads((ROOT / "data/case_memories/manifest.json").read_text("utf-8"))[
-            "excluded_scenario_ids"
-        ]
-        blocked = {scenario_key(s) for s in excluded}
         origins = {}
         for row in active:
             origin = json.loads(row["origin_json"] or "{}")
@@ -114,11 +119,14 @@ def main() -> None:
             identifiers = [origin.get("case_id"), *origin.get("scenario_ids", [])]
             if {scenario_key(s) for s in identifiers if s} & blocked:
                 raise ValueError(f"发现已发布的盲测来源：{row['card_id']}")
+            card = service.store.get(config.tenant_id, row["card_id"], row["version"])
+            if card and scenario_references(card) & blocked:
+                raise ValueError(f"发现已发布的盲测引用：{row['card_id']}")
         for weight, grouped in [(0.5, False), (config.semantic_weight, True)]:
             service.config = replace(config, semantic_weight=weight)
             rows = []
-            for question, expected in queries:
-                hits = service.search(question, top_k=3, baseline=not grouped)
+            for question, expected, filters, _ in queries:
+                hits = service.search(question, top_k=3, filters=filters, baseline=not grouped)
                 ids = [hit["card_id"] for hit in hits]
                 rows.append({"expected": expected, "top3": ids, "hit": expected in ids})
             print(
@@ -132,10 +140,13 @@ def main() -> None:
                     ensure_ascii=False,
                 )
             )
-        for question, expected in queries:
-            for current in origins[expected].get("scenario_ids", []):
+        for question, expected, filters, scenario in queries:
+            excluded = set(origins[expected].get("scenario_ids", []))
+            if scenario:
+                excluded.add(scenario)
+            for current in sorted(excluded):
                 hits = service.search(
-                    question, top_k=20, filters={"exclude_scenario_ids": [current]}
+                    question, top_k=20, filters={**filters, "exclude_scenario_ids": [current]}
                 )
                 for hit in hits:
                     source = hit.get("origin", {})

@@ -1,0 +1,29 @@
+{
+  "case_id": "CHAIN-CASE-15",
+  "is_malicious": false,
+  "attack_type": "insufficient_evidence",
+  "risk_level": "LOW",
+  "attacker_ip": "10.0.0.15",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261119-1501",
+    "LOG-20261119-1502",
+    "LOG-20261119-1503",
+    "LOG-20261119-1504",
+    "LOG-20261119-1505",
+    "LOG-20261119-1506",
+    "LOG-20261119-1507",
+    "LOG-20261119-1508",
+    "LOG-20261119-1509",
+    "LOG-20261119-1510",
+    "LOG-20261119-1511",
+    "LOG-20261119-1512",
+    "LOG-20261119-1515",
+    "LOG-20261119-1516",
+    "LOG-20261119-1518"
+  ],
+  "attack_chain_summary": "未确认攻击成立，也未取得充分的授权依据，不判定为正常，交人工复核。",
+  "recommended_action": "none",
+  "requires_human_approval": true,
+  "unknown_items": "证据不足未定论。缺失项：授权核对未通过：账号已登记；日志中未出现账号信息，无法核对授权；15 条日志存在未解释的行为（阶段标注 c2_callback，但无攻击载荷特征），不能据此确认攻击成立，也不能判为正常"
+}

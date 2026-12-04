@@ -1,0 +1,34 @@
+{
+  "concurrent_read_only_probe": {
+    "observations": [
+      {
+        "case_id": "CHAIN-CASE-11",
+        "error_code": "backend_unavailable"
+      },
+      {
+        "case_id": "CHAIN-CASE-12",
+        "error_code": "backend_unavailable"
+      },
+      {
+        "case_id": "CHAIN-CASE-06",
+        "status": "ok"
+      }
+    ],
+    "shared_error": "ClickHouse rejected concurrent queries within the same session",
+    "sequential_retry": [
+      {
+        "case_id": "CHAIN-CASE-11",
+        "status": "ok",
+        "total": 20,
+        "time_base": "absolute"
+      },
+      {
+        "case_id": "CHAIN-CASE-12",
+        "status": "ok",
+        "total": 18,
+        "time_base": "absolute"
+      }
+    ],
+    "platform_runs_were_sequential": true
+  }
+}

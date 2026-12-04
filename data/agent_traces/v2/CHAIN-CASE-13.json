@@ -1,0 +1,28 @@
+{
+  "case_id": "CHAIN-CASE-13",
+  "is_malicious": false,
+  "attack_type": "insufficient_evidence",
+  "risk_level": "LOW",
+  "attacker_ip": "10.0.0.15",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261118-1301",
+    "LOG-20261118-1302",
+    "LOG-20261118-1303",
+    "LOG-20261118-1304",
+    "LOG-20261118-1305",
+    "LOG-20261118-1306",
+    "LOG-20261118-1307",
+    "LOG-20261118-1308",
+    "LOG-20261118-1309",
+    "LOG-20261118-1310",
+    "LOG-20261118-1311",
+    "LOG-20261118-1312",
+    "LOG-20261118-1313",
+    "LOG-20261118-1314"
+  ],
+  "attack_chain_summary": "未确认攻击成立，也未取得充分的授权依据，不判定为正常，交人工复核。",
+  "recommended_action": "none",
+  "requires_human_approval": true,
+  "unknown_items": "证据不足未定论。缺失项：授权核对未通过：账号唯一；实际资产与上下文不匹配，不能复用其他资产窗口；同一批日志出现多个账号：backup, ops, oracle, postgres, root，无法用单一画像批准；14 条日志存在未解释的行为（阶段标注 lateral_movement，但无攻击载荷特征），不能据此确认攻击成立，也不能判为正常"
+}

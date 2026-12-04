@@ -1,0 +1,417 @@
+{
+  "case_id": "CHAIN-CASE-01",
+  "run": {
+    "origin": "platform",
+    "controller": "hengnao_v2_read_only",
+    "workflow_name": "SecLog_V2_只读调查",
+    "workflow_url": null,
+    "started_at_utc": "2026-11-29T09:25:46.808Z",
+    "completion_observed_at_utc": null,
+    "reference_git_commit": "4858a34f9d9b0ec77ad213ffaad87895604130f5",
+    "dataset_split": "dev",
+    "observed_status": "completed"
+  },
+  "input": {
+    "case_id": "CHAIN-CASE-01",
+    "trace_id": "CHAIN-CASE-01",
+    "time_start": "2026-10-27T14:00:00Z",
+    "time_end": "2026-10-27T14:30:00Z"
+  },
+  "trace": {
+    "steps": [
+      {
+        "node_id": "aip-start",
+        "name": "开始",
+        "status": "success"
+      },
+      {
+        "node_id": "node0",
+        "name": "输入清洗",
+        "status": "success"
+      },
+      {
+        "node_id": "node1",
+        "name": "只读自规划调查",
+        "status": "success"
+      },
+      {
+        "node_id": "node6",
+        "name": "结构化输出",
+        "status": "success"
+      },
+      {
+        "node_id": "node2",
+        "name": "证据核验",
+        "status": "success"
+      },
+      {
+        "node_id": "node5",
+        "name": "报告",
+        "status": "success"
+      },
+      {
+        "node_id": "aip-end",
+        "name": "结束",
+        "status": "success"
+      }
+    ],
+    "mcp_calls": null,
+    "mcp_calls_note": "试运行仅显示节点级输入、输出和状态。自规划节点的运行结果面板显示“暂无数据”，没有逐条 MCP 请求、返回或卡片补查回执。"
+  },
+  "investigation_node": {
+    "classification_in_output": "SQL_Injection_After_Brute_Force_After_Recon",
+    "recommended_action_in_output": "block_ip",
+    "has_parseable_json_in_output": true,
+    "mentioned_card_ids": [],
+    "mentioned_log_ids": [
+      "LOG-20261027-0101",
+      "LOG-20261027-0102",
+      "LOG-20261027-0103",
+      "LOG-20261027-0104",
+      "LOG-20261027-0105",
+      "LOG-20261027-0106",
+      "LOG-20261027-0107",
+      "LOG-20261027-0108",
+      "LOG-20261027-0111",
+      "LOG-20261027-0112",
+      "LOG-20261027-0113",
+      "LOG-20261027-0114",
+      "LOG-20261027-0115",
+      "LOG-20261027-0116",
+      "LOG-20261027-0117",
+      "LOG-20261027-0118",
+      "LOG-20261027-0119",
+      "LOG-20261027-0120",
+      "LOG-20261027-0121",
+      "LOG-20261027-0125",
+      "LOG-20261027-0126",
+      "LOG-20261027-0127",
+      "LOG-20261027-0128"
+    ],
+    "details_lost_in_summary": false
+  },
+  "verification": {
+    "node_id": "node2",
+    "error_code": 0,
+    "triage_matches_end_result": true,
+    "reported_evidence_log_ids": [
+      "LOG-20261027-0101",
+      "LOG-20261027-0102",
+      "LOG-20261027-0103",
+      "LOG-20261027-0104",
+      "LOG-20261027-0105",
+      "LOG-20261027-0106",
+      "LOG-20261027-0107",
+      "LOG-20261027-0108",
+      "LOG-20261027-0111",
+      "LOG-20261027-0112",
+      "LOG-20261027-0113",
+      "LOG-20261027-0114",
+      "LOG-20261027-0115",
+      "LOG-20261027-0116",
+      "LOG-20261027-0117",
+      "LOG-20261027-0118",
+      "LOG-20261027-0119",
+      "LOG-20261027-0120",
+      "LOG-20261027-0121",
+      "LOG-20261027-0125",
+      "LOG-20261027-0126",
+      "LOG-20261027-0127",
+      "LOG-20261027-0128"
+    ]
+  },
+  "source_log_check": {
+    "kind": "independent_rest_query",
+    "endpoint": "https://seclog.91666.icu:18443/tools/query_logs",
+    "request": {
+      "trace_id": "CHAIN-CASE-01",
+      "time_start": "2026-10-27T14:00:00Z",
+      "time_end": "2026-10-27T14:30:00Z",
+      "limit": 100
+    },
+    "meta": {
+      "reference_time": "2026-11-29T04:25:07.042088-05:00",
+      "total": 29,
+      "data_source": "clickhouse",
+      "mock": false,
+      "backend_available": true,
+      "dataset": "log_ai.full_chain_logs",
+      "time_base": "absolute",
+      "time_window_applied": null,
+      "scenarios": [
+        "CHAIN-CASE-01"
+      ],
+      "scenario_time_bases": [],
+      "degraded": false,
+      "retrieval_mode": null,
+      "notes": []
+    },
+    "available_count": 29,
+    "returned_log_index": [
+      {
+        "log_id": "LOG-20261027-0101",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:02:11Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261027-0102",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:02:15Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261027-0103",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:02:18Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261027-0104",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:02:21Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261027-0105",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:02:24Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261027-0106",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:02:27Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261027-0107",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:02:31Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261027-0108",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:02:35Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "recon"
+      },
+      {
+        "log_id": "LOG-20261027-0109",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:03:12Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261027-0110",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:04:45Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261027-0111",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:05:02Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0113",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:05:09Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0112",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:05:09Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0115",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:05:31Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0114",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:05:31Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0117",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:06:04Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0116",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:06:04Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0119",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:06:37Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0118",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:06:37Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0121",
+        "log_source": "auth_log",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:07:12Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0120",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:07:12Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "brute_force"
+      },
+      {
+        "log_id": "LOG-20261027-0122",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:08:20Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261027-0123",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:09:55Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261027-0124",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:13:30Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261027-0125",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:14:05Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261027-0126",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:14:52Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261027-0127",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:15:40Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261027-0128",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:16:05Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "exploitation"
+      },
+      {
+        "log_id": "LOG-20261027-0129",
+        "log_source": "nginx_access",
+        "trace_id": "CHAIN-CASE-01",
+        "timestamp": "2026-10-27T14:17:02Z",
+        "asset_id": "web-prod-01",
+        "attack_stage_hint": "benign"
+      }
+    ],
+    "matched_evidence_count": 23,
+    "unmatched_evidence_ids": []
+  },
+  "truth_check": {
+    "truth_is_malicious": true,
+    "truth_attack_type": "SQL_Injection_After_Brute_Force",
+    "truth_risk_level": "HIGH",
+    "truth_victim_asset": "web-prod-01",
+    "truth_recommended_action": "block_ip",
+    "truth_evidence_count": 6,
+    "truth_evidence_hit_ids": [
+      "LOG-20261027-0103",
+      "LOG-20261027-0104",
+      "LOG-20261027-0112",
+      "LOG-20261027-0113",
+      "LOG-20261027-0126",
+      "LOG-20261027-0127"
+    ],
+    "truth_evidence_missed_ids": [],
+    "findings": [
+      "恶意判定、HIGH 和建议与真值一致，主分类覆盖了 SQL 注入及爆破，额外保留了真值摘要中的扫描。",
+      "攻击链摘要断言数据导出已确认，待核实项同时说明没有数据库审计。现有日志支持发现注入与可疑导出，实际泄露内容和范围仍待核实。",
+      "同窗实库只含 nginx_access 和 auth_log，无 Zeek 日志。不能据此验证先前提到的 C2 阶段。"
+    ]
+  },
+  "token_usage": {
+    "prompt_tokens": 26045,
+    "completion_tokens": 2018,
+    "total_tokens": 28063
+  },
+  "redacted_result_fields": [
+    "attack_chain_summary"
+  ]
+}

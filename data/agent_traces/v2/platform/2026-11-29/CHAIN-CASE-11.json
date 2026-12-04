@@ -1,0 +1,30 @@
+{
+  "case_id": "CHAIN-CASE-11",
+  "is_malicious": true,
+  "attack_type": "Brute_Force",
+  "risk_level": "MEDIUM",
+  "attacker_ip": "198.51.100.140",
+  "victim_asset": "nas-host-01 (10.0.0.20)",
+  "evidence_log_ids": [
+    "LOG-20261117-1101",
+    "LOG-20261117-1102",
+    "LOG-20261117-1103",
+    "LOG-20261117-1104",
+    "LOG-20261117-1105",
+    "LOG-20261117-1106",
+    "LOG-20261117-1107",
+    "LOG-20261117-1108",
+    "LOG-20261117-1109",
+    "LOG-20261117-1110",
+    "LOG-20261117-1111",
+    "LOG-20261117-1112",
+    "LOG-20261117-1113",
+    "LOG-20261117-1114",
+    "LOG-20261117-1118",
+    "LOG-20261117-1119"
+  ],
+  "attack_chain_summary": "Brute_Force",
+  "recommended_action": "rate_limit",
+  "requires_human_approval": true,
+  "unknown_items": "缺少 auth_log 中完整历史认证基线数据以量化异常程度；缺少运维排班和授权记录以确认 nas-host-01 的 SSH 访问策略；缺少终端进程审计和数据库审计日志以验证攻击者是否可能通过其他方式获取账户；zeek_http 无命中（预期，非 Web 攻击）"
+}

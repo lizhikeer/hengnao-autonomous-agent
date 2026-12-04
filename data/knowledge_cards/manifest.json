@@ -124,7 +124,7 @@
       ]
     },
     "data/knowledge_cards/Week3_Advanced_Defense.json": {
-      "sha256": "afbd0748f53a1c34f3803d4ed97eed12142dbdef74c01a1120c537c027fbe1fc",
+      "sha256": "4a59201959ebe199f51594c8698a1a1aedde9879b2351562667d248797ceece7",
       "tenant_id": "default",
       "dataset_split": "knowledge",
       "scenario_ids": [],
