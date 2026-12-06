@@ -11,6 +11,9 @@ FIELDS = (
     "victim_asset", "evidence_log_ids", "attack_chain_summary",
     "recommended_action", "requires_human_approval", "unknown_items",
 )
+OPTIONAL_FIELDS = {"attacker_ip": "unknown", "unknown_items": ""}
+REQUIRED_FIELDS = set(FIELDS) - OPTIONAL_FIELDS.keys()
+IP_ACTIONS = {"block_ip", "block_ip_short_term", "rate_limit"}
 CITATION = re.compile(r"\bLOG-(?:[0-9]{8}-)?[0-9]{4}\b")
 
 
@@ -28,9 +31,9 @@ def _post_json(path, payload):
 
 
 def _read_result(raw):
-    if isinstance(raw, dict) and all(key in raw for key in FIELDS):
-        return {key: raw[key] for key in FIELDS}
-    if isinstance(raw, str):
+    if isinstance(raw, dict):
+        candidates = [raw]
+    elif isinstance(raw, str):
         decoder = json.JSONDecoder()
         candidates = []
         for match in re.finditer(r"\{", raw):
@@ -38,11 +41,22 @@ def _read_result(raw):
                 obj, _ = decoder.raw_decode(raw, match.start())
             except json.JSONDecodeError:
                 continue
-            if isinstance(obj, dict) and all(key in obj for key in FIELDS):
+            if isinstance(obj, dict) and REQUIRED_FIELDS <= obj.keys():
                 candidates.append(obj)
-        if len(candidates) == 1:
-            return {key: candidates[0][key] for key in FIELDS}
-    raise ValueError("自规划节点须输出一个包含 11 个字段的 JSON 对象")
+    else:
+        return None
+    if len(candidates) != 1 or not REQUIRED_FIELDS <= candidates[0].keys():
+        return None
+    return {key: candidates[0].get(key, OPTIONAL_FIELDS.get(key)) for key in FIELDS}
+
+
+def _insufficient_result(case_id, reason):
+    return dict(
+        case_id=case_id, is_malicious=False, attack_type="insufficient_evidence",
+        risk_level="LOW", attacker_ip="unknown", victim_asset="unknown",
+        evidence_log_ids=[], attack_chain_summary="现有结果不足以定性，需人工复核。",
+        recommended_action="none", requires_human_approval=True, unknown_items=reason,
+    )
 
 
 def _complete_evidence(result, seed):
@@ -77,26 +91,31 @@ def _complete_evidence(result, seed):
 def _normalize_and_verify(args) -> dict:
     seed = json.loads(args.input.seed) if isinstance(args.input.seed, str) else args.input.seed
     result = _read_result(args.input.input)
-    if result["case_id"] != seed["case_id"]:
-        raise ValueError("自规划输出 case_id 与告警不一致")
-    evidence = result["evidence_log_ids"]
-    if not isinstance(evidence, list) or any(not isinstance(i, str) for i in evidence):
-        raise ValueError("evidence_log_ids 必须是字符串数组")
-    if not isinstance(result["attack_chain_summary"], str):
-        raise ValueError("attack_chain_summary 必须是字符串")
+    if result is None:
+        result = _insufficient_result(seed["case_id"], "未能解析唯一完整的结构化调查结果。")
+    else:
+        if result["case_id"] != seed["case_id"]:
+            raise ValueError("自规划输出 case_id 与告警不一致")
+        evidence = result["evidence_log_ids"]
+        if not isinstance(evidence, list) or any(not isinstance(i, str) for i in evidence):
+            raise ValueError("evidence_log_ids 必须是字符串数组")
+        if not isinstance(result["attack_chain_summary"], str):
+            raise ValueError("attack_chain_summary 必须是字符串")
 
-    result["evidence_log_ids"] = list(dict.fromkeys(evidence))
-    result["attack_type"] = "_After_".join(
-        stage for stage, _ in groupby(result["attack_type"].split("_After_"))
-    )
-    _complete_evidence(result, seed)
-    if not result["evidence_log_ids"]:
-        result.update(
-            is_malicious=False, attack_type="insufficient_evidence", risk_level="LOW",
-            attacker_ip="unknown", victim_asset="unknown", recommended_action="none",
-            requires_human_approval=True,
-            attack_chain_summary="本案未取得可引用的日志证据，暂无法定性。",
+        result["evidence_log_ids"] = list(dict.fromkeys(evidence))
+        result["attack_type"] = "_After_".join(
+            stage for stage, _ in groupby(result["attack_type"].split("_After_"))
         )
+        _complete_evidence(result, seed)
+        if not result["evidence_log_ids"]:
+            result = _insufficient_result(seed["case_id"], "本案未取得可引用的日志证据。")
+
+    attacker_ip = result["attacker_ip"]
+    if attacker_ip is None or isinstance(attacker_ip, str) and not attacker_ip.strip():
+        result["attacker_ip"] = "unknown"
+    if result["attacker_ip"] == "unknown" and result["recommended_action"] in IP_ACTIONS:
+        result["recommended_action"] = "none"
+        result["requires_human_approval"] = True
     if result["recommended_action"] in {"block_ip", "block_ip_short_term"}:
         result["requires_human_approval"] = True
 
