@@ -1,0 +1,27 @@
+{
+  "origin": "hengnao_platform_trial",
+  "kind": "post_fix_retest_of_observed_holdout_cases",
+  "first_run_archive": "../holdout/",
+  "first_run_archive_file_count_verified_unchanged": 16,
+  "workflow_history": {
+    "version_before": 3,
+    "version_after": 3,
+    "saved_at_displayed": "2026-12-06 02:05:10"
+  },
+  "model_displayed": "HengNao-v4 256K",
+  "system_prompt_sha256": "1f7cd0b514bff8b826e804a0ad12a89aabf417930968e10336e4713df0c39601",
+  "normalizer_sha256": "70c193c725927d1d62996d5e80120391805a589c12ed90ae56fda66e823a3cc3",
+  "code_commit": "8cfd83d",
+  "case_order": [
+    "CHAIN-CASE-13",
+    "CHAIN-CASE-18",
+    "CHAIN-CASE-19",
+    "CHAIN-CASE-20"
+  ],
+  "started_at_utc": "2026-12-06T07:05:37.258Z",
+  "final_result_observed_at_utc": "2026-12-06T07:10:15.697Z",
+  "platform_verified_results": 4,
+  "local_regression_tests_passed": 44,
+  "same_case_window_citations": 47,
+  "actual_response_executions": 0
+}

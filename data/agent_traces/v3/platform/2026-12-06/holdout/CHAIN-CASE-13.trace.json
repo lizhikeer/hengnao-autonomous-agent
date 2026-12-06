@@ -1,0 +1,62 @@
+{
+  "case_id": "CHAIN-CASE-13",
+  "status": "failed",
+  "input": {
+    "case_id": "CHAIN-CASE-13",
+    "trace_id": "CHAIN-CASE-13",
+    "time_start": "2026-11-18T03:00:05Z",
+    "time_end": "2026-11-18T03:50:00Z"
+  },
+  "workflow": {
+    "origin": "hengnao_platform_trial",
+    "history_version": 1,
+    "saved_at_displayed": "2026-12-06 01:38:30",
+    "model_displayed": "HengNao-v4 256K",
+    "system_prompt_sha256": "5fbfa355ed902577c57d55f5747d21b38acb26d2ea8d212828015e1f9a0c315c"
+  },
+  "started_at": "2026-12-06T06:39:22.885Z",
+  "finished_observed_at": "2026-12-06T06:40:59.067Z",
+  "nodes": [
+    {
+      "node_id": "node0",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "node2",
+      "ui_status": "运行失败"
+    },
+    {
+      "node_id": "node5",
+      "ui_status": null
+    },
+    {
+      "node_id": "aip-start",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "aip-end",
+      "ui_status": "运行失败"
+    },
+    {
+      "node_id": "node1",
+      "ui_status": "运行成功"
+    }
+  ],
+  "observed_input_verified_in_result": null,
+  "failure": {
+    "node": "node2",
+    "message": "自规划节点须输出一个包含 11 个字段的 JSON 对象"
+  },
+  "redacted_result_fields": [],
+  "total_tokens_displayed": null,
+  "mcp_call_receipts_available": false,
+  "nas_preflight": {
+    "data_source": "clickhouse",
+    "time_base": "absolute",
+    "total": 19,
+    "dataset": "log_ai.full_chain_logs",
+    "mock": false,
+    "returned_trace_id": "CHAIN-CASE-13"
+  },
+  "citation_check": null
+}

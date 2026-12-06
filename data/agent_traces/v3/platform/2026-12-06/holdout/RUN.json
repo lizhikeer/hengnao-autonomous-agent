@@ -1,0 +1,51 @@
+{
+  "issue": "https://github.com/lizhikeer/hengnao-autonomous-agent/issues/47",
+  "baseline_pull_request": "https://github.com/lizhikeer/hengnao-autonomous-agent/pull/56",
+  "origin": "hengnao_platform_trial",
+  "split": "holdout_test",
+  "workflow_history": {
+    "version_before": 1,
+    "version_after": 1,
+    "saved_at_displayed": "2026-12-06 01:38:30"
+  },
+  "model_displayed": "HengNao-v4 256K",
+  "system_prompt_sha256": "5fbfa355ed902577c57d55f5747d21b38acb26d2ea8d212828015e1f9a0c315c",
+  "started_at_utc": "2026-12-06T06:39:22.885Z",
+  "final_result_observed_at_utc": "2026-12-06T06:51:42.931Z",
+  "git_base": "f83adc6",
+  "attempted": 8,
+  "successful_result_count": 6,
+  "failed_cases": [
+    "CHAIN-CASE-13",
+    "CHAIN-CASE-18"
+  ],
+  "all_citations_in_same_window_repo_index": 60,
+  "nas_preflight_count": 142,
+  "execution_receipts_expected": false,
+  "mcp_call_receipts_available": false,
+  "local_scoring_check": {
+    "scored_results": 6,
+    "unpaired_truth": [
+      "CHAIN-CASE-13",
+      "CHAIN-CASE-18"
+    ],
+    "false_positive_with_block_recommendation": [
+      "CHAIN-CASE-19",
+      "CHAIN-CASE-20"
+    ],
+    "formal_score_review_pending": true
+  },
+  "dataset_manifest_sha256": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+  "knowledge_preflight": {
+    "owner_confirmation": "https://github.com/lizhikeer/hengnao-autonomous-agent/issues/62",
+    "pr": "https://github.com/lizhikeer/hengnao-autonomous-agent/pull/59",
+    "observed_mode": "hybrid",
+    "degraded": false,
+    "observed_updated_cards": {
+      "KB-W3-BF-001": 2,
+      "KB-W3-BF-003": 2,
+      "KB-W3-SQLI-001": 2
+    }
+  },
+  "workflow_visibility": "private_draft"
+}
