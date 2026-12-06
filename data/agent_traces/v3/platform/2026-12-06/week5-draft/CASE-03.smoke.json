@@ -1,0 +1,66 @@
+{
+  "run": {
+    "origin": "hengnao_platform",
+    "purpose": "draft_normal_operation_smoke",
+    "workflow_version": 16,
+    "workflow_saved_at_local": "2026-12-06T02:44:38-05:00",
+    "started_at_utc": "2026-12-06T07:44:44.057Z",
+    "case_id": "W5-SMOKE-CASE-03-R3",
+    "trace_id": "CHAIN-CASE-03",
+    "time_start": "2026-10-29T18:00:00Z",
+    "time_end": "2026-10-29T19:05:00Z",
+    "data_source": "clickhouse",
+    "time_base": "absolute",
+    "complete_trace_exported": false
+  },
+  "observed": {
+    "is_malicious": false,
+    "attack_type": "none",
+    "victim_asset": "web-prod-01",
+    "evidence_log_ids": [
+      "LOG-20261029-0301",
+      "LOG-20261029-0302",
+      "LOG-20261029-0303",
+      "LOG-20261029-0304",
+      "LOG-20261029-0305",
+      "LOG-20261029-0306",
+      "LOG-20261029-0307",
+      "LOG-20261029-0308",
+      "LOG-20261029-0309",
+      "LOG-20261029-0310",
+      "LOG-20261029-0311",
+      "LOG-20261029-0312",
+      "LOG-20261029-0313",
+      "LOG-20261029-0314",
+      "LOG-20261029-0315",
+      "LOG-20261029-0316",
+      "LOG-20261029-0317",
+      "LOG-20261029-0318",
+      "LOG-20261029-0319",
+      "LOG-20261029-0320",
+      "LOG-20261029-0321",
+      "LOG-20261029-0322"
+    ],
+    "show_approval": false,
+    "receipt": {
+      "status": "no_action",
+      "action": "none",
+      "approval_id": null,
+      "deadline": null,
+      "executed": false,
+      "simulation": false,
+      "mock": false
+    }
+  },
+  "canvas": {
+    "aip-start": "success",
+    "node0": "success",
+    "node1": "success",
+    "node2": "success",
+    "node7": "success",
+    "node6": "skipped",
+    "node8": "success",
+    "node5": "success",
+    "aip-end": "success"
+  }
+}

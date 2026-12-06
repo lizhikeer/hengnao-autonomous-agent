@@ -21,6 +21,11 @@ def handler(args: Args) -> dict:
             report += "（模拟回执）"
         if receipt.get("approval_id"):
             report += "\n\n审批单号：" + str(receipt["approval_id"])
+        if receipt.get("deadline"):
+            report += "\n\n审批截止（UTC）：" + str(receipt["deadline"])
         if receipt.get("detail"):
             report += "\n\n" + str(receipt["detail"])
-    return {"result_key": {"results": data, "report": report}}
+    payload = {"results": data, "report": report}
+    if isinstance(receipt, dict) and receipt.get("status"):
+        payload["receipt"] = receipt
+    return {"result_key": payload}
