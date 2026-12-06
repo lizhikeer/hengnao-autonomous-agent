@@ -1,0 +1,285 @@
+{
+  "schema_version": "1.1",
+  "tenant_id": "default",
+  "version": 1,
+  "card_id": "MEM-DEV-021",
+  "card_type": "verified_error_revision",
+  "title": "同一会话 ID 同时出现合法管理员与外部来源：证据必须按来源地址拆分",
+  "summary": "存储型 XSS 提交后，同一个 session_id 先由内网管理员主机正常使用，随后从外部地址复用。归档的 V2 输出把管理员自己的后台浏览请求也列入攻击证据，并只标为 XSS，没有写出会话复用。需要以来源地址、客户端特征和时间顺序拆分两类请求。",
+  "investigation_goal": "同一 session_id 下的请求，哪些来自合法管理员，哪些来自外部来源的会话复用？",
+  "trigger_conditions": [
+    "存储型 XSS 提交之后，同一 session_id 在数分钟内出现两个不同的来源地址。",
+    "同一账号的请求中，User-Agent 或操作系统特征随来源地址变化。",
+    "外部来源访问后台用户列表、导出或角色修改接口。"
+  ],
+  "required_data": [
+    {
+      "data_id": "D1",
+      "description": "同一场景的 Web 访问日志（含来源地址、用户、会话、状态码与响应字节）",
+      "log_sources": [
+        "nginx_access"
+      ],
+      "fields": [
+        "timestamp",
+        "trace_id",
+        "src_ip",
+        "dest_ip",
+        "asset_id",
+        "user",
+        "session_id",
+        "action_or_method",
+        "uri_or_target",
+        "status_code",
+        "bytes_out"
+      ],
+      "purpose": "逐条核对每条请求的来源、状态码和响应大小，再决定它能证明什么。",
+      "if_missing": "列出缺失日志源和字段，保留未知项，不用单条记录推断未观察到的阶段。"
+    }
+  ],
+  "analysis_rules": [
+    {
+      "rule_id": "R1",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "session sess-a91c 的请求先来自 10.0.0.45（Windows/Chrome 120），09:17:00 起来自 198.51.100.61（Linux/Chrome 119），账号都是 ops_li。",
+      "conclusion": "09:15 至 09:16:30 来自 10.0.0.45 的后台浏览属于合法管理员自己的操作；09:17:00 起来自 198.51.100.61 的请求才是会话复用。",
+      "next_step": "证据列表只放外部来源的复用请求，以及管理员加载含载荷页面的触发请求；合法管理员的其他请求单独标注为正常。",
+      "source_ids": [
+        "SRC-TRACE",
+        "SRC-TRUTH",
+        "SRC-LOGS"
+      ]
+    },
+    {
+      "rule_id": "R2",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "外部来源在复用会话后访问用户列表、导出接口并提交角色修改请求。",
+      "conclusion": "已观察到会话复用及后续敏感操作请求；cookie 如何被取得、导出内容和角色变更是否生效，需浏览器侧或应用审计确认。",
+      "next_step": "在未确认项中写明窃取方式与实际影响，处置只提交人工审批。",
+      "source_ids": [
+        "SRC-TRACE",
+        "SRC-TRUTH",
+        "SRC-LOGS"
+      ]
+    }
+  ],
+  "applicability_limits": [
+    "本卡来自项目开发集场景的本地归档回放，不代表恒脑平台实跑。",
+    "仅适用于本卡所列现象和已核验的数据范围；不得把单一字段、阶段标签或 HTTP 状态码当作充分结论。"
+  ],
+  "attack_category": "XSS",
+  "related_attack_categories": [
+    "Session_Hijacking"
+  ],
+  "mitre_id": null,
+  "applicable_log_sources": [
+    "nginx_access"
+  ],
+  "keywords": [
+    "会话复用",
+    "来源拆分",
+    "合法管理员",
+    "同账号双来源",
+    "证据精度"
+  ],
+  "key_indicators": [
+    "存储型 XSS 提交之后，同一 session_id 在数分钟内出现两个不同的来源地址。",
+    "同一账号的请求中，User-Agent 或操作系统特征随来源地址变化。",
+    "外部来源访问后台用户列表、导出或角色修改接口。"
+  ],
+  "investigation_steps": [
+    "按 session_id 汇总全部请求，并以来源地址分组。",
+    "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。",
+    "只把外部来源组的请求和管理员加载含载荷页面的触发请求列入证据，其余合法请求另行标注。",
+    "核对外部来源组是否访问导出和角色修改接口，并在未确认项写明实际影响待审计。"
+  ],
+  "recommended_action": "block_ip",
+  "error_revision_note": "归档的 V2 输出判为 XSS，证据 10 条，其中 LOG-20261103-0406 与 0408 是内网 10.0.0.45 上管理员 ops_li 的正常后台浏览（日志阶段标注为 benign），不应列为攻击证据；输出也没有写出会话被外部来源复用。标准答案的攻击类型为 Stored_XSS_Session_Hijacking，证据为 6 条。",
+  "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-04.json",
+  "sources": [
+    {
+      "source_id": "SRC-TRACE",
+      "title": "V2 调查器归档输出（开发集回放）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-04.json",
+      "locator": "attack_type、evidence_log_ids、unknown_items",
+      "accessed_at": "2026-12-05T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-TRUTH",
+      "title": "开发场景标准答案卡（开发集）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/full_chain_logs/chain_case_04_truth.json",
+      "locator": "attack_type、evidence_log_ids、attack_chain_summary",
+      "accessed_at": "2026-12-05T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-LOGS",
+      "title": "开发场景原始日志",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/full_chain_logs/chain_case_04_xss_session.json",
+      "locator": "按 evidence_refs.source_id 定位记录",
+      "accessed_at": "2026-12-05T00:00:00.000Z"
+    }
+  ],
+  "review_status": "pending",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "valid_from": "2026-12-05T00:00:00.000Z",
+  "valid_until": null,
+  "dataset_split": "development",
+  "created_at": "2026-12-05T00:00:00.000Z",
+  "updated_at": "2026-12-05T00:00:00.000Z",
+  "origin": {
+    "case_id": "CHAIN-CASE-04",
+    "investigation_id": "CHAIN-CASE-04",
+    "event_id": null,
+    "judgement_id": null,
+    "source_feedback_id": null,
+    "agent_run_id": null,
+    "trace_id": "CHAIN-CASE-04",
+    "attack_chain_id": null,
+    "scenario_ids": [
+      "CHAIN-CASE-04"
+    ]
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "E0406",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0406",
+      "locator": "data/full_chain_logs/chain_case_04_xss_session.json#LOG-20261103-0406",
+      "observed_at": "2026-11-03T09:15:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T09:15:00Z asset_id=web-prod-01 src_ip=10.0.0.45 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET user=ops_li session_id=sess-a91c uri_or_target=/admin/dashboard.php status_code=200 bytes_out=15320",
+      "snapshot_sha256": "ad12224c9126aee2a92c120ade73edd0b8eadefd5ce46254512975175b856438"
+    },
+    {
+      "evidence_id": "E0408",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0408",
+      "locator": "data/full_chain_logs/chain_case_04_xss_session.json#LOG-20261103-0408",
+      "observed_at": "2026-11-03T09:16:30.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T09:16:30Z asset_id=web-prod-01 src_ip=10.0.0.45 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET user=ops_li session_id=sess-a91c uri_or_target=/admin/order_list.php status_code=200 bytes_out=42300",
+      "snapshot_sha256": "06fc5828d2ad8d556400b7b7d52b62ec065bd4c3ff625599fd4b7b5288230c86"
+    },
+    {
+      "evidence_id": "E0409",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0409",
+      "locator": "data/full_chain_logs/chain_case_04_xss_session.json#LOG-20261103-0409",
+      "observed_at": "2026-11-03T09:17:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T09:17:00Z asset_id=web-prod-01 src_ip=198.51.100.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET user=ops_li session_id=sess-a91c uri_or_target=/admin/dashboard.php status_code=200 bytes_out=15320",
+      "snapshot_sha256": "26ccb37d5c6ec79449ba7602e74e84a98307da7972b1d21617eb8025f3c91ffc"
+    },
+    {
+      "evidence_id": "E0410",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0410",
+      "locator": "data/full_chain_logs/chain_case_04_xss_session.json#LOG-20261103-0410",
+      "observed_at": "2026-11-03T09:17:20.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T09:17:20Z asset_id=web-prod-01 src_ip=198.51.100.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET user=ops_li session_id=sess-a91c uri_or_target=/admin/user_list.php status_code=200 bytes_out=44100",
+      "snapshot_sha256": "3a2b020756f0be167879a996eff10260b3b29b97a99d00b23498471c8243b719"
+    },
+    {
+      "evidence_id": "E0411",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0411",
+      "locator": "data/full_chain_logs/chain_case_04_xss_session.json#LOG-20261103-0411",
+      "observed_at": "2026-11-03T09:17:40.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T09:17:40Z asset_id=web-prod-01 src_ip=198.51.100.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET user=ops_li session_id=sess-a91c uri_or_target=/admin/export.php?table=users status_code=200 bytes_out=88600",
+      "snapshot_sha256": "8d1ff72b9e7d1db2e6ee6310e92c8c1d2d2038583c9086ebce82e459c2239bc9"
+    },
+    {
+      "evidence_id": "E0412",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0412",
+      "locator": "data/full_chain_logs/chain_case_04_xss_session.json#LOG-20261103-0412",
+      "observed_at": "2026-11-03T09:18:10.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T09:18:10Z asset_id=web-prod-01 src_ip=198.51.100.61 dest_ip=10.0.0.15 dest_port=443 action_or_method=POST user=ops_li session_id=sess-a91c uri_or_target=/admin/user_edit.php payload_summary=id=1002&role=admin status_code=200 bytes_out=3120",
+      "snapshot_sha256": "1ab8366039f3f8e7ad29b49e2e3c39e047fcb60a939ac47b57378915ef52c4b0"
+    }
+  ],
+  "case_details": {
+    "symptom_summary": "同一会话 ID 同时出现合法管理员与外部来源：证据必须按来源地址拆分",
+    "environment_summary": "项目开发集 dataset_replay；V2 调查器本地回放归档；非恒脑平台模型实跑。",
+    "investigation_summary": [
+      "按 session_id 汇总全部请求，并以来源地址分组。",
+      "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。",
+      "只把外部来源组的请求和管理员加载含载荷页面的触发请求列入证据，其余合法请求另行标注。",
+      "核对外部来源组是否访问导出和角色修改接口，并在未确认项写明实际影响待审计。"
+    ],
+    "original_judgement": "XSS（V2 归档输出；证据含 2 条合法管理员后台浏览）",
+    "final_judgement": "存储型 XSS 之后同一会话被外部来源复用并访问后台敏感接口；证据仅含外部来源的复用请求和触发请求，合法管理员请求另行标注。",
+    "outcome": "confirmed_attack",
+    "risk_level": "high",
+    "dimension_labels": {
+      "diagnosis": "incorrect",
+      "evidence": "incorrect",
+      "response": "not_applicable"
+    },
+    "error_reason": "归档的 V2 输出判为 XSS，证据 10 条，其中 LOG-20261103-0406 与 0408 是内网 10.0.0.45 上管理员 ops_li 的正常后台浏览（日志阶段标注为 benign），不应列为攻击证据；输出也没有写出会话被外部来源复用。标准答案的攻击类型为 Stored_XSS_Session_Hijacking，证据为 6 条。",
+    "corrected_steps": [
+      "按 session_id 汇总全部请求，并以来源地址分组。",
+      "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。",
+      "只把外部来源组的请求和管理员加载含载荷页面的触发请求列入证据，其余合法请求另行标注。",
+      "核对外部来源组是否访问导出和角色修改接口，并在未确认项写明实际影响待审计。"
+    ],
+    "lessons": [
+      "同一账号或会话 ID 不等于同一个人：先按来源地址和客户端特征拆开，再判断谁是攻击者。",
+      "把合法操作列入攻击证据会稀释证据，也会误导后续处置范围。"
+    ],
+    "investigation_trace": [
+      {
+        "step_id": "S1",
+        "question": "同一 session_id 下的请求，哪些来自合法管理员，哪些来自外部来源的会话复用？",
+        "action": "按 session_id 汇总全部请求，并以来源地址分组。",
+        "evidence_ids": [
+          "E0406",
+          "E0408",
+          "E0409",
+          "E0410",
+          "E0411",
+          "E0412"
+        ],
+        "rule_ids": [
+          "R1"
+        ],
+        "observation": "session sess-a91c 的请求先来自 10.0.0.45（Windows/Chrome 120），09:17:00 起来自 198.51.100.61（Linux/Chrome 119），账号都是 ops_li。",
+        "conclusion": "09:15 至 09:16:30 来自 10.0.0.45 的后台浏览属于合法管理员自己的操作；09:17:00 起来自 198.51.100.61 的请求才是会话复用。",
+        "next_step": "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。"
+      },
+      {
+        "step_id": "S2",
+        "question": "同一 session_id 下的请求，哪些来自合法管理员，哪些来自外部来源的会话复用？",
+        "action": "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。",
+        "evidence_ids": [
+          "E0406",
+          "E0408",
+          "E0409",
+          "E0410",
+          "E0411",
+          "E0412"
+        ],
+        "rule_ids": [
+          "R2"
+        ],
+        "observation": "外部来源在复用会话后访问用户列表、导出接口并提交角色修改请求。",
+        "conclusion": "已观察到会话复用及后续敏感操作请求；cookie 如何被取得、导出内容和角色变更是否生效，需浏览器侧或应用审计确认。",
+        "next_step": "只把外部来源组的请求和管理员加载含载荷页面的触发请求列入证据，其余合法请求另行标注。"
+      }
+    ],
+    "verification": {
+      "method": "human_evidence_review",
+      "reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-04.json",
+      "notes": "2026-12-05 以归档的 V2 输出与标准答案、原始日志逐条比对：多出的 0406、0408 来自 10.0.0.45 且日志阶段标注为 benign；0409 起来自 198.51.100.61。这是人工核对，不是恒脑平台模型实跑。"
+    },
+    "response_summary": "V2 回放未提交处置申请；本卡仅沉淀调查结论与纠错方法，处置须人工审批。",
+    "response_result": "not_executed"
+  }
+}

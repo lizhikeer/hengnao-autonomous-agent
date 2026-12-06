@@ -230,6 +230,28 @@
         "CHAIN-CASE-12"
       ],
       "sha256": "4a14c82ed6d4e78c267876e0eb8aba8d805912f8f6f0a0823cafd4888e951106"
+    },
+    "data/case_memories/MEM-DEV-021.json": {
+      "tenant_id": "default",
+      "dataset_split": "development",
+      "card_ids": [
+        "MEM-DEV-021"
+      ],
+      "scenario_ids": [
+        "CHAIN-CASE-04"
+      ],
+      "sha256": "0c6e404c20c42fb0e13c9ddf43564b1d1cae2aeecc7cb0ac8e9562a6a0c17fdd"
+    },
+    "data/case_memories/MEM-DEV-022.json": {
+      "tenant_id": "default",
+      "dataset_split": "development",
+      "card_ids": [
+        "MEM-DEV-022"
+      ],
+      "scenario_ids": [
+        "CHAIN-CASE-05"
+      ],
+      "sha256": "927832c472e4bf8e2f24169625ba72b142a9b489e33565e0dcf5fc415983d447"
     }
   }
 }

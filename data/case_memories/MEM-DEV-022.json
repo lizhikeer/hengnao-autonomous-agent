@@ -1,0 +1,261 @@
+{
+  "schema_version": "1.1",
+  "tenant_id": "default",
+  "version": 1,
+  "card_id": "MEM-DEV-022",
+  "card_type": "verified_error_revision",
+  "title": "目录遍历请求被 403 拦截与编码变体读取成功要分开：被拦截请求不作读取证据",
+  "summary": "同一来源先用明文 ../ 读取 /etc/passwd 被 403 拦截（响应 153 字节），改用 %2f 编码后读取 .env 返回 200（781 字节）。归档的 V2 输出把两次被拦截请求和成功请求并列为证据。被拦截请求只证明尝试，成功读取需看状态码和响应大小。",
+  "investigation_goal": "目录遍历请求里，哪些只是被拦截的尝试，哪些得到了有内容的响应？",
+  "trigger_conditions": [
+    "download.php 的 file 参数含 ../ 或 %2f 等路径跳转字符。",
+    "同一来源既有 403 响应，也有 200 响应且字节数明显大于拦截页。",
+    "请求目标指向 .env、配置文件或系统账号文件。"
+  ],
+  "required_data": [
+    {
+      "data_id": "D1",
+      "description": "同一场景的 Web 访问日志（含来源地址、用户、会话、状态码与响应字节）",
+      "log_sources": [
+        "nginx_access"
+      ],
+      "fields": [
+        "timestamp",
+        "trace_id",
+        "src_ip",
+        "dest_ip",
+        "asset_id",
+        "user",
+        "session_id",
+        "action_or_method",
+        "uri_or_target",
+        "status_code",
+        "bytes_out"
+      ],
+      "purpose": "逐条核对每条请求的来源、状态码和响应大小，再决定它能证明什么。",
+      "if_missing": "列出缺失日志源和字段，保留未知项，不用单条记录推断未观察到的阶段。"
+    }
+  ],
+  "analysis_rules": [
+    {
+      "rule_id": "R1",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "明文 ../../../../etc/passwd 与 etc%2fshadow 的请求都返回 403，响应均为 153 字节。",
+      "conclusion": "这两条只说明遍历被尝试并被拦截，不能证明文件内容被读取，也不能计入成功读取的证据。",
+      "next_step": "作为被拦截的尝试单独记录，并保留来源与时间。",
+      "source_ids": [
+        "SRC-TRACE",
+        "SRC-TRUTH",
+        "SRC-LOGS"
+      ]
+    },
+    {
+      "rule_id": "R2",
+      "data_ids": [
+        "D1"
+      ],
+      "condition": "编码后的 ..%2f 请求读取 .env 与 config/database.yml 返回 200，响应分别为 781 与 1240 字节。",
+      "conclusion": "服务器返回了有内容的响应，编码变体绕过了拦截；返回内容是否含真实凭据需用文件审计或响应留存确认。",
+      "next_step": "把成功响应的请求列为证据，并在未确认项写明泄露内容待核。",
+      "source_ids": [
+        "SRC-TRACE",
+        "SRC-TRUTH",
+        "SRC-LOGS"
+      ]
+    }
+  ],
+  "applicability_limits": [
+    "本卡来自项目开发集场景的本地归档回放，不代表恒脑平台实跑。",
+    "仅适用于本卡所列现象和已核验的数据范围；不得把单一字段、阶段标签或 HTTP 状态码当作充分结论。"
+  ],
+  "attack_category": "Path_Traversal",
+  "related_attack_categories": [
+    "IDOR"
+  ],
+  "mitre_id": null,
+  "applicable_log_sources": [
+    "nginx_access"
+  ],
+  "keywords": [
+    "目录遍历",
+    "403 拦截",
+    "URL 编码绕过",
+    "成功读取",
+    "证据精度"
+  ],
+  "key_indicators": [
+    "download.php 的 file 参数含 ../ 或 %2f 等路径跳转字符。",
+    "同一来源既有 403 响应，也有 200 响应且字节数明显大于拦截页。",
+    "请求目标指向 .env、配置文件或系统账号文件。"
+  ],
+  "investigation_steps": [
+    "筛出 file 参数含路径跳转字符的全部请求，按状态码分为被拦截与有响应两组。",
+    "对比被拦截响应与有响应请求的字节数，确认两组的差异。",
+    "只把有内容响应的请求列入成功读取证据，被拦截的请求另行记为尝试。",
+    "核对 .env 与数据库配置中的凭据是否需轮换，并在未确认项写明内容待核。"
+  ],
+  "recommended_action": "block_ip",
+  "error_revision_note": "归档的 V2 输出把 LOG-20261103-0502 与 0515（均为 403、153 字节的被拦截请求）和 0503、0504、0510 的成功读取并列为证据，并将攻击类型写为 Path_Traversal_Privilege。标准答案类型为 Path_Traversal_And_IDOR，证据 5 条，不含这两条被拦截请求。",
+  "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-05.json",
+  "sources": [
+    {
+      "source_id": "SRC-TRACE",
+      "title": "V2 调查器归档输出（开发集回放）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-05.json",
+      "locator": "attack_type、evidence_log_ids、unknown_items",
+      "accessed_at": "2026-12-05T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-TRUTH",
+      "title": "开发场景标准答案卡（开发集）",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/full_chain_logs/chain_case_05_truth.json",
+      "locator": "attack_type、evidence_log_ids、attack_chain_summary",
+      "accessed_at": "2026-12-05T00:00:00.000Z"
+    },
+    {
+      "source_id": "SRC-LOGS",
+      "title": "开发场景原始日志",
+      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/full_chain_logs/chain_case_05_path_traversal_idor.json",
+      "locator": "按 evidence_refs.source_id 定位记录",
+      "accessed_at": "2026-12-05T00:00:00.000Z"
+    }
+  ],
+  "review_status": "pending",
+  "reviewed_by": null,
+  "reviewed_at": null,
+  "valid_from": "2026-12-05T00:00:00.000Z",
+  "valid_until": null,
+  "dataset_split": "development",
+  "created_at": "2026-12-05T00:00:00.000Z",
+  "updated_at": "2026-12-05T00:00:00.000Z",
+  "origin": {
+    "case_id": "CHAIN-CASE-05",
+    "investigation_id": "CHAIN-CASE-05",
+    "event_id": null,
+    "judgement_id": null,
+    "source_feedback_id": null,
+    "agent_run_id": null,
+    "trace_id": "CHAIN-CASE-05",
+    "attack_chain_id": null,
+    "scenario_ids": [
+      "CHAIN-CASE-05"
+    ]
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "E0502",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0502",
+      "locator": "data/full_chain_logs/chain_case_05_path_traversal_idor.json#LOG-20261103-0502",
+      "observed_at": "2026-11-03T14:41:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T14:41:00Z asset_id=web-prod-01 src_ip=203.0.113.147 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/download.php?file=../../../../etc/passwd status_code=403 bytes_out=153",
+      "snapshot_sha256": "9a3dcdc14540ce5fa289c5a6c7def354289f3d7c08a7fee281ee4ef9ddc42ed8"
+    },
+    {
+      "evidence_id": "E0503",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0503",
+      "locator": "data/full_chain_logs/chain_case_05_path_traversal_idor.json#LOG-20261103-0503",
+      "observed_at": "2026-11-03T14:41:20.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T14:41:20Z asset_id=web-prod-01 src_ip=203.0.113.147 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/download.php?file=..%2f..%2f..%2f.env status_code=200 bytes_out=781",
+      "snapshot_sha256": "2c3fd3db2b2151f6ac169046a8b28b258d757b730a74ff3b58bc0fce98c0a1a5"
+    },
+    {
+      "evidence_id": "E0504",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0504",
+      "locator": "data/full_chain_logs/chain_case_05_path_traversal_idor.json#LOG-20261103-0504",
+      "observed_at": "2026-11-03T14:41:45.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T14:41:45Z asset_id=web-prod-01 src_ip=203.0.113.147 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/download.php?file=..%2f..%2fconfig/database.yml status_code=200 bytes_out=1240",
+      "snapshot_sha256": "0d31d248554903675f1b2dcc7e09bb970baaa228d1f923ddcd9addbd7a4f90b6"
+    },
+    {
+      "evidence_id": "E0515",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261103-0515",
+      "locator": "data/full_chain_logs/chain_case_05_path_traversal_idor.json#LOG-20261103-0515",
+      "observed_at": "2026-11-03T14:48:00.000Z",
+      "snapshot_summary": "timestamp=2026-11-03T14:48:00Z asset_id=web-prod-01 src_ip=203.0.113.147 dest_ip=10.0.0.15 dest_port=443 action_or_method=GET uri_or_target=/download.php?file=..%2f..%2f..%2fetc%2fshadow status_code=403 bytes_out=153",
+      "snapshot_sha256": "7c5413f7fb4651fb3d3cff404b93d54332bc0ff065a79098883998a34756ccb8"
+    }
+  ],
+  "case_details": {
+    "symptom_summary": "目录遍历请求被 403 拦截与编码变体读取成功要分开：被拦截请求不作读取证据",
+    "environment_summary": "项目开发集 dataset_replay；V2 调查器本地回放归档；非恒脑平台模型实跑。",
+    "investigation_summary": [
+      "筛出 file 参数含路径跳转字符的全部请求，按状态码分为被拦截与有响应两组。",
+      "对比被拦截响应与有响应请求的字节数，确认两组的差异。",
+      "只把有内容响应的请求列入成功读取证据，被拦截的请求另行记为尝试。",
+      "核对 .env 与数据库配置中的凭据是否需轮换，并在未确认项写明内容待核。"
+    ],
+    "original_judgement": "Path_Traversal_Privilege（V2 归档输出；证据含 2 条被拦截请求）",
+    "final_judgement": "编码变体绕过拦截后读取了 .env 与数据库配置，被拦截的明文请求只作为尝试单独记录；内容是否泄露凭据需审计确认。",
+    "outcome": "confirmed_attack",
+    "risk_level": "high",
+    "dimension_labels": {
+      "diagnosis": "incorrect",
+      "evidence": "incorrect",
+      "response": "not_applicable"
+    },
+    "error_reason": "归档的 V2 输出把 LOG-20261103-0502 与 0515（均为 403、153 字节的被拦截请求）和 0503、0504、0510 的成功读取并列为证据，并将攻击类型写为 Path_Traversal_Privilege。标准答案类型为 Path_Traversal_And_IDOR，证据 5 条，不含这两条被拦截请求。",
+    "corrected_steps": [
+      "筛出 file 参数含路径跳转字符的全部请求，按状态码分为被拦截与有响应两组。",
+      "对比被拦截响应与有响应请求的字节数，确认两组的差异。",
+      "只把有内容响应的请求列入成功读取证据，被拦截的请求另行记为尝试。",
+      "核对 .env 与数据库配置中的凭据是否需轮换，并在未确认项写明内容待核。"
+    ],
+    "lessons": [
+      "被拦截的请求证明有人在尝试，成功与否要看状态码和响应字节数。",
+      "编码变体得手后，仍要用响应留存或文件审计确认泄露内容，不能直接写成已泄露。"
+    ],
+    "investigation_trace": [
+      {
+        "step_id": "S1",
+        "question": "目录遍历请求里，哪些只是被拦截的尝试，哪些得到了有内容的响应？",
+        "action": "筛出 file 参数含路径跳转字符的全部请求，按状态码分为被拦截与有响应两组。",
+        "evidence_ids": [
+          "E0502",
+          "E0503",
+          "E0504",
+          "E0515"
+        ],
+        "rule_ids": [
+          "R1"
+        ],
+        "observation": "明文 ../../../../etc/passwd 与 etc%2fshadow 的请求都返回 403，响应均为 153 字节。",
+        "conclusion": "这两条只说明遍历被尝试并被拦截，不能证明文件内容被读取，也不能计入成功读取的证据。",
+        "next_step": "对比被拦截响应与有响应请求的字节数，确认两组的差异。"
+      },
+      {
+        "step_id": "S2",
+        "question": "目录遍历请求里，哪些只是被拦截的尝试，哪些得到了有内容的响应？",
+        "action": "对比被拦截响应与有响应请求的字节数，确认两组的差异。",
+        "evidence_ids": [
+          "E0502",
+          "E0503",
+          "E0504",
+          "E0515"
+        ],
+        "rule_ids": [
+          "R2"
+        ],
+        "observation": "编码后的 ..%2f 请求读取 .env 与 config/database.yml 返回 200，响应分别为 781 与 1240 字节。",
+        "conclusion": "服务器返回了有内容的响应，编码变体绕过了拦截；返回内容是否含真实凭据需用文件审计或响应留存确认。",
+        "next_step": "只把有内容响应的请求列入成功读取证据，被拦截的请求另行记为尝试。"
+      }
+    ],
+    "verification": {
+      "method": "human_evidence_review",
+      "reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-05.json",
+      "notes": "2026-12-05 以归档的 V2 输出与标准答案、原始日志逐条比对：0502、0515 状态码为 403、响应 153 字节；0503、0504 为 200，响应 781 与 1240 字节。这是人工核对，不是恒脑平台模型实跑。"
+    },
+    "response_summary": "V2 回放未提交处置申请；本卡仅沉淀调查结论与纠错方法，处置须人工审批。",
+    "response_result": "not_executed"
+  }
+}
