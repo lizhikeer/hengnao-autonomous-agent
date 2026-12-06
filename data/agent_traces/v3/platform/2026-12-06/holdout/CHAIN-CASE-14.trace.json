@@ -1,0 +1,129 @@
+{
+  "case_id": "CHAIN-CASE-14",
+  "status": "success",
+  "input": {
+    "case_id": "CHAIN-CASE-14",
+    "trace_id": "CHAIN-CASE-14",
+    "time_start": "2026-11-18T10:00:05Z",
+    "time_end": "2026-11-18T15:10:00Z"
+  },
+  "workflow": {
+    "origin": "hengnao_platform_trial",
+    "history_version": 1,
+    "saved_at_displayed": "2026-12-06 01:38:30",
+    "model_displayed": "HengNao-v4 256K",
+    "system_prompt_sha256": "5fbfa355ed902577c57d55f5747d21b38acb26d2ea8d212828015e1f9a0c315c"
+  },
+  "started_at": "2026-12-06T06:41:00.182Z",
+  "finished_observed_at": "2026-12-06T06:43:27.587Z",
+  "nodes": [
+    {
+      "node_id": "node0",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "node1",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "node2",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "node5",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "aip-start",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "aip-end",
+      "ui_status": "运行成功"
+    }
+  ],
+  "observed_input_verified_in_result": true,
+  "failure": null,
+  "redacted_result_fields": [
+    "attack_chain_summary",
+    "unknown_items"
+  ],
+  "total_tokens_displayed": 23876,
+  "mcp_call_receipts_available": false,
+  "nas_preflight": {
+    "data_source": "clickhouse",
+    "time_base": "absolute",
+    "total": 19,
+    "dataset": "log_ai.full_chain_logs",
+    "mock": false,
+    "returned_trace_id": "CHAIN-CASE-14"
+  },
+  "citation_check": {
+    "source": "same case/window repository log inventory, NAS row count checked separately",
+    "cited_count": 12,
+    "ids_missing_from_window": [],
+    "cited_index": [
+      {
+        "log_id": "LOG-20261118-1401",
+        "timestamp": "2026-11-18T10:00:05Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261118-1403",
+        "timestamp": "2026-11-18T10:02:10Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261118-1404",
+        "timestamp": "2026-11-18T10:40:15Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261118-1405",
+        "timestamp": "2026-11-18T11:25:40Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261118-1406",
+        "timestamp": "2026-11-18T11:26:00Z",
+        "log_source": "zeek_http"
+      },
+      {
+        "log_id": "LOG-20261118-1407",
+        "timestamp": "2026-11-18T12:10:05Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261118-1409",
+        "timestamp": "2026-11-18T13:00:20Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261118-1410",
+        "timestamp": "2026-11-18T13:00:40Z",
+        "log_source": "zeek_conn"
+      },
+      {
+        "log_id": "LOG-20261118-1413",
+        "timestamp": "2026-11-18T13:30:00Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261118-1414",
+        "timestamp": "2026-11-18T14:00:00Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261118-1417",
+        "timestamp": "2026-11-18T14:40:00Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261118-1418",
+        "timestamp": "2026-11-18T15:00:00Z",
+        "log_source": "zeek_conn"
+      }
+    ],
+    "result_fields_match": true
+  }
+}

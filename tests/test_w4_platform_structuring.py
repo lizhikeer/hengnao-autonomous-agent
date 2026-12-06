@@ -99,3 +99,55 @@ def test_rejects_mismatched_case_before_request(platform_node, monkeypatch):
     monkeypatch.setattr(platform_node, "_post_json", post)
     with pytest.raises(ValueError, match="case_id"):
         platform_node.handler(args)
+
+def _schema_verifier(path, body):
+    from ai_engine.results_schema import AgentResults
+    from ai_engine.verify import verify_triage
+
+    assert path == "/tools/verify_results"
+    data = body["results"]
+    contract = verify_triage(data, case_id=body["case_id"], evidence_log_ids=["LOG-20261104-0613"])
+    assert contract.ok, contract.problems
+    AgentResults.model_validate(data)
+    return {"verified": True, "triage": data}
+
+
+def test_unreadable_planner_output_is_verified_as_abstention(platform_node, monkeypatch):
+    args = args_for(result("DEV-STRUCTURE"))
+    args.input.input = "调查结论尚未按要求输出。"
+    monkeypatch.setattr(platform_node, "_post_json", _schema_verifier)
+
+    out = platform_node.handler(args)["result_key"]
+
+    assert out["case_id"] == "DEV-STRUCTURE"
+    assert out["attack_type"] == "insufficient_evidence"
+    assert out["recommended_action"] == "none"
+    assert out["requires_human_approval"] is True
+    assert out["evidence_log_ids"] == []
+    assert "结构化" in out["unknown_items"]
+
+
+@pytest.mark.parametrize("include_blank", [True, False])
+def test_benign_unknown_address_keeps_verified_evidence(platform_node, monkeypatch, include_blank):
+    data = result("DEV-STRUCTURE", is_malicious=False, attack_type="none", risk_level="LOW",
+                  recommended_action="none", requires_human_approval=False)
+    data.pop("attacker_ip")
+    if include_blank:
+        data["attacker_ip"] = " "
+    monkeypatch.setattr(platform_node, "_post_json", _schema_verifier)
+
+    out = platform_node.handler(args_for(data))["result_key"]
+
+    assert out["attacker_ip"] == "unknown"
+    assert out["attack_type"] == "none"
+    assert out["evidence_log_ids"] == ["LOG-20261104-0613"]
+
+
+def test_unknown_address_cannot_keep_ip_block_recommendation(platform_node, monkeypatch):
+    data = result("DEV-STRUCTURE", attacker_ip=None)
+    monkeypatch.setattr(platform_node, "_post_json", _schema_verifier)
+
+    out = platform_node.handler(args_for(data))["result_key"]
+
+    assert out["recommended_action"] == "none"
+    assert out["requires_human_approval"] is True

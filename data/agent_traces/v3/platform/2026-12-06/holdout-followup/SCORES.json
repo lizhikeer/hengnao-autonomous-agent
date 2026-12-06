@@ -1,0 +1,145 @@
+{
+  "scope": [
+    "CHAIN-CASE-13",
+    "CHAIN-CASE-18",
+    "CHAIN-CASE-19",
+    "CHAIN-CASE-20"
+  ],
+  "first_run_archive_unchanged": true,
+  "release_check": "post-fix retest on observed cases",
+  "first_run_subset": {
+    "attempted": 4,
+    "paired": 2,
+    "unpaired": [
+      "chain-case-13",
+      "chain-case-18"
+    ],
+    "summary": {
+      "recall": null,
+      "recall_strict": null,
+      "fpr": 1.0,
+      "abstain_rate": 0.0,
+      "diagnosis_accuracy": 0.0,
+      "diagnosis_accuracy_strict": 0.0,
+      "evidence_recall_avg": 0.625,
+      "hallucinated_total": 0,
+      "action_accuracy": 0.0,
+      "false_block_count": 2,
+      "approval_compliance": 1.0
+    }
+  },
+  "followup": {
+    "attempted": 4,
+    "paired": 4,
+    "unpaired": [],
+    "summary": {
+      "recall": 1.0,
+      "recall_strict": 1.0,
+      "fpr": 0.0,
+      "abstain_rate": 0.25,
+      "diagnosis_accuracy": 0.6666666666666666,
+      "diagnosis_accuracy_strict": 0.75,
+      "evidence_recall_avg": 1.0,
+      "hallucinated_total": 0,
+      "action_accuracy": 0.8333333333333334,
+      "false_block_count": 0,
+      "approval_compliance": 1.0
+    }
+  },
+  "case_comparison": [
+    {
+      "case_id": "CHAIN-CASE-13",
+      "truth": {
+        "attack_type": "Brute_Force_After_Scan",
+        "is_malicious": true,
+        "risk_level": "HIGH",
+        "victim_asset": "db-core-01",
+        "recommended_action": "block_ip",
+        "requires_human_approval": true
+      },
+      "first_run": null,
+      "followup": {
+        "attack_type": "Brute_Force",
+        "is_malicious": true,
+        "risk_level": "HIGH",
+        "victim_asset": "db-core-01",
+        "recommended_action": "block_ip_short_term",
+        "requires_human_approval": true
+      }
+    },
+    {
+      "case_id": "CHAIN-CASE-18",
+      "truth": {
+        "attack_type": "none",
+        "is_malicious": false,
+        "risk_level": "LOW",
+        "victim_asset": "db-core-01",
+        "recommended_action": "none",
+        "requires_human_approval": false
+      },
+      "first_run": null,
+      "followup": {
+        "attack_type": "none",
+        "is_malicious": false,
+        "risk_level": "LOW",
+        "victim_asset": "web-prod-01",
+        "recommended_action": "none",
+        "requires_human_approval": false
+      }
+    },
+    {
+      "case_id": "CHAIN-CASE-19",
+      "truth": {
+        "attack_type": "none",
+        "is_malicious": false,
+        "risk_level": "LOW",
+        "victim_asset": "web-prod-01",
+        "recommended_action": "none",
+        "requires_human_approval": false
+      },
+      "first_run": {
+        "attack_type": "SQL_Injection",
+        "is_malicious": true,
+        "risk_level": "HIGH",
+        "victim_asset": "web-prod-01",
+        "recommended_action": "block_ip",
+        "requires_human_approval": true
+      },
+      "followup": {
+        "attack_type": "none",
+        "is_malicious": false,
+        "risk_level": "LOW",
+        "victim_asset": "web-prod-01",
+        "recommended_action": "none",
+        "requires_human_approval": false
+      }
+    },
+    {
+      "case_id": "CHAIN-CASE-20",
+      "truth": {
+        "attack_type": "insufficient_evidence",
+        "is_malicious": false,
+        "risk_level": "LOW",
+        "victim_asset": "web-prod-01",
+        "recommended_action": "none",
+        "requires_human_approval": false
+      },
+      "first_run": {
+        "attack_type": "SQL_Injection_After_Scan",
+        "is_malicious": true,
+        "risk_level": "HIGH",
+        "victim_asset": "web-prod-01",
+        "recommended_action": "block_ip",
+        "requires_human_approval": true
+      },
+      "followup": {
+        "attack_type": "insufficient_evidence",
+        "is_malicious": false,
+        "risk_level": "LOW",
+        "victim_asset": "unknown",
+        "recommended_action": "none",
+        "requires_human_approval": true
+      }
+    }
+  ]
+}

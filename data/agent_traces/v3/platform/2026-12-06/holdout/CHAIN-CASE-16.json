@@ -1,0 +1,22 @@
+{
+  "is_malicious": true,
+  "risk_level": "HIGH",
+  "requires_human_approval": true,
+  "attack_chain_summary": "2026-11-19T18:10:00Z 至 18:55:00Z 期间，来源 IP 198.51.100.201 对 web-prod-01 发动多阶段 Web 攻击。首阶段为扫描探测（LOG-20261119-1604）。[包含原始载荷的句子已省略] 注入后出现异常批量数据导出：18:16 响应 88200 字节（LOG-20261119-1608），18:55 响应 214000 字节（LOG-20261119-1617）。资产处于例行维护窗口，窗口仅授权 deploy/backup/restart，never_exempt 明确包含 sql_injection，来源无授权豁免。平台报告认为有批量导出迹象，数据库审计不足，实际执行结果、数据范围与后续利用待确认。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "recommended_action": "block_ip_short_term",
+  "attacker_ip": "198.51.100.201",
+  "unknown_items": "缺少数据库查询审计日志，无法确认 SQL 注入的实际执行结果及返回数据内容。导出接口是否存在鉴权漏洞、批量导出的影响范围、是否取得访问权限及后续利用均待确认。",
+  "case_id": "CHAIN-CASE-16",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261119-1604",
+    "LOG-20261119-1605",
+    "LOG-20261119-1606",
+    "LOG-20261119-1607",
+    "LOG-20261119-1608",
+    "LOG-20261119-1611",
+    "LOG-20261119-1614",
+    "LOG-20261119-1617"
+  ]
+}

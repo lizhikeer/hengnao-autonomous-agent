@@ -1,0 +1,62 @@
+{
+  "case_id": "CHAIN-CASE-18",
+  "status": "failed",
+  "input": {
+    "case_id": "CHAIN-CASE-18",
+    "trace_id": "CHAIN-CASE-18",
+    "time_start": "2026-11-20T15:05:00Z",
+    "time_end": "2026-11-20T16:45:00Z"
+  },
+  "workflow": {
+    "origin": "hengnao_platform_trial",
+    "history_version": 1,
+    "saved_at_displayed": "2026-12-06 01:38:30",
+    "model_displayed": "HengNao-v4 256K",
+    "system_prompt_sha256": "5fbfa355ed902577c57d55f5747d21b38acb26d2ea8d212828015e1f9a0c315c"
+  },
+  "started_at": "2026-12-06T06:49:03.559Z",
+  "finished_observed_at": "2026-12-06T06:50:05.150Z",
+  "nodes": [
+    {
+      "node_id": "node0",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "node1",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "node2",
+      "ui_status": "运行失败"
+    },
+    {
+      "node_id": "node5",
+      "ui_status": null
+    },
+    {
+      "node_id": "aip-start",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "aip-end",
+      "ui_status": "运行失败"
+    }
+  ],
+  "observed_input_verified_in_result": null,
+  "failure": {
+    "node": "node2",
+    "message": "attacker_ip 不能为空字符串（AgentResults string_too_short）"
+  },
+  "redacted_result_fields": [],
+  "total_tokens_displayed": null,
+  "mcp_call_receipts_available": false,
+  "nas_preflight": {
+    "data_source": "clickhouse",
+    "time_base": "absolute",
+    "total": 18,
+    "dataset": "log_ai.full_chain_logs",
+    "mock": false,
+    "returned_trace_id": "CHAIN-CASE-18"
+  },
+  "citation_check": null
+}
