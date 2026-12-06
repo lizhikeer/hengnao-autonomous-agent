@@ -764,6 +764,13 @@ def search_knowledge(req: SearchKnowledgeRequest):
 _response_bearer = HTTPBearer(auto_error=False)
 
 
+def _extract_bearer(auth: Any) -> str:
+    """兼容 FastAPI 依赖注入与脚本/单测直接 Python 调用。"""
+    if isinstance(auth, HTTPAuthorizationCredentials):
+        return auth.credentials
+    return ""
+
+
 @app.post(
     "/tools/request_response",
     response_model=RequestResponseResponse,
@@ -773,6 +780,7 @@ _response_bearer = HTTPBearer(auto_error=False)
         "证据必须来自本次调查真实查询返回，伪造编号或引用其它调查任务的编号一律拒绝。"
         "高危动作（block_ip / block_ip_short_term）在权限网关与交互节点审批回执缺失时"
         "只登记为待审批，不产生任何真实封禁副作用。模型在理由里自称「已审批」不构成授权。"
+        "当 SECLOG_RESPONSE_MODE=enforced 且 SECLOG_RESPONSE_AUTH_MODE=token 时，须携带提交 Bearer 凭据。"
     ),
     tags=["处置工具"],
 )
@@ -780,14 +788,26 @@ def request_response_http(
     req: RequestResponseRequest,
     auth: HTTPAuthorizationCredentials | None = Depends(_response_bearer),
 ):
+    bearer = _extract_bearer(auth)
     if response_http.mode() == "simulation":
-        return response_http.submit(req, auth.credentials if auth else "")
+        return response_http.submit(req, bearer)
+    if _response_mode() == "enforced":
+        auth_err = response_http.verify_enforced_submit(bearer)
+        if auth_err is not None:
+            http_status, code, msg = auth_err
+            return _error(http_status, code, msg, {"endpoint": "/tools/request_response"})
+        return request_response(req, _auth_verified=True)
     return request_response(req)
 
 
-def request_response(req: RequestResponseRequest):
+def request_response(req: RequestResponseRequest, *, _auth_verified: bool = False):
     if response_http.mode() == "simulation":
         raise HTTPException(503, "此入口只用于旧版登记。模拟处置须走受控 HTTP 入口")
+    if _response_mode() == "enforced" and response_http.auth_mode() != "off" and not _auth_verified:
+        raise HTTPException(
+            401,
+            "已启用 enforced 鉴权模式，处置提交须经带 Bearer Token 的 HTTP /tools/request_response 入口",
+        )
     guard = _real_backend_guard()
     if guard is not None:
         return guard
@@ -925,6 +945,7 @@ def approve_response(
     req: ApproveResponseRequest,
     auth: HTTPAuthorizationCredentials | None = Depends(_response_bearer),
 ):
+    bearer = _extract_bearer(auth)
     if response_http.mode() == "simulation":
         if not (req.case_id and req.case_id.strip()):
             return _error(
@@ -933,20 +954,36 @@ def approve_response(
                 "simulation 模式下 case_id 必填",
                 {"field": "case_id"},
             )
-        return response_http.settle(req, auth.credentials if auth else "")
+        return response_http.settle(req, bearer)
 
     guard = _enforced_guard()
     if guard is not None:
         return guard
 
-    if not (req.reviewer and req.reviewer.strip()):
-        return _error(
-            HTTP_422,
-            "invalid_params",
-            "enforced 模式下 reviewer 必填",
-            {"field": "reviewer"},
-        )
-    reviewer = req.reviewer.strip()
+    bound_reviewer, auth_err = response_http.verify_enforced_approve(bearer)
+    if auth_err is not None:
+        http_status, code, msg = auth_err
+        return _error(http_status, code, msg, {"endpoint": "/tools/approve_response"})
+
+    provided_reviewer = (req.reviewer or "").strip()
+    if bound_reviewer is not None:
+        if provided_reviewer and provided_reviewer != bound_reviewer:
+            return _error(
+                403,
+                "reviewer_mismatch",
+                "请求体 reviewer 与审批 Bearer 凭据绑定身份不一致",
+                {"bound_reviewer": bound_reviewer},
+            )
+        reviewer = bound_reviewer
+    else:
+        if not provided_reviewer:
+            return _error(
+                HTTP_422,
+                "invalid_params",
+                "enforced 模式下 reviewer 必填",
+                {"field": "reviewer"},
+            )
+        reviewer = provided_reviewer
 
     pending = response_executor.get_pending(req.approval_id)
     if pending is None:
@@ -963,6 +1000,7 @@ def approve_response(
                 "case_id": pending.get("case_id") or "",
                 "action": pending.get("action") or "",
                 "target_ip": pending.get("target_ip") or "",
+                "target_user": pending.get("target_user") or "",
                 "evidence_log_ids": pending.get("evidence_log_ids") or [],
                 "expected_effect": req.expected_effect,
                 "rollback_plan": req.rollback_plan,
@@ -1052,10 +1090,17 @@ def response_status():
     ),
     tags=["处置工具"],
 )
-def sweep_expired():
+def sweep_expired(
+    auth: HTTPAuthorizationCredentials | None = Depends(_response_bearer),
+):
     guard = _enforced_guard()
     if guard is not None:
         return guard
+
+    auth_err = response_http.verify_enforced_sweep(_extract_bearer(auth))
+    if auth_err is not None:
+        http_status, code, msg = auth_err
+        return _error(http_status, code, msg, {"endpoint": "/tools/sweep_expired"})
 
     swept = response_executor.sweep_expired_actions()
     settled = response_executor.expire_pending()
