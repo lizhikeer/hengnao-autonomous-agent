@@ -102,13 +102,11 @@ def test_run_post_check_isolate_account_matches_user(tmp_path, monkeypatch):
     order = {
         "case_id": "CASE-W4-POST-02",
         "action": "isolate_account",
-        "target_ip": "10.0.0.25",  # 待审批单校验占位（见已知问题清单 #1）
+        "target_user": "compromised_user",
         "evidence_log_ids": ["LOG-002"],
         "expected_effect": "账号会话被阻断",
         "rollback_plan": "到期自动恢复",
     }
-    # 修改内部 pending 以在单测中直接构造 isolate_account 审批场景
-    rx._pending[res["approval_id"]]["target_ip"] = "10.0.0.25"
     approved = rx.approve(res["approval_id"], order, "ops_zhang")
 
     logs = [

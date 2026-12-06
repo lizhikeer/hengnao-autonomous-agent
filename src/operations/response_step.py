@@ -111,6 +111,7 @@ class DispositionRequest:
             "case_id": self.case_id,
             "action": self.action,
             "target_ip": self.target_ip,
+            "target_user": self.target_user,
             "evidence_log_ids": list(self.evidence_log_ids),
             "expected_effect": self.expected_effect or self._default_effect(),
             "rollback_plan": self.rollback_plan
@@ -317,13 +318,14 @@ def resolve_approval(
     if not reviewed_by or not reviewed_by.strip():
         raise DispositionError("审批必须记录审批人 reviewed_by")
 
+    order_target = str(order.get("target_ip") or order.get("target_user") or "")
     executor = executor if executor is not None else resolve_executor()
     if executor is None:
         return DispositionReceipt(
             status=EXECUTOR_UNAVAILABLE,
             case_id=str(order.get("case_id") or ""),
             action=str(order.get("action") or ""),
-            target=str(order.get("target_ip") or ""),
+            target=order_target,
             executed=False,
             approval_id=approval_id,
             detail="执行器不可用，审批结果无法结算；处置未执行",
@@ -337,7 +339,7 @@ def resolve_approval(
                 status=EXECUTED,
                 case_id=str(order.get("case_id") or ""),
                 action=str(order.get("action") or ""),
-                target=str(order.get("target_ip") or ""),
+                target=order_target,
                 executed=True,
                 approval_id=approval_id,
                 detail=f"审批人 {reviewed_by} 批准并执行，已写入执行审计",
@@ -349,7 +351,7 @@ def resolve_approval(
             status=REJECTED,
             case_id=str(order.get("case_id") or ""),
             action=str(order.get("action") or ""),
-            target=str(order.get("target_ip") or ""),
+            target=order_target,
             executed=False,
             approval_id=approval_id,
             detail=f"审批人 {reviewed_by} 拒绝，处置未执行",
@@ -361,7 +363,7 @@ def resolve_approval(
             status=INVALID_APPROVAL,
             case_id=str(order.get("case_id") or ""),
             action=str(order.get("action") or ""),
-            target=str(order.get("target_ip") or ""),
+            target=order_target,
             executed=False,
             approval_id=approval_id,
             detail=f"审批未被受理：{type(exc).__name__}: {exc}",

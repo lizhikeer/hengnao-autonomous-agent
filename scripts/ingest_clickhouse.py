@@ -193,8 +193,8 @@ def iter_records(path: Path):
             yield idx, None, f"第 {idx} 行 JSON 解析失败: {exc}"
 
 
-def _local_scene_counts(project_root: Path) -> dict[str, int]:
-    """统计本地场景包按 trace_id 的条数（排除 truth 标注）。"""
+def _local_scene_counts(project_root: Path, trace_prefix: str = "") -> dict[str, int]:
+    """统计本地场景包按 trace_id 的条数（排除 truth 标注；可选按前缀过滤）。"""
     counts: dict[str, int] = {}
     log_dir = project_root / "data" / "full_chain_logs"
     if not log_dir.exists():
@@ -206,30 +206,44 @@ def _local_scene_counts(project_root: Path) -> dict[str, int]:
             if err or not isinstance(row, dict):
                 continue
             trace_id = str(row.get("trace_id") or row.get("case_id") or "")
-            if trace_id:
+            if trace_id and (not trace_prefix or trace_id.startswith(trace_prefix)):
                 counts[trace_id] = counts.get(trace_id, 0) + 1
     return counts
 
 
-def verify_counts(env: dict[str, str], table: str, project_root: Path) -> int:
+def verify_counts(
+    env: dict[str, str],
+    table: str,
+    project_root: Path,
+    trace_prefix: str = "",
+) -> int:
     """只读核验：本地场景包 vs ClickHouse 表 / 两个视图的条数与脱敏结果。
 
     只读不写，适合入库后复查。三项检查各自独立报告：
 
-    1. **表条数**：按 trace_id 与本地逐组比对，缺组或多行都要暴露；
+    1. **表条数**：按 trace_id 与本地逐组比对，缺组或多行都要暴露（可选 ``trace_prefix`` 限定范围）；
     2. **视图可用性**：``v_session_summary`` / ``v_attack_chain_timeline`` 能否查通
        （视图定义由 SQL 目录维护，这里只验证"查得到"）；
-    3. **脱敏核验**：``payload_summary`` 里不应出现 ``password=`` 这类明文口令。
+    3. **脱敏核验**：``payload_summary`` 里不应出现未脱敏明文口令。
 
     任一项不一致返回 1，全部一致返回 0，连不上库返回 2。
     """
-    local = _local_scene_counts(project_root)
+    local = _local_scene_counts(project_root, trace_prefix=trace_prefix)
     if not local:
         print(f"[ERR] 本地没有可核验的场景包：{project_root / 'data' / 'full_chain_logs'}", file=sys.stderr)
         return 2
 
+    where_clause = ""
+    if trace_prefix:
+        safe_prefix = trace_prefix.replace("'", "''")
+        where_clause = f" WHERE startsWith(trace_id, '{safe_prefix}')"
+        print(f"[范围] 仅核验 trace_id 前缀：{trace_prefix}")
+
     try:
-        raw = ch_query(env, f"SELECT trace_id, count() AS n FROM {table} GROUP BY trace_id FORMAT JSONEachRow")
+        raw = ch_query(
+            env,
+            f"SELECT trace_id, count() AS n FROM {table}{where_clause} GROUP BY trace_id FORMAT JSONEachRow",
+        )
     except Exception as exc:
         print(f"[ERR] 查询 {table} 失败：{type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
@@ -310,7 +324,12 @@ def main() -> int:
     ap.add_argument(
         "--verify-counts",
         action="store_true",
-        help="只读核验：本地 chain_case_01~10 与 full_chain_logs / 两个视图的条数一致性，并做脱敏检查",
+        help="只读核验：本地全链路场景包（data/full_chain_logs/）与 full_chain_logs / 两个视图的条数一致性，并做脱敏检查",
+    )
+    ap.add_argument(
+        "--trace-prefix",
+        default="",
+        help="配合 --verify-counts 使用：仅核验指定 trace_id 前缀（如 CHAIN-CASE-），留空核验全表",
     )
     ap.add_argument("--project-root", default=str(Path(__file__).resolve().parents[1]))
     args = ap.parse_args()
@@ -320,7 +339,7 @@ def main() -> int:
     table = env.get("CLICKHOUSE_FULL_CHAIN_TABLE", "log_ai.full_chain_logs")
 
     if args.verify_counts:
-        return verify_counts(env, table, project_root)
+        return verify_counts(env, table, project_root, trace_prefix=args.trace_prefix)
 
     if not args.input:
         ap.error("--input 是必需的（除非使用 --verify-counts）")

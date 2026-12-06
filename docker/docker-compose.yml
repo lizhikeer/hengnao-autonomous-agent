@@ -84,9 +84,14 @@ services:
       API_BIND_HOST: 0.0.0.0
       API_BIND_PORT: 8000
       TZ: Asia/Shanghai
-      # --- W3 受控处置 ---
+      # --- W3/W5 受控处置 ---
       # legacy（默认）= 只登记待审批，不产生状态机副作用；enforced = 接 response_executor
       SECLOG_RESPONSE_MODE: ${SECLOG_RESPONSE_MODE:-enforced}
+      # enforced 写端点鉴权开关：off（联调过渡）或 token（强制 Bearer Token，与恒脑 submit_token 对齐）
+      SECLOG_RESPONSE_AUTH_MODE: ${SECLOG_RESPONSE_AUTH_MODE:-off}
+      SECLOG_RESPONSE_SUBMIT_TOKEN: ${SECLOG_RESPONSE_SUBMIT_TOKEN:-}
+      SECLOG_RESPONSE_APPROVAL_TOKENS_JSON: ${SECLOG_RESPONSE_APPROVAL_TOKENS_JSON:-}
+      SECLOG_RESPONSE_ADMIN_TOKEN: ${SECLOG_RESPONSE_ADMIN_TOKEN:-}
       # 审计与通知队列的落盘目录（executed_enforcements.jsonl / notification_outbox.jsonl）
       SECLOG_STATE_DIR: /app/data/state
       # 可选：把状态文件指到显式路径，优先于 SECLOG_STATE_DIR

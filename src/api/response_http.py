@@ -6,6 +6,7 @@ import os
 import threading
 from dataclasses import replace
 from ipaddress import ip_address
+from typing import Any, Optional
 
 from fastapi import HTTPException
 
@@ -23,22 +24,116 @@ def mode() -> str:
     return os.getenv("SECLOG_RESPONSE_MODE", "legacy").strip().lower()
 
 
+def auth_mode() -> str:
+    """enforced 写端点鉴权模式：off（默认，本地开发/联调过渡）或 token（强制 Bearer Token）。"""
+    return os.getenv("SECLOG_RESPONSE_AUTH_MODE", "off").strip().lower() or "off"
+
+
+def _is_strong_token(token: Any) -> bool:
+    return (
+        isinstance(token, str)
+        and len(token) >= 24
+        and token.isascii()
+        and not any(c.isspace() for c in token)
+    )
+
+
 def _configured_tokens() -> tuple[str, dict[str, str]]:
     submit_token = os.getenv("SECLOG_RESPONSE_SUBMIT_TOKEN", "")
     try:
         reviewers = json.loads(os.getenv("SECLOG_RESPONSE_APPROVAL_TOKENS_JSON", "{}"))
         if not isinstance(reviewers, dict) or not reviewers or not all(
-            name.strip() and isinstance(token, str) for name, token in reviewers.items()
+            isinstance(name, str) and name.strip() and isinstance(token, str)
+            for name, token in reviewers.items()
         ):
             raise ValueError
         tokens = [submit_token, *reviewers.values()]
-        if len(set(tokens)) != len(tokens) or not all(
-            len(token) >= 24 and token.isascii() and not any(c.isspace() for c in token) for token in tokens
-        ):
+        if len(set(tokens)) != len(tokens) or not all(_is_strong_token(token) for token in tokens):
             raise ValueError
     except ValueError:
         raise HTTPException(503, "处置模拟入口未配置独立的提交与审批凭据") from None
     return submit_token, reviewers
+
+
+def _configured_enforced_tokens() -> tuple[str, dict[str, str], str]:
+    """校验 enforced token 模式凭据：submit / approval 分离，可选 admin token 用于 sweep。"""
+    submit_token = os.getenv("SECLOG_RESPONSE_SUBMIT_TOKEN", "")
+    admin_token = os.getenv("SECLOG_RESPONSE_ADMIN_TOKEN", "").strip()
+    try:
+        reviewers = json.loads(os.getenv("SECLOG_RESPONSE_APPROVAL_TOKENS_JSON", "{}"))
+        if not isinstance(reviewers, dict) or not reviewers or not all(
+            isinstance(name, str) and name.strip() and isinstance(token, str)
+            for name, token in reviewers.items()
+        ):
+            raise ValueError("invalid reviewers")
+        tokens = [submit_token, *reviewers.values()]
+        if admin_token:
+            if not _is_strong_token(admin_token) or _matches(admin_token, submit_token):
+                raise ValueError("invalid admin token")
+        if len(set(tokens)) != len(tokens) or not all(_is_strong_token(token) for token in tokens):
+            raise ValueError("weak or colliding tokens")
+    except ValueError:
+        raise HTTPException(
+            503,
+            "enforced 鉴权已开启，但未正确配置独立的提交与审批 Bearer 凭据"
+            "（SECLOG_RESPONSE_SUBMIT_TOKEN / SECLOG_RESPONSE_APPROVAL_TOKENS_JSON）",
+        ) from None
+    return submit_token, reviewers, admin_token
+
+
+def verify_enforced_submit(bearer: str) -> Optional[tuple[int, str, str]]:
+    """校验 enforced 模式 /tools/request_response 的 Bearer Token。"""
+    amode = auth_mode()
+    if amode == "off":
+        return None
+    if amode != "token":
+        return (503, "auth_config_invalid", f"未知 SECLOG_RESPONSE_AUTH_MODE={amode!r}，仅支持 off/token")
+    try:
+        submit_token, _, _ = _configured_enforced_tokens()
+    except HTTPException as exc:
+        return (503, "auth_not_configured", str(exc.detail))
+    if not bearer or not _matches(bearer, submit_token):
+        return (401, "unauthorized", "缺少或无效的处置提交 Bearer 凭据")
+    return None
+
+
+def verify_enforced_approve(bearer: str) -> tuple[Optional[str], Optional[tuple[int, str, str]]]:
+    """校验 enforced 模式 /tools/approve_response 的审批人 Bearer Token，返回绑定身份。"""
+    amode = auth_mode()
+    if amode == "off":
+        return None, None
+    if amode != "token":
+        return None, (503, "auth_config_invalid", f"未知 SECLOG_RESPONSE_AUTH_MODE={amode!r}，仅支持 off/token")
+    try:
+        _, reviewers, _ = _configured_enforced_tokens()
+    except HTTPException as exc:
+        return None, (503, "auth_not_configured", str(exc.detail))
+    if not bearer:
+        return None, (401, "unauthorized", "缺少或无效的审批 Bearer 凭据")
+    reviewer = next((name.strip() for name, token in reviewers.items() if _matches(bearer, token)), None)
+    if reviewer is None:
+        return None, (401, "unauthorized", "缺少或无效的审批 Bearer 凭据")
+    return reviewer, None
+
+
+def verify_enforced_sweep(bearer: str) -> Optional[tuple[int, str, str]]:
+    """校验 enforced 模式 /tools/sweep_expired 的运维或审批人 Bearer Token。"""
+    amode = auth_mode()
+    if amode == "off":
+        return None
+    if amode != "token":
+        return (503, "auth_config_invalid", f"未知 SECLOG_RESPONSE_AUTH_MODE={amode!r}，仅支持 off/token")
+    try:
+        _, reviewers, admin_token = _configured_enforced_tokens()
+    except HTTPException as exc:
+        return (503, "auth_not_configured", str(exc.detail))
+    if not bearer:
+        return (401, "unauthorized", "缺少或无效的运维/审批 Bearer 凭据")
+    if admin_token and _matches(bearer, admin_token):
+        return None
+    if any(_matches(bearer, token) for token in reviewers.values()):
+        return None
+    return (401, "unauthorized", "缺少或无效的运维/审批 Bearer 凭据")
 
 
 def _matches(candidate: str, token: str) -> bool:

@@ -111,6 +111,17 @@ _DEFAULT_REQUIRED_FIELDS = (
     "rollback_plan",
 )
 
+#: 目标为账号而非 IP 的动作：审批单使用 ``target_user`` 代替 ``target_ip``。
+_ACCOUNT_TARGET_ACTIONS = frozenset({"isolate_account"})
+_DEFAULT_ACCOUNT_REQUIRED_FIELDS = (
+    "case_id",
+    "action",
+    "target_user",
+    "evidence_log_ids",
+    "expected_effect",
+    "rollback_plan",
+)
+
 #: 白名单条目 scope 的"全部动作"写法（YAML 中的中文常量）
 _ALL_ACTIONS_SCOPE = "全部动作"
 
@@ -254,6 +265,17 @@ def load_policy(config_dir: Optional[Path] = None) -> Dict[str, Any]:
             required_fields.append(field)
     if not required_fields:
         raise PolicyLoadError("approval.required_fields 不能全为空白")
+    by_action_raw = approval_raw.get("required_fields_by_action") or {}
+    if not isinstance(by_action_raw, dict):
+        raise PolicyLoadError("approval.required_fields_by_action 必须是对象")
+    required_fields_by_action: Dict[str, List[str]] = {}
+    for act_name, act_fields_raw in by_action_raw.items():
+        if not isinstance(act_fields_raw, list) or not act_fields_raw:
+            raise PolicyLoadError(f"approval.required_fields_by_action.{act_name} 必须是非空列表")
+        act_fields = [str(f).strip() for f in act_fields_raw if str(f).strip()]
+        if not act_fields:
+            raise PolicyLoadError(f"approval.required_fields_by_action.{act_name} 不能全为空白")
+        required_fields_by_action[str(act_name).strip()] = act_fields
     timeout_raw = str(approval_raw.get("on_timeout") or "reject").strip().lower()
     # 超时只允许"拒绝"：自动放行等于让"无人处理"变成"默认同意"，必须有审批人身份
     if timeout_raw != "reject":
@@ -263,6 +285,7 @@ def load_policy(config_dir: Optional[Path] = None) -> Dict[str, Any]:
     approval = {
         "channel": str(approval_raw.get("channel") or ""),
         "required_fields": required_fields,
+        "required_fields_by_action": required_fields_by_action,
         "on_timeout": timeout_raw,
     }
 
@@ -595,12 +618,22 @@ def _max_duration_minutes(action: str) -> int:
         return 0
 
 
-def _required_fields() -> List[str]:
-    """审批单必填字段：以策略 ``approval.required_fields`` 为准，策略不可用时用兜底 6 项。"""
+def _required_fields(action: Optional[str] = None) -> List[str]:
+    """审批单必填字段：按动作类型优先取 ``required_fields_by_action``，否则取默认 6 项。"""
+    canonical = _canonical_action(action) if action else ""
     try:
-        return list(_load_cached()["approval"]["required_fields"])
+        approval = _load_cached()["approval"]
+        by_action = approval.get("required_fields_by_action") or {}
+        if canonical and canonical in by_action:
+            return list(by_action[canonical])
+        base = list(approval["required_fields"])
     except (PolicyLoadError, KeyError):
+        if canonical in _ACCOUNT_TARGET_ACTIONS:
+            return list(_DEFAULT_ACCOUNT_REQUIRED_FIELDS)
         return list(_DEFAULT_REQUIRED_FIELDS)
+    if canonical in _ACCOUNT_TARGET_ACTIONS:
+        return [("target_user" if f == "target_ip" else f) for f in base]
+    return base
 
 
 def _is_blank(value: Any) -> bool:
@@ -613,10 +646,11 @@ def _is_blank(value: Any) -> bool:
     return False
 
 
-def _validate_approval_fields(order: Dict[str, Any]) -> List[str]:
+def _validate_approval_fields(order: Dict[str, Any], action: Optional[str] = None) -> List[str]:
     """校验必填字段，返回缺失/空白字段名列表（空列表表示通过）。"""
+    effective_action = action if action is not None else _canonical_action(order.get("action"))
     missing: List[str] = []
-    for field in _required_fields():
+    for field in _required_fields(effective_action or None):
         if _is_blank(order.get(field)):
             missing.append(field)
     return missing
@@ -722,7 +756,7 @@ def evaluate_action(
         "created_at": _iso(moment),
         "deadline": _iso(deadline),
         "deadline_at": deadline,
-        "required_fields": _required_fields(),
+        "required_fields": _required_fields(canonical),
     }
     return {
         "status": PENDING_APPROVAL,
@@ -753,35 +787,44 @@ def approve(
 ) -> Dict[str, Any]:
     """人工审批放行：校验 6 项必填字段 → 与待审批单比对 → 落盘执行审计。
 
-    ``order`` 是审批人提交的审批单（对应 ``approval.required_fields``）：
-        case_id / action / target_ip / evidence_log_ids / expected_effect / rollback_plan
+    ``order`` 是审批人提交的审批单（对应 ``approval.required_fields`` 或按动作类型覆盖）：
+        * IP 类动作：case_id / action / target_ip / evidence_log_ids / expected_effect / rollback_plan
+        * 账号类动作（``isolate_account``）：target_ip 替换为 target_user
 
     拒绝情形（抛 ``ApprovalError``，不产生任何执行记录）：
         * 必填字段缺失或全空白；
         * ``approved_by`` 为空（谁批的必须可追溯到人）；
         * 审批单不存在 / 已结算 / 已超时；
-        * 审批单的 action 或 target_ip 与待审批单不一致（防止批 A 执行 B）。
+        * 审批单的 action 或目标（target_ip / target_user）与待审批单不一致（防止批 A 执行 B）。
     """
     if _is_blank(approved_by):
         raise ApprovalError("approve 必须提供 approved_by（审批人）")
 
-    missing = _validate_approval_fields(order or {})
+    submitted_action = _canonical_action((order or {}).get("action"))
+    missing = _validate_approval_fields(order or {}, action=submitted_action or None)
     if missing:
         raise ApprovalError(f"审批单缺少必填字段：{', '.join(missing)}")
 
     record_order = _pending_or_raise(approval_id, now)
 
-    submitted_action = _canonical_action(order.get("action"))
     if submitted_action != record_order["action"]:
         raise ApprovalError(
             f"审批单动作 {submitted_action} 与待审批动作 {record_order['action']} 不一致"
         )
-    submitted_ip = str(order.get("target_ip") or "").strip()
-    if submitted_ip != record_order["target_ip"]:
-        raise ApprovalError(
-            f"审批单目标 {submitted_ip or '<空>'} 与待审批目标 "
-            f"{record_order['target_ip'] or '<空>'} 不一致"
-        )
+    if record_order["action"] in _ACCOUNT_TARGET_ACTIONS:
+        submitted_user = str(order.get("target_user") or "").strip()
+        if not submitted_user or submitted_user != record_order["target_user"]:
+            raise ApprovalError(
+                f"审批单目标账号 {submitted_user or '<空>'} 与待审批目标账号 "
+                f"{record_order['target_user'] or '<空>'} 不一致"
+            )
+    else:
+        submitted_ip = str(order.get("target_ip") or "").strip()
+        if not submitted_ip or submitted_ip != record_order["target_ip"]:
+            raise ApprovalError(
+                f"审批单目标 {submitted_ip or '<空>'} 与待审批目标 "
+                f"{record_order['target_ip'] or '<空>'} 不一致"
+            )
 
     moment = now or _now()
     duration = _max_duration_minutes(record_order["action"])

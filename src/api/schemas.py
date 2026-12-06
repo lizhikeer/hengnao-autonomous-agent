@@ -140,6 +140,11 @@ class ErrorBody(BaseModel):
         "response_mode_disabled",
         "approval_not_found",
         "approval_rejected",
+        # W5 受控处置写端点鉴权错误码
+        "unauthorized",
+        "reviewer_mismatch",
+        "auth_not_configured",
+        "auth_config_invalid",
     ] = Field(description="机器可读错误码", examples=["backend_unavailable"])
     message: str = Field(
         description="人类可读错误说明（中文）",

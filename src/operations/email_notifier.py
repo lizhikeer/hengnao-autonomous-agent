@@ -390,12 +390,17 @@ def render_approval_request_html(approval_data: dict) -> str:
     else:
         evidence_html = '<span style="font-size:13px;color:#9aa0a6;">未提供</span>'
 
+    is_account_action = action_raw == "isolate_account" or (
+        bool(data.get("target_user")) and not bool(data.get("target_ip"))
+    )
+    target_field_label = "target_user（目标账号）" if is_account_action else "target_ip（目标 IP）"
+    target_field_val = data.get("target_user") if is_account_action else data.get("target_ip")
     required_rows: List[Tuple[str, str]] = [
         ("case_id（案例编号）", '<span style="{}">{}</span>'.format(_MONO_STYLE, case_id)),
         ("action（处置动作）", action_text),
         (
-            "target_ip（目标 IP）",
-            '<span style="{}">{}</span>'.format(_MONO_STYLE, _escape(data.get("target_ip"))),
+            target_field_label,
+            '<span style="{}">{}</span>'.format(_MONO_STYLE, _escape(target_field_val)),
         ),
         ("evidence_log_ids（证据日志 ID）", evidence_html),
         ("expected_effect（预期效果）", _escape(data.get("expected_effect"))),

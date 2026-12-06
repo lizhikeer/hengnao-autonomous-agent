@@ -112,7 +112,7 @@ allowlist:
 approval:
   # 高危动作的审批渠道，与恒脑平台【交互节点】对应
   channel: hengnao_interactive_node
-  # 审批单必须包含的字段
+  # 默认审批单必须包含的字段（IP 类高危动作）
   required_fields:
     - case_id
     - action
@@ -120,6 +120,15 @@ approval:
     - evidence_log_ids
     - expected_effect
     - rollback_plan
+  # 按动作类型覆盖目标字段：isolate_account 审批目标为账号（target_user），而非 IP
+  required_fields_by_action:
+    isolate_account:
+      - case_id
+      - action
+      - target_user
+      - evidence_log_ids
+      - expected_effect
+      - rollback_plan
   # 超时未审批的处理
   on_timeout: reject
 
