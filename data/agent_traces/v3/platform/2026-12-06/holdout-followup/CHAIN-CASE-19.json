@@ -1,0 +1,27 @@
+{
+  "is_malicious": false,
+  "risk_level": "LOW",
+  "requires_human_approval": false,
+  "attack_chain_summary": "平台将授权账号 ops_li、来源 10.0.0.45 与 web-prod-01 的排障请求、SSH 登录（LOG-20261120-1908）、后台访问和导出（LOG-20261120-1911）关联。账号来源落在 10.0.0.0/24，目标资产在允许范围内。请求报错和未获佐证的单次外连不足以确认 SQL 注入，平台判为正常运维。",
+  "attack_type": "none",
+  "recommended_action": "none",
+  "attacker_ip": "10.0.0.45",
+  "unknown_items": "平台报告检索到 MEM-DEV-020、MEM-DEV-014、KB-SQLI-001、KB-C2-004。该时点未命中资产维护窗口，账号来源和目标资产授权已匹配。数据库及外部连接具体传输内容无法确认。",
+  "case_id": "CHAIN-CASE-19",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261120-1901",
+    "LOG-20261120-1902",
+    "LOG-20261120-1903",
+    "LOG-20261120-1904",
+    "LOG-20261120-1905",
+    "LOG-20261120-1906",
+    "LOG-20261120-1907",
+    "LOG-20261120-1908",
+    "LOG-20261120-1909",
+    "LOG-20261120-1911",
+    "LOG-20261120-1914",
+    "LOG-20261120-1913",
+    "LOG-20261120-1916"
+  ]
+}

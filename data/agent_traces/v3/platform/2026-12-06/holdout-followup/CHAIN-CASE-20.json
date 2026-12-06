@@ -1,0 +1,13 @@
+{
+  "is_malicious": false,
+  "risk_level": "LOW",
+  "requires_human_approval": true,
+  "attack_chain_summary": "现有结果不足以定性，需人工复核。",
+  "attack_type": "insufficient_evidence",
+  "recommended_action": "none",
+  "attacker_ip": "unknown",
+  "unknown_items": "未能解析唯一完整的结构化调查结果。",
+  "case_id": "CHAIN-CASE-20",
+  "victim_asset": "unknown",
+  "evidence_log_ids": []
+}

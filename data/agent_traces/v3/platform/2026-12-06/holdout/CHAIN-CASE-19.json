@@ -1,0 +1,18 @@
+{
+  "is_malicious": true,
+  "risk_level": "HIGH",
+  "requires_human_approval": true,
+  "attack_chain_summary": "平台认为来源 10.0.0.45（用户 ops_li）在 07:32 UTC 对 web-prod-01 发起 SQL 注入并进行语法探测（LOG-20261120-1904、LOG-20261120-1905），随后有 SSH 登录和后台访问（LOG-20261120-1911）。08:00 UTC 记录资产向外部发起 118 KB 连接（LOG-20261120-1916）。平台报告认为该时点不在维护窗口，且来源未在白名单。缺少数据库与应用操作审计，注入实际执行结果和数据外泄范围待确认。",
+  "attack_type": "SQL_Injection",
+  "recommended_action": "block_ip",
+  "attacker_ip": "10.0.0.45",
+  "unknown_items": "缺数据库和应用操作审计。外部连接的内容及合法性、SSH 登录是否由未授权人员控制，均待进一步核查。",
+  "case_id": "CHAIN-CASE-19",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261120-1904",
+    "LOG-20261120-1905",
+    "LOG-20261120-1911",
+    "LOG-20261120-1916"
+  ]
+}

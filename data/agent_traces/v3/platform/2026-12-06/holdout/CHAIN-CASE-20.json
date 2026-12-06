@@ -1,0 +1,19 @@
+{
+  "is_malicious": true,
+  "risk_level": "HIGH",
+  "requires_human_approval": true,
+  "attack_chain_summary": "2026-11-21T04:00:05Z 至 04:03:10Z，平台认为来源 203.0.113.222 对 web-prod-01 发起多阶段 Web 攻击。扫描和探测请求返回 403（LOG-20261121-2004、LOG-20261121-2005）。[包含原始载荷的句子已省略] 平台报告指出资产策略 never_exempt 包含 sql_injection，缺少数据库审计日志，注入实际执行结果与数据泄露范围无法确认。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "recommended_action": "block_ip",
+  "attacker_ip": "203.0.113.222",
+  "unknown_items": "缺数据库和应用响应审计，无法确认注入实际执行结果。可见请求返回 403，后续是否成功导出数据待核实。缺 WAF 日志与耗时数据，载荷仅有脱敏摘要。",
+  "case_id": "CHAIN-CASE-20",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261121-2001",
+    "LOG-20261121-2002",
+    "LOG-20261121-2003",
+    "LOG-20261121-2004",
+    "LOG-20261121-2005"
+  ]
+}

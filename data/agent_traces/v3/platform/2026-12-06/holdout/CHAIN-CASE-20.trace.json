@@ -1,0 +1,94 @@
+{
+  "case_id": "CHAIN-CASE-20",
+  "status": "success",
+  "input": {
+    "case_id": "CHAIN-CASE-20",
+    "trace_id": "CHAIN-CASE-20",
+    "time_start": "2026-11-21T04:00:05Z",
+    "time_end": "2026-11-21T04:35:00Z"
+  },
+  "workflow": {
+    "origin": "hengnao_platform_trial",
+    "history_version": 1,
+    "saved_at_displayed": "2026-12-06 01:38:30",
+    "model_displayed": "HengNao-v4 256K",
+    "system_prompt_sha256": "5fbfa355ed902577c57d55f5747d21b38acb26d2ea8d212828015e1f9a0c315c"
+  },
+  "started_at": "2026-12-06T06:50:57.087Z",
+  "finished_observed_at": "2026-12-06T06:51:42.931Z",
+  "nodes": [
+    {
+      "node_id": "node0",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "node1",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "node2",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "node5",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "aip-start",
+      "ui_status": "运行成功"
+    },
+    {
+      "node_id": "aip-end",
+      "ui_status": "运行成功"
+    }
+  ],
+  "observed_input_verified_in_result": true,
+  "failure": null,
+  "redacted_result_fields": [
+    "attack_chain_summary",
+    "unknown_items"
+  ],
+  "total_tokens_displayed": 20904,
+  "mcp_call_receipts_available": false,
+  "nas_preflight": {
+    "data_source": "clickhouse",
+    "time_base": "absolute",
+    "total": 14,
+    "dataset": "log_ai.full_chain_logs",
+    "mock": false,
+    "returned_trace_id": "CHAIN-CASE-20"
+  },
+  "citation_check": {
+    "source": "same case/window repository log inventory, NAS row count checked separately",
+    "cited_count": 5,
+    "ids_missing_from_window": [],
+    "cited_index": [
+      {
+        "log_id": "LOG-20261121-2001",
+        "timestamp": "2026-11-21T04:00:05Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261121-2002",
+        "timestamp": "2026-11-21T04:00:40Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261121-2003",
+        "timestamp": "2026-11-21T04:01:20Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261121-2004",
+        "timestamp": "2026-11-21T04:02:00Z",
+        "log_source": "nginx_access"
+      },
+      {
+        "log_id": "LOG-20261121-2005",
+        "timestamp": "2026-11-21T04:03:10Z",
+        "log_source": "nginx_access"
+      }
+    ],
+    "result_fields_match": true
+  }
+}

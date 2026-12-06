@@ -1,0 +1,32 @@
+{
+  "is_malicious": false,
+  "risk_level": "LOW",
+  "requires_human_approval": false,
+  "attack_chain_summary": "调查窗口包含 18 条认证、连接和 Web 日志。平台判为正常备份登录与传输、正常 SSH 运维登录、普通 Web 访问及 HTTPS 出站连接。备份活动记录于 LOG-20261120-1801～1806，运维登录见 LOG-20261120-1810，出站连接见 LOG-20261120-1813。平台摘要还声称所有涉及的 IP 均在白名单中，该描述是平台判断。",
+  "attack_type": "none",
+  "recommended_action": "none",
+  "attacker_ip": "10.0.0.40",
+  "unknown_items": "平台称已核查 auth_log、zeek_conn、nginx_access 及资产上下文，知识检索提到 MEM-DEV-009、MEM-DEV-018、MEM-DEV-005、MEM-DEV-002。",
+  "case_id": "CHAIN-CASE-18",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261120-1801",
+    "LOG-20261120-1802",
+    "LOG-20261120-1803",
+    "LOG-20261120-1804",
+    "LOG-20261120-1805",
+    "LOG-20261120-1806",
+    "LOG-20261120-1807",
+    "LOG-20261120-1808",
+    "LOG-20261120-1809",
+    "LOG-20261120-1810",
+    "LOG-20261120-1811",
+    "LOG-20261120-1812",
+    "LOG-20261120-1813",
+    "LOG-20261120-1814",
+    "LOG-20261120-1815",
+    "LOG-20261120-1816",
+    "LOG-20261120-1817",
+    "LOG-20261120-1818"
+  ]
+}
