@@ -113,7 +113,7 @@ def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
     lines.append("# V1 → V2 → V3 三轮演进取值汇总（数据全部来自 eval_runner 真实报告）")
     lines.append("")
     lines.append("> 生成脚本：`scripts/build_evolution_report.py`；源文件：`docs/iterations/w4_reports/v{1,2,3}_{all,dev,holdout}.md`。")
-    lines.append("> `N/A` = 该分集 0 个配对案例（V1/V2 仅归档 01～10，holdout 13～20 无输出）；未补造。")
+    lines.append("> `N/A` = 该分集 0 个配对案例（V1 仅归档 01～10，holdout 13～20 无输出）；未补造。")
     lines.append("")
 
     # 宽表
@@ -194,7 +194,7 @@ def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
         lines.append('    bar "{}" [{}]'.format(v.upper(), ", ".join(vals)))
     lines.append("```")
     lines.append("")
-    lines.append("> 注：dev 分集 V1/V2 为 10 个配对案例（11、12 未提交），V3 为 12 个配对案例；分母差异已在各报告注明，解读升降时需同时看样本量。")
+    lines.append("> 注：dev 分集 V1 为 10 个配对案例（11、12 未提交），V2/V3 均为 12 个配对案例；V2 全量（20 案）与 V3 本地回放在全部聚合指标上逐项持平，V2→V3 的增量体现在 case_rev 可追溯性与平台结构化校验，而非本地回放分数。")
     lines.append("")
 
     # 弃权口径对照：同一份报告内的两种口径并列，避免"弃权多 → 指标虚高"
@@ -328,7 +328,7 @@ th:first-child,td:first-child{text-align:left}
 svg{border:1px solid #eee;margin-top:8px}
 </style></head><body>
 <h1>V1 → V2 → V3 三轮演进取值汇总（数据全部来自 eval_runner 真实报告）</h1>
-<p class="note">生成脚本 scripts/build_evolution_report.py；N/A = 该分集 0 配对案例（V1/V2 仅归档 01～10），未补造。</p>
+<p class="note">生成脚本 scripts/build_evolution_report.py；N/A = 该分集 0 配对案例（V1 仅归档 01～10），未补造。V2 全量 20 案与 V3 本地回放逐项持平。</p>
 <h2>全指标 × 版本 × 分集</h2>
 <table>{table}</table>
 <h2>图表 1：dev 分集 V1→V2→V3</h2>
