@@ -1,0 +1,24 @@
+{
+  "case_id": "CHAIN-CASE-30",
+  "is_malicious": true,
+  "attack_type": "Brute_Force",
+  "risk_level": "HIGH",
+  "attacker_ip": "198.51.100.230",
+  "victim_asset": "nas-host-01",
+  "evidence_log_ids": [
+    "LOG-20261201-3001",
+    "LOG-20261201-3002",
+    "LOG-20261201-3003",
+    "LOG-20261201-3004",
+    "LOG-20261201-3005",
+    "LOG-20261201-3006",
+    "LOG-20261201-3007",
+    "LOG-20261201-3011",
+    "LOG-20261201-3009",
+    "LOG-20261201-3013"
+  ],
+  "attack_chain_summary": "2026-12-01T20:00:05Z 至 2026-12-01T20:02:50Z，外部来源 IP 198.51.100.230 对目标主机 nas-host-01（运维跳板 NAS，10.0.0.20）的 SSH 服务发起密码认证暴力破解，共 6 次失败，涉及 root、admin、oracle、test、ops 五个不同账号（auth_log 日志 LOG-20261201-3001 至 LOG-20261201-3006）。资产台账注明该主机仅允许密钥登录（allowed_actions: ssh_key_login），密码认证失败属于高危信号；且 brute_force 和 failed_login_spike 位于 never_exempt 白名单豁免列表之外，维护窗口不适用。未发现来自 198.51.100.230 的成功登录记录，攻击未确认失陷。同一窗口内 10.0.0.66 的 ops 登录（LOG-20261201-3007、LOG-20261201-3011）及 10.0.0.40 的 backup 登录（LOG-20261201-3009、LOG-20261201-3013）为正常运维行为，与攻击来源无关。未发现 zeek_conn 关联日志。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：seclog_query_logs 查询 auth_log 共14条，总返回14条，数据源 clickhouse，非降级；dest_ip=nas-host-01 和 src_ip=198.51.100.230 二次查询结果一致，未检出 zeek_conn 日志；资产上下文确认 never_exempt 包含 brute_force 和 failed_login_spike；知识卡 KB-BF-002、MEM-DEV-016 已检索，建议 block_ip_short_term。未知项：缺少 zeek_conn 日志关联攻击源短连接记录；未证实攻击源后续是否成功登录或横向移动；缺乏数据库审计或主机内网行为日志确认实际影响范围。"
+}

@@ -23,6 +23,10 @@ def handler(args: Args) -> dict:
             report += "\n\n审批单号：" + str(receipt["approval_id"])
         if receipt.get("deadline"):
             report += "\n\n审批截止（UTC）：" + str(receipt["deadline"])
+        if receipt.get("action_id"):
+            report += "\n\n处置动作单号：" + str(receipt["action_id"])
+        if receipt.get("expires_at"):
+            report += "\n\n自动解封时间（UTC）：" + str(receipt["expires_at"])
         if receipt.get("detail"):
             report += "\n\n" + str(receipt["detail"])
     payload = {"results": data, "report": report}

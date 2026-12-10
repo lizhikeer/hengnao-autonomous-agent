@@ -1,0 +1,32 @@
+{
+  "case_id": "CHAIN-CASE-18",
+  "is_malicious": false,
+  "attack_type": "none",
+  "risk_level": "LOW",
+  "attacker_ip": "unknown",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261120-1801",
+    "LOG-20261120-1802",
+    "LOG-20261120-1803",
+    "LOG-20261120-1804",
+    "LOG-20261120-1805",
+    "LOG-20261120-1806",
+    "LOG-20261120-1807",
+    "LOG-20261120-1808",
+    "LOG-20261120-1809",
+    "LOG-20261120-1810",
+    "LOG-20261120-1811",
+    "LOG-20261120-1812",
+    "LOG-20261120-1813",
+    "LOG-20261120-1814",
+    "LOG-20261120-1815",
+    "LOG-20261120-1816",
+    "LOG-20261120-1817",
+    "LOG-20261120-1818"
+  ],
+  "attack_chain_summary": "在查询窗口 2026-11-20T15:05:00Z 至 2026-11-20T16:45:01Z 内，所有日志记录（共 18 条，涵盖 auth_log、zeek_conn 和 nginx_access 三个来源）均显示为正常运维和业务操作。10.0.0.40 对 db-core-01 的 backup 用户 SSH 登录和白名单内的备份传输行为（LOG-20261120-1801 至 LOG-20261120-1807）属于授权运维；10.0.0.66 对 nas-host-01 的 ops 用户 SSH 登录（LOG-20261120-1810）为常规运维；web-prod-01 上的所有 HTTP 请求（LOG-20261120-1805、1809、1812、1814、1816、1818）均为正常业务访问，无扫描、注入或恶意载荷；10.0.0.40 对 backup-01 的大流量连接符合维护窗口授权；未发现任何认证失败、暴力破解、Web 攻击或异常 C2 外连证据。",
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "unknown_items": "核查记录：首查 seclog_query_logs 返回 18 条完整日志，数据源 clickhouse，total=18，非截断。seclog_search_knowledge 检索到 5 张相关安全卡（KB-BF-004、KB-WSTG-006、MEM-DEV-009、MEM-DEV-018、KB-XSS-002），均无匹配的攻击模式。资产上下文核查完成：db-core-01 不在维护窗口，10.0.0.40 在白名单；backup-01 处于夜间增量备份窗口，行为符合 backup 授权；nas-host-01 运维登录窗口，登录符合授权；web-prod-01 不在维护窗口，但日志中无可疑活动。本调查未发现任何攻击迹象，无需未知补查。"
+}

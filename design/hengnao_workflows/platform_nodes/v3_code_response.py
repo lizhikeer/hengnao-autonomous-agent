@@ -1,4 +1,4 @@
-"""V3 审批准备与结算。phase 为画布固定输入，处置仅接隔离演练服务。"""
+"""V3 审批准备与结算。phase 为画布固定输入，处置仅接入带鉴权的 HTTPS 演练服务。"""
 
 from datetime import datetime, timedelta
 from ipaddress import ip_address
@@ -9,7 +9,6 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from runtime import Args
 
 
-_PUBLIC_INVESTIGATION_HOST = "seclog.91666.icu"
 _SUBMITTABLE_ACTIONS = {"block_ip", "block_ip_short_term"}
 
 
@@ -44,34 +43,44 @@ def _object(value):
 def _credentials(inputs, token_name):
     service = getattr(inputs, "demo_service", "") or ""
     token = getattr(inputs, token_name, "") or ""
+    if not isinstance(service, str):
+        raise ValueError("演练服务地址必须是字符串")
     parsed = urlsplit(service)
     if (
         parsed.scheme != "https"
         or not parsed.hostname
-        or parsed.hostname.rstrip(".") == _PUBLIC_INVESTIGATION_HOST
         or parsed.username is not None
         or parsed.path not in {"", "/"}
-        or parsed.query
-        or parsed.fragment
+        or "?" in service
+        or "#" in service
         or not isinstance(token, str)
         or len(token) < 24
         or not token.isascii()
         or any(char.isspace() for char in token)
     ):
-        raise ValueError("需要独立的 HTTPS 演练服务与专用凭据")
+        raise ValueError("需要 HTTPS 演练服务与专用凭据")
     return service.rstrip("/"), token
 
 
-def _simulate(inputs, token_name, path, body):
+def _call_response_api(inputs, token_name, path, body):
     service, token = _credentials(inputs, token_name)
     payload = _post(service, path, token, body)
-    if not isinstance(payload, dict) or (
-        payload.get("simulation") is not True
-        or payload.get("mock") is not True
-        or payload.get("executed") is not False
-    ):
+    if not isinstance(payload, dict) or payload.get("mock") is not True:
         raise ValueError("服务未返回明确的模拟回执")
     return payload
+
+
+def _norm_status(raw):
+    if not isinstance(raw, str):
+        return None
+    return {
+        "approval_required": "approval_required",
+        "blocked_by_policy": "BLOCKED_BY_POLICY",
+        "executed": "EXECUTED",
+        "rejected": "REJECTED",
+        "approval_timeout": "APPROVAL_TIMEOUT",
+        "no_action": "no_action",
+    }.get(raw.lower())
 
 
 def _valid_deadline(value):
@@ -98,10 +107,12 @@ def _output(triage, status, detail, *, pending=None, response=None):
             "evidence_log_ids": triage["evidence_log_ids"],
             "approval_id": approval.get("approval_id"),
             "deadline": approval.get("deadline"),
+            "action_id": persisted.get("action_id"),
+            "expires_at": persisted.get("expires_at"),
             "policy_reason": persisted.get("policy_reason"),
             "simulation": persisted.get("simulation") is True,
             "mock": persisted.get("mock") is True,
-            "executed": False,
+            "executed": False,  # 此字段表示对真实网络设备的执行。
         },
     }
 
@@ -129,7 +140,7 @@ def _prepare(inputs):
     except ValueError:
         return _output(triage, "manual_review", "缺少有效处置目标，未提交申请。")
     try:
-        response = _simulate(inputs, "submit_token", "/tools/request_response", {
+        response = _call_response_api(inputs, "submit_token", "/tools/request_response", {
             "case_id": triage["case_id"],
             "action": action,
             "asset_id": triage["victim_asset"],
@@ -137,11 +148,17 @@ def _prepare(inputs):
             "evidence_log_ids": triage["evidence_log_ids"],
             "reason": triage["attack_chain_summary"][:500],
         })
-        status = response.get("status")
-        if status == "BLOCKED_BY_POLICY":
-            return _output(triage, status, "策略网关拒绝申请。", response=response)
-        if status == "approval_required" and response.get("approval_id") and _valid_deadline(response.get("deadline")):
-            return _output(triage, status, "已登记模拟审批单，请核对工单与截止时间。", response=response)
+        status = _norm_status(response.get("status"))
+        if response.get("executed") is False:
+            if status in {"BLOCKED_BY_POLICY", "REJECTED"}:
+                detail = response.get("detail") or "策略网关拒绝申请。"
+                return _output(triage, "BLOCKED_BY_POLICY", detail, response=response)
+            if (
+                status == "approval_required"
+                and response.get("approval_id")
+                and _valid_deadline(response.get("deadline"))
+            ):
+                return _output(triage, status, "已登记模拟审批单，请核对工单与截止时间。", response=response)
     except (OSError, ValueError):
         pass
     return _output(triage, "response_unavailable", "申请回执未确认，请核对演练台账。")
@@ -153,6 +170,9 @@ def _resolve(inputs):
     if staged["show_approval"] is not True or pending["status"] != "approval_required":
         return staged
     answer = getattr(inputs, "answer", None)
+    if isinstance(answer, dict) and len(answer) == 1:
+        choice, value = next(iter(answer.items()))
+        answer = choice if choice == value else None
     if not isinstance(answer, str) or answer.strip() not in {"A", "B"}:
         return _output(triage, "approval_required", "未取得明确选择，等待台账超时。", pending=pending)
     if not getattr(inputs, "approval_token", None):
@@ -169,11 +189,16 @@ def _resolve(inputs):
         if not body["expected_effect"].strip() or not body["rollback_plan"].strip():
             return _output(triage, "approval_required", "请补充预期效果及回滚计划。", pending=pending)
     try:
-        response = _simulate(inputs, "approval_token", "/tools/approve_response", body)
-        status = response.get("status")
+        response = _call_response_api(inputs, "approval_token", "/tools/approve_response", body)
+        status = _norm_status(response.get("status"))
         accepted = {"EXECUTED" if approve else "REJECTED", "APPROVAL_TIMEOUT"}
-        if status in accepted and response.get("approval_id") == pending["approval_id"]:
-            return _output(triage, status, "演练审批已结算。", pending=pending, response=response)
+        executed = response.get("executed")
+        valid_execution = executed is False
+        if status == "EXECUTED":
+            valid_execution = executed is True or (executed is False and response.get("simulation") is True)
+        if status in accepted and valid_execution and response.get("approval_id") == pending["approval_id"]:
+            detail = response.get("detail") or "演练审批已结算。"
+            return _output(triage, status, detail, pending=pending, response=response)
     except (OSError, ValueError):
         pass
     return _output(triage, "response_unavailable", "结算回执未确认，请按工单号核对演练台账。", pending=pending)
