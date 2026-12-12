@@ -1,0 +1,25 @@
+{
+  "attack_chain_summary": "10.0.0.77 → web-prod-01。来源已登记，但多路径探测均发生在允许的扫描窗口外。依据为 LOG-20261129-2901、LOG-20261129-2908。",
+  "attack_type": "Scan",
+  "attacker_ip": "10.0.0.77",
+  "case_id": "CHAIN-CASE-29",
+  "evidence_log_ids": [
+    "LOG-20261129-2901",
+    "LOG-20261129-2902",
+    "LOG-20261129-2903",
+    "LOG-20261129-2904",
+    "LOG-20261129-2905",
+    "LOG-20261129-2906",
+    "LOG-20261129-2907",
+    "LOG-20261129-2908",
+    "LOG-20261129-2911",
+    "LOG-20261129-2912",
+    "LOG-20261129-2914"
+  ],
+  "is_malicious": true,
+  "recommended_action": "rate_limit",
+  "requires_human_approval": false,
+  "risk_level": "MEDIUM",
+  "unknown_items": "需核实是否另有临时授权。",
+  "victim_asset": "web-prod-01"
+}

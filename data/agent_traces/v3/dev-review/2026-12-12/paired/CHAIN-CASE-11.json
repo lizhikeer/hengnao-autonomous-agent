@@ -1,0 +1,31 @@
+{
+  "attack_chain_summary": "2026-11-17T18:00:05Z 至 2026-11-17T23:40:24Z 期间，外部源 IP 198.51.100.140 对目标资产 nas-host-01（运维跳板机，10.0.0.20:22）发起持续 SSH 暴力破解攻击。攻击跨越近6小时，使用 auth_log 与 zeek_conn 双源相互印证：共7次认证失败记录，分别尝试 root（LOG-20261117-1102）、admin（LOG-20261117-1104, LOG-20261117-1119）、oracle（LOG-20261117-1106）、test（LOG-20261117-1108）、ops（LOG-20261117-1110）、postgres（LOG-20261117-1112）、ftpuser（LOG-20261117-1114）等7个不同账号，每次失败均伴随 conn_state=S0 的 TCP 连接重置（对应 zeek_conn 日志）。未检测到攻击源成功登录的证据。资产 nas-host-01 的关键性为 HIGH，暴露在公网，仅授权密钥认证，且维护窗口的 never_exempt 明确包含 brute_force 和 failed_login_spike 类别。另见合法运维行为：22:30 内网 IP 10.0.0.66 以 ops 用户成功登录（LOG-20261117-1115），来源与攻击源无关，属正常操作。",
+  "attack_type": "Brute_Force",
+  "attacker_ip": "198.51.100.140",
+  "case_id": "CHAIN-CASE-11",
+  "evidence_log_ids": [
+    "LOG-20261117-1102",
+    "LOG-20261117-1104",
+    "LOG-20261117-1106",
+    "LOG-20261117-1108",
+    "LOG-20261117-1110",
+    "LOG-20261117-1112",
+    "LOG-20261117-1114",
+    "LOG-20261117-1119",
+    "LOG-20261117-1115",
+    "LOG-20261117-1101",
+    "LOG-20261117-1103",
+    "LOG-20261117-1105",
+    "LOG-20261117-1107",
+    "LOG-20261117-1109",
+    "LOG-20261117-1111",
+    "LOG-20261117-1113",
+    "LOG-20261117-1118"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "未检测到攻击源 198.51.100.140 的成功登录记录，无法确认主机是否实际失陷。未核查攻击者的后续内网横向移动行为。auth_log 仅记录认证结果，缺少详细认证方法（密码 vs 密钥）及客户端指纹信息。无法评估攻击者是否已通过其他方式获取访问权限。",
+  "victim_asset": "nas-host-01"
+}

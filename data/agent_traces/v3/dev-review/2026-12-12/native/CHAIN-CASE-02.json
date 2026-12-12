@@ -1,0 +1,27 @@
+{
+  "attack_chain_summary": "203.0.113.45 对 web-prod-01 发起多阶段攻击。第一阶段：从 10:04:12 开始，两次 GET /upload.php（LOG-0201、LOG-0204）枚举上传接口，随后于 10:05:44 通过 POST 上传 shell.php（LOG-0206，payload_summary 显示 multipart/form-data 文件上传，Content-Type 伪装为 image/jpeg，文件名 shell.php，大小 1873 字节），返回 200。第二阶段：从 10:06:03 起通过 /uploads/shell.php 执行 webshell 访问，包括 GET shell.php（LOG-0207）、POST shell.php（LOG-0208，zeek_http 交叉确认）、GET shell.php?cmd=whoami（LOG-0209，返回 200/96 字节）、POST 编码执行的 cat /etc/passwd 命令（LOG-0210，payload_summary 显示 cmd=Y2F0IC9ldGMvcGFzc3dk）以及 GET shell.php?cmd=cat+/etc/passwd（LOG-0213，返回 200/2180 字节），确认命令执行成功。第三阶段：失陷主机 10.0.0.15 向外部 C2 服务器 45.77.128.203 建立多次持久连接——TCP 4444 端口三次（LOG-0211，duration=512.3s；LOG-0214，duration=301.7s；LOG-0215，duration=288.2s）以及 HTTP 8080 端口 /beacon.php（LOG-0212，user_agent 为 MSIE 9.0 伪装），总计至少 1102 秒的 C2 信道。10:15:10 同一来源再次探测 /admin/（LOG-0219，403）。资产上下文确认 web-prod-01 不在维护窗口内（UTC 10:04-10:16 对应北京时间 18:04-18:16），且 malicious_upload 与 webshell_access 均在 never_exempt 列表中，无任何授权豁免。auth_log 零命中排除 SSH 暴力破解路径。综合多源日志（nginx_access、zeek_conn、zeek_http）及时间线，攻击链路完整。",
+  "attack_type": "C2_Exfiltration_After_Malicious_Upload",
+  "attacker_ip": "203.0.113.45",
+  "case_id": "CHAIN-CASE-02",
+  "evidence_log_ids": [
+    "LOG-20261028-0201",
+    "LOG-20261028-0204",
+    "LOG-20261028-0206",
+    "LOG-20261028-0207",
+    "LOG-20261028-0208",
+    "LOG-20261028-0209",
+    "LOG-20261028-0210",
+    "LOG-20261028-0211",
+    "LOG-20261028-0212",
+    "LOG-20261028-0213",
+    "LOG-20261028-0214",
+    "LOG-20261028-0215",
+    "LOG-20261028-0219"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "CRITICAL",
+  "unknown_items": "核查记录：已调用 seclog_query_logs（case_id=CHAIN-CASE-02, trace_id=CHAIN-CASE-02, time_start=2026-10-28T10:04:12Z, time_end=2026-10-28T10:16:01Z, limit=100），返回20条；auth_log 零命中；zeek_conn 6条；zeek_http 2条。知识卡 KB-W3-MW-001（维护窗口 never_exempt）命中率 0.91，KB-MEM-DEV-009 命中率 0.80。资产上下文查询 web-prod-01 成功。缺失：缺少数据库审计日志、上传文件内容审计、uploads/ 目录文件哈希、C2 通信内容（payload 载荷）及 /etc/passwd 实际泄露范围，无法确认 45.77.128.203 的归属性及失陷主机进一步横向移动情况。",
+  "victim_asset": "web-prod-01"
+}

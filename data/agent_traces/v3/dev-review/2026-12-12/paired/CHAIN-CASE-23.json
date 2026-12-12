@@ -1,0 +1,25 @@
+{
+  "case_id": "CHAIN-CASE-23",
+  "is_malicious": true,
+  "attack_type": "Path_Traversal_Privilege",
+  "risk_level": "MEDIUM",
+  "attacker_ip": "198.51.100.88",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261126-2301",
+    "LOG-20261126-2302",
+    "LOG-20261126-2303",
+    "LOG-20261126-2304",
+    "LOG-20261126-2305",
+    "LOG-20261126-2306",
+    "LOG-20261126-2307",
+    "LOG-20261126-2308",
+    "LOG-20261126-2309",
+    "LOG-20261126-2318",
+    "LOG-20261126-2312"
+  ],
+  "attack_chain_summary": "198.51.100.88 → web-prod-01。同源连续枚举对象标识，随后对多个已枚举对象发起业务操作并回查关联对象，存在越权访问嫌疑。依据为 LOG-20261126-2301、LOG-20261126-2302、LOG-20261126-2303、LOG-20261126-2304、LOG-20261126-2305、LOG-20261126-2306、LOG-20261126-2307、LOG-20261126-2308、LOG-20261126-2318。",
+  "recommended_action": "none",
+  "requires_human_approval": true,
+  "unknown_items": "需人工核对对象归属和操作审计。响应成功不能证明越权已生效。"
+}

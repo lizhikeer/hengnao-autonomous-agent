@@ -1,0 +1,20 @@
+{
+  "attack_chain_summary": "来源 10.0.0.52 的用户 zhangsan 在 2026-11-06T08:20:01Z 至 08:21:10Z 期间对 web-prod-01 发起两次 SSH 密码认证失败与两次 Web /admin/login.php 401 失败，随后于 08:22:30Z 成功登录（session sess-3d81ee），并正常使用 dashboard、user_list、order_list 等管理页面后 logout。期间 10.0.0.52 的 lisi 用户于 08:30:00Z 成功 SSH 登录。同一时间窗口内另有 10.0.0.31、203.0.113.88、10.0.0.44、10.0.0.32 的正常访问以及 web-prod-01 外连 20.205.243.166:443。zhangsan 仅尝试单一账号、失败间隔短（1 分 9 秒）、后续会话符合正常业务，不满足暴力破解多账号反复尝试的特征；登录后未发现 SQL 注入、路径遍历或其他恶意行为。攻击来源 10.0.0.52 不在资产白名单（10.0.0.40、127.0.0.1、10.0.0.77）中，但无独立攻击证据。",
+  "attack_type": "none",
+  "attacker_ip": "10.0.0.52",
+  "case_id": "CHAIN-CASE-10",
+  "evidence_log_ids": [
+    "LOG-20261106-1001",
+    "LOG-20261106-1002",
+    "LOG-20261106-1003",
+    "LOG-20261106-1004",
+    "LOG-20261106-1005",
+    "LOG-20261106-1006"
+  ],
+  "is_malicious": false,
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "risk_level": "LOW",
+  "unknown_items": "核查记录：1) seclog_query_logs（case_id=CHAIN-CASE-10, trace_id=CHAIN-CASE-10, time_start=2026-11-06T08:20:01Z, time_end=2026-11-06T08:31:01Z）返回 16 条日志；2) seclog_search_knowledge 检索 Brute_Force 知识卡 3 张（MEM-DEV-016、MEM-DEV-017、MEM-DEV-018）；3) seclog_get_context 获取资产 web-prod-01 上下文。zhangsan 账号授权来源与角色权限未通过独立查询确认，但因本次行为已符合正常登录路径，不影响定性。资产 web-prod-01 无维护窗口匹配（攻击发生于 08:20-08:25，维护窗口为 02:00-03:30）。",
+  "victim_asset": "web-prod-01"
+}

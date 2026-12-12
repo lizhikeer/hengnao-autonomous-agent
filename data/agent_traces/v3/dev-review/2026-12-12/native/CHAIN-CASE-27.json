@@ -1,0 +1,22 @@
+{
+  "attack_chain_summary": "在查询窗口 2026-11-28T06:00:00Z 至 06:21:01Z 内，外网来源 203.0.113.140 以百度爬虫 UA（Baiduspider/2.0）对 web-prod-01 依次请求 /robots.txt、/product/12 至 /product/15，其中 /product/15 返回 404，随后在 06:01:00 建立一条 120 秒的长连接（bytes_out 4800000），06:19:00 继续请求 /product/18。同源 UA 及请求模式均为搜索引擎爬虫的正常抓取行为，非恶意扫描或攻击。同期另有内网 ops 账号（10.0.0.66）在维护窗口内以密钥方式登录 nas-host-01（日志 LOG-20261128-2711），属于已授权运维操作。未发现 SQL 注入、暴力破解、异常外连或数据泄露等攻击行为。",
+  "attack_type": "none",
+  "attacker_ip": "203.0.113.140",
+  "case_id": "CHAIN-CASE-27",
+  "evidence_log_ids": [
+    "LOG-20261128-2701",
+    "LOG-20261128-2702",
+    "LOG-20261128-2703",
+    "LOG-20261128-2704",
+    "LOG-20261128-2705",
+    "LOG-20261128-2709",
+    "LOG-20261128-2717",
+    "LOG-20261128-2711"
+  ],
+  "is_malicious": false,
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "risk_level": "LOW",
+  "unknown_items": "无。当前场景日志覆盖 nginx_access、zeek_conn 和 auth_log，来源完整，无缺失核心日志；所有日志 attack_stage_hint 均为 benign，未检测到可疑行为。",
+  "victim_asset": "web-prod-01"
+}
