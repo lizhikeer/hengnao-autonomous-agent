@@ -1,0 +1,27 @@
+{
+  "attack_chain_summary": "外部来源 203.0.113.45 于 2026-10-28T10:04:12Z 至 10:15:10Z 对 web-prod-01 (10.0.0.15) 发起多阶段攻击。侦察阶段通过 GET /upload.php (LOG-20261028-0201, LOG-20261028-0204) 和 GET /admin/ (LOG-20261028-0219) 探测敏感路径。随后于 10:05:44Z 通过 POST /upload.php 上传伪装成 image/jpeg 的 shell.php (LOG-20261028-0206)，成功写入 /uploads/shell.php。攻击者随后通过 WebShell 执行系统命令：GET /uploads/shell.php?cmd=whoami (LOG-20261028-0209) 及 POST 包含 base64 编码 cat /etc/passwd 的请求 (LOG-20261028-0210)，并再次 GET /uploads/shell.php?cmd=cat+/etc/passwd (LOG-20261028-0213)。资产 web-prod-01 在查询时刻 (10:07:33Z) 不在维护窗口内，malicious_upload 和 webshell_access 属于 never_exempt 行为。上传成功后，主机 10.0.0.15 于 10:07:33Z 起向 45.77.128.203 的 4444 端口发起多次 TCP 长连接 (LOG-20261028-0211 持续 512.3s, LOG-20261028-0214 持续 301.7s, LOG-20261028-0215 持续 288.2s)，并通过 HTTP /beacon.php 端口 8080 回调 (LOG-20261028-0212)，使用伪装 user_agent (MSIE 9.0/WinNT 6.1)。攻击链完整，主机已确认为失陷状态。",
+  "attack_type": "C2_Exfiltration_After_Malicious_Upload_After_Scan",
+  "attacker_ip": "203.0.113.45",
+  "case_id": "CHAIN-CASE-02",
+  "evidence_log_ids": [
+    "LOG-20261028-0201",
+    "LOG-20261028-0204",
+    "LOG-20261028-0206",
+    "LOG-20261028-0207",
+    "LOG-20261028-0208",
+    "LOG-20261028-0209",
+    "LOG-20261028-0210",
+    "LOG-20261028-0211",
+    "LOG-20261028-0212",
+    "LOG-20261028-0213",
+    "LOG-20261028-0214",
+    "LOG-20261028-0215",
+    "LOG-20261028-0219"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "CRITICAL",
+  "unknown_items": "缺少应用层数据库审计日志，无法确认攻击者通过 WebShell 实际窃取的数据范围。外部 C2 服务器 45.77.128.203 的后续活动（命令下发、数据外传量）无法在本场景日志窗口内确认。资产白名单 IP 10.0.0.40、10.0.0.77 与攻击来源 203.0.113.45 无关联，但需核实是否有内网跳板或凭证泄露。处置 block_ip 需人工审批并评估对外主站业务中断影响。",
+  "victim_asset": "web-prod-01"
+}

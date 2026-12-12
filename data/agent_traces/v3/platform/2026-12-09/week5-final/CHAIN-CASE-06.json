@@ -1,0 +1,23 @@
+{
+  "attack_chain_summary": "2026-11-04T02:10:01Z 至 02:12:02Z，来源IP 198.51.100.99 对 nas-host-01(10.0.0.20) SSH 服务发起 6 次认证失败，涉及 root、admin、oracle、test、ops 共 7 个不同账号（admin 和 ops 分别重复），每次失败均对应 zeek_conn 中 conn_state=S0 的短连接（证据 LOG-20261104-0602、0604、0606、0608、0610、0612）。2026-11-04T02:13:10Z，同一来源成功登录 ops 账号（证据 LOG-20261104-0613、0614），建立持续 92.4 秒的会话。2026-11-04T02:15:05Z，nas-host-01 向外连至 45.77.128.203:9001（证据 LOG-20261104-0617），疑似 C2 回调，连接持续 33.7 秒。nas-host-01 为运维跳板机，台账注明仅允许密钥登录，暴力破解攻击明确命中 never_exempt 条款。后续异常外连及失陷影响待进一步核实。",
+  "attack_type": "Brute_Force",
+  "attacker_ip": "198.51.100.99",
+  "case_id": "CHAIN-CASE-06",
+  "evidence_log_ids": [
+    "LOG-20261104-0602",
+    "LOG-20261104-0604",
+    "LOG-20261104-0606",
+    "LOG-20261104-0608",
+    "LOG-20261104-0610",
+    "LOG-20261104-0612",
+    "LOG-20261104-0613",
+    "LOG-20261104-0614",
+    "LOG-20261104-0617"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：首查 seclog_query_logs(case_id=CHAIN-CASE-06, trace_id=CHAIN-CASE-06, time_start=2026-11-04T02:10:01Z, time_end=2026-11-04T02:32:01Z, limit=100) 返回 21 条日志，data_source=clickhouse, time_base=absolute, total=21；核对 auth_log 与 zeek_conn 核心来源。资产上下文查询 nas-host-01，确认为运维跳板机 role=host，never_exempt=brute_force,failed_login_spike，维护窗口 allowed_actions=ssh_key_login。知识检索 seclog_search_knowledge 命中 MEM-DEV-016（长周期低频 SSH 口令尝试）及 KB-BF-002（SSH 暴力破解识别）等知识卡。未知项：(1) 缺少 ops 账号登录后的内网操作审计日志，无法确认实际执行范围和数据影响；(2) 外连 45.77.128.203:9001 目的不明，缺少代理日志或流量深度分析确认是否为 C2 通信；(3) 10.0.0.20:42500->45.77.128.203:9001 是否为反向代理或合法服务需人工核实；(4) 10.0.0.15->web-prod-01:3306 的业务连接与本次攻击是否关联待确认。",
+  "victim_asset": "nas-host-01"
+}
