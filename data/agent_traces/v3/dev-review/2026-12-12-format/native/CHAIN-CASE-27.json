@@ -1,0 +1,32 @@
+{
+  "attack_chain_summary": "查询时间窗口 2026-11-28T06:00:00Z 至 06:21:01Z 内共返回 18 条日志，全部标记为 benign。主要来源为搜索引擎爬虫（Baiduspider 203.0.113.140 访问 robots.txt 及 /product/12-15、/18；Googlebot 203.0.113.141 访问 /product/16-17、/19），以及内网正常用户访问（10.0.0.31 访问 /product/55、10.0.0.44 访问 /static/app.js、203.0.113.88 访问 /cart、10.0.0.32 访问 /）。运维人员 ops 从内网 10.0.0.66 通过密钥认证成功登录跳板机 nas-host-01。未发现 SQL 注入、暴力破解、XSS 等攻击行为。",
+  "attack_type": "none",
+  "attacker_ip": "203.0.113.140",
+  "case_id": "CHAIN-CASE-27",
+  "evidence_log_ids": [
+    "LOG-20261128-2701",
+    "LOG-20261128-2702",
+    "LOG-20261128-2703",
+    "LOG-20261128-2704",
+    "LOG-20261128-2705",
+    "LOG-20261128-2706",
+    "LOG-20261128-2707",
+    "LOG-20261128-2708",
+    "LOG-20261128-2709",
+    "LOG-20261128-2710",
+    "LOG-20261128-2711",
+    "LOG-20261128-2712",
+    "LOG-20261128-2713",
+    "LOG-20261128-2714",
+    "LOG-20261128-2715",
+    "LOG-20261128-2716",
+    "LOG-20261128-2717",
+    "LOG-20261128-2718"
+  ],
+  "is_malicious": false,
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "risk_level": "LOW",
+  "unknown_items": "核查记录：1) seclog_query_logs 首查返回 18 条日志，来源包括 nginx_access、zeek_conn、auth_log，total=18，未截断。2) seclog_search_knowledge 查询 4 张相关卡片（MEM-DEV-018/009/020/013），但无与本案例直接匹配的记录。3) 资产上下文 web-prod-01：角色 Web，安全测试窗口周四 14:00-14:30 CST 授权 IP 10.0.0.77，本次来源 203.0.113.140/141 非授权来源但属于搜索引擎爬虫。4) 资产上下文 nas-host-01：角色 host，运维随时密钥登录授权。5) 未发现攻击载荷、异常响应或越权行为。所有日志阶段标记 benign，无需要上报的安全事件。",
+  "victim_asset": "web-prod-01"
+}

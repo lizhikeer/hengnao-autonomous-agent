@@ -1,0 +1,31 @@
+{
+  "attack_chain_summary": "攻击源IP 198.51.100.140 在 2026-11-17T18:00:05Z 至 23:40:24Z 期间对运维跳板机 nas-host-01（10.0.0.20:22）发起慢速 SSH 暴力破解，连续尝试 root、admin、oracle、test、ops、postgres、ftpuser 共 7 个不同账号，每次伴随 S0 连接状态（SYN 未应答），涉及日志 LOG-20261117-1102、LOG-20261117-1104、LOG-20261117-1106、LOG-20261117-1108、LOG-20261117-1110、LOG-20261117-1112、LOG-20261117-1119。资产上下文 never_exempt 明确包含 failed_login_spike 和 brute_force，且攻击源 198.51.100.140 不在白名单中。成功登录 LOG-20261117-1115 来自内网 IP 10.0.0.66（ops 用户），与攻击源无关。目标资产为高重要性对外跳板机，存在密码认证异常行为，风险等级 HIGH。",
+  "attack_type": "Brute_Force",
+  "attacker_ip": "198.51.100.140",
+  "case_id": "CHAIN-CASE-11",
+  "evidence_log_ids": [
+    "LOG-20261117-1101",
+    "LOG-20261117-1102",
+    "LOG-20261117-1103",
+    "LOG-20261117-1104",
+    "LOG-20261117-1105",
+    "LOG-20261117-1106",
+    "LOG-20261117-1107",
+    "LOG-20261117-1108",
+    "LOG-20261117-1109",
+    "LOG-20261117-1110",
+    "LOG-20261117-1111",
+    "LOG-20261117-1112",
+    "LOG-20261117-1113",
+    "LOG-20261117-1114",
+    "LOG-20261117-1118",
+    "LOG-20261117-1119",
+    "LOG-20261117-1115"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：首查 seclog_query_logs（case_id=CHAIN-CASE-11, trace_id=CHAIN-CASE-11, time_start=2026-11-17T18:00:05Z, time_end=2026-11-18T00:10:01Z, limit=100），返回 20 条日志，data_source=clickhouse，time_base=absolute，total=20。核查 seclog_get_context：nas-host-01（role=host, criticality=high, never_exempt=[failed_login_spike,brute_force], 授权仅 ssh_key_login）、web-prod-01（role=web, never_exempt=[sql_injection,malicious_upload,webshell_access]）。核查 seclog_search_knowledge：检索 Brute_Force 知识，获得 KB-BF-002、KB-W3-BF-001、KB-BF-003 等 5 条知识卡。缺失：无 auth_log 成功登录来自攻击源 198.51.100.140 的记录；无攻击者后续横向移动或数据外连证据。局限：slow password guessing 分散在 6 小时跨度内，单次短窗失败数低但长窗累计 7 次失败。",
+  "victim_asset": "nas-host-01"
+}

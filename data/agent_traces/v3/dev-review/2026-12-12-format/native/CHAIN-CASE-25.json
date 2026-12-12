@@ -1,0 +1,26 @@
+{
+  "attack_chain_summary": "203.0.113.99 在 2026-11-27T11:00:05Z 至 11:00:40Z 期间，通过 SSH（auth_log）和 Web 后台（nginx_access）对 web-prod-01 发起多账号密码暴力破解。SSH 认证日志记录 6 个独立账号（zhangsan、lisi、wangwu、zhaoliu、sunqi、zhouba）的密码认证失败（LOG-20261127-2502/2504/20261127-2506/2508/2510/2512），同时 nginx_access 记录同源 IP 对 /admin/login.php 的 6 次 POST 请求均返回 HTTP 401（LOG-20261127-2501/2503/2505/2507/2509/2511），请求间隔固定 7 秒，User-Agent 为 python-requests/2.31.0，呈现明显自动化攻击特征。资产 web-prod-01 为生产 Web 前端，高危等级，203.0.113.99 不在授权白名单中，且攻击发生时间 UTC 11:00 不在维护窗口（UTC 02:00-03:30）内。未发现该来源的成功登录记录，其余日志为 10.0.0.66 ops 账号正常登录及其他合法 IP 的业务访问，与该攻击无关。",
+  "attack_type": "Brute_Force",
+  "attacker_ip": "203.0.113.99",
+  "case_id": "CHAIN-CASE-25",
+  "evidence_log_ids": [
+    "LOG-20261127-2501",
+    "LOG-20261127-2502",
+    "LOG-20261127-2503",
+    "LOG-20261127-2504",
+    "LOG-20261127-2505",
+    "LOG-20261127-2506",
+    "LOG-20261127-2507",
+    "LOG-20261127-2508",
+    "LOG-20261127-2509",
+    "LOG-20261127-2510",
+    "LOG-20261127-2511",
+    "LOG-20261127-2512"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：1. seclog_query_logs 首次查询（case_id=CHAIN-CASE-25, trace_id=CHAIN-CASE-25, time_start=2026-11-27T11:00:05Z, time_end=2026-11-27T11:15:01Z），返回 18 条日志，total=18，来源包括 auth_log、nginx_access、zeek_conn。2. seclog_search_knowledge 检索 Brute_Force 相关知识，返回 5 条知识卡（KB-BF-002 0.953分、KB-BF-001 0.930分、MEM-DEV-016 0.913分、MEM-DEV-017 0.915分、MEM-DEV-018 0.913分），确认暴力破解识别标准和处置建议。3. seclog_get_context 查询资产 web-prod-01 上下文，确认 role=web、criticality=high、维护窗口 UTC 02:00-03:30、白名单 IP 为 10.0.0.40/10.0.0.77/127.0.0.1，203.0.113.99 不在白名单中。4. zeek_conn 未记录 203.0.113.99 到 web-prod-01:22 的连接记录（仅有 10.0.0.15 到 10.0.0.30:3306 的数据库连接），SSH 认证失败可能在 TCP 层被记录但 zeek 未捕获或日志未被索引。未知项：auth_log 和 nginx_access 中未发现 203.0.113.99 的成功登录，无法确认失陷状态；缺少数据库审计日志以排除后续数据泄露；建议人工审批后执行 block_ip_short_term 处置。",
+  "victim_asset": "web-prod-01"
+}

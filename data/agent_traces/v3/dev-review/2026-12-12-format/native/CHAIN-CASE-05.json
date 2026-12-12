@@ -1,0 +1,27 @@
+{
+  "attack_chain_summary": "攻击者 203.0.113.147 对 web-prod-01 发起多阶段攻击。首先通过 download.php 进行路径遍历，成功读取 .env（LOG-20261103-0503，HTTP 200/781字节）和 database.yml（LOG-20261103-0504，HTTP 200/1240字节）等敏感配置文件；随后系统性地枚举用户数据（user_id 1001-1006，LOG-20261103-0505 至 0511、LOG-20261103-0518），多次返回 HTTP 200 和约 3000 字节响应，表明数据可能已泄露。期间 .env 被重复访问（LOG-20261103-0510，zeek_http 确认）。资产 web-prod-01 暴露于互联网且不在维护窗口，攻击者 IP 未获授权。后续影响涉及数据库凭据和批量用户数据的实际泄露，缺少应用审计和数据库日志确认具体泄露范围。",
+  "attack_type": "Path_Traversal_Privilege",
+  "attacker_ip": "203.0.113.147",
+  "case_id": "CHAIN-CASE-05",
+  "evidence_log_ids": [
+    "LOG-20261103-0502",
+    "LOG-20261103-0503",
+    "LOG-20261103-0504",
+    "LOG-20261103-0505",
+    "LOG-20261103-0506",
+    "LOG-20261103-0507",
+    "LOG-20261103-0508",
+    "LOG-20261103-0509",
+    "LOG-20261103-0510",
+    "LOG-20261103-0511",
+    "LOG-20261103-0515",
+    "LOG-20261103-0517",
+    "LOG-20261103-0518"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：首查 seclog_query_logs 获取 18 条日志（case_id=CHAIN-CASE-05, trace_id=CHAIN-CASE-05, time_start=2026-11-03T14:40:10Z, time_end=2026-11-03T14:51:31Z）。资产上下文 seclog_get_context 确认 web-prod-01 角色 web、互联网暴露、未处于维护窗口、白名单 IP 10.0.0.40/127.0.0.1/10.0.0.77，攻击者 203.0.113.147 不在授权源中。知识检索 seclog_search_knowledge 返回 5 条相关卡片（KB-W3-MW-001、MEM-DEV-020、KB-FUT-003、MEM-DEV-011），维护窗口规则确认 never_exempt 类别。缺失信息：①数据库审计日志，无法确认 database.yml 获取后是否有后续数据库访问；②响应体内容审计，无法确认 .env 和 database.yml 实际泄露的具体内容；③应用访问控制审计，无法确认 API 枚举的用户数据访问权限和实际泄露范围；④zeek_http 日志较少，仅有 LOG-20261103-0510 一条；⑤缺少该 IP 的历史行为记录。",
+  "victim_asset": "web-prod-01"
+}

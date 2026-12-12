@@ -1,0 +1,22 @@
+{
+  "attack_chain_summary": "2026-11-27T03:10:00Z 至 03:13:00Z，来源 IP 45.155.205.140 对生产 Web 前端资产 web-prod-01 实施了多阶段攻击：先通过 /.git/config 探测（LOG-20261127-2401），随后发起路径遍历尝试读取 /etc/passwd 和 /etc/shadow，初始请求被 403 拦截（LOG-20261127-2402、2403），但攻击者使用 URL 编码变体（/.%2e/ 和 %2e%2e/）成功读取 /etc/passwd 并返回 1180 字节响应（LOG-20261127-2404、2405），同时 zeek_http 日志（LOG-20261127-2407）独立印证了相同路径遍历请求返回 200。攻击者进一步通过 CGI 端点 /cgi-bin/../../bin/sh 执行命令（payload 含 id 命令，LOG-20261127-2406 返回 200），随后 zeek_conn 记录（LOG-20261127-2408）显示该源建立持续 12.6 秒、出站 9400 字节的大量数据传输会话，疑似后续利用行为。资产不在维护窗口内（UTC 03:10 对应 UTC+8 11:10），攻击源不在白名单。",
+  "attack_type": "Path_Traversal_Privilege_After_Scan",
+  "attacker_ip": "45.155.205.140",
+  "case_id": "CHAIN-CASE-24",
+  "evidence_log_ids": [
+    "LOG-20261127-2401",
+    "LOG-20261127-2402",
+    "LOG-20261127-2403",
+    "LOG-20261127-2404",
+    "LOG-20261127-2405",
+    "LOG-20261127-2406",
+    "LOG-20261127-2407",
+    "LOG-20261127-2408"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：1）首查 seclog_query_logs（case_id=CHAIN-CASE-24, trace_id=CHAIN-CASE-24, time_start=2026-11-27T03:10:00Z, time_end=2026-11-27T03:38:01Z, limit=100）：返回 18 条，data_source=clickhouse, time_base=absolute, total=18, 无截断。2）资产上下文 web-prod-01：role=web, criticality=high, 维护窗口 UTC+8 02:00-03:30, never_exempt=[sql_injection, malicious_upload, webshell_access], 攻击时间 UTC 03:10 对应 UTC+8 11:10 不在窗口内, 攻击源不在白名单。3）资产上下文 nas-host-01：role=host, 仅授权密钥认证。4）知识检索 seclog_search_knowledge（case_id=CHAIN-CASE-24）：返回知识卡 MEM-DEV-005（路径遍历/URL编码变体核查规则）、KB-SQLI-001（SQL注入）、KB-W3-SQLI-002（双重编码），MEM-DEV-005 与本案路径遍历模式相关但为历史案例规则。5）缺少应用操作审计日志确认 /etc/passwd 实际泄露内容和 CGI 命令执行的具体结果。6）缺少数据库审计日志确认 CGI 执行是否进一步访问后端。7）zeek_conn LOG-20261127-2408 显示 9400 字节出站但无法确认具体传输内容。待核实：路径遍历读取的实际文件内容范围、CGI 命令执行的具体输出、9400 字节出站数据的具体内容。",
+  "victim_asset": "web-prod-01"
+}

@@ -1,0 +1,32 @@
+{
+  "attack_chain_summary": "2026-11-28T02:00:00Z至02:24:01Z 期间，来源 10.0.0.45 使用 ApacheJMeter 对 web-prod-01 发起有序参数遍历请求（/api/order?user_id=1001~1008 与 /api/user?id=1~2），所有请求返回 HTTP 200、响应体正常（约 3KB），无异常载荷或注入迹象；随后 10.0.0.45 通过 SSH 以运维账号 ops_li 成功登录 web-prod-01（LOG-20261128-2610）。其他来源（10.0.0.31、203.0.113.88、10.0.0.44、203.0.113.90、10.0.0.32）均为正常用户浏览流量，无异常 4xx/5xx 或攻击特征。资产维护窗口（02:00-03:30 例行发布与备份）覆盖该时段，日志中所有请求 attack_stage_hint 均为 benign，无 SQL 注入、路径遍历或异常外连证据。综合判断本次调查窗内未见恶意活动。",
+  "attack_type": "none",
+  "attacker_ip": "10.0.0.45",
+  "case_id": "CHAIN-CASE-26",
+  "evidence_log_ids": [
+    "LOG-20261128-2601",
+    "LOG-20261128-2602",
+    "LOG-20261128-2603",
+    "LOG-20261128-2604",
+    "LOG-20261128-2605",
+    "LOG-20261128-2606",
+    "LOG-20261128-2607",
+    "LOG-20261128-2608",
+    "LOG-20261128-2609",
+    "LOG-20261128-2610",
+    "LOG-20261128-2611",
+    "LOG-20261128-2612",
+    "LOG-20261128-2613",
+    "LOG-20261128-2614",
+    "LOG-20261128-2615",
+    "LOG-20261128-2616",
+    "LOG-20261128-2617",
+    "LOG-20261128-2618"
+  ],
+  "is_malicious": false,
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "risk_level": "LOW",
+  "unknown_items": "核查记录：1) seclog_query_logs 首查返回 18 条完整日志（total=18，无截断），来源 nginx_access（15条）和 zeek_conn（2条）及 auth_log（1条）。2) seclog_search_knowledge 返回 5 条知识卡（MEM-DEV-018 暴力破解、MEM-DEV-009 授权扫描、MEM-DEV-020 SQL注入/路径遍历、MEM-DEV-016 长周期SSH口令），均未匹配本案无攻击行为的特征。3) seclog_get_context 获取 web-prod-01 资产上下文，维护窗口 02:00-03:30 UTC 允许 deploy/backup/restart，10.0.0.45 不在处置白名单（whitelisted_ips 为 10.0.0.40/127.0.0.1/10.0.0.77）。4) 10.0.0.77 为授权漏洞扫描源（周四 14:00-14:30 UTC），时间/来源均不匹配。缺失日志源：无 nginx_error、数据库审计日志，但现有日志未显示任何攻击痕迹。",
+  "victim_asset": "web-prod-01"
+}

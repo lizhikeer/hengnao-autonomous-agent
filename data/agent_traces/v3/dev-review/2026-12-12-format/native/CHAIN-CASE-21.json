@@ -1,0 +1,30 @@
+{
+  "attack_chain_summary": "来源198.51.100.210于2026-11-25T09:00:10Z至09:08:40Z对web-prod-01实施多阶段攻击链：首先使用dirsearch进行目录枚举（LOG-2101至LOG-2104），随后对/admin/login.php发起5次暴力破解（LOG-2105至LOG-2109），接着用sqlmap执行时间盲注和UNION查询并批量导出users表（LOG-2110至LOG-2112），随后上传up.php webshell并执行命令（LOG-2113至LOG-2114），最终内网主机10.0.0.15向45.77.128.203:4444发起C2外连持续88.2秒（LOG-2116）。资产维护窗口（周四14:00-14:30北京时间）不适用，攻击来源不在白名单，sql_injection与malicious_upload属于never_exempt类别。",
+  "attack_type": "C2_Exfiltration_After_Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan",
+  "attacker_ip": "198.51.100.210",
+  "case_id": "CHAIN-CASE-21",
+  "evidence_log_ids": [
+    "LOG-20261125-2101",
+    "LOG-20261125-2102",
+    "LOG-20261125-2103",
+    "LOG-20261125-2104",
+    "LOG-20261125-2105",
+    "LOG-20261125-2106",
+    "LOG-20261125-2107",
+    "LOG-20261125-2108",
+    "LOG-20261125-2109",
+    "LOG-20261125-2110",
+    "LOG-20261125-2111",
+    "LOG-20261125-2112",
+    "LOG-20261125-2113",
+    "LOG-20261125-2114",
+    "LOG-20261125-2115",
+    "LOG-20261125-2116"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "CRITICAL",
+  "unknown_items": "核查记录：首查seclog_query_logs(case_id=CHAIN-CASE-21,trace_id=CHAIN-CASE-21,window=09:00:10-09:20:01)返回22条日志；按来源分别查询nginx_access(18条)、zeek_conn(2条)、zeek_http(1条)；查询资产上下文web-prod-01确认维护窗口不适用且攻击IP未授权；seclog_search_knowledge返回5张相关安全卡（MEM-DEV-009、KB-W3-SQLI-003、MEM-DEV-012、KB-WSTG-016、KB-W3-SQLI-001）但未命中本案直接记录。缺失数据：无WAF日志、无数据库审计日志、无应用操作审计日志，无法确认SQL注入实际执行结果和users表导出内容的具体泄露范围，无法确认webshell up.php的完整执行历史。",
+  "victim_asset": "web-prod-01"
+}

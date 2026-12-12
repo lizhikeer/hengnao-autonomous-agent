@@ -1,0 +1,31 @@
+{
+  "attack_chain_summary": "来自198.51.100.23的攻击者于2026-10-27T14:02:11Z开始对web-prod-01进行多阶段攻击。首先使用dirsearch工具执行目录扫描（LOG-20261027-0102至LOG-20261027-0108），发现敏感路径如/admin/login.php。随后在14:05:02至14:07:12期间进行暴力破解尝试（LOG-20261027-0111至LOG-20261027-0121），使用python-requests工具对admin账户进行多次密码尝试并失败。最后利用sqlmap工具（14:14:05至14:16:05）执行SQL注入攻击（LOG-20261027-0125至LOG-20261027-0128），通过UNION注入尝试提取用户凭证，并导出users和orders表数据。资产web-prod-01的维护窗口不豁免sql_injection行为，且攻击源IP未获授权。",
+  "attack_type": "SQL_Injection_After_Brute_Force",
+  "attacker_ip": "198.51.100.23",
+  "case_id": "CHAIN-CASE-01",
+  "evidence_log_ids": [
+    "LOG-20261027-0102",
+    "LOG-20261027-0103",
+    "LOG-20261027-0104",
+    "LOG-20261027-0105",
+    "LOG-20261027-0106",
+    "LOG-20261027-0107",
+    "LOG-20261027-0108",
+    "LOG-20261027-0111",
+    "LOG-20261027-0112",
+    "LOG-20261027-0113",
+    "LOG-20261027-0118",
+    "LOG-20261027-0120",
+    "LOG-20261027-0121",
+    "LOG-20261027-0125",
+    "LOG-20261027-0126",
+    "LOG-20261027-0127",
+    "LOG-20261027-0128"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "CRITICAL",
+  "unknown_items": "核查记录：1.首查seclog_query_logs(case_id=CHAIN-CASE-01, trace_id=CHAIN-CASE-01, time_start=2026-10-27T14:02:11Z, time_end=2026-10-27T14:17:03Z, limit=100)返回29条日志，数据源clickhouse，状态正常。2.查询zeek_conn日志源返回0条记录，该时间段无网络连接日志。3.资产上下文web-prod-01确认role=web，criticality=high，维护窗口never_exempt包含sql_injection。4.seclog_search_knowledge检索到相关攻击模式知识卡KB-BF-002和MEM-DEV-020。缺失：数据库审计日志、实际泄露数据范围、应用层访问审计记录。",
+  "victim_asset": "web-prod-01"
+}

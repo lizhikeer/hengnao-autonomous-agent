@@ -11,6 +11,7 @@ from design.hengnao_workflows.platform_nodes import v3_code_evidence_review as r
 from ai_engine.results_schema import validate_results
 from api.asset_context import get_asset_context
 from scripts.build_v3_review_node import build
+from scripts.replay_v3_dev_review import eligible_format_retries
 
 ROOT = Path(__file__).resolve().parents[1]
 FROZEN = ROOT / "data/agent_traces/v3/platform/2026-12-09/week5-final"
@@ -155,18 +156,14 @@ def test_out_of_window_rows_fail_closed(run):
         run(9, lambda a, rows, c: rows[0].update(timestamp="2026-01-01T00:00:00Z"))
 
 
-def test_platform_bundle_rechecks_the_original_model_output(monkeypatch):
+@pytest.fixture
+def bundle(monkeypatch):
     """Exercise the exact node text installed on the independent canvas."""
     monkeypatch.setitem(sys.modules, "runtime", SimpleNamespace(Args=object))
     namespace = {}
     exec(compile(build(), "<node2>", "exec"), namespace)
-    cid = "CHAIN-CASE-10"
-    seed = load(FROZEN / f"{cid}.trace.json")["input"]
-    raw = load(FROZEN / f"{cid}.json")
     manifest = load(ROOT / "data/full_chain_logs/dataset_manifest.json")
-    card = next(c for c in manifest["cases"] if c["case_id"] == cid and c["split"] == "dev")
-    rows = load(ROOT / card["log_file"])
-    verdicts = []
+    rows, verdicts = [], []
 
     def post(path, payload):
         meta = {"mock": False, "backend_available": True, "degraded": False}
@@ -182,7 +179,102 @@ def test_platform_bundle_rechecks_the_original_model_output(monkeypatch):
         return {"verified": True, "triage": payload["results"]}
 
     namespace["_post_json"] = post
-    args = SimpleNamespace(input=SimpleNamespace(seed=json.dumps(seed), input=json.dumps(raw)))
-    out = namespace["handler"](args)["result_key"]
+    def invoke(cid, raw):
+        seed = load(FROZEN / f"{cid}.trace.json")["input"]
+        card = next(c for c in manifest["cases"] if c["case_id"] == cid and c["split"] == "dev")
+        rows[:] = load(ROOT / card["log_file"])
+        args = SimpleNamespace(input=SimpleNamespace(seed=json.dumps(seed), input=raw))
+        return namespace["handler"](args), verdicts
+
+    return invoke
+
+
+def test_platform_bundle_rechecks_the_original_model_output(bundle):
+    cid = "CHAIN-CASE-10"
+    raw = load(FROZEN / f"{cid}.json")
+    response, verdicts = bundle(cid, json.dumps(raw))
+    out = response["result_key"]
     assert verdicts == ["Brute_Force", "none"]
     assert not out["is_malicious"] and out["recommended_action"] == "none"
+
+
+@pytest.mark.parametrize("value", [None, "  "])
+def test_missing_summary_uses_only_verified_citations(bundle, value):
+    cid = "CHAIN-CASE-11"
+    raw = load(FROZEN / f"{cid}.json")
+    raw.pop("attack_chain_summary")
+    if value is not None:
+        raw["attack_chain_summary"] = value
+    response, verdicts = bundle(cid, json.dumps(raw))
+    out = response["result_key"]
+    assert verdicts == ["Brute_Force", "Brute_Force"]
+    assert len(out) == 11 and out["requires_human_approval"]
+    assert "summary_from_evidence" in response["format_audit"]
+    assert raw["evidence_log_ids"][0] in out["attack_chain_summary"]
+    assert "auth_log" in out["attack_chain_summary"] and "zeek_conn" not in out["attack_chain_summary"]
+
+
+def test_fenced_result_with_structured_notes(bundle):
+    cid = "CHAIN-CASE-11"
+    raw = load(FROZEN / f"{cid}.json")
+    raw["unknown_items"] = ["缺少审计", "影响待核实"]
+    text = "```json\n" + json.dumps({"result_key": json.dumps(raw)}) + "\n```"
+    response, _ = bundle(cid, text)
+    assert response["result_key"]["unknown_items"] == "缺少审计。影响待核实"
+
+
+@pytest.mark.parametrize("fault", ["ambiguous", "duplicate", "missing", "empty", "broken"])
+def test_no_guessing_when_decision_or_evidence_is_missing(bundle, fault):
+    cid = "CHAIN-CASE-11"
+    raw = load(FROZEN / f"{cid}.json")
+    text = json.dumps(raw)
+    if fault == "ambiguous":
+        text += "\n" + json.dumps({k: v for k, v in raw.items() if k != "attack_chain_summary"})
+    elif fault == "duplicate":
+        text = '{"is_malicious":false,' + text[1:]
+    elif fault == "missing":
+        del raw["requires_human_approval"]
+        text = json.dumps(raw)
+    elif fault == "empty":
+        raw.update(evidence_log_ids=[], attack_chain_summary="")
+        text = json.dumps(raw)
+    else:
+        text = text[:-1]
+    response, _ = bundle(cid, text)
+    out = response["result_key"]
+    assert out["attack_type"] == "insufficient_evidence" and out["requires_human_approval"]
+    assert out["recommended_action"] == "none" and response["format_audit"]
+
+
+@pytest.mark.parametrize("override", [{"case_id": "other"}, {"evidence_log_ids": ["LOG-19991231-0001"]}])
+def test_no_reconstruction_from_foreign_data(bundle, override):
+    raw = load(FROZEN / "CHAIN-CASE-11.json")
+    raw.pop("attack_chain_summary")
+    raw.update(override)
+    with pytest.raises(ValueError):
+        bundle("CHAIN-CASE-11", raw)
+
+
+def test_format_retry_only_for_absent_object_once(tmp_path):
+    cid = "CHAIN-CASE-11"
+    seed = load(FROZEN / f"{cid}.trace.json")["input"]
+    result = load(FROZEN / f"{cid}.json")
+    result.update(attack_type="insufficient_evidence", is_malicious=False, recommended_action="none",
+                  evidence_log_ids=[], requires_human_approval=True, risk_level="LOW")
+    trace = dict(input=seed, case_id=cid, split="dev", attempts=1, format_audit=["invalid_json"],
+                 model_output_observation={"contains_open_brace": False})
+
+    def eligible():
+        (tmp_path / f"{cid}.json").write_text(json.dumps(result), encoding="utf-8")
+        (tmp_path / f"{cid}.trace.json").write_text(json.dumps(trace), encoding="utf-8")
+        return eligible_format_retries(tmp_path, [{"case_id": cid}])
+
+    assert eligible() == {cid: seed}
+    trace["attempts"] = 2
+    assert not eligible()
+    trace["attempts"] = 1
+    trace["model_output_observation"]["contains_open_brace"] = True
+    assert not eligible()
+    trace["model_output_observation"]["contains_open_brace"] = False
+    result["evidence_log_ids"] = ["LOG-20261117-1102"]
+    assert not eligible()

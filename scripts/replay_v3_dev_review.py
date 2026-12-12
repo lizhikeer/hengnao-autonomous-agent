@@ -95,14 +95,58 @@ def run_case(card, directory, client):
     print(cid, result["attack_type"], receipt["status"], flush=True)
 
 
-def score(directory, cards):
+def eligible_format_retries(directory, cards):
+    """List exact read-only inputs without consulting truth or scores."""
+    eligible = {}
+    for card in cards:
+        cid = card["case_id"]
+        trace = read(directory / f"{cid}.trace.json")
+        result = read(directory / f"{cid}.json")
+        observation = trace.get("model_output_observation", {})
+        if (trace.get("attempts") != 1 or trace.get("format_audit") != ["invalid_json"]
+                or observation.get("contains_open_brace") is not False
+                or result["attack_type"] != "insufficient_evidence" or result["evidence_log_ids"]
+                or result["is_malicious"] or result["recommended_action"] != "none"
+                or result["requires_human_approval"] is not True):
+            continue
+        seed = trace["input"]
+        if (trace["case_id"] != cid or result["case_id"] != cid or trace["split"] != "dev"
+                or seed != read(FROZEN / f"{cid}.trace.json")["input"] or "run_mode" in seed):
+            raise ValueError(f"{cid} 非原始只读输入")
+        eligible[cid] = seed
+    return eligible
+
+
+def check_format_retries(directory, retries, cards):
+    eligible = eligible_format_retries(directory, cards)
+    expected = {f"{cid}{suffix}" for cid in eligible for suffix in (".json", ".trace.json")}
+    if not expected or {p.name for p in retries.glob("*.json")} != expected:
+        raise ValueError("需保留所有符合条件的单次格式重试，不能筛选结果")
+    for cid in eligible:
+        first = read(directory / f"{cid}.trace.json")
+        retry = read(retries / f"{cid}.trace.json")
+        same = ("case_id", "input", "canvas_name", "canvas_version", "canvas_saved_at_display")
+        if (any(first[k] != retry[k] for k in same) or retry["attempts"] != 2
+                or retry["retry_reason"] != "no_json_object" or retry["split"] != "dev"):
+            raise ValueError(f"{cid} 非同版本同输入的单次复验")
+    return eligible
+
+
+def score(directory, cards, retries=None):
+    groups = [("baseline", FROZEN), ("candidate", directory)]
+    eligible = {}
+    if retries is not None:
+        eligible = check_format_retries(directory, retries, cards)
+        groups.append(("with_one_format_retry", retries))
     # Truth is first opened here, after all read-only investigations finish.
-    for label, folder in (("baseline", FROZEN), ("candidate", directory)):
+    for label, folder in groups:
         pairs = []
         for card in cards:
             cid = card["case_id"]
             original = read(ROOT / card["truth_file"])
-            result = read(folder / f"{cid}.json")
+            source = directory if label == "with_one_format_retry" and cid not in eligible else folder
+            result = read(source / f"{cid}.json")
+            validate_results(result)
             ids = {r["log_id"] for r in read(ROOT / card["log_file"]) if r["trace_id"] == cid}
             if result["case_id"] != cid or original["case_id"] != cid or not set(result["evidence_log_ids"]) <= ids:
                 raise ValueError(cid)
@@ -123,11 +167,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New directory for replay or existing directory to score")
     parser.add_argument("--score-only", action="store_true")
+    parser.add_argument("--list-format-retries", action="store_true", help="列出未返回 JSON 的只读复验输入，不运行模型")
+    parser.add_argument("--format-retries", type=Path, help="另行统计同版单次格式重试，保留原始得分")
     opts = parser.parse_args()
     development = dev_cards()
+    if opts.list_format_retries:
+        print(json.dumps(list(eligible_format_retries(opts.output, development).values()), ensure_ascii=False))
+        sys.exit(0)
+    if opts.format_retries and not opts.score_only:
+        parser.error("--format-retries 需配合 --score-only 使用")
     if not opts.score_only:
         opts.output.mkdir(parents=True, exist_ok=False)
         with httpx.Client(base_url=review.BASE_URL, timeout=20, trust_env=False) as client:
             for card in development:
                 run_case(card, opts.output, client)
-    score(opts.output, development)
+    score(opts.output, development, opts.format_retries)

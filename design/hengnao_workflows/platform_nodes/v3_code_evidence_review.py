@@ -46,7 +46,13 @@ def handler(args) -> dict:
 
 def review_triage(seed, triage):
     seed, result = _object(seed), _object(triage)
-    if seed.get("run_mode") or not seed.get("case_id") or seed["case_id"] != result["case_id"]:
+    if seed.get("case_id") != result["case_id"]:
+        raise ValueError("仅接收同案只读评估")
+    return _review_window(seed, result, _window_rows(seed))
+
+
+def _window_rows(seed):
+    if seed.get("run_mode") or not seed.get("case_id"):
         raise ValueError("仅接收同案只读评估")
     query = {k: seed[k] for k in ("case_id", "trace_id", "time_start", "time_end")}
     start, end = _time(query["time_start"]), _time(query["time_end"])
@@ -63,9 +69,13 @@ def review_triage(seed, triage):
                 or row["log_id"] in ids or not start <= _time(row["timestamp"]) < end):
             raise ValueError("日志跨案、越窗或编号无效")
         ids.add(row["log_id"])
-    if not set(result["evidence_log_ids"]) <= ids:
-        raise ValueError("原始引用不属于本次查询")
     rows.sort(key=lambda row: _time(row["timestamp"]))
+    return rows
+
+
+def _review_window(seed, result, rows):
+    if result["case_id"] != seed["case_id"] or not set(result["evidence_log_ids"]) <= {r["log_id"] for r in rows}:
+        raise ValueError("原始引用不属于本次查询")
     if result["evidence_log_ids"]:
         context = _post_json("/tools/get_context", {
             "asset_id": result["victim_asset"], "at_time": rows[0]["timestamp"],

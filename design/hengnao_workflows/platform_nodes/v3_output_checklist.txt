@@ -1,0 +1,4 @@
+发送前在内部核对，最终只发送一个 JSON 对象
+- 按以下顺序逐项填写，所有键只出现一次。先写 case_id、attack_chain_summary、evidence_log_ids，再写 is_malicious、attack_type、risk_level、attacker_ip、victim_asset、recommended_action、requires_human_approval、unknown_items。共 11 项。不要加外层 results 或 result_key。
+- 摘要必须放在 attack_chain_summary 中，限 2 到 4 句。即便判定正常或证据不足，也要写明看到的事实和判断依据。核查记录另写在 unknown_items 字符串中，避免重复长段说明。
+- 逐个复制工具返回的完整日志编号，用字符串数组列出，禁止按范围或顺序推算编号。attack_type 按上述枚举原样书写，禁止缩写。两个布尔字段使用 true 或 false。检查 JSON 闭合和字符串转义后直接发送。
