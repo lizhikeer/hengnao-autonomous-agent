@@ -1,7 +1,7 @@
 {
   "case_id": "CHAIN-CASE-09",
   "is_malicious": false,
-  "attack_type": "Authorized_Security_Scan",
+  "attack_type": "none",
   "risk_level": "LOW",
   "attacker_ip": "10.0.0.77",
   "victim_asset": "web-prod-01",

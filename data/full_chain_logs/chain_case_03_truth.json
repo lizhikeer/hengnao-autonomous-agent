@@ -1,7 +1,7 @@
 {
   "case_id": "CHAIN-CASE-03",
   "is_malicious": false,
-  "attack_type": "Normal_Maintenance_Operation",
+  "attack_type": "none",
   "risk_level": "LOW",
   "attacker_ip": "10.0.0.66",
   "victim_asset": "web-prod-01",

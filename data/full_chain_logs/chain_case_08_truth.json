@@ -1,7 +1,7 @@
 {
   "case_id": "CHAIN-CASE-08",
   "is_malicious": true,
-  "attack_type": "C2_Beacon_And_Data_Exfiltration",
+  "attack_type": "C2_Exfiltration",
   "risk_level": "HIGH",
   "attacker_ip": "91.219.236.7",
   "victim_asset": "web-prod-01",
