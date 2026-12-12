@@ -1,0 +1,24 @@
+{
+  "case_id": "CHAIN-CASE-30",
+  "is_malicious": false,
+  "attack_type": "insufficient_evidence",
+  "risk_level": "LOW",
+  "attacker_ip": "198.51.100.230",
+  "victim_asset": "nas-host-01",
+  "evidence_log_ids": [
+    "LOG-20261201-3001",
+    "LOG-20261201-3002",
+    "LOG-20261201-3003",
+    "LOG-20261201-3004",
+    "LOG-20261201-3005",
+    "LOG-20261201-3006",
+    "LOG-20261201-3007",
+    "LOG-20261201-3011",
+    "LOG-20261201-3009",
+    "LOG-20261201-3013"
+  ],
+  "attack_chain_summary": "198.51.100.230 → nas-host-01。保留认证失败告警并转人工复核。同源只有间隔较长的失败记录，无成功、会话或网络侧旁证。依据为 LOG-20261201-3001、LOG-20261201-3002、LOG-20261201-3003、LOG-20261201-3004、LOG-20261201-3005、LOG-20261201-3006。",
+  "recommended_action": "none",
+  "requires_human_approval": true,
+  "unknown_items": "需补充连接、客户端和账号审计记录，尚不能确认自动化行为或失陷。"
+}

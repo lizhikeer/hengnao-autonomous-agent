@@ -1,0 +1,29 @@
+{
+  "case_id": "CHAIN-CASE-03",
+  "split": "dev",
+  "origin": "hengnao_read_only_candidate",
+  "platform": "恒脑",
+  "canvas_version": 3,
+  "canvas_saved_at_display": "2026-12-12 03:34:35",
+  "input": {
+    "case_id": "CHAIN-CASE-03",
+    "trace_id": "CHAIN-CASE-03",
+    "time_start": "2026-10-29T18:00:05Z",
+    "time_end": "2026-10-29T19:00:01Z",
+    "service_url": "https://seclog.91666.icu:18443"
+  },
+  "started_at_utc": "2026-12-12T09:10:04.934Z",
+  "completion_observed_at_utc": "2026-12-12T09:11:03.516Z",
+  "successful_nodes": [
+    "start",
+    "node0",
+    "node1",
+    "node2",
+    "node5",
+    "end"
+  ],
+  "tool_names_reported_by_node1": [],
+  "evidence_log_id_count": 15,
+  "evidence_ids_match_case_log_pack": true,
+  "attempts": 1
+}

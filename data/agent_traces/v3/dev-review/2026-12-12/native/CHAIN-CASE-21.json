@@ -1,0 +1,30 @@
+{
+  "attack_chain_summary": "2026-11-25T09:00:10Z 至 09:08:40Z，攻击源 198.51.100.210 对 web-prod-01 发起多阶段攻击链：首先使用 dirsearch 工具（LOG-20261125-2101 至 2104）进行目录枚举扫描，发现 /admin/login.php 等路径；随后在 09:02:10Z 至 09:04:10Z 通过 python-requests 对 admin 账号发起 5 次密码暴力破解（LOG-20261125-2105 至 2109），均返回 401；09:05:00Z 起使用 sqlmap 进行 SQL 注入攻击（LOG-20261125-2110 至 2111），包含 SLEEP 时间盲注和 UNION SELECT 查询；09:07:00Z 上传 WebShell up.php（LOG-20261125-2113）并通过 /uploads/up.php?c=id 执行命令（LOG-20261125-2114）；09:08:10Z 起通过 zeek_http 连接至 45.77.128.203（LOG-20261125-2115），随后 web-prod-01 外连至 45.77.128.203:4444 建立 C2 会话（LOG-20261125-2116），持续 88.2 秒。资产 web-prod-01 为维护窗口 never_exempt 资产，sql_injection、malicious_upload、webshell_access 不可豁免。攻击链完整，存在已证实的 WebShell 上传、命令执行及 C2 外连，疑似失陷。",
+  "attack_type": "Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan",
+  "attacker_ip": "198.51.100.210",
+  "case_id": "CHAIN-CASE-21",
+  "evidence_log_ids": [
+    "LOG-20261125-2102",
+    "LOG-20261125-2103",
+    "LOG-20261125-2104",
+    "LOG-20261125-2105",
+    "LOG-20261125-2106",
+    "LOG-20261125-2107",
+    "LOG-20261125-2108",
+    "LOG-20261125-2109",
+    "LOG-20261125-2110",
+    "LOG-20261125-2111",
+    "LOG-20261125-2112",
+    "LOG-20261125-2113",
+    "LOG-20261125-2114",
+    "LOG-20261125-2115",
+    "LOG-20261125-2116",
+    "LOG-20261125-2101"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "CRITICAL",
+  "unknown_items": "缺少数据库层审计日志，实际通过 UNION 查询泄露的用户名和密码数据范围待确认；缺少主机层文件完整性校验和 WebShell 执行结果确认；C2 外连的详细通信内容（上传/下载数据量、具体命令输出）待进一步调查；上传的 up.php 是否包含更完整的后渗透模块待核实；后续是否有横向移动行为待追踪。资产维护窗口中周四 14:00-14:30 的授权扫描来源为 10.0.0.77，与本次攻击源 198.51.100.210 无关。",
+  "victim_asset": "web-prod-01"
+}

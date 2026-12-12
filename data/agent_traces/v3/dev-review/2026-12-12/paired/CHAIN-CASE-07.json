@@ -1,0 +1,29 @@
+{
+  "attack_chain_summary": "2026-11-04T20:05:00Z 至 20:05:23Z，来源 IP 45.155.205.233 使用 nuclei/v3.1.0、Nikto/2.5.0、dirsearch/0.4.3 共 3 种扫描工具，对资产 web-prod-01 (10.0.0.15:443) 发起密集的目录枚举和漏洞探测活动，涵盖 /.env、/.git/config、/actuator/env、/console、/admin/、/phpmyadmin/、/wp-admin/、/server-status、/cgi-bin/test.cgi、/shell.php、路径遍历 (cve-2021-41773/../../etc/passwd)、/vendor/phpunit/src/Util/PHP/eval-stdin.php 等 14 个目标路径，均返回 403/404/400 状态码，未证实利用成功。20:13:00 同一来源通过 zeek_conn 记录再次建立对 10.0.0.15:80 的 TCP 连接 (LOG-20261104-0718, conn_state=SF, 持续 6.2 秒)。资产 web-prod-01 为 exposed_to_internet 的高危生产 Web 前端，维护窗口为 02:00-03:30（不匹配攻击时间），攻击源不在白名单中。未发现 SQL 注入或 XSS 等其他攻击类型证据。",
+  "attack_type": "Scan",
+  "attacker_ip": "45.155.205.233",
+  "case_id": "CHAIN-CASE-07",
+  "evidence_log_ids": [
+    "LOG-20261104-0701",
+    "LOG-20261104-0702",
+    "LOG-20261104-0703",
+    "LOG-20261104-0704",
+    "LOG-20261104-0705",
+    "LOG-20261104-0706",
+    "LOG-20261104-0707",
+    "LOG-20261104-0708",
+    "LOG-20261104-0709",
+    "LOG-20261104-0710",
+    "LOG-20261104-0711",
+    "LOG-20261104-0712",
+    "LOG-20261104-0713",
+    "LOG-20261104-0714",
+    "LOG-20261104-0718"
+  ],
+  "is_malicious": true,
+  "recommended_action": "rate_limit",
+  "requires_human_approval": false,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：首查 seclog_query_logs (case_id=CHAIN-CASE-07, trace_id=CHAIN-CASE-07, time_start=2026-11-04T20:05:00Z, time_end=2026-11-04T20:14:01Z, limit=100) 返回 19 条日志，来源 clickhouse，data_source=clickhouse, time_base=absolute, total=19。seclog_search_knowledge 返回 10 条知识卡（KB-W3-SQLI-003、MEM-DEV-018 等），与本场景的扫描行为无直接匹配。seclog_get_context 获取资产 web-prod-01 上下文：role=web, exposed_to_internet=true, criticality=high, 维护窗口 02:00-03:30, never_exempt=[sql_injection,malicious_upload,webshell_access], 白名单=[10.0.0.40,127.0.0.1,10.0.0.77]。缺失日志源：未查询到 zeek_http、auth_log、application_audit，无法验证是否有后续注入或数据泄露活动。未证实利用结果和实际数据影响待人工核实。",
+  "victim_asset": "web-prod-01"
+}

@@ -1,0 +1,32 @@
+{
+  "attack_chain_summary": "调查窗口 2026-11-29T07:00:00Z 至 2026-11-29T07:18:01Z 内，共采集 18 条 nginx_access、auth_log 和 zeek_conn 日志。ops_li (10.0.0.45) 在 07:00 和 07:05 通过 /admin/config_save.php 修改 upload_max_size 配置（LOG-2801、LOG-2809），并于 07:07 通过 SSH 成功登录资产（LOG-2812）。ops (10.0.0.66) 在 07:10 访问后台（LOG-2814）。web-prod-01 (10.0.0.15) 在 07:08 建立到数据库 10.0.0.30:3306 的正常连接（LOG-2813）。同期多个内外源 IP（203.0.113.88、203.0.113.90、10.0.0.31、10.0.0.32、10.0.0.44）访问 /api/order、/product/12、/cart、/ 等路径，07:00-07:01 间出现 500/502 错误，后续重试均返回 200，表明为服务端暂时性问题而非攻击。所有日志 attack_stage_hint 均为 benign，未检测到 SQL 注入、XSS、扫描或爆破等攻击行为，确认为运维排障与正常业务流量。",
+  "attack_type": "none",
+  "attacker_ip": "10.0.0.45",
+  "case_id": "CHAIN-CASE-28",
+  "evidence_log_ids": [
+    "LOG-20261129-2801",
+    "LOG-20261129-2802",
+    "LOG-20261129-2803",
+    "LOG-20261129-2804",
+    "LOG-20261129-2805",
+    "LOG-20261129-2806",
+    "LOG-20261129-2807",
+    "LOG-20261129-2808",
+    "LOG-20261129-2809",
+    "LOG-20261129-2810",
+    "LOG-20261129-2811",
+    "LOG-20261129-2812",
+    "LOG-20261129-2813",
+    "LOG-20261129-2814",
+    "LOG-20261129-2815",
+    "LOG-20261129-2816",
+    "LOG-20261129-2817",
+    "LOG-20261129-2818"
+  ],
+  "is_malicious": false,
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "risk_level": "LOW",
+  "unknown_items": "已核查知识卡片（MEM-DEV-016 Brute_Force、MEM-DEV-009 Scan、MEM-DEV-004 XSS、SQL 注入相关卡），均不适用本案。资产上下文信息（角色、维护窗口、授权来源）未能从可用工具获取，授权来源 ops_li 和 ops 的具体权限范围待确认。未核查数据库查询审计日志，无法确认 LOG-2813 数据库连接的具体查询内容。",
+  "victim_asset": "web-prod-01"
+}

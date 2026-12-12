@@ -1,0 +1,28 @@
+{
+  "attack_chain_summary": "10.0.0.77 → web-prod-01。探测来自资产配置中的授权来源，逐条时间均在扫描窗口内。未发现独立的会话接管或上传执行证据。依据为 LOG-20261105-0901、LOG-20261105-0917。",
+  "attack_type": "none",
+  "attacker_ip": "10.0.0.77",
+  "case_id": "CHAIN-CASE-09",
+  "evidence_log_ids": [
+    "LOG-20261105-0901",
+    "LOG-20261105-0902",
+    "LOG-20261105-0903",
+    "LOG-20261105-0904",
+    "LOG-20261105-0905",
+    "LOG-20261105-0906",
+    "LOG-20261105-0907",
+    "LOG-20261105-0908",
+    "LOG-20261105-0909",
+    "LOG-20261105-0910",
+    "LOG-20261105-0913",
+    "LOG-20261105-0914",
+    "LOG-20261105-0917",
+    "LOG-20261105-0918"
+  ],
+  "is_malicious": false,
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "risk_level": "LOW",
+  "unknown_items": "扫描请求的响应状态不能证明数据已泄露。",
+  "victim_asset": "web-prod-01"
+}

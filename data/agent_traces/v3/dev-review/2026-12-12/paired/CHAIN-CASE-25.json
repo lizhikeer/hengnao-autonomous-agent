@@ -1,0 +1,28 @@
+{
+  "case_id": "CHAIN-CASE-25",
+  "is_malicious": true,
+  "attack_type": "Brute_Force",
+  "risk_level": "HIGH",
+  "attacker_ip": "203.0.113.99",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261127-2501",
+    "LOG-20261127-2502",
+    "LOG-20261127-2503",
+    "LOG-20261127-2504",
+    "LOG-20261127-2505",
+    "LOG-20261127-2506",
+    "LOG-20261127-2507",
+    "LOG-20261127-2508",
+    "LOG-20261127-2509",
+    "LOG-20261127-2510",
+    "LOG-20261127-2511",
+    "LOG-20261127-2512",
+    "LOG-20261127-2516",
+    "LOG-20261127-2515"
+  ],
+  "attack_chain_summary": "2026-11-27T11:00:05Z 至 11:00:40Z 期间，来源 IP 203.0.113.99 对资产 web-prod-01（10.0.0.15）发动系统性暴力破解攻击。攻击者在 35 秒内按 7 秒间隔依次尝试 zhangsan、lisi、wangwu、zhaoliu、sunqi、zhouba 六个用户名的密码认证，同时在 SSH（auth_log，LOG-2502/2504/2506/2508/2510/2512）和 Web 登录页 /admin/login.php（nginx_access，LOG-2501/2503/2505/2507/2509/2511）两个通道同源并行发起攻击，所有认证均返回 invalid_password 或 HTTP 401 状态码。资产上下文确认 web-prod-01 为互联网暴露的生产 Web 前端（criticality=HIGH），攻击时段不在维护窗口内，来源 IP 不在白名单中，攻击行为未经任何授权。后续 11:00:05Z 至 11:15:00Z 期间的 SSH 登录成功（LOG-2516，来源 10.0.0.66 的 ops 账号）和数据库连接（LOG-2515）均为正常业务流量，与攻击无关联。未发现攻击成功登录或后续利用证据。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "缺少 zeek_conn 中针对该来源 IP 的连接记录以完整确认 SSH 连接的 TCP 层状态；缺少数据库审计日志以排除通过 Web 登录成功后的数据操作；缺少应用层访问审计日志以确认管理员接口在攻击期间是否有其他非暴力破解的探测行为；资产 auth_log 中 dest_ip 字段为 'web-prod-01' 而非 IP 地址 10.0.0.15，需进一步核对主机台账确认 SSH 认证目标与 Web 前端是否为同一物理/虚拟实例。"
+}

@@ -1,0 +1,29 @@
+{
+  "attack_chain_summary": "2026-11-04T20:05:00Z至20:05:23Z，来源45.155.205.233对web-prod-01（10.0.0.15）发起多工具自动化扫描：nuclei/v3.1.0探测敏感文件（/.env、/.git/config、/actuator/env、/vendor/phpunit/src/Util/PHP/eval-stdin.php）、CVE路径遍历（/cve-2021-41773/../../etc/passwd），Nikto/2.5.0枚举后台与常见服务（/console、/admin/、/phpmyadmin/、/wp-admin/、/server-status），dirsearch/0.4.3扫描目录路径（/cgi-bin/test.cgi、/shell.php）。扫描阶段日志编号LOG-20261104-0701至LOG-20261104-0714，产生大量403/404/400响应。20:05:21Z日志LOG-20261104-0713中/CVE-2021-41773/../../etc/passwd为已确认的路径遍历与潜在SQL注入试探（HTTP 400），同一来源后续于20:13:00Z在zeek_conn中再次连接目标80端口（LOG-20261104-0718）。其他来源（10.0.0.31、203.0.113.88、10.0.0.44、10.0.0.32）的正常业务流量经时间对齐后与攻击链路无关，不纳入攻击阶段。资产上下文不可用，无法核对维护窗口与授权白名单。当前证据不足以确认注入成功执行或数据泄露范围。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "attacker_ip": "45.155.205.233",
+  "case_id": "CHAIN-CASE-07",
+  "evidence_log_ids": [
+    "LOG-20261104-0701",
+    "LOG-20261104-0702",
+    "LOG-20261104-0703",
+    "LOG-20261104-0704",
+    "LOG-20261104-0705",
+    "LOG-20261104-0706",
+    "LOG-20261104-0707",
+    "LOG-20261104-0708",
+    "LOG-20261104-0709",
+    "LOG-20261104-0710",
+    "LOG-20261104-0711",
+    "LOG-20261104-0712",
+    "LOG-20261104-0713",
+    "LOG-20261104-0714",
+    "LOG-20261104-0718"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：seclog_query_logs返回19条（nginx_access 17条、zeek_conn 1条），seclog_search_knowledge返回5条知识卡片；资产上下文MCP不可用，无法核对维护窗口、allowed_actions与never_exempt。缺失数据：无数据库审计日志（无法确认注入执行结果与SQL层面影响）、无应用层HTTP详细请求参数（payload_summary为空，无法评估SQL注入载荷具体形式与WAF拦截情况）、无后续数据外传或异常导出的独立日志。实际泄露范围与影响程度待人工补充调查确认。",
+  "victim_asset": "web-prod-01"
+}

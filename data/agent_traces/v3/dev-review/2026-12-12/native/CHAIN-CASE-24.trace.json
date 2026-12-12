@@ -1,0 +1,35 @@
+{
+  "case_id": "CHAIN-CASE-24",
+  "split": "dev",
+  "origin": "hengnao_read_only_candidate",
+  "platform": "恒脑",
+  "canvas_version": 3,
+  "canvas_saved_at_display": "2026-12-12 03:34:35",
+  "input": {
+    "case_id": "CHAIN-CASE-24",
+    "trace_id": "CHAIN-CASE-24",
+    "time_start": "2026-11-27T03:10:00Z",
+    "time_end": "2026-11-27T03:38:01Z",
+    "service_url": "https://seclog.91666.icu:18443"
+  },
+  "started_at_utc": "2026-12-12T09:19:03.214Z",
+  "completion_observed_at_utc": "2026-12-12T09:20:39.579Z",
+  "successful_nodes": [
+    "start",
+    "node0",
+    "node1",
+    "node2",
+    "node5",
+    "end"
+  ],
+  "tool_names_reported_by_node1": [],
+  "evidence_log_id_count": 8,
+  "evidence_ids_match_case_log_pack": true,
+  "attempts": 2,
+  "first_attempt_failure": {
+    "started_at_utc": "2026-12-12T09:17:47.232Z",
+    "completion_observed_at_utc": "2026-12-12T09:18:36.559Z",
+    "node": "node2",
+    "reason": "原始模型类型含未定义枚举 Path_Traversal，服务端拒绝校验。"
+  }
+}

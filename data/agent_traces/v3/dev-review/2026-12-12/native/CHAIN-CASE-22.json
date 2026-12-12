@@ -1,0 +1,24 @@
+{
+  "attack_chain_summary": "198.51.100.66 → web-prod-01。脚本内容提交后，其他来源在同一页面访问，随后原提交来源使用了该用户的同一会话。其后该会话按连续标识访问多个对象，存在越权读取嫌疑。依据为 LOG-20261126-2202、LOG-20261126-2204、LOG-20261126-2205、LOG-20261126-2206、LOG-20261126-2207、LOG-20261126-2208。",
+  "attack_type": "Path_Traversal_Privilege_After_XSS",
+  "attacker_ip": "198.51.100.66",
+  "case_id": "CHAIN-CASE-22",
+  "evidence_log_ids": [
+    "LOG-20261126-2201",
+    "LOG-20261126-2202",
+    "LOG-20261126-2205",
+    "LOG-20261126-2206",
+    "LOG-20261126-2207",
+    "LOG-20261126-2208",
+    "LOG-20261126-2209",
+    "LOG-20261126-2210",
+    "LOG-20261126-2218",
+    "LOG-20261126-2204"
+  ],
+  "is_malicious": true,
+  "recommended_action": "rate_limit",
+  "requires_human_approval": false,
+  "risk_level": "HIGH",
+  "unknown_items": "需核对浏览器审计、会话归属和对象权限，不能仅凭响应确认数据泄露。",
+  "victim_asset": "web-prod-01"
+}
