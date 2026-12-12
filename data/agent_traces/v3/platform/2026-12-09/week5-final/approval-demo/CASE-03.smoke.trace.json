@@ -1,0 +1,16 @@
+{
+  "case_id": "DEMO-BENIGN-03",
+  "trace_id": "CHAIN-CASE-03",
+  "platform": "恒脑",
+  "canvas_revision": "节点更新后的联调草稿，凭据绑定与单选格式修复之前",
+  "input": {
+    "case_id": "DEMO-BENIGN-03",
+    "trace_id": "CHAIN-CASE-03",
+    "time_start": "2026-10-29T18:00:00Z",
+    "time_end": "2026-10-29T19:05:00Z",
+    "run_mode": "approval_demo"
+  },
+  "observed_report_receipt": "no_action",
+  "approval_dialog_observed": false,
+  "client_elapsed_seconds_approx": 100
+}

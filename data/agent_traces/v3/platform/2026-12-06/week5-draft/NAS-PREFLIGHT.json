@@ -1,0 +1,245 @@
+{
+  "origin": "read_only_rest_preflight",
+  "checked_at_utc": "2026-12-06T07:30:50.872888+00:00",
+  "passed": 18,
+  "cases": [
+    {
+      "trace_id": "CHAIN-CASE-13",
+      "time_start": "2026-11-18T03:00:05Z",
+      "time_end": "2026-11-18T03:50:01Z",
+      "ok": true,
+      "split": "holdout_test",
+      "expected_count": 19,
+      "total": 19,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-14",
+      "time_start": "2026-11-18T10:00:05Z",
+      "time_end": "2026-11-18T15:10:01Z",
+      "ok": true,
+      "split": "holdout_test",
+      "expected_count": 19,
+      "total": 19,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-15",
+      "split": "holdout_test",
+      "time_start": "2026-11-19T02:00:05Z",
+      "time_end": "2026-11-19T02:25:06Z",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-16",
+      "split": "holdout_test",
+      "time_start": "2026-11-19T18:05:00Z",
+      "time_end": "2026-11-19T19:00:01Z",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-17",
+      "split": "holdout_test",
+      "time_start": "2026-11-19T06:05:00Z",
+      "time_end": "2026-11-19T06:40:01Z",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-18",
+      "split": "holdout_test",
+      "time_start": "2026-11-20T15:05:00Z",
+      "time_end": "2026-11-20T16:45:01Z",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-19",
+      "time_start": "2026-11-20T07:30:00Z",
+      "time_end": "2026-11-20T08:10:01Z",
+      "ok": true,
+      "split": "holdout_test",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-20",
+      "time_start": "2026-11-21T04:00:05Z",
+      "time_end": "2026-11-21T04:35:01Z",
+      "ok": true,
+      "split": "holdout_test",
+      "expected_count": 14,
+      "total": 14,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-21",
+      "split": "dev",
+      "time_start": "2026-11-25T09:00:10Z",
+      "time_end": "2026-11-25T09:20:01Z",
+      "expected_count": 22,
+      "total": 22,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-22",
+      "time_start": "2026-11-26T10:00:05Z",
+      "time_end": "2026-11-26T10:25:01Z",
+      "ok": true,
+      "split": "dev",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-23",
+      "time_start": "2026-11-26T14:00:05Z",
+      "time_end": "2026-11-26T14:21:01Z",
+      "ok": true,
+      "split": "dev",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-24",
+      "split": "dev",
+      "time_start": "2026-11-27T03:10:00Z",
+      "time_end": "2026-11-27T03:38:01Z",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-25",
+      "split": "dev",
+      "time_start": "2026-11-27T11:00:05Z",
+      "time_end": "2026-11-27T11:15:01Z",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-26",
+      "split": "dev",
+      "time_start": "2026-11-28T02:00:00Z",
+      "time_end": "2026-11-28T02:24:01Z",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-27",
+      "time_start": "2026-11-28T06:00:00Z",
+      "time_end": "2026-11-28T06:21:01Z",
+      "ok": true,
+      "split": "dev",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-28",
+      "time_start": "2026-11-29T07:00:00Z",
+      "time_end": "2026-11-29T07:18:01Z",
+      "ok": true,
+      "split": "dev",
+      "expected_count": 18,
+      "total": 18,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-29",
+      "split": "dev",
+      "time_start": "2026-11-29T14:00:05Z",
+      "time_end": "2026-11-29T14:19:01Z",
+      "expected_count": 16,
+      "total": 16,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    },
+    {
+      "trace_id": "CHAIN-CASE-30",
+      "split": "dev",
+      "time_start": "2026-12-01T20:00:05Z",
+      "time_end": "2026-12-01T21:05:01Z",
+      "expected_count": 14,
+      "total": 14,
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "ids_match": true,
+      "ok": true
+    }
+  ],
+  "retrieval_probe": {
+    "retrieval_mode": "hybrid",
+    "degraded": false,
+    "card_versions": [
+      [
+        "KB-WSTG-005",
+        2
+      ],
+      [
+        "KB-C2-004",
+        4
+      ],
+      [
+        "KB-W3-MW-002",
+        1
+      ],
+      [
+        "KB-W3-BF-001",
+        2
+      ]
+    ]
+  }
+}

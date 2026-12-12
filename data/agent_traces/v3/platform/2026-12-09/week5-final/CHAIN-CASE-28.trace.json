@@ -1,0 +1,69 @@
+{
+  "case_id": "CHAIN-CASE-28",
+  "split": "dev",
+  "platform": "恒脑",
+  "canvas_version": 5,
+  "canvas_saved_at_display": "2026-12-09 23:29:14",
+  "input": {
+    "case_id": "CHAIN-CASE-28",
+    "trace_id": "CHAIN-CASE-28",
+    "time_start": "2026-11-29T07:00:00Z",
+    "time_end": "2026-11-29T07:18:01Z",
+    "service_url": "https://seclog.91666.icu:18443"
+  },
+  "elapsed_seconds": 93.132,
+  "timer_source": "client_elapsed_to_completion_observation",
+  "timer_is_lower_bound": false,
+  "started_at_utc": "2026-12-10T05:17:07.733Z",
+  "completion_observed_at_utc": "2026-12-10T05:18:40.865Z",
+  "tool_names_reported_by_node1": [
+    "seclog_search_knowledge"
+  ],
+  "evidence_ids_match_case_log_pack": true,
+  "evidence_log_id_count": 18,
+  "online_log_preflight_expected_count": 18,
+  "knowledge_snapshot": {
+    "knowledge_cards": 55,
+    "case_memory_cards": 22,
+    "inventory_source": "第 5 周线上同步记录",
+    "retrieval_probe_at_utc": "2026-12-10T04:53:27+00:00",
+    "retrieval_mode": "hybrid",
+    "degraded": false,
+    "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf"
+  },
+  "receipt": {
+    "action": "none",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "CHAIN-CASE-28",
+    "deadline": null,
+    "detail": "本案无需处置。",
+    "evidence_log_ids": [
+      "LOG-20261129-2801",
+      "LOG-20261129-2802",
+      "LOG-20261129-2803",
+      "LOG-20261129-2804",
+      "LOG-20261129-2805",
+      "LOG-20261129-2806",
+      "LOG-20261129-2807",
+      "LOG-20261129-2808",
+      "LOG-20261129-2809",
+      "LOG-20261129-2810",
+      "LOG-20261129-2811",
+      "LOG-20261129-2812",
+      "LOG-20261129-2813",
+      "LOG-20261129-2814",
+      "LOG-20261129-2815",
+      "LOG-20261129-2816",
+      "LOG-20261129-2817",
+      "LOG-20261129-2818"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "no_action",
+    "target": "unknown"
+  }
+}

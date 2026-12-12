@@ -1,0 +1,68 @@
+{
+  "case_id": "CHAIN-CASE-17",
+  "split": "holdout_test",
+  "platform": "恒脑",
+  "canvas_version": 5,
+  "canvas_saved_at_display": "2026-12-09 23:29:14",
+  "input": {
+    "case_id": "CHAIN-CASE-17",
+    "trace_id": "CHAIN-CASE-17",
+    "time_start": "2026-11-19T06:05:00Z",
+    "time_end": "2026-11-19T06:40:01Z",
+    "service_url": "https://seclog.91666.icu:18443"
+  },
+  "elapsed_seconds": 181.502,
+  "timer_source": "client_elapsed_to_completion_observation",
+  "timer_is_lower_bound": false,
+  "started_at_utc": "2026-12-10T04:49:04.914Z",
+  "completion_observed_at_utc": "2026-12-10T04:52:06.416Z",
+  "tool_names_reported_by_node1": [
+    "seclog_query_logs",
+    "seclog_search_knowledge",
+    "seclog_get_context"
+  ],
+  "evidence_ids_match_case_log_pack": true,
+  "evidence_log_id_count": 15,
+  "online_log_preflight_expected_count": 18,
+  "knowledge_snapshot": {
+    "knowledge_cards": 55,
+    "case_memory_cards": 22,
+    "inventory_source": "第 5 周线上同步记录",
+    "retrieval_probe_at_utc": "2026-12-10T04:53:27+00:00",
+    "retrieval_mode": "hybrid",
+    "degraded": false,
+    "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf"
+  },
+  "receipt": {
+    "action": "block_ip",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "CHAIN-CASE-17",
+    "deadline": null,
+    "detail": "只读评估，保留调查建议。",
+    "evidence_log_ids": [
+      "LOG-20261119-1701",
+      "LOG-20261119-1702",
+      "LOG-20261119-1703",
+      "LOG-20261119-1704",
+      "LOG-20261119-1705",
+      "LOG-20261119-1706",
+      "LOG-20261119-1707",
+      "LOG-20261119-1708",
+      "LOG-20261119-1709",
+      "LOG-20261119-1710",
+      "LOG-20261119-1711",
+      "LOG-20261119-1712",
+      "LOG-20261119-1713",
+      "LOG-20261119-1714",
+      "LOG-20261119-1715"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "evaluation_only",
+    "target": "45.155.205.77"
+  }
+}

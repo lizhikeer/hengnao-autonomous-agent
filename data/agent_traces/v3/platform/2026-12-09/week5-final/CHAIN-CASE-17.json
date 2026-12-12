@@ -1,0 +1,29 @@
+{
+  "case_id": "CHAIN-CASE-17",
+  "is_malicious": true,
+  "attack_type": "Malicious_Upload_After_Scan",
+  "risk_level": "CRITICAL",
+  "attacker_ip": "45.155.205.77",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261119-1701",
+    "LOG-20261119-1702",
+    "LOG-20261119-1703",
+    "LOG-20261119-1704",
+    "LOG-20261119-1705",
+    "LOG-20261119-1706",
+    "LOG-20261119-1707",
+    "LOG-20261119-1708",
+    "LOG-20261119-1709",
+    "LOG-20261119-1710",
+    "LOG-20261119-1711",
+    "LOG-20261119-1712",
+    "LOG-20261119-1713",
+    "LOG-20261119-1714",
+    "LOG-20261119-1715"
+  ],
+  "attack_chain_summary": "2026-11-19T06:05:00Z至06:10:00Z，来源10.0.0.77使用Acunetix扫描器对web-prod-01执行了目录枚举（LOG-1701/1702/1706/1707）、SQL注入探测（LOG-1703）、路径遍历探测（LOG-1704）和XSS注入测试（LOG-1705）。虽然10.0.0.77在白名单中且为授权扫描源，但当前时间06:05不在授权窗口14:00-14:30内，且扫描行为超出了vuln_scan/probe的正常范围。随后2026-11-19T06:12:00Z起，来源45.155.205.77通过/upload.php上传恶意shell.php（LOG-1708/1709），并成功执行系统命令id、whoami、cat /etc/passwd（LOG-1710/1711/1713），通过zeek_http观察到对外连接shop.anheng-lab.cn（LOG-1712）。2026-11-19T06:25:00Z，受害主机10.0.0.15主动外连至45.77.128.203:4444，连接持续61.2秒（LOG-1715），为典型C2回连行为。资产web-prod-01的never_exempt策略明确包含malicious_upload和webshell_access，该行为不可豁免。整条攻击链从侦察到植入后门再到C2回连已完整呈现。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：调用seclog_query_logs（case_id=CHAIN-CASE-17, time_start=2026-11-19T06:05:00Z, time_end=2026-11-19T06:40:01Z, trace_id=CHAIN-CASE-17, limit=100）返回18条日志；调用seclog_search_knowledge检索5条知识卡；调用seclog_get_context获取web-prod-01资产上下文。缺失项：1）缺少auth_log中针对web-prod-01的详细认证失败记录，无法排除45.155.205.77在上传前已有凭证窃取行为；2）缺少数据库审计日志，无法确认shell命令执行是否触发了数据库操作或数据导出；3）缺少45.155.205.77和45.77.128.203的威胁情报关联；4）C2回连仅单次记录，实际C2频率和持续性待进一步核实；5）10.0.0.77的扫描行为与45.155.205.77的恶意上传是否同源或存在协同关系待确认。"
+}

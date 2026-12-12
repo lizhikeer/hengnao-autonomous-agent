@@ -1,0 +1,60 @@
+{
+  "platform": "恒脑",
+  "canvas_version": 5,
+  "canvas_save_time_display": "2026-12-09 23:29:14",
+  "response_mode": "enforced",
+  "auth_mode": "token",
+  "runs": [
+    {
+      "input": {
+        "case_id": "DEMO-W5-APPROVE-R2-21",
+        "trace_id": "CHAIN-CASE-21",
+        "time_start": "2026-11-25T09:00:00Z",
+        "time_end": "2026-11-25T09:25:00Z",
+        "run_mode": "approval_demo"
+      },
+      "decision": "A",
+      "trial_started_at_utc": "2026-12-10T04:29:22.513Z",
+      "answer_submitted_at_utc": "2026-12-10T04:31:42.815Z",
+      "receipt": {
+        "status": "EXECUTED",
+        "approval_id": "APR-20261210043140-0002",
+        "deadline": "2026-12-10T05:01:40+00:00",
+        "action_id": "ACT-20261210043148-0001",
+        "expires_at": "2026-12-11T04:31:48+00:00",
+        "mock": true,
+        "executed": false
+      },
+      "status_ledger": {
+        "pending_matched_before_answer": true,
+        "pending_matched_after_answer": false,
+        "active_action_and_expiry_matched": true
+      }
+    },
+    {
+      "input": {
+        "case_id": "DEMO-W5-REJECT-21",
+        "trace_id": "CHAIN-CASE-21",
+        "time_start": "2026-11-25T09:00:00Z",
+        "time_end": "2026-11-25T09:25:00Z",
+        "run_mode": "approval_demo"
+      },
+      "decision": "B",
+      "trial_started_at_utc": "2026-12-10T04:32:19.734Z",
+      "answer_submitted_at_utc": "2026-12-10T04:34:30.767Z",
+      "receipt": {
+        "status": "REJECTED",
+        "approval_id": "APR-20261210043428-0003",
+        "deadline": "2026-12-10T05:04:28+00:00",
+        "mock": true,
+        "executed": false
+      },
+      "status_ledger": {
+        "pending_matched_before_answer": true,
+        "pending_matched_after_answer": false,
+        "active_case_matched": false,
+        "active_delta": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "attack_chain_summary": "2026-11-05T06:00:05Z至06:20:00Z期间，源IP 10.0.0.77使用Acunetix Web Vulnerability Scanner对资产web-prod-01(10.0.0.15)发起多阶段Web攻击。攻击首先进行目录枚举和敏感路径探测(LOG-20261105-0901至0903,0907至0910)，随后尝试SQL注入：/api/user?id=1返回500错误(LOG-20261105-0904)及AND 1=1返回200(LOG-20261105-0905)，并尝试XSS注入：/comment.php POST含script标签(LOG-20261105-0906)。后续观察到长连接(LOG-20261105-0913,持续41.2秒)、数据接口探测(LOG-20261105-0914)及扫描探针二次访问(LOG-20261105-0917)。尽管10.0.0.77在UTC 06:00-06:30(上海时间14:00-14:30)处于安全测试组授权漏洞扫描维护窗口内且为授权源IP，但SQL注入和XSS测试行为超出了授权的vuln_scan和probe动作范围，构成未授权攻击活动。缺少应用审计和数据库审计，实际数据泄露范围待确认。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "attacker_ip": "10.0.0.77",
+  "case_id": "CHAIN-CASE-09",
+  "evidence_log_ids": [
+    "LOG-20261105-0901",
+    "LOG-20261105-0902",
+    "LOG-20261105-0903",
+    "LOG-20261105-0904",
+    "LOG-20261105-0905",
+    "LOG-20261105-0906",
+    "LOG-20261105-0907",
+    "LOG-20261105-0908",
+    "LOG-20261105-0909",
+    "LOG-20261105-0910",
+    "LOG-20261105-0913",
+    "LOG-20261105-0914",
+    "LOG-20261105-0917"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "缺少应用访问审计日志,无法确认SQL注入实际执行结果和数据泄露范围;缺少数据库层面查询日志,无法验证AND 1=1是否成功绕过或提取数据;未观察到明显的批量数据导出接口访问记录;授权扫描动作与实际注入/XSS行为的界限需安全团队人工确认",
+  "victim_asset": "web-prod-01"
+}

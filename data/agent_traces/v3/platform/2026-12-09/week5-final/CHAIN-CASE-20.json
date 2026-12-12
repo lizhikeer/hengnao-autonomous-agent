@@ -1,0 +1,22 @@
+{
+  "case_id": "CHAIN-CASE-20",
+  "is_malicious": true,
+  "attack_type": "SQL_Injection_After_Scan",
+  "risk_level": "HIGH",
+  "attacker_ip": "203.0.113.222",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261121-2001",
+    "LOG-20261121-2002",
+    "LOG-20261121-2003",
+    "LOG-20261121-2004",
+    "LOG-20261121-2005",
+    "LOG-20261121-2006",
+    "LOG-20261121-2013",
+    "LOG-20261121-2007"
+  ],
+  "attack_chain_summary": "同一来源IP 203.0.113.222 在 UTC 2026-11-21 04:00:05 至 04:03:10 时间窗口内对资产 web-prod-01 发起多阶段攻击。第一阶段为敏感路径与数据接口扫描：LOG-20261121-2004 探测 /upload.php 返回 403，LOG-20261121-2005 探测 /api/export?table=users 返回 403。第二阶段为 SQL 注入攻击：LOG-20261121-2001 在 POST /api/login 中注入 payload username=admin&password=' OR 1=1--，返回 500；LOG-20261121-2002 对 /api/user?id=1' 返回 500，存在 SQL 报错回显；LOG-20261121-2003 对 /api/user?id=1 UNION SELECT password FROM users 返回 500，尝试提取用户密码。资产上下文确认 never_exempt 包含 sql_injection，攻击时间不命中维护窗口，来源 IP 不在白名单中。auth_log 中 ops 账号 SSH 登录（LOG-20261121-2006、LOG-20261121-2013）与 zeek_conn 数据库连接（LOG-20261121-2007）为正常运维行为，与攻击无关。缺少数据库审计日志确认实际执行结果与数据泄露范围。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：已调用 seclog_query_logs(case_id=CHAIN-CASE-20, trace_id=CHAIN-CASE-20, time_start=2026-11-21T04:00:05Z, time_end=2026-11-21T04:35:01Z, limit=100) 获取14条日志，data_source=clickhouse, time_base=absolute, total=14；已调用 seclog_search_knowledge 获取4张相关卡片（KB-W3-MW-001、KB-BF-002、MEM-DEV-001、KB-BF-001）；已调用 seclog_get_context 获取 web-prod-01 资产上下文。缺失项：缺少数据库审计日志，SQL 注入实际执行结果与数据泄露范围待确认；缺少 nginx 请求完整 body 以提取原始注入载荷。"
+}
