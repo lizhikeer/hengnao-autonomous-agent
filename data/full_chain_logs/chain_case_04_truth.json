@@ -1,7 +1,7 @@
 {
   "case_id": "CHAIN-CASE-04",
   "is_malicious": true,
-  "attack_type": "Stored_XSS_Session_Hijacking",
+  "attack_type": "XSS",
   "risk_level": "HIGH",
   "attacker_ip": "198.51.100.61",
   "victim_asset": "web-prod-01",

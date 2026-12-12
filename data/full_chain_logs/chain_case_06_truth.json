@@ -1,7 +1,7 @@
 {
   "case_id": "CHAIN-CASE-06",
   "is_malicious": true,
-  "attack_type": "SSH_Brute_Force_Then_Compromise",
+  "attack_type": "Brute_Force",
   "risk_level": "HIGH",
   "attacker_ip": "198.51.100.99",
   "victim_asset": "nas-host-01",

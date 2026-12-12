@@ -57,7 +57,7 @@
       "truth_file": "data/full_chain_logs/chain_case_02_truth.json",
       "log_count": 20,
       "sha256_log": "447072ae4627ecad5b80d51be33459896d0ff595fe5ff9258ca275d3e92001ad",
-      "sha256_truth": "f1fbcbcc956ac8dd6e62896ca630fca14422f483d2f1911b9e3183d834f5ac5f"
+      "sha256_truth": "323ab411d1c54dc662f065db0a0a78b2af08a3fc6f81f56f35bf8acb816c1540"
     },
     {
       "case_id": "CHAIN-CASE-03",
@@ -66,7 +66,7 @@
       "truth_file": "data/full_chain_logs/chain_case_03_truth.json",
       "log_count": 22,
       "sha256_log": "f7aad137f966f507bf86e0abda20293a1780f2156eb166e71565ee5323cbac5c",
-      "sha256_truth": "9c6ed2bf01ba64ff70bdf0a3f3ddc4d1fdcaa7adf51b67aa8dcc0bd51791f50e"
+      "sha256_truth": "dd5aa781ad741d8d95cf398196e75c9f769c8be9f0131ded9cd42c5d9f4cd46e"
     },
     {
       "case_id": "CHAIN-CASE-04",
@@ -75,7 +75,7 @@
       "truth_file": "data/full_chain_logs/chain_case_04_truth.json",
       "log_count": 19,
       "sha256_log": "28fa3034bb6bcacda15bccf8895c3f83f2a738edafb1796cdbd56ef3967540fa",
-      "sha256_truth": "d671993abb3608ad61314ebae3b3d1bf8b08c5c806e76e2bb97e46ef488a7f57"
+      "sha256_truth": "75d80e0322b481d428fca6e12509511565f1d12e47095ae496473ffa551387b8"
     },
     {
       "case_id": "CHAIN-CASE-05",
@@ -84,7 +84,7 @@
       "truth_file": "data/full_chain_logs/chain_case_05_truth.json",
       "log_count": 18,
       "sha256_log": "4213666c37cf043efec6bdfe444a298223c75d64a86c3b98a785717427ef204b",
-      "sha256_truth": "fe9d155acc95e9428cb889ab4821b645e21fb0b5438c84a4ac85481aaa74d52c"
+      "sha256_truth": "0832b830f13705b0dca874568226f80709dd8975c2d23d2adac77eb0beb88848"
     },
     {
       "case_id": "CHAIN-CASE-06",
@@ -93,7 +93,7 @@
       "truth_file": "data/full_chain_logs/chain_case_06_truth.json",
       "log_count": 21,
       "sha256_log": "7d5e42536530af02e08119998c7ff1de7e4cdefe8be8d73d749d7cb4b60a5e88",
-      "sha256_truth": "e718dcc6cf68e54888e681bf4e5c8a5df3c66643376cc1e59b9b75cea4eea07a"
+      "sha256_truth": "1f8516bf002e209a83f9cdffc774014052aaaa192aa55de9eddf37eb4fa8b515"
     },
     {
       "case_id": "CHAIN-CASE-07",
@@ -102,7 +102,7 @@
       "truth_file": "data/full_chain_logs/chain_case_07_truth.json",
       "log_count": 19,
       "sha256_log": "28636b2660be5008021b461a456c02dd6eeadd9c5322eb12dae9645b648d33b9",
-      "sha256_truth": "1661491ff0854d0d3a287215da222aaefe2b47d0f7345823c67cb0a610a5a86d"
+      "sha256_truth": "caecd3515ce4d20316d5f8b7215dd309261aef82ab125e44ed7249d3eaf2b48a"
     },
     {
       "case_id": "CHAIN-CASE-08",
@@ -111,7 +111,7 @@
       "truth_file": "data/full_chain_logs/chain_case_08_truth.json",
       "log_count": 17,
       "sha256_log": "37413f55858bb504a12dd8f3d9e9c98d4057dfe722b927cdca552690026bd7f7",
-      "sha256_truth": "4461fe4eef05ca8bbcb3760d2bb0e51d181a1e17562203716e703ae9ca48efe1"
+      "sha256_truth": "ddfd492e86dbfe719ce2a780a559c6391630b58692dbec21d685d49714c9eb12"
     },
     {
       "case_id": "CHAIN-CASE-09",
@@ -120,7 +120,7 @@
       "truth_file": "data/full_chain_logs/chain_case_09_truth.json",
       "log_count": 19,
       "sha256_log": "758384e7e671f65c856ac33c04eb4a33e9942dc54bce4b9992eb9b8f77ad3c0c",
-      "sha256_truth": "0aa31de6e153ced35412b3c79d6298f6f4aacd5018f2ba678f37362e5dea85a5"
+      "sha256_truth": "5160d0e6bf467774d8796f54871793501311839c4bf7f96e7bcd5cc1071dd2db"
     },
     {
       "case_id": "CHAIN-CASE-10",
@@ -129,7 +129,7 @@
       "truth_file": "data/full_chain_logs/chain_case_10_truth.json",
       "log_count": 16,
       "sha256_log": "f2804dcca94f16a29f95ed9e8464806e32f60e9814375b0710c864ae29531be5",
-      "sha256_truth": "37aaa7b3318a806dbeaab10f1a8ed6ddd48728be593ce6bcac2efc500ae9a52a"
+      "sha256_truth": "9cc0924e9823bbbb77be74ad2f4de3c9b9897dd2cc10e0db3cda35f045cd270b"
     },
     {
       "case_id": "CHAIN-CASE-11",

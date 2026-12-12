@@ -1,7 +1,7 @@
 {
   "case_id": "CHAIN-CASE-05",
   "is_malicious": true,
-  "attack_type": "Path_Traversal_And_IDOR",
+  "attack_type": "Path_Traversal_Privilege",
   "risk_level": "HIGH",
   "attacker_ip": "203.0.113.147",
   "victim_asset": "web-prod-01",

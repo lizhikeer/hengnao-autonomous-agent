@@ -1,7 +1,7 @@
 {
   "case_id": "CHAIN-CASE-02",
   "is_malicious": true,
-  "attack_type": "Webshell_Upload_And_C2_Callback",
+  "attack_type": "C2_Exfiltration_After_Malicious_Upload",
   "risk_level": "HIGH",
   "attacker_ip": "203.0.113.45",
   "victim_asset": "web-prod-01",

@@ -1,7 +1,7 @@
 {
   "case_id": "CHAIN-CASE-07",
   "is_malicious": true,
-  "attack_type": "Vulnerability_Scanning_Attempt",
+  "attack_type": "Scan",
   "risk_level": "MEDIUM",
   "attacker_ip": "45.155.205.233",
   "victim_asset": "web-prod-01",
