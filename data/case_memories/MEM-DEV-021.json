@@ -1,11 +1,11 @@
 {
   "schema_version": "1.1",
   "tenant_id": "default",
-  "version": 1,
+  "version": 2,
   "card_id": "MEM-DEV-021",
   "card_type": "verified_error_revision",
-  "title": "同一会话 ID 同时出现合法管理员与外部来源：证据必须按来源地址拆分",
-  "summary": "存储型 XSS 提交后，同一个 session_id 先由内网管理员主机正常使用，随后从外部地址复用。归档的 V2 输出把管理员自己的后台浏览请求也列入攻击证据，并只标为 XSS，没有写出会话复用。需要以来源地址、客户端特征和时间顺序拆分两类请求。",
+  "title": "同一管理员会话出现两个来源时，区分日常浏览与异常复用",
+  "summary": "按会话、来源和客户端重建访问顺序。将管理员浏览记录作为对照，单独核查来源变化后的敏感操作。",
   "investigation_goal": "同一 session_id 下的请求，哪些来自合法管理员，哪些来自外部来源的会话复用？",
   "trigger_conditions": [
     "存储型 XSS 提交之后，同一 session_id 在数分钟内出现两个不同的来源地址。",
@@ -30,7 +30,8 @@
         "action_or_method",
         "uri_or_target",
         "status_code",
-        "bytes_out"
+        "bytes_out",
+        "user_agent"
       ],
       "purpose": "逐条核对每条请求的来源、状态码和响应大小，再决定它能证明什么。",
       "if_missing": "列出缺失日志源和字段，保留未知项，不用单条记录推断未观察到的阶段。"
@@ -42,12 +43,11 @@
       "data_ids": [
         "D1"
       ],
-      "condition": "session sess-a91c 的请求先来自 10.0.0.45（Windows/Chrome 120），09:17:00 起来自 198.51.100.61（Linux/Chrome 119），账号都是 ops_li。",
-      "conclusion": "09:15 至 09:16:30 来自 10.0.0.45 的后台浏览属于合法管理员自己的操作；09:17:00 起来自 198.51.100.61 的请求才是会话复用。",
-      "next_step": "证据列表只放外部来源的复用请求，以及管理员加载含载荷页面的触发请求；合法管理员的其他请求单独标注为正常。",
+      "condition": "同一账号和会话在短时间内切换来源及客户端。",
+      "conclusion": "存在跨来源复用迹象。代理切换、会话迁移和账号授权情况会影响归因。",
+      "next_step": "结合常用设备、可信代理和授权记录解释来源变化，保留正常请求作为对照。",
       "source_ids": [
         "SRC-TRACE",
-        "SRC-TRUTH",
         "SRC-LOGS"
       ]
     },
@@ -56,19 +56,17 @@
       "data_ids": [
         "D1"
       ],
-      "condition": "外部来源在复用会话后访问用户列表、导出接口并提交角色修改请求。",
-      "conclusion": "已观察到会话复用及后续敏感操作请求；cookie 如何被取得、导出内容和角色变更是否生效，需浏览器侧或应用审计确认。",
-      "next_step": "在未确认项中写明窃取方式与实际影响，处置只提交人工审批。",
+      "condition": "来源变化后，同一会话访问后台敏感接口。",
+      "conclusion": "可确认敏感请求发生，令牌获取方式及实际业务影响仍需核实。",
+      "next_step": "用应用审计核实导出范围与角色变更结果，缺少审计时记录为待核。",
       "source_ids": [
         "SRC-TRACE",
-        "SRC-TRUTH",
         "SRC-LOGS"
       ]
     }
   ],
   "applicability_limits": [
-    "本卡来自项目开发集场景的本地归档回放，不代表恒脑平台实跑。",
-    "仅适用于本卡所列现象和已核验的数据范围；不得把单一字段、阶段标签或 HTTP 状态码当作充分结论。"
+    "结合当前资产的授权记录核实身份和目标。历史案例只提供查证步骤。"
   ],
   "attack_category": "XSS",
   "related_attack_categories": [
@@ -91,13 +89,13 @@
     "外部来源访问后台用户列表、导出或角色修改接口。"
   ],
   "investigation_steps": [
-    "按 session_id 汇总全部请求，并以来源地址分组。",
-    "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。",
-    "只把外部来源组的请求和管理员加载含载荷页面的触发请求列入证据，其余合法请求另行标注。",
-    "核对外部来源组是否访问导出和角色修改接口，并在未确认项写明实际影响待审计。"
+    "按账号和会话排列请求，分别列出各来源的客户端、访问时间和操作。",
+    "结合常用设备、可信代理和授权记录解释来源变化，保留正常请求作为对照。",
+    "把异常来源的会话复用、导出和角色修改请求分别关联到具体日志。",
+    "用应用审计核实导出范围与角色变更结果，缺少审计时记录为待核。"
   ],
-  "recommended_action": "block_ip",
-  "error_revision_note": "归档的 V2 输出判为 XSS，证据 10 条，其中 LOG-20261103-0406 与 0408 是内网 10.0.0.45 上管理员 ops_li 的正常后台浏览（日志阶段标注为 benign），不应列为攻击证据；输出也没有写出会话被外部来源复用。标准答案的攻击类型为 Stored_XSS_Session_Hijacking，证据为 6 条。",
+  "recommended_action": "none",
+  "error_revision_note": "原调查已识别复用迹象，但将日常浏览与可疑操作混列。按来源、客户端和时间拆分证据，说明每条记录支持的具体结论。",
   "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-04.json",
   "sources": [
     {
@@ -105,13 +103,6 @@
       "title": "V2 调查器归档输出（开发集回放）",
       "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-04.json",
       "locator": "attack_type、evidence_log_ids、unknown_items",
-      "accessed_at": "2026-12-05T00:00:00.000Z"
-    },
-    {
-      "source_id": "SRC-TRUTH",
-      "title": "开发场景标准答案卡（开发集）",
-      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/full_chain_logs/chain_case_04_truth.json",
-      "locator": "attack_type、evidence_log_ids、attack_chain_summary",
       "accessed_at": "2026-12-05T00:00:00.000Z"
     },
     {
@@ -129,7 +120,7 @@
   "valid_until": null,
   "dataset_split": "development",
   "created_at": "2026-12-05T00:00:00.000Z",
-  "updated_at": "2026-12-05T00:00:00.000Z",
+  "updated_at": "2026-12-12T00:00:00.000Z",
   "origin": {
     "case_id": "CHAIN-CASE-04",
     "investigation_id": "CHAIN-CASE-04",
@@ -206,61 +197,55 @@
     }
   ],
   "case_details": {
-    "symptom_summary": "同一会话 ID 同时出现合法管理员与外部来源：证据必须按来源地址拆分",
+    "symptom_summary": "同一管理员会话出现两个来源时，区分日常浏览与异常复用",
     "environment_summary": "项目开发集 dataset_replay；V2 调查器本地回放归档；非恒脑平台模型实跑。",
     "investigation_summary": [
-      "按 session_id 汇总全部请求，并以来源地址分组。",
-      "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。",
-      "只把外部来源组的请求和管理员加载含载荷页面的触发请求列入证据，其余合法请求另行标注。",
-      "核对外部来源组是否访问导出和角色修改接口，并在未确认项写明实际影响待审计。"
+      "按账号和会话排列请求，分别列出各来源的客户端、访问时间和操作。",
+      "结合常用设备、可信代理和授权记录解释来源变化，保留正常请求作为对照。",
+      "把异常来源的会话复用、导出和角色修改请求分别关联到具体日志。",
+      "用应用审计核实导出范围与角色变更结果，缺少审计时记录为待核。"
     ],
-    "original_judgement": "XSS（V2 归档输出；证据含 2 条合法管理员后台浏览）",
-    "final_judgement": "存储型 XSS 之后同一会话被外部来源复用并访问后台敏感接口；证据仅含外部来源的复用请求和触发请求，合法管理员请求另行标注。",
+    "original_judgement": "V2 已提示跨来源复用，引用列表同时包含管理员浏览与外部敏感请求。",
+    "final_judgement": "归档日志显示同一管理员会话从另一来源发起敏感请求。管理员的日常浏览只能作为归因对照，实际导出及权限变更待核。",
     "outcome": "confirmed_attack",
     "risk_level": "high",
     "dimension_labels": {
-      "diagnosis": "incorrect",
+      "diagnosis": "correct",
       "evidence": "incorrect",
       "response": "not_applicable"
     },
-    "error_reason": "归档的 V2 输出判为 XSS，证据 10 条，其中 LOG-20261103-0406 与 0408 是内网 10.0.0.45 上管理员 ops_li 的正常后台浏览（日志阶段标注为 benign），不应列为攻击证据；输出也没有写出会话被外部来源复用。标准答案的攻击类型为 Stored_XSS_Session_Hijacking，证据为 6 条。",
+    "error_reason": "原调查已识别复用迹象，但将日常浏览与可疑操作混列。按来源、客户端和时间拆分证据，说明每条记录支持的具体结论。",
     "corrected_steps": [
-      "按 session_id 汇总全部请求，并以来源地址分组。",
-      "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。",
-      "只把外部来源组的请求和管理员加载含载荷页面的触发请求列入证据，其余合法请求另行标注。",
-      "核对外部来源组是否访问导出和角色修改接口，并在未确认项写明实际影响待审计。"
+      "按账号和会话排列请求，分别列出各来源的客户端、访问时间和操作。",
+      "结合常用设备、可信代理和授权记录解释来源变化，保留正常请求作为对照。",
+      "把异常来源的会话复用、导出和角色修改请求分别关联到具体日志。",
+      "用应用审计核实导出范围与角色变更结果，缺少审计时记录为待核。"
     ],
     "lessons": [
-      "同一账号或会话 ID 不等于同一个人：先按来源地址和客户端特征拆开，再判断谁是攻击者。",
-      "把合法操作列入攻击证据会稀释证据，也会误导后续处置范围。"
+      "原调查已识别复用迹象，但将日常浏览与可疑操作混列。按来源、客户端和时间拆分证据，说明每条记录支持的具体结论。"
     ],
     "investigation_trace": [
       {
         "step_id": "S1",
         "question": "同一 session_id 下的请求，哪些来自合法管理员，哪些来自外部来源的会话复用？",
-        "action": "按 session_id 汇总全部请求，并以来源地址分组。",
+        "action": "按账号和会话排列请求，分别列出各来源的客户端、访问时间和操作。",
         "evidence_ids": [
           "E0406",
           "E0408",
-          "E0409",
-          "E0410",
-          "E0411",
-          "E0412"
+          "E0409"
         ],
         "rule_ids": [
           "R1"
         ],
         "observation": "session sess-a91c 的请求先来自 10.0.0.45（Windows/Chrome 120），09:17:00 起来自 198.51.100.61（Linux/Chrome 119），账号都是 ops_li。",
-        "conclusion": "09:15 至 09:16:30 来自 10.0.0.45 的后台浏览属于合法管理员自己的操作；09:17:00 起来自 198.51.100.61 的请求才是会话复用。",
-        "next_step": "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。"
+        "conclusion": "存在跨来源复用迹象。代理切换、会话迁移和账号授权情况会影响归因。",
+        "next_step": "结合常用设备、可信代理和授权记录解释来源变化，保留正常请求作为对照。"
       },
       {
         "step_id": "S2",
         "question": "同一 session_id 下的请求，哪些来自合法管理员，哪些来自外部来源的会话复用？",
-        "action": "对比各来源组的 User-Agent、起止时间和访问的接口，判定哪一组是合法使用者。",
+        "action": "把异常来源的会话复用、导出和角色修改请求分别关联到具体日志。",
         "evidence_ids": [
-          "E0406",
-          "E0408",
           "E0409",
           "E0410",
           "E0411",
@@ -270,8 +255,8 @@
           "R2"
         ],
         "observation": "外部来源在复用会话后访问用户列表、导出接口并提交角色修改请求。",
-        "conclusion": "已观察到会话复用及后续敏感操作请求；cookie 如何被取得、导出内容和角色变更是否生效，需浏览器侧或应用审计确认。",
-        "next_step": "只把外部来源组的请求和管理员加载含载荷页面的触发请求列入证据，其余合法请求另行标注。"
+        "conclusion": "可确认敏感请求发生，令牌获取方式及实际业务影响仍需核实。",
+        "next_step": "用应用审计核实导出范围与角色变更结果，缺少审计时记录为待核。"
       }
     ],
     "verification": {

@@ -1,0 +1,43 @@
+{
+  "checked_at": "2026-12-13T01:11:36+00:00",
+  "manifest_sha256": {
+    "knowledge_cards": "265b7d12479ece1fb0523313051222c8c81d2cd6864c5e4ba77a601a4a9901c3",
+    "case_memories": "099c068ae363f5332ab78e33150fb0c90bb498a59210632254de49ad9135feda"
+  },
+  "expected_count": 77,
+  "source_counts": {
+    "security_knowledge": 55,
+    "verified_error_revision": 18,
+    "verified_correct_case": 4
+  },
+  "evidence": {
+    "dataset_manifest_sha256": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "development_cases_used": 12,
+    "holdout_cases_excluded": 8,
+    "verified_log_references": 85,
+    "references_by_card": {
+      "MEM-DEV-001": 4,
+      "MEM-DEV-002": 3,
+      "MEM-DEV-003": 3,
+      "MEM-DEV-004": 3,
+      "MEM-DEV-005": 3,
+      "MEM-DEV-006": 5,
+      "MEM-DEV-007": 2,
+      "MEM-DEV-008": 5,
+      "MEM-DEV-009": 3,
+      "MEM-DEV-010": 3,
+      "MEM-DEV-011": 2,
+      "MEM-DEV-012": 3,
+      "MEM-DEV-013": 3,
+      "MEM-DEV-014": 3,
+      "MEM-DEV-015": 3,
+      "MEM-DEV-016": 10,
+      "MEM-DEV-017": 5,
+      "MEM-DEV-018": 4,
+      "MEM-DEV-019": 4,
+      "MEM-DEV-020": 4,
+      "MEM-DEV-021": 6,
+      "MEM-DEV-022": 4
+    }
+  }
+}

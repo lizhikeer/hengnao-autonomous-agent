@@ -1,12 +1,12 @@
 {
   "schema_version": "1.1",
   "tenant_id": "default",
-  "version": 1,
+  "version": 2,
   "card_id": "MEM-DEV-022",
   "card_type": "verified_error_revision",
-  "title": "目录遍历请求被 403 拦截与编码变体读取成功要分开：被拦截请求不作读取证据",
-  "summary": "同一来源先用明文 ../ 读取 /etc/passwd 被 403 拦截（响应 153 字节），改用 %2f 编码后读取 .env 返回 200（781 字节）。归档的 V2 输出把两次被拦截请求和成功请求并列为证据。被拦截请求只证明尝试，成功读取需看状态码和响应大小。",
-  "investigation_goal": "目录遍历请求里，哪些只是被拦截的尝试，哪些得到了有内容的响应？",
+  "title": "目录遍历请求同时返回 403 和 200 时，核实文件读取结果",
+  "summary": "按请求分别核对响应与文件访问审计。拒绝响应支持尝试被拦截，成功状态和响应大小变化只能定位需要复核的请求。",
+  "investigation_goal": "哪些请求遭拒，哪些请求有证据表明返回了受保护的文件内容？",
   "trigger_conditions": [
     "download.php 的 file 参数含 ../ 或 %2f 等路径跳转字符。",
     "同一来源既有 403 响应，也有 200 响应且字节数明显大于拦截页。",
@@ -42,12 +42,11 @@
       "data_ids": [
         "D1"
       ],
-      "condition": "明文 ../../../../etc/passwd 与 etc%2fshadow 的请求都返回 403，响应均为 153 字节。",
-      "conclusion": "这两条只说明遍历被尝试并被拦截，不能证明文件内容被读取，也不能计入成功读取的证据。",
-      "next_step": "作为被拦截的尝试单独记录，并保留来源与时间。",
+      "condition": "请求访问受限目录，服务端返回拒绝响应。",
+      "conclusion": "该请求可作为遍历尝试及拒绝响应的证据。",
+      "next_step": "把拒绝响应作为尝试证据，单独列出返回成功状态的请求。",
       "source_ids": [
         "SRC-TRACE",
-        "SRC-TRUTH",
         "SRC-LOGS"
       ]
     },
@@ -56,23 +55,21 @@
       "data_ids": [
         "D1"
       ],
-      "condition": "编码后的 ..%2f 请求读取 .env 与 config/database.yml 返回 200，响应分别为 781 与 1240 字节。",
-      "conclusion": "服务器返回了有内容的响应，编码变体绕过了拦截；返回内容是否含真实凭据需用文件审计或响应留存确认。",
-      "next_step": "把成功响应的请求列为证据，并在未确认项写明泄露内容待核。",
+      "condition": "同源相关请求返回成功状态且响应大小变化。",
+      "conclusion": "需要核实响应和目标文件的对应关系，当前证据只支持观察到响应差异。",
+      "next_step": "核对实际解析路径、访问授权及文件读取审计，排除统一错误页与登录页。",
       "source_ids": [
         "SRC-TRACE",
-        "SRC-TRUTH",
         "SRC-LOGS"
       ]
     }
   ],
   "applicability_limits": [
-    "本卡来自项目开发集场景的本地归档回放，不代表恒脑平台实跑。",
-    "仅适用于本卡所列现象和已核验的数据范围；不得把单一字段、阶段标签或 HTTP 状态码当作充分结论。"
+    "结合当前资产的授权记录核实身份和目标。历史案例只提供查证步骤。"
   ],
   "attack_category": "Path_Traversal",
   "related_attack_categories": [
-    "IDOR"
+    "Path_Traversal_Privilege"
   ],
   "mitre_id": null,
   "applicable_log_sources": [
@@ -80,10 +77,10 @@
   ],
   "keywords": [
     "目录遍历",
-    "403 拦截",
-    "URL 编码绕过",
-    "成功读取",
-    "证据精度"
+    "拒绝响应",
+    "文件读取",
+    "响应正文",
+    "文件审计"
   ],
   "key_indicators": [
     "download.php 的 file 参数含 ../ 或 %2f 等路径跳转字符。",
@@ -91,13 +88,13 @@
     "请求目标指向 .env、配置文件或系统账号文件。"
   ],
   "investigation_steps": [
-    "筛出 file 参数含路径跳转字符的全部请求，按状态码分为被拦截与有响应两组。",
-    "对比被拦截响应与有响应请求的字节数，确认两组的差异。",
-    "只把有内容响应的请求列入成功读取证据，被拦截的请求另行记为尝试。",
-    "核对 .env 与数据库配置中的凭据是否需轮换，并在未确认项写明内容待核。"
+    "按来源、目标、路径和时间关联遍历请求，逐条记录状态码与响应字节数。",
+    "把拒绝响应作为尝试证据，单独列出返回成功状态的请求。",
+    "核对实际解析路径、访问授权及文件读取审计，排除统一错误页与登录页。",
+    "用响应留存或应用审计确认实际返回内容。缺少佐证时，将文件读取与凭据泄露标为待核。"
   ],
-  "recommended_action": "block_ip",
-  "error_revision_note": "归档的 V2 输出把 LOG-20261103-0502 与 0515（均为 403、153 字节的被拦截请求）和 0503、0504、0510 的成功读取并列为证据，并将攻击类型写为 Path_Traversal_Privilege。标准答案类型为 Path_Traversal_And_IDOR，证据 5 条，不含这两条被拦截请求。",
+  "recommended_action": "none",
+  "error_revision_note": "原调查将拒绝请求和成功响应放在同一证据列表。逐条标明请求结果，凭文件访问审计或已留存的响应内容确认影响。",
   "source_reference": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-05.json",
   "sources": [
     {
@@ -105,13 +102,6 @@
       "title": "V2 调查器归档输出（开发集回放）",
       "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/agent_traces/v2/CHAIN-CASE-05.json",
       "locator": "attack_type、evidence_log_ids、unknown_items",
-      "accessed_at": "2026-12-05T00:00:00.000Z"
-    },
-    {
-      "source_id": "SRC-TRUTH",
-      "title": "开发场景标准答案卡（开发集）",
-      "uri": "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/f83adc6/data/full_chain_logs/chain_case_05_truth.json",
-      "locator": "attack_type、evidence_log_ids、attack_chain_summary",
       "accessed_at": "2026-12-05T00:00:00.000Z"
     },
     {
@@ -129,7 +119,7 @@
   "valid_until": null,
   "dataset_split": "development",
   "created_at": "2026-12-05T00:00:00.000Z",
-  "updated_at": "2026-12-05T00:00:00.000Z",
+  "updated_at": "2026-12-12T00:00:00.000Z",
   "origin": {
     "case_id": "CHAIN-CASE-05",
     "investigation_id": "CHAIN-CASE-05",
@@ -186,68 +176,63 @@
     }
   ],
   "case_details": {
-    "symptom_summary": "目录遍历请求被 403 拦截与编码变体读取成功要分开：被拦截请求不作读取证据",
+    "symptom_summary": "目录遍历请求同时返回 403 和 200 时，核实文件读取结果",
     "environment_summary": "项目开发集 dataset_replay；V2 调查器本地回放归档；非恒脑平台模型实跑。",
     "investigation_summary": [
-      "筛出 file 参数含路径跳转字符的全部请求，按状态码分为被拦截与有响应两组。",
-      "对比被拦截响应与有响应请求的字节数，确认两组的差异。",
-      "只把有内容响应的请求列入成功读取证据，被拦截的请求另行记为尝试。",
-      "核对 .env 与数据库配置中的凭据是否需轮换，并在未确认项写明内容待核。"
+      "按来源、目标、路径和时间关联遍历请求，逐条记录状态码与响应字节数。",
+      "把拒绝响应作为尝试证据，单独列出返回成功状态的请求。",
+      "核对实际解析路径、访问授权及文件读取审计，排除统一错误页与登录页。",
+      "用响应留存或应用审计确认实际返回内容。缺少佐证时，将文件读取与凭据泄露标为待核。"
     ],
     "original_judgement": "Path_Traversal_Privilege（V2 归档输出；证据含 2 条被拦截请求）",
-    "final_judgement": "编码变体绕过拦截后读取了 .env 与数据库配置，被拦截的明文请求只作为尝试单独记录；内容是否泄露凭据需审计确认。",
+    "final_judgement": "同一来源的遍历请求出现拒绝与成功响应。日志可确认探测行为，实际读取结果与凭据暴露范围待核。",
     "outcome": "confirmed_attack",
     "risk_level": "high",
     "dimension_labels": {
-      "diagnosis": "incorrect",
+      "diagnosis": "correct",
       "evidence": "incorrect",
       "response": "not_applicable"
     },
-    "error_reason": "归档的 V2 输出把 LOG-20261103-0502 与 0515（均为 403、153 字节的被拦截请求）和 0503、0504、0510 的成功读取并列为证据，并将攻击类型写为 Path_Traversal_Privilege。标准答案类型为 Path_Traversal_And_IDOR，证据 5 条，不含这两条被拦截请求。",
+    "error_reason": "原调查将拒绝请求和成功响应放在同一证据列表。逐条标明请求结果，凭文件访问审计或已留存的响应内容确认影响。",
     "corrected_steps": [
-      "筛出 file 参数含路径跳转字符的全部请求，按状态码分为被拦截与有响应两组。",
-      "对比被拦截响应与有响应请求的字节数，确认两组的差异。",
-      "只把有内容响应的请求列入成功读取证据，被拦截的请求另行记为尝试。",
-      "核对 .env 与数据库配置中的凭据是否需轮换，并在未确认项写明内容待核。"
+      "按来源、目标、路径和时间关联遍历请求，逐条记录状态码与响应字节数。",
+      "把拒绝响应作为尝试证据，单独列出返回成功状态的请求。",
+      "核对实际解析路径、访问授权及文件读取审计，排除统一错误页与登录页。",
+      "用响应留存或应用审计确认实际返回内容。缺少佐证时，将文件读取与凭据泄露标为待核。"
     ],
     "lessons": [
-      "被拦截的请求证明有人在尝试，成功与否要看状态码和响应字节数。",
-      "编码变体得手后，仍要用响应留存或文件审计确认泄露内容，不能直接写成已泄露。"
+      "原调查将拒绝请求和成功响应放在同一证据列表。逐条标明请求结果，凭文件访问审计或已留存的响应内容确认影响。"
     ],
     "investigation_trace": [
       {
         "step_id": "S1",
-        "question": "目录遍历请求里，哪些只是被拦截的尝试，哪些得到了有内容的响应？",
-        "action": "筛出 file 参数含路径跳转字符的全部请求，按状态码分为被拦截与有响应两组。",
+        "question": "哪些请求遭拒，哪些请求有证据表明返回了受保护的文件内容？",
+        "action": "按来源、目标、路径和时间关联遍历请求，逐条记录状态码与响应字节数。",
         "evidence_ids": [
           "E0502",
-          "E0503",
-          "E0504",
           "E0515"
         ],
         "rule_ids": [
           "R1"
         ],
         "observation": "明文 ../../../../etc/passwd 与 etc%2fshadow 的请求都返回 403，响应均为 153 字节。",
-        "conclusion": "这两条只说明遍历被尝试并被拦截，不能证明文件内容被读取，也不能计入成功读取的证据。",
-        "next_step": "对比被拦截响应与有响应请求的字节数，确认两组的差异。"
+        "conclusion": "该请求可作为遍历尝试及拒绝响应的证据。",
+        "next_step": "把拒绝响应作为尝试证据，单独列出返回成功状态的请求。"
       },
       {
         "step_id": "S2",
-        "question": "目录遍历请求里，哪些只是被拦截的尝试，哪些得到了有内容的响应？",
-        "action": "对比被拦截响应与有响应请求的字节数，确认两组的差异。",
+        "question": "哪些请求遭拒，哪些请求有证据表明返回了受保护的文件内容？",
+        "action": "核对实际解析路径、访问授权及文件读取审计，排除统一错误页与登录页。",
         "evidence_ids": [
-          "E0502",
           "E0503",
-          "E0504",
-          "E0515"
+          "E0504"
         ],
         "rule_ids": [
           "R2"
         ],
         "observation": "编码后的 ..%2f 请求读取 .env 与 config/database.yml 返回 200，响应分别为 781 与 1240 字节。",
-        "conclusion": "服务器返回了有内容的响应，编码变体绕过了拦截；返回内容是否含真实凭据需用文件审计或响应留存确认。",
-        "next_step": "只把有内容响应的请求列入成功读取证据，被拦截的请求另行记为尝试。"
+        "conclusion": "需要核实响应和目标文件的对应关系，当前证据只支持观察到响应差异。",
+        "next_step": "核对实际解析路径、访问授权及文件读取审计，排除统一错误页与登录页。"
       }
     ],
     "verification": {
