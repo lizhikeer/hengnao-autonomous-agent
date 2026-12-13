@@ -240,7 +240,7 @@
       "scenario_ids": [
         "CHAIN-CASE-04"
       ],
-      "sha256": "0c6e404c20c42fb0e13c9ddf43564b1d1cae2aeecc7cb0ac8e9562a6a0c17fdd"
+      "sha256": "92bf98d22eccf132983497aa2f01556a5893c24b75129b5041735e93cb96e53e"
     },
     "data/case_memories/MEM-DEV-022.json": {
       "tenant_id": "default",
@@ -251,7 +251,7 @@
       "scenario_ids": [
         "CHAIN-CASE-05"
       ],
-      "sha256": "927832c472e4bf8e2f24169625ba72b142a9b489e33565e0dcf5fc415983d447"
+      "sha256": "c50eea354f7a8bfefe96cfa3f238f10ddacfccbb7835371df19124ac5b2ad6b2"
     }
   }
 }

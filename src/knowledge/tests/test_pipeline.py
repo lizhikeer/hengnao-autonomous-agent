@@ -248,6 +248,17 @@ def test_case_can_be_retrieved_by_either_stage_and_excluded_by_trace(service, mo
                 assert service.search(query, top_k=5, filters=filters) == []
 
 
+def test_file_access_revision_is_visible_across_cases_only(service):
+    folder = PROJECT_ROOT / "data/case_memories"
+    manifest = SourceManifest(folder / "manifest.json", PROJECT_ROOT)
+    service.ingest_files([folder / "MEM-DEV-022.json"], manifest=manifest, reviewed_by="test")
+    filters = {"attack_category": "Path_Traversal_Privilege"}
+    hits = service.search("目录遍历时如何核实读取结果", filters=filters)
+    assert [card["card_id"] for card in hits] == ["MEM-DEV-022"]
+    filters["exclude_scenario_ids"] = ["case_05"]
+    assert not service.search("目录遍历时如何核实读取结果", filters=filters)
+
+
 @pytest.mark.parametrize(
     "reference", ["来源CHAIN-CASE-13记录", "引用LOG-20261120-2001", "chain_case_13_truth.json"]
 )

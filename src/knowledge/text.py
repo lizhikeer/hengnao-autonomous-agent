@@ -47,6 +47,18 @@ def match_query(text: str) -> str:
 
 def expand_query(text: str, *, category: str | None = None) -> str:
     """把调查人员的网络现象描述映射到索引术语，保留原问题及不确定性。"""
+    # 未指定分类时，补充同义术语，保留跨阶段的其他召回候选。
+    if not category:
+        if "ssh" in text.casefold() and any(
+            word in text for word in ("多个用户", "多账号", "多个账户")
+        ):
+            return text + " SSH 多账号认证失败 按来源聚合 认证序列"
+        if any(word in text for word in ("扫描器", "批量探测", "目录枚举")):
+            return text + " 自动化扫描 漏洞探测 侦察 授权范围"
+        if "维护窗口" in text and any(word in text for word in ("授权", "权限", "白名单")):
+            return text + " 运维白名单 行为授权 账号 资产 操作范围"
+        if "数据库" in text and "导出" in text and "请求" in text:
+            return text + " SQL 请求 响应大小 数据导出 影响核验"
     if category == "Brute_Force":
         if any(word in text for word in ("成功", "本人", "接管", "失陷")):
             return text + " 账户接管 有效账户 成功认证 会话行为"
@@ -56,6 +68,10 @@ def expand_query(text: str, *, category: str | None = None) -> str:
         word in text for word in ("耗时", "延迟", "时间盲注", "响应时间")
     ):
         return text + " 时间盲注 请求耗时 数据库审计 响应延迟基线"
+    if category == "Path_Traversal_Privilege" and any(
+        word in text for word in ("对象", "订单", "兑换", "资源编号")
+    ):
+        return text + " 水平越权 IDOR 资源归属 账户权限与授权审计"
     periodic = any(word in text for word in ("定期", "周期", "等间隔", "固定间隔"))
     outbound = any(word in text for word in ("外部", "外连", "出站", "外联", "公网"))
     if periodic and outbound:

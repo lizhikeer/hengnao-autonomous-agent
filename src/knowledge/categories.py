@@ -17,6 +17,8 @@ RELATED_CATEGORIES: dict[str, tuple[str, ...]] = {
     "XSS_RCE": ("XSS", "Command_Injection", "Remote_Code_Execution"),
     "File_Upload_Traversal": ("Malicious_Upload", "Path_Traversal_Privilege"),
     "Path_Traversal_Privilege": (
+        "Path_Traversal",
+        "IDOR",
         "Authorization_Failure",
         "Privilege_Escalation",
     ),
