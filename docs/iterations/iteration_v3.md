@@ -239,6 +239,21 @@ V3 保持正确的案例：dev 01～10 与 V2 完全一致（全部 TP/TN、诊�
 对应报告：`w5_reports/v3_platform_{dev,holdout_firstrun,holdout_followup,all}.md`。
 </details>
 
+### 3.7 邮件通知闭环真实发信核验（W5 完成）
+
+> 环境：`smtplib.SMTP_SSL` → `smtp.qq.com:465`；收件为受控个人测试邮箱（同一账号自发自收），未抄送、未群发任何组员；授权码仅经进程环境变量注入，未写入仓库与提交历史。回执与三封实际发送的 HTML 正文归档于 `docs/iterations/w5_reports/email_verify/`。
+
+| 邮件类型 | 主题 | 投递状态 | 尝试 | 拒收 |
+| --- | --- | --- | ---: | --- |
+| 安全告警（待审批） | `[恒脑告警][HIGH]【待审批】 EVAL-CHAIN-001 SQL_Injection_After_Brute_Force` | `sent` | 1 | 无 |
+| 高危处置审批 | 恒脑高危处置审批（`APR-CHAIN-CASE-01-001` / `block_ip` / `198.51.100.23`） | `sent` | 1 | 无 |
+| 处置解除回执 | 恒脑处置解除回执（`ACT-CHAIN-CASE-01-001`） | `sent` | 1 | 无 |
+
+- 三封均为首次投递成功，`refused_recipients` 为空；核验时间 2026-12-14 22:56:34（UTC+8）。
+- 正文用示例数据（`SAMPLE_ALERT_DATA` / `SAMPLE_APPROVAL_DATA` / `SAMPLE_REVOKED_DATA`），不含真实生产日志与人员信息。
+- 证据链：发送回执 [send_receipt.md](w5_reports/email_verify/send_receipt.md) + 三份实际 HTML 正文；收件箱截图由负责人补拍，不入库以免暴露个人邮箱。
+- 安全处置：核验完成后应在 QQ 邮箱重新生成授权码，使本次授权码立即失效。
+
 ---
 
 ## 遗留问题与下一轮计划（V4）
