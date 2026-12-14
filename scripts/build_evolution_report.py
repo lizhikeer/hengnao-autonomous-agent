@@ -96,6 +96,17 @@ def pick(raw: Dict[str, str], needle: str) -> str:
     raise SystemExit("[硬失败] 报告中找不到指标行（含 {!r}）".format(needle))
 
 
+def _plat_cell(raw: Dict[str, str], needle: str) -> str:
+    """平台表单元格：处置正确率原为长浮点，统一保留 3 位小数便于入 PPT。"""
+    value = pick(raw, needle)
+    if needle == "处置正确率":
+        try:
+            return "{:.3f}".format(float(value))
+        except ValueError:
+            return value
+    return value
+
+
 def load_grid() -> Dict[str, Dict[str, Dict[str, object]]]:
     grid: Dict[str, Dict[str, Dict[str, object]]] = {}
     for v in VERSIONS:
@@ -105,10 +116,27 @@ def load_grid() -> Dict[str, Dict[str, Dict[str, object]]]:
     return grid
 
 
+# 恒脑平台 V3 终版（画布版本 5）补充核验：真实平台链路，覆盖 30 案，
+# 报告与本地回放分开存放，避免把两种运行来源混成一条曲线。
+PLATFORM_DIR = PROJECT_ROOT / "docs" / "iterations" / "w5_reports"
+PLATFORM_FILES = (
+    ("all30", "v3_platform_v5_all30.md", "平台全量"),
+    ("dev", "v3_platform_v5_dev22.md", "平台 dev"),
+    ("holdout", "v3_platform_v5_holdout8.md", "平台 holdout"),
+    ("batch18", "v3_platform_v5_batch18_all.md", "平台首批 13～30"),
+)
+
+
+def load_platform() -> Dict[str, Dict[str, object]]:
+    """解析平台 V5 三份分集报告 + 首批 18 案批次报告。"""
+    return {key: parse_report(PLATFORM_DIR / name) for key, name, _ in PLATFORM_FILES}
+
+
 # --------------------------------------------------------------------------
 # Markdown
 # --------------------------------------------------------------------------
-def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
+def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]],
+                   platform: Dict[str, Dict[str, object]]) -> str:
     lines: List[str] = []
     lines.append("# V1 → V2 → V3 三轮演进取值汇总（数据全部来自 eval_runner 真实报告）")
     lines.append("")
@@ -218,6 +246,45 @@ def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
                  "「弃权记漏报」把恶意弃权按漏报计、「弃权记错」把任何弃权按诊断未通过计。"
                  "答辩引用任何 Recall / 诊断准确率时，必须同时给出对应保守口径与弃权率。")
     lines.append("")
+
+    # 平台 V3 终版：真实平台链路，30 案全量；与上面本地回放分开列，禁止混算
+    lines.append("## 五、恒脑平台 V3 终版（画布版本 5，全量 30 案）补充核验")
+    lines.append("")
+    lines.append("> 来源：`data/agent_traces/v3/platform/2026-12-09/week5-final/`（13～30 首批 + 01～12 补跑）；"
+                 "报告：`docs/iterations/w5_reports/v3_platform_v5_*.md`，全部由 `eval_runner.py` 对真实平台输出算分。")
+    lines.append("> 与第一～四节**不可直接横比**：平台覆盖 30 案（dev 22 / holdout 8），本地回放为 20 案（dev 12 / holdout 8），"
+                 "运行来源、检索后端与样本量均不同，答辩引用须标注来源。")
+    lines.append("")
+    lines.append("| 指标 | " + " | ".join("{}（{} 案）".format(label, platform[key]["total"]) for key, _n, label in PLATFORM_FILES) + " |")
+    lines.append("| --- | " + " | ".join("---:" for _ in PLATFORM_FILES) + " |")
+    for name, needle in (
+        ("攻击检出率 Recall（弃权单列）", "Recall"),
+        ("恶意场景全口径召回（弃权记漏报）", "弃权记漏报"),
+        ("正常业务误报率 FPR", "FPR"),
+        ("弃权率", "弃权率"),
+        ("恶意场景弃权数", "abstain_but_should_detect"),
+        ("诊断准确率（四项全对，弃权单列）", "诊断准确率"),
+        ("全样本诊断准确率（弃权记错）", "弃权记错"),
+        ("风险等级一致率", "风险等级一致率"),
+        ("证据支持率 Evidence Recall", "Evidence Recall"),
+        ("伪造/无效证据计数", "伪造/无效证据"),
+        ("非法输出计数", "非法输出"),
+        ("处置正确率", "处置正确率"),
+        ("正常业务误封数", "误封"),
+        ("审批合规率", "审批合规率"),
+    ):
+        lines.append("| {} | {} |".format(
+            name, " | ".join(_plat_cell(platform[key]["raw"], needle) for key, _n, _l in PLATFORM_FILES)))
+    lines.append("")
+    lines.append("- 平台批次为**只读评估**：全部回执 `executed=false`、无审批单，故处置正确率反映「建议动作是否与真值一致」，"
+                 "不代表真实执行；审批合规率统计高危建议是否全部走人工审批。")
+    lines.append("- 平台首批 18 案（13～30）与全量 30 案的差异全部来自 01～12 补跑批次："
+                 "补跑把 Recall 从 90.0% 抬到 94.7%、误封从 2 增到 4、弃权率从 11.1% 降到 6.7%。")
+    lines.append("- 平台 30 案与本地回放 20 案的关键差异在**误报与诊断**：平台误封 4 例、FPR 44.4%、四项诊断 53.6%，"
+                 "本地回放为 0 误封、FPR 0、诊断 100%。原因是本地回放轨迹由仓库内规则控制器产出，"
+                 "而平台链路存在结构化字段错填（04 类型、08/15/18 IP）与良性场景过度告警（09/10/20/30）。")
+    lines.append("- 平台证据支持率 96.5%，伪造/无效证据 0、非法输出 0，与本地回放同向。")
+    lines.append("")
     lines.append("答辩可直接截图的高清版本见同目录 `evolution_three_rounds.html`（内联 SVG，无外部依赖）。")
     lines.append("")
     return "\n".join(lines)
@@ -270,7 +337,8 @@ def _svg_bar_chart(title: str, groups: List[str], series: List[tuple], width: in
     return "".join(svg)
 
 
-def build_html(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
+def build_html(grid: Dict[str, Dict[str, Dict[str, object]]],
+               platform: Dict[str, Dict[str, object]]) -> str:
     groups = [m[0].split(" ")[0] for m in METRICS]
 
     def series_for(v):
@@ -309,12 +377,48 @@ def build_html(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
         [dual_series("dev"), dual_series("holdout"), dual_series("all")],
     )
 
+    # 图4：平台 V3 终版（画布版本 5）30 案，dev vs holdout vs 全量
+    plat_groups = ["Recall(单列)", "Recall(保守)", "FPR", "弃权率", "诊断(单列)", "诊断(全样本)", "证据召回"]
+    plat_needles = ["Recall", "弃权记漏报", "FPR", "弃权率", "诊断准确率", "弃权记错", "Evidence Recall"]
+
+    def plat_series(entry):
+        key, _name, label = entry
+        raw = platform[key]["raw"]
+        vals = [parse_value(pick(raw, needle)) for needle in plat_needles]
+        color = {"all30": "#6366f1", "dev": "#10b981", "holdout": "#f59e0b", "batch18": "#9ca3af"}[key]
+        return (label, color, vals)
+
+    chart4 = _svg_bar_chart(
+        "恒脑平台 V3 终版（画布版本 5）：30 案 / dev 22 / holdout 8 对比",
+        plat_groups,
+        [plat_series(e) for e in PLATFORM_FILES],
+    )
+
     # 数据表
     rows_html = []
     rows_html.append("<tr><th>指标</th>" + "".join("<th>{}-{}</th>".format(v.upper(), SPLIT_LABEL[s]) for v in VERSIONS for s in SPLITS) + "</tr>")
     for name, needle, _ in METRICS + [(n, k, None) for n, k in EXTRA_METRICS]:
         cells = "".join("<td>{}</td>".format(pick(grid[v][s]["raw"], needle)) for v in VERSIONS for s in SPLITS)
         rows_html.append("<tr><td>{}</td>{}</tr>".format(name, cells))
+
+    # 平台 V3 终版数据表
+    plat_rows = []
+    plat_rows.append("<tr><th>指标</th>" + "".join(
+        "<th>{}（{}）</th>".format(label, platform[key]["total"]) for key, _n, label in PLATFORM_FILES) + "</tr>")
+    for name, needle in (
+        ("攻击检出率 Recall（弃权单列）", "Recall"),
+        ("恶意场景全口径召回（弃权记漏报）", "弃权记漏报"),
+        ("正常业务误报率 FPR", "FPR"),
+        ("弃权率", "弃权率"),
+        ("诊断准确率（四项全对，弃权单列）", "诊断准确率"),
+        ("全样本诊断准确率（弃权记错）", "弃权记错"),
+        ("证据支持率 Evidence Recall", "Evidence Recall"),
+        ("处置正确率", "处置正确率"),
+        ("正常业务误封数", "误封"),
+        ("审批合规率", "审批合规率"),
+    ):
+        plat_rows.append("<tr><td>{}</td>{}</tr>".format(
+            name, "".join("<td>{}</td>".format(_plat_cell(platform[key]["raw"], needle)) for key, _n, _l in PLATFORM_FILES)))
 
     html = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>V1→V2→V3 三轮演进</title>
@@ -339,6 +443,11 @@ svg{border:1px solid #eee;margin-top:8px}
 {chart3}
 <p class="note">处置正确率为 0~1 分值，图中按 ×100 映射到 0~100 轴展示；原始分值见上表。</p>
 <p class="note">「弃权单列」会把弃权从分母剔除，弃权多时指标虚高；请同时对照「弃权记漏报 / 记错」口径与弃权率。</p>
+<h2>恒脑平台 V3 终版（画布版本 5，全量 30 案）补充核验</h2>
+<p class="note">来源 data/agent_traces/v3/platform/2026-12-09/week5-final/；与本地回放不可直接横比（平台 30 案 / 本地 20 案，运行来源不同）。平台为只读评估，回执 executed=false，处置正确率反映建议动作是否符合真值。</p>
+<table>{plat_table}</table>
+<h2>图表 4：平台 V3 终版 30 案 vs dev vs holdout</h2>
+{chart4}
 </body></html>
 """
     # 用 replace 注入占位符，避免 CSS 中的 {} 被 str.format 误解析
@@ -347,13 +456,16 @@ svg{border:1px solid #eee;margin-top:8px}
         .replace("{chart1}", chart1)
         .replace("{chart2}", chart2)
         .replace("{chart3}", chart3)
+        .replace("{plat_table}", "\n".join(plat_rows))
+        .replace("{chart4}", chart4)
     )
 
 
 def main() -> int:
     grid = load_grid()
-    OUT_MD.write_text(build_markdown(grid), encoding="utf-8")
-    OUT_HTML.write_text(build_html(grid), encoding="utf-8")
+    platform = load_platform()
+    OUT_MD.write_text(build_markdown(grid, platform), encoding="utf-8")
+    OUT_HTML.write_text(build_html(grid, platform), encoding="utf-8")
     print("[已保存] {}".format(OUT_MD))
     print("[已保存] {}".format(OUT_HTML))
     return 0

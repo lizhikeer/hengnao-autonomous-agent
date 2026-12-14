@@ -13,16 +13,16 @@
 | 字段 | 内容 |
 | --- | --- |
 | 迭代版本号 | V3（错题记忆反哺版） |
-| 运行时间 | 2026-11-30 18:34–18:38（UTC+8），端到端总耗时 218.45s |
+| 运行时间 | 本地回放：2026-11-30 18:34–18:38（UTC+8），端到端 218.45s；恒脑平台：2026-12-09 23:29:14 冻结版本 5（13～30），2026-12-12 补跑 01～12，单案均值 108.1～205.7s（CASE-14 为下限） |
 | 基座模型标识 `model_rev` | 不适用；控制器为 `rule_based` 调查会话，本批未调用 LLM |
-| 知识库版本 `kb_rev` | 40 张安全知识卡 + `Week3_Advanced_Defense.json`；轨迹代码版本 `c54c36f` |
+| 知识库版本 `kb_rev` | 本地 40 张安全知识卡 + `Week3_Advanced_Defense.json`；平台线上 55 张知识卡、22 张错题卡（2026-12-12 同步记录）；轨迹代码版本 `c54c36f` |
 | 案例库版本 `case_rev` | 运行时 15 张错题卡 `MEM-DEV-001..015` 入库（commit `50c4672` / `2eed057` / `235a876`）；W5 仓库已扩至 22 张（新增 `MEM-DEV-016..022`，含 PR #60 的 021/022），`data/case_memories/manifest.json`，`excluded_scenario_ids=[13..20]` |
 | Prompt 版本 `prompt_rev` | 不适用；错题反哺由代码内 `_REVISION_RULES` 路由实现，见 `src/ai_engine/investigation.py` |
-| 评测集版本 `eval_rev` | 运行时 20 组场景 / 380 条日志；W5 起 `dataset_manifest.json` v1.0 已扩至 30 组 / 558 条日志（新增 21～30 暂无 Agent 轨迹，报告内显式告警未配对）。实算分集：dev=01～12（12 案）、holdout_test=13～20（8 案） |
+| 评测集版本 `eval_rev` | `dataset_manifest.json` v1.0：30 组场景 / 558 条日志；dev=01～12 + 21～30（22 案）、holdout_test=13～20（8 案）。本地回放仅覆盖 01～20；平台 V5 覆盖全部 30 案 |
 | 算分脚本版本 `scorer_rev` | `scripts/eval_runner.py` W3 版（支持 `--manifest/--split/--compare/--response-log`），基于 main `c54c36f` |
-| 运行方式 | `dataset_replay`，`SECLOG_DATA_SOURCE=dataset_replay`，`SECLOG_RESPONSE_MODE=enforced`，`SECLOG_SEARCH_MODE=auto`，每案最多 6 轮（实际平均 3.0 轮收敛） |
-| 最终复核时间 | 2026-12-08 19:25–19:26（UTC+8），main `dc55b15`；重跑 V2 全量三集、V2 vs V3 三集对比、演进图表与平台补充核验 |
-| 本轮变更范围摘要 | ① 错题卡独立入库形成可追踪 `case_rev`；② 调查控制器新增 `_REVISION_RULES` 关键词路由 + `_evaluate_revisions()` 复查落痕；③ holdout 零泄漏配置；④ 全量 20 案端到端回放 + 处置回执核验；⑤ 分集/对比/处置核验三类报告全部可复现 |
+| 运行方式 | 本地回放 `dataset_replay`（`SECLOG_DATA_SOURCE=dataset_replay`、`SECLOG_RESPONSE_MODE=enforced`、`SECLOG_SEARCH_MODE=auto`，平均 3.0 轮收敛）；平台为画布版本 5 真跑（`hybrid` 检索，只读回执） |
+| 最终复核时间 | 2026-12-14 13:58（UTC+8），基于 PR #70 `aecad79`；独立复算平台 V5 全量 30 案 / dev 22 / holdout 8 / 首批 18 案，并重建演进图表 |
+| 本轮变更范围摘要 | ① 错题卡独立入库形成可追踪 `case_rev`；② 调查控制器新增 `_REVISION_RULES` 关键词路由 + `_evaluate_revisions()` 复查落痕；③ holdout 零泄漏配置；④ 本地 20 案端到端回放 + 处置回执核验；⑤ 平台 V5 全量 30 案只读实跑；⑥ 分集/对比/处置/平台四类报告与演进图表全部可复现 |
 
 复现命令（V3 全量 → 分算分 → 处置核验 → 对比 → 演进图表）：
 
@@ -57,6 +57,17 @@ python scripts/build_evolution_report.py
 python scripts/eval_runner.py --agent (Get-ChildItem data/agent_traces/v3/platform/2026-11-29/structured-revision/CHAIN-CASE-??.json).FullName --manifest data/full_chain_logs/dataset_manifest.json --split dev --logs-dir data/full_chain_logs --output docs/iterations/w5_reports/v3_platform_dev.md
 python scripts/eval_runner.py --agent (Get-ChildItem data/agent_traces/v3/platform/2026-12-06/holdout/CHAIN-CASE-??.json).FullName --manifest data/full_chain_logs/dataset_manifest.json --split holdout_test --logs-dir data/full_chain_logs --output docs/iterations/w5_reports/v3_platform_holdout_firstrun.md
 python scripts/eval_runner.py --agent (Get-ChildItem data/agent_traces/v3/platform/2026-12-06/holdout-followup/CHAIN-CASE-??.json).FullName --manifest data/full_chain_logs/dataset_manifest.json --split holdout_test --logs-dir data/full_chain_logs --output docs/iterations/w5_reports/v3_platform_holdout_followup.md
+
+# 7) 平台 V5 终版（2026-12-09/week5-final，30 案；只取顶层结果，轨迹与 approval-demo 由扫描规则排除）
+$p = 'data/agent_traces/v3/platform/2026-12-09/week5-final'
+$all = (Get-ChildItem "$p/CHAIN-CASE-??.json" | Where-Object { $_.Name -notlike '*.trace.json' }).FullName
+$b18 = (Get-ChildItem "$p/CHAIN-CASE-??.json" | Where-Object { $_.Name -notlike '*.trace.json' -and [int]($_.BaseName -replace 'CHAIN-CASE-','') -ge 13 }).FullName
+$bdev = (Get-ChildItem "$p/CHAIN-CASE-??.json" | Where-Object { $_.Name -notlike '*.trace.json' -and [int]($_.BaseName -replace 'CHAIN-CASE-','') -ge 21 }).FullName
+python scripts/eval_runner.py --agent $all --truth data/full_chain_logs --manifest data/full_chain_logs/dataset_manifest.json --split all --logs-dir data/full_chain_logs --output docs/iterations/w5_reports/v3_platform_v5_all30.md
+python scripts/eval_runner.py --agent $all --truth data/full_chain_logs --manifest data/full_chain_logs/dataset_manifest.json --split dev --logs-dir data/full_chain_logs --output docs/iterations/w5_reports/v3_platform_v5_dev22.md
+python scripts/eval_runner.py --agent $all --truth data/full_chain_logs --manifest data/full_chain_logs/dataset_manifest.json --split holdout_test --logs-dir data/full_chain_logs --output docs/iterations/w5_reports/v3_platform_v5_holdout8.md
+python scripts/eval_runner.py --agent $b18 --truth data/full_chain_logs --manifest data/full_chain_logs/dataset_manifest.json --split all --logs-dir data/full_chain_logs --output docs/iterations/w5_reports/v3_platform_v5_batch18_all.md
+python scripts/eval_runner.py --agent $bdev --truth data/full_chain_logs --manifest data/full_chain_logs/dataset_manifest.json --split dev --logs-dir data/full_chain_logs --output docs/iterations/w5_reports/v3_platform_v5_batch18_dev10.md
 ```
 
 ### 对比口径
@@ -65,6 +76,7 @@ python scripts/eval_runner.py --agent (Get-ChildItem data/agent_traces/v3/platfo
 - **dev 可比集**：V1 为 10 案（01～10），V2/V3 各 12 案（含 11/12）；三者可在 01～10 上直接横比。
 - **holdout_test**：V2/V3 各 8 案（13～20）；V1 无输出，全部 N/A。
 - **V2 vs V3（全量 20 案）**：全部聚合指标逐项持平（见 `compare_v2v3_all.md`）；V2→V3 的增量不在本地回放分数，而在 `case_rev` 可追溯性、结构化输出修复与平台实跑能力。
+- **平台 V5（30 案）**：dev 22 / holdout 8 由 manifest 划分，与本地回放的 dev 12 / holdout 8 不是同一分母，禁止把两套数字拼成一条曲线。
 
 ---
 
@@ -195,20 +207,37 @@ V3 保持正确的案例：dev 01～10 与 V2 完全一致（全部 TP/TN、诊�
 - 处置回执由 e2e 的处置阶段基于 `truth.recommended_action` 生成，`--response-log` 反映的是策略引擎对标注动作的合规性（Σu_i=0、误封 0）；Agent 自主动作准确率仍以轨迹 JSON 与真值对比为准（处置正确率 1.0）。
 - 本地回放非平台实跑；恒脑平台 V3 实跑已另存为 `platform` 来源并单独出分，见 3.6 与 `docs/iterations/w5_reports/`，不与本地回放混表。
 
-### 3.6 恒脑平台 V3 实跑补充核验（W5 新增，不与本地回放混表）
+### 3.6 恒脑平台 V3 终版实跑核验（画布版本 5，全量 30 案）
 
-> 数据来源：`data/agent_traces/v3/platform/`（2026-11-29 结构化修订 dev 3 案；2026-12-06 holdout 首跑 6/8；2026-12-06 holdout-followup 定向复验 4 案）。报告由同一 `eval_runner.py` 生成，见 `docs/iterations/w5_reports/v3_platform_*.md`。
+> 数据来源：`data/agent_traces/v3/platform/2026-12-09/week5-final/`（PR #70 / commit `aecad79` 交付 13～30 首批 18 案；`423d397` 补跑 01～12，共 30 案均有 11 字段结论与轨迹）。
+> 复算：`docs/iterations/w5_reports/v3_platform_v5_{all30,dev22,holdout8,batch18_all,batch18_dev10}.md`，由同一 `eval_runner.py` 对平台原始输出算分，**未抄用交付方结果**；独立复算值与对方 `ALL_CASES.md` 逐项一致（94.7% / 44.4% / 6.7% / 53.6% / 90.0% / 76.7% / 96.5%）。
+> 运行信息：画布版本 5，冻结于 2026-12-09 23:29:14（平台显示）；01～12 于 2026-12-12 补跑；检索 `hybrid`、`degraded=false`（07:44:35 UTC 探针）；耗时 17 案均值 140.1s、补跑 12 案均值 108.1s、29 案合并均值 126.9s（CASE-14 仅记下限 ≥165.0s）。
 
-| 数据集 | 配对案例 | Recall（单列） | FPR | 弃权率 | 诊断准确率 | 风险一致率 | 证据召回 | 处置正确率 | 误封 | 审批合规率 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 平台 dev（06/11/12） | 3 | 100.0% | N/A | 0.0% | 100.0% | 100.0% | 100.0% | 0.833 | 0 | 100.0% |
-| 平台 holdout 首跑（13～20） | 6 | 100.0% | 100.0% | 0.0% | 66.7% | 50.0% | 87.5% | 0.500 | 2 | 100.0% |
-| 平台 holdout 定向复验（13/18/19/20） | 4 | 100.0% | 0.0% | 25.0% | 66.7% | 100.0% | 100.0% | 0.833 | 0 | 100.0% |
-| 平台合计（dev 3 + holdout 首跑 6） | 9 | 100.0% | 100.0% | 0.0% | 77.8% | 66.7% | 91.7% | 0.611 | 2 | 100.0% |
+| 数据集 | 配对案例 | Recall（单列） | 全口径召回（弃权记漏报） | FPR | 弃权率 | 诊断准确率（四项全对） | 全样本诊断（弃权记错） | 风险一致率 | 证据召回 | 处置正确率 | 误封 | 审批合规率 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 平台全量（01～30） | 30 | 94.7% | 90.0% | 44.4% | 6.7% | 53.6% | 76.7% | 60.7% | 96.5% | 0.696 | 4 | 100.0%（20） |
+| 平台 dev（01～12、21～30） | 22 | 92.9% | 86.7% | 42.9% | 4.5% | 52.4% | 77.3% | 61.9% | 95.3% | 0.714 | 3 | 100.0%（14） |
+| 平台 holdout（13～20） | 8 | 100.0% | 100.0% | 50.0% | 12.5% | 57.1% | 75.0% | 57.1% | 100.0% | 0.643 | 1 | 100.0%（6） |
+| 平台首批（13～30，交付时 18 案） | 18 | 90.0% | 81.8% | 33.3% | 11.1% | 43.8% | 72.2% | 56.2% | 98.4% | 0.688 | 2 | 100.0%（11） |
 
-- **首跑暴露的真实问题**：CASE-13（结构化解析失败）、CASE-18（`attacker_ip` 为空被拒）未产出可配对结果；CASE-19、20 两个良性场景被判恶意并建议封禁，holdout FPR 100%、误封 2——与本地回放的 0 误封形成鲜明差异，说明真实平台链路的结构化解析与服务端契约校验仍是主要风险点。
-- **定向复验**：版本 3 上 13 转 TP（动作近似记 0.5）、18/19 转 TN、20 转弃权；误封清零，但复验仅覆盖已观察的 4 案，按「首跑为正式批次、复验为缺陷验证」分开记录，不合并成 8 案满分。
-- **与本地回放不可直接横比**：平台 dev 仅 3 案、holdout 6 案，本地回放为 20 案；样本量、检索后端（平台 hybrid/词法）与运行来源均不同，答辩引用须标注来源与覆盖数。
+- **检出**：30 案 20 个恶意样本检出 18、漏报 1（CASE-29）、弃权 1（CASE-23）；弃权单列 Recall 94.7%，保守口径 90.0%。
+- **误报**：09、10、20、30 四案被判恶意，均为良性或证据不足场景，且都提出处置建议但未执行（回执 `executed=false`）。平台 FPR 44.4%，与本地回放的 0 误报形成鲜明差异。
+- **诊断**：四项全对 53.6%（15/28）。主要失分点是 `attacker_ip` 填成资产地址（08、15、18、26、27、28）与攻击类型措辞不一致（04 输出 `SQL_Injection_After_Scan`、22）。
+- **证据**：平均召回 96.5%，缺失集中在 04/06/10/11/22 各 1 条与 19（4 条全缺）；伪造/无效证据 0、非法输出 0。
+- **只读边界**：30 案回执分别为 `evaluation_only` 22、`no_action` 6、`manual_review` 2，审批单与动作单均为空，故处置正确率仅表示「建议动作与真值一致程度」，不代表真实执行；审批演示（A 执行 / B 拒绝）单独归档，不参与算分。
+- **与本地回放不可直接横比**：平台 30 案、本地 20 案，来源与检索后端不同，答辩引用须标注来源与覆盖数；两者方向一致的是证据质量与审批合规，分歧最大的是误报与 IP 字段。
+
+<details>
+<summary>历史平台批次（已被 V5 全量 30 案取代，仅留档）</summary>
+
+| 数据集 | 配对案例 | Recall | FPR | 诊断准确率 | 处置 | 误封 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2026-11-29 结构化修订 dev（06/11/12） | 3 | 100.0% | N/A | 100.0% | 0.833 | 0 |
+| 2026-12-06 holdout 首跑 | 6 | 100.0% | 100.0% | 66.7% | 0.500 | 2 |
+| 2026-12-06 holdout 定向复验（13/18/19/20） | 4 | 100.0% | 0.0% | 66.7% | 0.833 | 0 |
+
+对应报告：`w5_reports/v3_platform_{dev,holdout_firstrun,holdout_followup,all}.md`。
+</details>
 
 ---
 
@@ -219,4 +248,5 @@ V3 保持正确的案例：dev 01～10 与 V2 完全一致（全部 TP/TN、诊�
 3. **检索后端配置**：部署时显式提供 Qdrant 向量库或固定 `SECLOG_SEARCH_MODE=lexical_fallback`，消除 215s 连接重试开销，并在台账记录 `retrieval_state`。
 4. **平台实跑补分**：在公网入口连通真实日志库后，以 `platform` 来源重跑 V3 并出分，与本地 `dataset_replay` 结果对比，单独记录。
 5. **弃权口径双列展示**：`eval_runner.py` 已内置「弃权记漏报 / 记错」保守口径，`build_evolution_report.py` 已输出双口径对照表与图 3；答辩与周会汇报一律双列引用，禁止单独使用「Recall 100% / 诊断 100%」。
-6. **平台终版覆盖率补齐**：平台 V3 目前 dev 仅 3 案、holdout 首跑 6/8 配对（13、18 失败），需按同一 UTC 窗口补齐 dev 其余 9 案与 13/18 正式重跑；定向复验只用于缺陷验证，不替代首跑成绩。
+6. **平台误报与 IP 字段仍是首要缺陷**：V5 全量 30 案误封 4（09/10/20/30）、FPR 44.4%，`attacker_ip` 错填资产地址 6 案（08/15/18/26/27/28）。下一轮需把「IP 字段来源校验 + 良性场景二阶确认」作为独立修复项，而不是只扩案例卡。
+7. **平台批次与版本一致性无签名**：01～12 补跑与本批次无法证明画布配置完全相同（平台仅显示版本 1 自动保存），建议下一轮要求平台导出配置哈希并随轨迹归档。
