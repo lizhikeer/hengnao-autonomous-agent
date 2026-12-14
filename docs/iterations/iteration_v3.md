@@ -251,7 +251,7 @@ V3 保持正确的案例：dev 01～10 与 V2 完全一致（全部 TP/TN、诊�
 
 - 三封均为首次投递成功，`refused_recipients` 为空；核验时间 2026-12-14 22:56:34（UTC+8）。
 - 正文用示例数据（`SAMPLE_ALERT_DATA` / `SAMPLE_APPROVAL_DATA` / `SAMPLE_REVOKED_DATA`），不含真实生产日志与人员信息。
-- 证据链：发送回执 [send_receipt.md](w5_reports/email_verify/send_receipt.md) + 三份实际 HTML 正文；收件箱截图由负责人补拍，不入库以免暴露个人邮箱。
+- 证据链：发送回执 [send_receipt.md](w5_reports/email_verify/send_receipt.md) + 三份实际 HTML 正文 + 三张收件箱截图（`inbox_*_redacted.png`，发件人/收件人已打码）。
 - 安全处置：核验完成后应在 QQ 邮箱重新生成授权码，使本次授权码立即失效。
 
 ---

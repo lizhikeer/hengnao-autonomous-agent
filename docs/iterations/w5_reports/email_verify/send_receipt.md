@@ -22,6 +22,11 @@
 | [alert_EVAL-CHAIN-001_20261214-225649.html](rendered/alert_EVAL-CHAIN-001_20261214-225649.html) | 告警邮件实际发送的 HTML 正文 |
 | [approval_request_CHAIN-CASE-01_20261214-225649.html](rendered/approval_request_CHAIN-CASE-01_20261214-225649.html) | 审批请求邮件 HTML 正文 |
 | [action_revoked_CHAIN-CASE-01_20261214-225649.html](rendered/action_revoked_CHAIN-CASE-01_20261214-225649.html) | 解除回执邮件 HTML 正文 |
+| [inbox_alert_redacted.png](inbox_alert_redacted.png) | 收件箱实收截图（告警邮件，发件人/收件人已打码） |
+| [inbox_approval_redacted.png](inbox_approval_redacted.png) | 收件箱实收截图（审批邮件，发件人/收件人已打码） |
+| [inbox_revoked_redacted.png](inbox_revoked_redacted.png) | 收件箱实收截图（解除回执，发件人/收件人已打码） |
+
+三张截图均在收件箱侧拍摄，覆盖「发件人 / 收件人」两行，正文标题、案例编号、时间与内容完整可见。
 
 ## 边界说明
 
