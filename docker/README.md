@@ -158,7 +158,7 @@ docker exec seclog-clickhouse clickhouse-client --user seclog --password "$PW" \
 | 8123 / 9000 | ClickHouse HTTP / Native | 127.0.0.1 |
 | 6333 / 6334 | Qdrant HTTP / gRPC | 127.0.0.1 |
 | 18080 | **已被宿主机其他服务占用**，样本站点改用 18081 | — |
-| 18082 | W6 独立隔离靶机（`seclog-lab-target`，默认仅回环；演示期可按需临时对外） | 127.0.0.1 |
+| 18082 | W6 独立隔离靶机（`seclog-lab-target`，仅回环；对外经 `frpc-seclog` 的 `nas-seclog-lab-target` 代理，公网 `frp.9188888.cn:18082`，PROXY protocol v2 还原真实来源 IP） | 127.0.0.1 |
 
 ---
 
@@ -173,12 +173,30 @@ docker exec seclog-clickhouse clickhouse-client --user seclog --password "$PW" \
 
 ```bash
 cd ~/seclog/docker
-docker compose --env-file ../.env up -d --build api lab-target lab-watch
+docker compose --env-file ../.env up -d --no-build lab-target lab-watch
 docker logs -f seclog-lab-watch
 docker exec seclog-lab-target tail -f /app/data/state/lab_target_access.log
 
-# 靶机处置后置核验（在容器内或宿主机项目目录执行）
+# 靶机处置后置核验（在容器内执行）
 docker exec seclog-lab-target python scripts/ops/lab_target_post_check.py --action-id ACT-... --json
 ```
 
-安全边界：`LAB_TARGET_BIND_IP` 默认 `127.0.0.1`；仅在答辩演示需要同学/亲友直连靶机端口时才临时改为 `0.0.0.0` 或 `[::]` 并重起 `lab-target`，演示后立即改回。只开放靶机自身端口，不触碰 NAS 宿主机 SSH 与校园物理防火墙。详细运行手册见 `docs/第6周_亮点冲刺_靶机自防御与案例自进化.md`。
+三个访问入口（均已实测）：
+
+| 位置 | 入口 | 说明 |
+| :--- | :--- | :--- |
+| 公网 / 美国 VPS | `http://frp.9188888.cn:18082` | 经中转机 frps → NAS `frpc-seclog`（PROXY v2）→ `seclog-lab-target` |
+| Linux 中转机 | `http://127.0.0.1:18082` | systemd `seclog-lab-target-tunnel.service`（`scripts/ops/lab_target_local_tunnel.py`） |
+| Windows 本机 | `http://127.0.0.1:18082` | 同款隧道脚本 + 注册表登录自启 `SeLog-LabTarget-LocalTunnel` |
+
+模拟访问与闭环演示 CLI：
+
+```bash
+python scripts/ops/lab_target_simulate.py --url http://frp.9188888.cn:18082 --mode attack --json
+python3 scripts/ops/w6_live_flow.py prepare --env-file .env --case-id W6-LIVE-01 --target-ip 216.167.122.137
+python3 scripts/ops/w6_live_flow.py approve --env-file .env --approval-id APR-... --reviewer lizhikeer
+python3 scripts/ops/w6_live_flow.py post-check --action-id ACT-...
+python3 scripts/ops/w6_live_flow.py sweep --env-file .env --fast-forward-hours 6
+```
+
+安全边界：`LAB_TARGET_BIND_IP` 保持 `127.0.0.1`，靶机容器不直接暴露宿主机端口；对外只经 frp 的独立代理端口 18082，且靶机仅作用于自身、只读取受控处置生效台账，不调用 SSH/iptables 或修改宿主机网络。compose 已挂载 `../scripts` 与 `../src` 只读进容器，更新演示脚本无需重建镜像。详细运行手册见 `docs/第6周_亮点冲刺_靶机自防御与案例自进化.md`。

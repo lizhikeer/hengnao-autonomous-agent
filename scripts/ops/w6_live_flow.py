@@ -256,13 +256,26 @@ def cmd_status(args) -> int:
     return 0
 
 
+def _add_common_options(target: argparse.ArgumentParser, *, suppress_default: bool = False) -> None:
+    """让 --base-url / --env-file 既可写在子命令前，也可写在子命令后。"""
+    target.add_argument(
+        "--base-url",
+        default=argparse.SUPPRESS if suppress_default else DEFAULT_BASE_URL,
+    )
+    target.add_argument(
+        "--env-file",
+        default=argparse.SUPPRESS if suppress_default else None,
+        help="NAS 的 .env 路径，用于读取 Bearer 凭据",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="W6 靶机实机闭环演示辅助 CLI")
-    parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
-    parser.add_argument("--env-file", default=None, help="NAS 的 .env 路径，用于读取 Bearer 凭据")
+    _add_common_options(parser)
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_prepare = sub.add_parser("prepare")
+    _add_common_options(p_prepare, suppress_default=True)
     p_prepare.add_argument("--case-id", required=True)
     p_prepare.add_argument("--target-ip", required=True)
     p_prepare.add_argument("--trace-id", default="LAB-TARGET")
@@ -273,6 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     p_prepare.set_defaults(func=lambda a, e: cmd_prepare(a, e))
 
     p_approve = sub.add_parser("approve")
+    _add_common_options(p_approve, suppress_default=True)
     p_approve.add_argument("--approval-id", required=True)
     p_approve.add_argument("--reviewer", default="lizhikeer")
     p_approve.add_argument("--reason", default="确认探测成立，批准短时封禁")
@@ -281,17 +295,20 @@ def main(argv: list[str] | None = None) -> int:
     p_approve.set_defaults(func=lambda a, e: cmd_approve(a, e))
 
     p_check = sub.add_parser("post-check")
+    _add_common_options(p_check, suppress_default=True)
     p_check.add_argument("--action-id", required=True)
     p_check.add_argument("--container", default=DEFAULT_DOCKER_TARGET)
     p_check.add_argument("--log-file", default=None)
     p_check.set_defaults(func=lambda a, e: cmd_post_check(a))
 
     p_sweep = sub.add_parser("sweep")
+    _add_common_options(p_sweep, suppress_default=True)
     p_sweep.add_argument("--fast-forward-hours", type=float, default=0.0)
     p_sweep.add_argument("--api-container", default=DEFAULT_DOCKER_API)
     p_sweep.set_defaults(func=lambda a, e: cmd_sweep(a, e))
 
     p_status = sub.add_parser("status")
+    _add_common_options(p_status, suppress_default=True)
     p_status.set_defaults(func=lambda a, e: cmd_status(a))
 
     args = parser.parse_args(argv)
