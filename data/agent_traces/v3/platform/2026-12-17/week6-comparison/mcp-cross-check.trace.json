@@ -1,0 +1,332 @@
+{
+  "endpoint_path": "/investigation/",
+  "tool_names": [
+    "seclog_get_context",
+    "seclog_health",
+    "seclog_query_logs",
+    "seclog_search_knowledge"
+  ],
+  "started_at_utc": "2026-12-17T10:17:46.871453+00:00",
+  "cases": [
+    {
+      "input": {
+        "src_ip": "10.0.0.66",
+        "asset_id": "web-prod-01",
+        "alert_summary": "同一来源多次访问该资产，请跨源核实行为与影响。",
+        "time_start": "2026-10-29T17:45:05Z",
+        "time_end": "2026-10-29T19:15:01Z",
+        "case_id": "INV-A3A2078A6719"
+      },
+      "queries": [
+        {
+          "tool": "seclog_get_context",
+          "arguments": {
+            "asset_id": "web-prod-01",
+            "at_time": "2026-10-29T17:45:05Z"
+          },
+          "seconds": 5.12,
+          "is_error": false,
+          "meta": {
+            "total": 1,
+            "data_source": "asset_context",
+            "mock": false,
+            "backend_available": true,
+            "time_base": null,
+            "degraded": false,
+            "retrieval_mode": null
+          },
+          "asset_confirmed": true
+        },
+        {
+          "tool": "seclog_query_logs",
+          "arguments": {
+            "case_id": "INV-A3A2078A6719",
+            "time_start": "2026-10-29T17:45:05Z",
+            "time_end": "2026-10-29T19:15:01Z",
+            "src_ip": "10.0.0.66",
+            "limit": 200
+          },
+          "seconds": 5.16,
+          "is_error": false,
+          "meta": {
+            "total": 16,
+            "data_source": "clickhouse",
+            "mock": false,
+            "backend_available": true,
+            "time_base": "absolute",
+            "degraded": false,
+            "retrieval_mode": null
+          },
+          "log_ids": [
+            "LOG-20261029-0302",
+            "LOG-20261029-0301",
+            "LOG-20261029-0303",
+            "LOG-20261029-0304",
+            "LOG-20261029-0305",
+            "LOG-20261029-0306",
+            "LOG-20261029-0307",
+            "LOG-20261029-0308",
+            "LOG-20261029-0309",
+            "LOG-20261029-0310",
+            "LOG-20261029-0313",
+            "LOG-20261029-0314",
+            "LOG-20261029-0317",
+            "LOG-20261029-0318",
+            "LOG-20261029-0320",
+            "LOG-20261029-0321"
+          ],
+          "same_as_rest": true
+        },
+        {
+          "tool": "seclog_query_logs",
+          "arguments": {
+            "case_id": "INV-A3A2078A6719",
+            "time_start": "2026-10-29T17:45:05Z",
+            "time_end": "2026-10-29T19:15:01Z",
+            "dest_ip": "10.0.0.15",
+            "limit": 200
+          },
+          "seconds": 5.46,
+          "is_error": false,
+          "meta": {
+            "total": 21,
+            "data_source": "clickhouse",
+            "mock": false,
+            "backend_available": true,
+            "time_base": "absolute",
+            "degraded": false,
+            "retrieval_mode": null
+          },
+          "log_ids": [
+            "LOG-20261029-0302",
+            "LOG-20261029-0301",
+            "LOG-20261029-0303",
+            "LOG-20261029-0304",
+            "LOG-20261029-0305",
+            "LOG-20261029-0306",
+            "LOG-20261029-0307",
+            "LOG-20261029-0308",
+            "LOG-20261029-0309",
+            "LOG-20261029-0310",
+            "LOG-20261029-0311",
+            "LOG-20261029-0313",
+            "LOG-20261029-0314",
+            "LOG-20261029-0315",
+            "LOG-20261029-0316",
+            "LOG-20261029-0317",
+            "LOG-20261029-0318",
+            "LOG-20261029-0319",
+            "LOG-20261029-0320",
+            "LOG-20261029-0321",
+            "LOG-20261029-0322"
+          ],
+          "same_as_rest": true
+        },
+        {
+          "tool": "seclog_query_logs",
+          "arguments": {
+            "case_id": "INV-A3A2078A6719",
+            "time_start": "2026-10-29T17:45:05Z",
+            "time_end": "2026-10-29T19:15:01Z",
+            "src_ip": "10.0.0.15",
+            "limit": 200
+          },
+          "seconds": 5.14,
+          "is_error": false,
+          "meta": {
+            "total": 1,
+            "data_source": "clickhouse",
+            "mock": false,
+            "backend_available": true,
+            "time_base": "absolute",
+            "degraded": false,
+            "retrieval_mode": null
+          },
+          "log_ids": [
+            "LOG-20261029-0312"
+          ],
+          "same_as_rest": true
+        },
+        {
+          "tool": "seclog_search_knowledge",
+          "arguments": {
+            "query": "核对多源安全日志的关联和授权范围",
+            "limit": 3,
+            "case_id": "INV-A3A2078A6719"
+          },
+          "seconds": 6.68,
+          "is_error": false,
+          "meta": {
+            "total": 3,
+            "data_source": "hybrid_search",
+            "mock": false,
+            "backend_available": true,
+            "time_base": null,
+            "degraded": false,
+            "retrieval_mode": "hybrid"
+          }
+        }
+      ],
+      "evaluation_case": "CHAIN-CASE-03"
+    },
+    {
+      "input": {
+        "src_ip": "198.51.100.210",
+        "asset_id": "web-prod-01",
+        "alert_summary": "同一来源多次访问该资产，请跨源核实行为与影响。",
+        "time_start": "2026-11-25T08:45:10Z",
+        "time_end": "2026-11-25T09:35:01Z",
+        "case_id": "INV-7C45D539A574"
+      },
+      "queries": [
+        {
+          "tool": "seclog_get_context",
+          "arguments": {
+            "asset_id": "web-prod-01",
+            "at_time": "2026-11-25T08:45:10Z"
+          },
+          "seconds": 5.12,
+          "is_error": false,
+          "meta": {
+            "total": 1,
+            "data_source": "asset_context",
+            "mock": false,
+            "backend_available": true,
+            "time_base": null,
+            "degraded": false,
+            "retrieval_mode": null
+          },
+          "asset_confirmed": true
+        },
+        {
+          "tool": "seclog_query_logs",
+          "arguments": {
+            "case_id": "INV-7C45D539A574",
+            "time_start": "2026-11-25T08:45:10Z",
+            "time_end": "2026-11-25T09:35:01Z",
+            "src_ip": "198.51.100.210",
+            "limit": 200
+          },
+          "seconds": 5.62,
+          "is_error": false,
+          "meta": {
+            "total": 15,
+            "data_source": "clickhouse",
+            "mock": false,
+            "backend_available": true,
+            "time_base": "absolute",
+            "degraded": false,
+            "retrieval_mode": null
+          },
+          "log_ids": [
+            "LOG-20261125-2101",
+            "LOG-20261125-2102",
+            "LOG-20261125-2103",
+            "LOG-20261125-2104",
+            "LOG-20261125-2105",
+            "LOG-20261125-2106",
+            "LOG-20261125-2107",
+            "LOG-20261125-2108",
+            "LOG-20261125-2109",
+            "LOG-20261125-2110",
+            "LOG-20261125-2111",
+            "LOG-20261125-2112",
+            "LOG-20261125-2113",
+            "LOG-20261125-2114",
+            "LOG-20261125-2115"
+          ],
+          "same_as_rest": true
+        },
+        {
+          "tool": "seclog_query_logs",
+          "arguments": {
+            "case_id": "INV-7C45D539A574",
+            "time_start": "2026-11-25T08:45:10Z",
+            "time_end": "2026-11-25T09:35:01Z",
+            "dest_ip": "10.0.0.15",
+            "limit": 200
+          },
+          "seconds": 5.16,
+          "is_error": false,
+          "meta": {
+            "total": 19,
+            "data_source": "clickhouse",
+            "mock": false,
+            "backend_available": true,
+            "time_base": "absolute",
+            "degraded": false,
+            "retrieval_mode": null
+          },
+          "log_ids": [
+            "LOG-20261125-2101",
+            "LOG-20261125-2102",
+            "LOG-20261125-2103",
+            "LOG-20261125-2104",
+            "LOG-20261125-2105",
+            "LOG-20261125-2106",
+            "LOG-20261125-2107",
+            "LOG-20261125-2108",
+            "LOG-20261125-2109",
+            "LOG-20261125-2110",
+            "LOG-20261125-2111",
+            "LOG-20261125-2112",
+            "LOG-20261125-2113",
+            "LOG-20261125-2114",
+            "LOG-20261125-2115",
+            "LOG-20261125-2117",
+            "LOG-20261125-2119",
+            "LOG-20261125-2121",
+            "LOG-20261125-2122"
+          ],
+          "same_as_rest": true
+        },
+        {
+          "tool": "seclog_query_logs",
+          "arguments": {
+            "case_id": "INV-7C45D539A574",
+            "time_start": "2026-11-25T08:45:10Z",
+            "time_end": "2026-11-25T09:35:01Z",
+            "src_ip": "10.0.0.15",
+            "limit": 200
+          },
+          "seconds": 5.16,
+          "is_error": false,
+          "meta": {
+            "total": 2,
+            "data_source": "clickhouse",
+            "mock": false,
+            "backend_available": true,
+            "time_base": "absolute",
+            "degraded": false,
+            "retrieval_mode": null
+          },
+          "log_ids": [
+            "LOG-20261125-2116",
+            "LOG-20261125-2118"
+          ],
+          "same_as_rest": true
+        },
+        {
+          "tool": "seclog_search_knowledge",
+          "arguments": {
+            "query": "核对多源安全日志的关联和授权范围",
+            "limit": 3,
+            "case_id": "INV-7C45D539A574"
+          },
+          "seconds": 5.59,
+          "is_error": false,
+          "meta": {
+            "total": 3,
+            "data_source": "hybrid_search",
+            "mock": false,
+            "backend_available": true,
+            "time_base": null,
+            "degraded": false,
+            "retrieval_mode": "hybrid"
+          }
+        }
+      ],
+      "evaluation_case": "CHAIN-CASE-21"
+    }
+  ]
+}

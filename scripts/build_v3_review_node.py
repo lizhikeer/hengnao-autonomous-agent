@@ -1,4 +1,4 @@
-"""Build the self-contained node2 for a separate HengNao read-only canvas."""
+"""Build the read-only investigation steps shared by evaluation and approval."""
 from pathlib import Path
 
 NODES = Path(__file__).resolve().parents[1] / "design/hengnao_workflows/platform_nodes"

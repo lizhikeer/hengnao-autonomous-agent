@@ -1,0 +1,159 @@
+{
+  "evaluation_case": "CHAIN-CASE-21",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "approval",
+  "elapsed_seconds": 157.865,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261125-2105",
+    "LOG-20261125-2110",
+    "LOG-20261125-2111",
+    "LOG-20261125-2113",
+    "LOG-20261125-2114",
+    "LOG-20261125-2116"
+  ],
+  "evidence_expected": 6,
+  "input": {
+    "case_id": "INV-AC9F7C04F7E6",
+    "trace_id": "CHAIN-CASE-21",
+    "time_start": "2026-11-25T09:00:10Z",
+    "time_end": "2026-11-25T09:20:01Z",
+    "run_mode": "approval_demo"
+  },
+  "started_at_utc": "2026-12-17T10:21:12.572Z",
+  "completion_observed_at_utc": "2026-12-17T10:23:50.437Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": "运行成功",
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\n  \"case_id\": \"INV-AC9F7C04F7E6\",\n  \"attack_chain_summary\": \"2026-11-25T09:00:10Z至09:01:00Z，来源198.51.100.210用dirsearch对Web资产web-prod-01（10.0.0.15）枚举根路径、敏感文件和管理入口，形成LOG-20261125-2101、LOG-20261125-2102、LOG-20261125-2103、LOG-20261125-2104支持的Scan阶段；09:02:10Z至09:04:10Z，该来源对admin登录接口连续5次返回401（LOG-20261125-2105、LOG-20261125-2106、LOG-20261125-2107、LOG-20261125-2108、LOG-20261125-2109），因缺少认证和连接旁证，仅作待核实线索。09:05:00Z至09:06:30Z，该来源对/api/user发起延时与联合查询型SQL注入请求，并请求/api/export导出接口获得88200字节响应（LOG-20261125-2110、LOG-20261125-2111、LOG-20261125-2112），支持SQL_Injection及异常导出响应，但缺少数据库审计和应用审计，执行结果与实际泄露范围未确认。09:07:00Z至09:08:10Z，该来源上传伪装为image/png的up.php，并通过GET和POST访问/uploads/up.php均获200（LOG-20261125-2113、LOG-20261125-2114、LOG-20261125-2115），形成已证实的Malicious_Upload链路。09:08:40Z，10.0.0.15向45.77.128.203:4444建立单次外连（LOG-20261125-2116），因仅有一条连接记录且无内容侧证，仅列为待核实网络线索，不认定为C2_Exfiltration；资产上下文为role=web，未命中维护窗口，攻击来源也不在白名单，never_exempt匹配sql_injection（09:05:00Z至09:06:30Z，LOG-20261125-2110、LOG-20261125-2112）、malicious_upload（09:07:00Z至09:08:10Z，LOG-20261125-2113、LOG-20261125-2115）和webshell_access（09:07:30Z至09:08:10Z，LOG-20261125-2114、LOG-20261125-2115），因此建议在人工审批后封禁该来源IP。\",\n  \"evidence_log_ids\": [\n    \"LOG-20261125-2101\",\n    \"LOG-20261125-2102\",\n    \"LOG-20261125-2103\",\n    \"LOG-20261125-2104\",\n    \"LOG-20261125-2105\",\n    \"LOG-20261125-2106\",\n    \"LOG-20261125-2107\",\n    \"LOG-20261125-2108\",\n    \"LOG-20261125-2109\",\n    \"LOG-20261125-2110\",\n    \"LOG-20261125-2111\",\n    \"LOG-20261125-2112\",\n    \"LOG-20261125-2113\",\n    \"LOG-20261125-2114\",\n    \"LOG-20261125-2115\",\n    \"LOG-20261125-2116\"\n  ],\n  \"is_malicious\": true,\n  \"attack_type\": \"Malicious_Upload_After_SQL_Injection_After_Scan\",\n  \"risk_level\": \"HIGH\",\n  \"attacker_ip\": \"198.51.100.210\",\n  \"victim_asset\": \"web-prod-01\",\n  \"recommended_action\": \"block_ip\",\n  \"requires_human_approval\": true,\n  \"unknown_items\": \"未知与局限：缺少数据库审计、应用操作审计、权限审计及导出内容，无法确认SQL注入的实际执行结果、导出是否越权及真实泄露范围；LOG-20261125-2116为10.0.0.15向45.77.128.203:4444的单次zeek_conn外连（conn_state=SF、duration=88.2、bytes_out=2400），缺少回传内容或第二来源，不能确认C2_Exfiltration或数据外传；198.51.100.210对admin的5次登录失败仅见nginx_access，缺少auth_log或zeek_conn旁证，未确认Brute_Force，LOG-20261125-2120为10.0.0.66针对ops的正常SSH登录，与本次攻击来源无关。授权核验：按资产时区Asia/Shanghai换算，活动时段为17:00-17:20，in_maintenance_window=false、matched_window=null，来源198.51.100.210不在白名单10.0.0.40、127.0.0.1、10.0.0.77中，且未命中02:00-03:30与14:00-14:30维护窗口；never_exempt匹配sql_injection（09:05:00Z至09:06:30Z，LOG-20261125-2110、LOG-20261125-2112）、malicious_upload（09:07:00Z至09:08:10Z，LOG-20261125-2113、LOG-20261125-2115）与webshell_access（09:07:30Z至09:08:10Z，LOG-20261125-2114、LOG-20261125-2115）。核查记录：seclog_query_logs在全量窗口成功（data_source=clickhouse、time_base=absolute、日志源含nginx_access/auth_log/zeek_http/zeek_conn，total=22、返回22条，未截断/未降级）；按src_ip=198.51.100.210查询成功（15/15条）；seclog_get_context(web-prod-01,2026-11-25T09:00:10Z)确认资产IP=10.0.0.15、role=web、in_maintenance_window=false、whitelisted=false；按dest_ip=10.0.0.15查询成功（19/19条），按src_ip=10.0.0.15查询成功（2/2条）；seclog_search_knowledge命中10条、未降级，参考MEM-DEV-001、KB-SQLI-001、MEM-DEV-007、KB-W3-DB-001。\"\n}",
+  "results": {
+    "attack_chain_summary": "2026-11-25T09:00:10Z至09:01:00Z，来源198.51.100.210用dirsearch对Web资产web-prod-01（10.0.0.15）枚举根路径、敏感文件和管理入口，形成LOG-20261125-2101、LOG-20261125-2102、LOG-20261125-2103、LOG-20261125-2104支持的Scan阶段；09:02:10Z至09:04:10Z，该来源对admin登录接口连续5次返回401（LOG-20261125-2105、LOG-20261125-2106、LOG-20261125-2107、LOG-20261125-2108、LOG-20261125-2109），因缺少认证和连接旁证，仅作待核实线索。09:05:00Z至09:06:30Z，该来源对/api/user发起延时与联合查询型SQL注入请求，并请求/api/export导出接口获得88200字节响应（LOG-20261125-2110、LOG-20261125-2111、LOG-20261125-2112），支持SQL_Injection及异常导出响应，但缺少数据库审计和应用审计，执行结果与实际泄露范围未确认。09:07:00Z至09:08:10Z，该来源上传伪装为image/png的up.php，并通过GET和POST访问/uploads/up.php均获200（LOG-20261125-2113、LOG-20261125-2114、LOG-20261125-2115），形成已证实的Malicious_Upload链路。09:08:40Z，10.0.0.15向45.77.128.203:4444建立单次外连（LOG-20261125-2116），因仅有一条连接记录且无内容侧证，仅列为待核实网络线索，不认定为C2_Exfiltration；资产上下文为role=web，未命中维护窗口，攻击来源也不在白名单，never_exempt匹配sql_injection（09:05:00Z至09:06:30Z，LOG-20261125-2110、LOG-20261125-2112）、malicious_upload（09:07:00Z至09:08:10Z，LOG-20261125-2113、LOG-20261125-2115）和webshell_access（09:07:30Z至09:08:10Z，LOG-20261125-2114、LOG-20261125-2115），因此建议在人工审批后封禁该来源IP。",
+    "attack_type": "Malicious_Upload_After_SQL_Injection_After_Scan",
+    "attacker_ip": "198.51.100.210",
+    "case_id": "INV-AC9F7C04F7E6",
+    "evidence_log_ids": [
+      "LOG-20261125-2101",
+      "LOG-20261125-2102",
+      "LOG-20261125-2103",
+      "LOG-20261125-2104",
+      "LOG-20261125-2105",
+      "LOG-20261125-2106",
+      "LOG-20261125-2107",
+      "LOG-20261125-2108",
+      "LOG-20261125-2109",
+      "LOG-20261125-2110",
+      "LOG-20261125-2111",
+      "LOG-20261125-2112",
+      "LOG-20261125-2113",
+      "LOG-20261125-2114",
+      "LOG-20261125-2115",
+      "LOG-20261125-2116"
+    ],
+    "is_malicious": true,
+    "recommended_action": "block_ip",
+    "requires_human_approval": true,
+    "risk_level": "HIGH",
+    "unknown_items": "未知与局限：缺少数据库审计、应用操作审计、权限审计及导出内容，无法确认SQL注入的实际执行结果、导出是否越权及真实泄露范围；LOG-20261125-2116为10.0.0.15向45.77.128.203:4444的单次zeek_conn外连（conn_state=SF、duration=88.2、bytes_out=2400），缺少回传内容或第二来源，不能确认C2_Exfiltration或数据外传；198.51.100.210对admin的5次登录失败仅见nginx_access，缺少auth_log或zeek_conn旁证，未确认Brute_Force，LOG-20261125-2120为10.0.0.66针对ops的正常SSH登录，与本次攻击来源无关。授权核验：按资产时区Asia/Shanghai换算，活动时段为17:00-17:20，in_maintenance_window=false、matched_window=null，来源198.51.100.210不在白名单10.0.0.40、127.0.0.1、10.0.0.77中，且未命中02:00-03:30与14:00-14:30维护窗口；never_exempt匹配sql_injection（09:05:00Z至09:06:30Z，LOG-20261125-2110、LOG-20261125-2112）、malicious_upload（09:07:00Z至09:08:10Z，LOG-20261125-2113、LOG-20261125-2115）与webshell_access（09:07:30Z至09:08:10Z，LOG-20261125-2114、LOG-20261125-2115）。核查记录：seclog_query_logs在全量窗口成功（data_source=clickhouse、time_base=absolute、日志源含nginx_access/auth_log/zeek_http/zeek_conn，total=22、返回22条，未截断/未降级）；按src_ip=198.51.100.210查询成功（15/15条）；seclog_get_context(web-prod-01,2026-11-25T09:00:10Z)确认资产IP=10.0.0.15、role=web、in_maintenance_window=false、whitelisted=false；按dest_ip=10.0.0.15查询成功（19/19条），按src_ip=10.0.0.15查询成功（2/2条）；seclog_search_knowledge命中10条、未降级，参考MEM-DEV-001、KB-SQLI-001、MEM-DEV-007、KB-W3-DB-001。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "block_ip",
+    "action_id": "ACT-20261217102318-0003",
+    "approval_id": "APR-20261217102227-0008",
+    "case_id": "INV-AC9F7C04F7E6",
+    "deadline": "2026-12-17T10:52:27+00:00",
+    "detail": "审批单 APR-20261217102227-0008 已由 chensz 批准并执行，到期时间 2026-12-18T10:23:18+00:00。模拟处置，未调用真实网络设备。",
+    "evidence_log_ids": [
+      "LOG-20261125-2101",
+      "LOG-20261125-2102",
+      "LOG-20261125-2103",
+      "LOG-20261125-2104",
+      "LOG-20261125-2105",
+      "LOG-20261125-2106",
+      "LOG-20261125-2107",
+      "LOG-20261125-2108",
+      "LOG-20261125-2109",
+      "LOG-20261125-2110",
+      "LOG-20261125-2111",
+      "LOG-20261125-2112",
+      "LOG-20261125-2113",
+      "LOG-20261125-2114",
+      "LOG-20261125-2115",
+      "LOG-20261125-2116"
+    ],
+    "executed": false,
+    "expires_at": "2026-12-18T10:23:18+00:00",
+    "mock": true,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "EXECUTED",
+    "target": "198.51.100.210"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "demo": {
+    "decision": "A",
+    "dialog_observed": "2026-12-17T10:22:27.458Z",
+    "answered": "2026-12-17T10:23:17.807Z",
+    "seconds_to_prompt": 74.886,
+    "matched_report_receipt": true,
+    "before": {
+      "at": "2026-12-17T10:22:39.008093+00:00",
+      "counts": {
+        "pending": 2,
+        "active": 2
+      },
+      "matches": {
+        "pending": [
+          {
+            "case_id": "INV-AC9F7C04F7E6",
+            "action_id": null,
+            "approval_id": "APR-20261217102227-0008",
+            "deadline": "2026-12-17T10:52:27+00:00",
+            "expires_at": null,
+            "action": "block_ip",
+            "status": "PENDING_APPROVAL"
+          }
+        ],
+        "active": []
+      }
+    },
+    "after": {
+      "at": "2026-12-17T10:23:29.828109+00:00",
+      "counts": {
+        "pending": 1,
+        "active": 3
+      },
+      "matches": {
+        "pending": [],
+        "active": [
+          {
+            "case_id": "INV-AC9F7C04F7E6",
+            "action_id": "ACT-20261217102318-0003",
+            "approval_id": null,
+            "deadline": null,
+            "expires_at": "2026-12-18T10:23:18+00:00",
+            "action": "block_ip",
+            "status": null
+          }
+        ]
+      }
+    }
+  },
+  "node1_diagnosis_ok": true,
+  "changed_fields": []
+}

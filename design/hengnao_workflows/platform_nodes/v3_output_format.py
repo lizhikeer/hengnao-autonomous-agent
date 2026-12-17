@@ -22,7 +22,19 @@ def _decode_output(raw, audit):
         # one of two possible verdicts or an object from a broken wrapper.
         if not text.startswith(('"', '[', '{')) and '{' in text:
             text = text[text.index('{'):]
-        obj, end = json.JSONDecoder(object_pairs_hook=_unique_keys).raw_decode(text)
+        decoder = json.JSONDecoder(object_pairs_hook=_unique_keys)
+        try:
+            obj, end = decoder.raw_decode(text)
+        except json.JSONDecodeError:
+            # One syntax-only pass. Skip whole quoted strings, including
+            # escaped quotes. Never complete truncated values or invent keys.
+            fixed = re.sub(r'"(?:[^"\\]|\\.)*"|,(?=\s*[\]}])',
+                           lambda m: "" if m[0] == "," else m[0], text)
+            if fixed == text:
+                raise
+            obj, end = decoder.raw_decode(fixed)
+            text = fixed
+            audit.append("trailing_comma")
         if any(char in text[end:] for char in '{}[]'):
             raise ValueError("ambiguous_output")
         raw = obj
@@ -51,6 +63,10 @@ def _evidence_summary(result, rows):
 
 def _review_model(args):
     seed = _object(args.input.seed)
+    # Only node7 consumes the original run mode. Investigation stays
+    # read-only and keeps the independent approval ID and source trace ID.
+    if seed.get("run_mode") == "evaluation" or (seed.get("run_mode") == "approval_demo" and "trace_id" in seed):
+        seed.pop("run_mode")
     rows = _window_rows(seed)
     audit = []
     try:
@@ -69,6 +85,14 @@ def _review_model(args):
             audit.append("missing:" + ",".join(missing))
         raw = {}
     else:
+        kind = raw["attack_type"]
+        if isinstance(kind, str):
+            aliases = {"Data_Exfiltration": "C2_Exfiltration",
+                       "Path_Traversal": "Path_Traversal_Privilege", "IDOR": "Path_Traversal_Privilege"}
+            stages = kind.split("_After_")
+            if any(stage in aliases for stage in stages):
+                raw["attack_type"] = "_After_".join(aliases.get(stage, stage) for stage in stages)
+                audit.append("attack_type_alias")
         notes = raw.get("unknown_items")
         if isinstance(notes, list) and all(isinstance(s, str) for s in notes):
             raw["unknown_items"] = "。".join(notes)

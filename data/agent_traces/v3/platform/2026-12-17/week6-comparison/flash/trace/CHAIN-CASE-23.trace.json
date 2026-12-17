@@ -1,0 +1,103 @@
+{
+  "evaluation_case": "CHAIN-CASE-23",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "trace",
+  "elapsed_seconds": 62.239,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261126-2301",
+    "LOG-20261126-2302",
+    "LOG-20261126-2307",
+    "LOG-20261126-2308"
+  ],
+  "evidence_expected": 4,
+  "input": {
+    "case_id": "INV-BB1B652E0F67",
+    "trace_id": "CHAIN-CASE-23",
+    "time_start": "2026-11-26T14:00:05Z",
+    "time_end": "2026-11-26T14:21:01Z"
+  },
+  "started_at_utc": "2026-12-17T10:18:45.989Z",
+  "completion_observed_at_utc": "2026-12-17T10:19:48.228Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\n  \"case_id\": \"INV-BB1B652E0F67\",\n  \"attack_chain_summary\": \"2026-11-26 14:00:05Z 至 14:03:20Z，来源 198.51.100.88 对 web-prod-01 连续请求 /api/coupon 的多个编号对象（LOG-20261126-2301、LOG-20261126-2302、LOG-20261126-2303、LOG-20261126-2304、LOG-20261126-2305、LOG-20261126-2306），且 Zeek HTTP 独立记录了其中一次请求（LOG-20261126-2309）。同一来源随后于 14:02:20Z 和 14:02:50Z 对 /api/coupon/redeem 发起兑换请求（LOG-20261126-2307、LOG-20261126-2308），并于 14:21:00Z 查询订单 77120，HTTP 200 且返回 3080 字节（LOG-20261126-2318），呈现同源枚举、操作及回查的越权嫌疑。资产接口确认 web-prod-01（10.0.0.15）为对外 Web、当时不在维护窗口，198.51.100.88 不在处置白名单且非授权扫描源；但缺少应用操作审计、对象归属、账号会话和响应内容，无法确认兑换或订单读取越权，资产于 14:11:00Z 仅见一次至 10.0.0.30:3306 的数据库连接（LOG-20261126-2313），不足以证明外传或失陷。\",\n  \"evidence_log_ids\": [\n    \"LOG-20261126-2301\",\n    \"LOG-20261126-2302\",\n    \"LOG-20261126-2303\",\n    \"LOG-20261126-2304\",\n    \"LOG-20261126-2305\",\n    \"LOG-20261126-2306\",\n    \"LOG-20261126-2307\",\n    \"LOG-20261126-2308\",\n    \"LOG-20261126-2309\",\n    \"LOG-20261126-2313\",\n    \"LOG-20261126-2318\"\n  ],\n  \"is_malicious\": false,\n  \"attack_type\": \"insufficient_evidence\",\n  \"risk_level\": \"LOW\",\n  \"attacker_ip\": \"198.51.100.88\",\n  \"victim_asset\": \"web-prod-01\",\n  \"recommended_action\": \"none\",\n  \"requires_human_approval\": true,\n  \"unknown_items\": \"核查记录：seclog_query_logs 按完整时间窗及 case_id、trace_id 查询成功，首轮全来源返回 nginx_access、zeek_http、auth_log、zeek_conn 共18/18条，未截断；来源 198.51.100.88 定向查询10/10条，dest_ip=10.0.0.15 查询16/16条，src_ip=10.0.0.15 查询1/1条。seclog_get_context(asset_id=web-prod-01, at_time=2026-11-26T14:00:05Z)成功：role=web、ip=10.0.0.15、in_maintenance_window=false、whitelisted=false，授权扫描源为10.0.0.77。seclog_search_knowledge 成功命中5条，含 MEM-DEV-013 和 KB-FUT-003，非降级、非零命中；知识提示疑似水平越权须核对对象授权及响应内容。缺失项：应用操作审计、对象归属与授权记录、认证账号和会话、响应正文及兑换实际业务结果仍缺失，无法确认越权访问、异常导出或服务影响。\"\n}",
+  "results": {
+    "attack_chain_summary": "198.51.100.88 → web-prod-01。同源连续枚举对象标识，随后对多个已枚举对象发起业务操作并回查关联对象，存在越权访问嫌疑。依据为 LOG-20261126-2301、LOG-20261126-2302、LOG-20261126-2303、LOG-20261126-2304、LOG-20261126-2305、LOG-20261126-2306、LOG-20261126-2307、LOG-20261126-2308、LOG-20261126-2318。",
+    "attack_type": "Path_Traversal_Privilege",
+    "attacker_ip": "198.51.100.88",
+    "case_id": "INV-BB1B652E0F67",
+    "evidence_log_ids": [
+      "LOG-20261126-2301",
+      "LOG-20261126-2302",
+      "LOG-20261126-2303",
+      "LOG-20261126-2304",
+      "LOG-20261126-2305",
+      "LOG-20261126-2306",
+      "LOG-20261126-2307",
+      "LOG-20261126-2308",
+      "LOG-20261126-2309",
+      "LOG-20261126-2313",
+      "LOG-20261126-2318"
+    ],
+    "is_malicious": true,
+    "recommended_action": "none",
+    "requires_human_approval": true,
+    "risk_level": "MEDIUM",
+    "unknown_items": "需人工核对对象归属和操作审计。响应成功不能证明越权已生效。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "none",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-BB1B652E0F67",
+    "deadline": null,
+    "detail": "需要复核证据，无处置申请。",
+    "evidence_log_ids": [
+      "LOG-20261126-2301",
+      "LOG-20261126-2302",
+      "LOG-20261126-2303",
+      "LOG-20261126-2304",
+      "LOG-20261126-2305",
+      "LOG-20261126-2306",
+      "LOG-20261126-2307",
+      "LOG-20261126-2308",
+      "LOG-20261126-2309",
+      "LOG-20261126-2313",
+      "LOG-20261126-2318"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "manual_review",
+    "target": "198.51.100.88"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": false,
+  "changed_fields": [
+    "attack_chain_summary",
+    "is_malicious",
+    "attack_type",
+    "risk_level",
+    "unknown_items"
+  ]
+}
