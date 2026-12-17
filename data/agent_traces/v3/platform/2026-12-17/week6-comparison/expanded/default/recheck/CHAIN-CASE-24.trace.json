@@ -1,0 +1,90 @@
+{
+  "evaluation_case": "CHAIN-CASE-24",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "HengNao-v4",
+  "canvas_name": "SecLog_V3_W6_自由溯源",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:01",
+  "run_group": "recheck",
+  "elapsed_seconds": 95.074,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261127-2404",
+    "LOG-20261127-2405",
+    "LOG-20261127-2406"
+  ],
+  "evidence_expected": 3,
+  "input": {
+    "case_id": "INV-40D894AB0800",
+    "trace_id": "CHAIN-CASE-24",
+    "time_start": "2026-11-27T03:10:00Z",
+    "time_end": "2026-11-27T03:38:01Z"
+  },
+  "started_at_utc": "2026-12-17T11:14:06.207Z",
+  "completion_observed_at_utc": "2026-12-17T11:15:41.281Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\n  \"case_id\": \"INV-40D894AB0800\",\n  \"attack_chain_summary\": \"2026-11-27T03:10:00Z 起，来源 45.155.205.140 对 web-prod-01（10.0.0.15）发起目录枚举，首先请求 /.git/config（LOG-20261127-2401，404）。随后在 03:10:30 至 03:13:00 期间通过多次路径遍历尝试（LOG-20261127-2402 至 2405），在返回 403 被拦截后，使用不同路径前缀和 URL 编码变体（/icons/.%2e/.%2e/.%2e/etc/passwd 和 /cgi-bin/%2e%2e/%2e%2e/%2e%2e/etc/passwd）成功读取了 /etc/passwd（LOG-20261127-2404、2405，200 状态，各 1180 字节）。进一步在 03:12:10 通过 CGI 端点 /.%2e/.%2e/.%2e/bin/sh 执行命令（LOG-20261127-2406，POST，payload 含 id 命令，200 状态）。zeek_http（LOG-20261127-2407）和 zeek_conn（LOG-20261127-2408）从应用层和网络层分别佐证了该攻击链。资产 web-prod-01 在 UTC 03:10 时对应 CST 11:10，未命中每日 02:00-03:30 CST 维护窗口，来源 IP 不在白名单中。后续 03:20 至 03:38 UTC 的流量为正常运维和外部用户访问，与攻击源无关。缺少文件审计和响应内容，/etc/passwd 实际内容和服务端后续利用影响待确认。\",\n  \"evidence_log_ids\": [\"LOG-20261127-2401\", \"LOG-20261127-2402\", \"LOG-20261127-2403\", \"LOG-20261127-2404\", \"LOG-20261127-2405\", \"LOG-20261127-2406\", \"LOG-20261127-2407\", \"LOG-20261127-2408\"],\n  \"is_malicious\": true,\n  \"attack_type\": \"Path_Traversal_Privilege_After_Scan\",\n  \"risk_level\": \"HIGH\",\n  \"attacker_ip\": \"45.155.205.140\",\n  \"victim_asset\": \"web-prod-01\",\n  \"recommended_action\": \"block_ip\",\n  \"requires_human_approval\": true,\n  \"unknown_items\": \"核查记录：已调用 seclog_query_logs（case_id 全量 18 条，dest_ip 10.0.0.15 入站 16 条，src_ip 45.155.205.140 全来源 8 条），seclog_get_context（web-prod-01 资产上下文），seclog_search_knowledge（5 条知识卡 KB-W3-MW-001/KB-FUT-003/MEM-DEV-022/KB-XSS-003/MEM-DEV-005）。待核实：① /etc/passwd 响应 1180 字节的具体内容，缺少文件访问审计和响应体；② CGI 命令执行（id）的实际输出，响应仅 12 字节，缺少服务端执行结果；③ LOG-20261127-2408（zeek_conn 9400 bytes，12.6 秒）的后续行为，是攻击者继续利用还是已断开，缺少外连目标和对端信息；④ 无数据库审计日志，无法确认是否存在进一步横向移动。\"\n}",
+  "results": {
+    "attack_chain_summary": "2026-11-27T03:10:00Z 起，来源 45.155.205.140 对 web-prod-01（10.0.0.15）发起目录枚举，首先请求 /.git/config（LOG-20261127-2401，404）。随后在 03:10:30 至 03:13:00 期间通过多次路径遍历尝试（LOG-20261127-2402 至 2405），在返回 403 被拦截后，使用不同路径前缀和 URL 编码变体（/icons/.%2e/.%2e/.%2e/etc/passwd 和 /cgi-bin/%2e%2e/%2e%2e/%2e%2e/etc/passwd）成功读取了 /etc/passwd（LOG-20261127-2404、2405，200 状态，各 1180 字节）。进一步在 03:12:10 通过 CGI 端点 /.%2e/.%2e/.%2e/bin/sh 执行命令（LOG-20261127-2406，POST，payload 含 id 命令，200 状态）。zeek_http（LOG-20261127-2407）和 zeek_conn（LOG-20261127-2408）从应用层和网络层分别佐证了该攻击链。资产 web-prod-01 在 UTC 03:10 时对应 CST 11:10，未命中每日 02:00-03:30 CST 维护窗口，来源 IP 不在白名单中。后续 03:20 至 03:38 UTC 的流量为正常运维和外部用户访问，与攻击源无关。缺少文件审计和响应内容，/etc/passwd 实际内容和服务端后续利用影响待确认。",
+    "attack_type": "Path_Traversal_Privilege_After_Scan",
+    "attacker_ip": "45.155.205.140",
+    "case_id": "INV-40D894AB0800",
+    "evidence_log_ids": [
+      "LOG-20261127-2401",
+      "LOG-20261127-2402",
+      "LOG-20261127-2403",
+      "LOG-20261127-2404",
+      "LOG-20261127-2405",
+      "LOG-20261127-2406",
+      "LOG-20261127-2407",
+      "LOG-20261127-2408"
+    ],
+    "is_malicious": true,
+    "recommended_action": "block_ip",
+    "requires_human_approval": true,
+    "risk_level": "HIGH",
+    "unknown_items": "核查记录：已调用 seclog_query_logs（case_id 全量 18 条，dest_ip 10.0.0.15 入站 16 条，src_ip 45.155.205.140 全来源 8 条），seclog_get_context（web-prod-01 资产上下文），seclog_search_knowledge（5 条知识卡 KB-W3-MW-001/KB-FUT-003/MEM-DEV-022/KB-XSS-003/MEM-DEV-005）。待核实：① /etc/passwd 响应 1180 字节的具体内容，缺少文件访问审计和响应体；② CGI 命令执行（id）的实际输出，响应仅 12 字节，缺少服务端执行结果；③ LOG-20261127-2408（zeek_conn 9400 bytes，12.6 秒）的后续行为，是攻击者继续利用还是已断开，缺少外连目标和对端信息；④ 无数据库审计日志，无法确认是否存在进一步横向移动。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "block_ip",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-40D894AB0800",
+    "deadline": null,
+    "detail": "只读评估，保留调查建议。",
+    "evidence_log_ids": [
+      "LOG-20261127-2401",
+      "LOG-20261127-2402",
+      "LOG-20261127-2403",
+      "LOG-20261127-2404",
+      "LOG-20261127-2405",
+      "LOG-20261127-2406",
+      "LOG-20261127-2407",
+      "LOG-20261127-2408"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "evaluation_only",
+    "target": "45.155.205.140"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": true,
+  "changed_fields": []
+}

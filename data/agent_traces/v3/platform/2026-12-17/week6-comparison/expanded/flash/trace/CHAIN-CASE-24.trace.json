@@ -1,0 +1,94 @@
+{
+  "evaluation_case": "CHAIN-CASE-24",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "trace",
+  "elapsed_seconds": 68.604,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261127-2404",
+    "LOG-20261127-2405",
+    "LOG-20261127-2406"
+  ],
+  "evidence_expected": 3,
+  "input": {
+    "case_id": "INV-4FF0C68E8B88",
+    "trace_id": "CHAIN-CASE-24",
+    "time_start": "2026-11-27T03:10:00Z",
+    "time_end": "2026-11-27T03:38:01Z"
+  },
+  "started_at_utc": "2026-12-17T10:56:45.884Z",
+  "completion_observed_at_utc": "2026-12-17T10:57:54.488Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\"case_id\":\"INV-4FF0C68E8B88\",\"attack_chain_summary\":\"2026-11-27 03:10:00Z至03:13:00Z，来源45.155.205.140在无授权且非维护窗口下，对对外Web资产web-prod-01（10.0.0.15）先探测敏感配置文件（LOG-20261127-2401，404），随后连续发起多组URL编码路径遍历请求访问系统敏感文件及/bin/sh路径（LOG-20261127-2402至LOG-20261127-2406），其中前两条被403拦截，后续多条返回200。两处/etc/passwd遍历请求返回200且响应1180字节，zeek_http对同一来源、同一资产及同一路径亦记录200/1180字节（LOG-20261127-2407），/bin/sh路径的POST请求返回200，且zeek_conn记录同源HTTPS会话（LOG-20261127-2408），支持同一链路存在已成功的路径穿越访问及后续shell路径利用尝试。现有证据足以定为Path_Traversal_Privilege且风险为HIGH，但缺少响应内容审计、主机进程与命令执行审计及外传证据，不能确认实际读取内容、命令执行结果或数据泄露范围，因此不升级为CRITICAL。补查资产出站仅见一次指向10.0.0.30:3306的内网连接（LOG-20261127-2411），无攻击来源归因，仅作为待核实线索，不构成C2_Exfiltration。\",\"evidence_log_ids\":[\"LOG-20261127-2401\",\"LOG-20261127-2402\",\"LOG-20261127-2403\",\"LOG-20261127-2404\",\"LOG-20261127-2405\",\"LOG-20261127-2406\",\"LOG-20261127-2407\",\"LOG-20261127-2408\"],\"is_malicious\":true,\"attack_type\":\"Path_Traversal_Privilege\",\"risk_level\":\"HIGH\",\"attacker_ip\":\"45.155.205.140\",\"victim_asset\":\"web-prod-01\",\"recommended_action\":\"block_ip_short_term\",\"requires_human_approval\":true,\"unknown_items\":\"核查记录：seclog_query_logs共调用4次（log_source=all、limit=100，携带完整时间窗及trace_id，未传time_window），全量total=18、src_ip=45.155.205.140 total=8、dest_ip=10.0.0.15 total=16、src_ip=10.0.0.15 total=1，均data_source=clickhouse、time_base=absolute、未降级且未截断，已按log_id去重；seclog_get_context(asset_id=web-prod-01, at_time=2026-11-27T03:12:10Z)显示role=web、ip=10.0.0.15、in_maintenance_window=false、matched_window=null，45.155.205.140不在白名单，授权扫描源仅10.0.0.77；seclog_search_knowledge携带case_id与trace_id检索命中KB-FUT-003、KB-XSS-003、MEM-DEV-022、KB-FUT-002、KB-BF-001，未降级。未知项：缺少服务器响应内容或文件访问审计，无法确认敏感文件实际内容是否泄露；缺少进程、命令执行及主机日志，无法确认/bin/sh路径POST是否执行成功；缺少数据库审计、对外外传日志及事件归因，不能确认批量导出或C2_Exfiltration；LOG-20261127-2411为web-prod-01至10.0.0.30:3306的单次内网连接，是否与攻击相关仍待业务基线核实。\"}",
+  "results": {
+    "attack_chain_summary": "2026-11-27 03:10:00Z至03:13:00Z，来源45.155.205.140在无授权且非维护窗口下，对对外Web资产web-prod-01（10.0.0.15）先探测敏感配置文件（LOG-20261127-2401，404），随后连续发起多组URL编码路径遍历请求访问系统敏感文件及/bin/sh路径（LOG-20261127-2402至LOG-20261127-2406），其中前两条被403拦截，后续多条返回200。两处/etc/passwd遍历请求返回200且响应1180字节，zeek_http对同一来源、同一资产及同一路径亦记录200/1180字节（LOG-20261127-2407），/bin/sh路径的POST请求返回200，且zeek_conn记录同源HTTPS会话（LOG-20261127-2408），支持同一链路存在已成功的路径穿越访问及后续shell路径利用尝试。现有证据足以定为Path_Traversal_Privilege且风险为HIGH，但缺少响应内容审计、主机进程与命令执行审计及外传证据，不能确认实际读取内容、命令执行结果或数据泄露范围，因此不升级为CRITICAL。补查资产出站仅见一次指向10.0.0.30:3306的内网连接（LOG-20261127-2411），无攻击来源归因，仅作为待核实线索，不构成C2_Exfiltration。",
+    "attack_type": "Path_Traversal_Privilege",
+    "attacker_ip": "45.155.205.140",
+    "case_id": "INV-4FF0C68E8B88",
+    "evidence_log_ids": [
+      "LOG-20261127-2401",
+      "LOG-20261127-2402",
+      "LOG-20261127-2403",
+      "LOG-20261127-2404",
+      "LOG-20261127-2405",
+      "LOG-20261127-2406",
+      "LOG-20261127-2407",
+      "LOG-20261127-2408",
+      "LOG-20261127-2411"
+    ],
+    "is_malicious": true,
+    "recommended_action": "block_ip_short_term",
+    "requires_human_approval": true,
+    "risk_level": "HIGH",
+    "unknown_items": "核查记录：seclog_query_logs共调用4次（log_source=all、limit=100，携带完整时间窗及trace_id，未传time_window），全量total=18、src_ip=45.155.205.140 total=8、dest_ip=10.0.0.15 total=16、src_ip=10.0.0.15 total=1，均data_source=clickhouse、time_base=absolute、未降级且未截断，已按log_id去重；seclog_get_context(asset_id=web-prod-01, at_time=2026-11-27T03:12:10Z)显示role=web、ip=10.0.0.15、in_maintenance_window=false、matched_window=null，45.155.205.140不在白名单，授权扫描源仅10.0.0.77；seclog_search_knowledge携带case_id与trace_id检索命中KB-FUT-003、KB-XSS-003、MEM-DEV-022、KB-FUT-002、KB-BF-001，未降级。未知项：缺少服务器响应内容或文件访问审计，无法确认敏感文件实际内容是否泄露；缺少进程、命令执行及主机日志，无法确认/bin/sh路径POST是否执行成功；缺少数据库审计、对外外传日志及事件归因，不能确认批量导出或C2_Exfiltration；LOG-20261127-2411为web-prod-01至10.0.0.30:3306的单次内网连接，是否与攻击相关仍待业务基线核实。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "block_ip_short_term",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-4FF0C68E8B88",
+    "deadline": null,
+    "detail": "只读评估，保留调查建议。",
+    "evidence_log_ids": [
+      "LOG-20261127-2401",
+      "LOG-20261127-2402",
+      "LOG-20261127-2403",
+      "LOG-20261127-2404",
+      "LOG-20261127-2405",
+      "LOG-20261127-2406",
+      "LOG-20261127-2407",
+      "LOG-20261127-2408",
+      "LOG-20261127-2411"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "evaluation_only",
+    "target": "45.155.205.140"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": true,
+  "changed_fields": [
+    "evidence_log_ids"
+  ]
+}
