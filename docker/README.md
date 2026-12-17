@@ -193,7 +193,7 @@ docker exec seclog-lab-target python scripts/ops/lab_target_post_check.py --acti
 
 ```bash
 python scripts/ops/lab_target_simulate.py --url http://frp.9188888.cn:18082 --mode attack --json
-python3 scripts/ops/w6_live_flow.py prepare --env-file .env --case-id W6-LIVE-01 --target-ip 216.167.122.137
+python3 scripts/ops/w6_live_flow.py prepare --env-file .env --case-id W6-LIVE-01 --target-ip <attacker-ip>
 python3 scripts/ops/w6_live_flow.py approve --env-file .env --approval-id APR-... --reviewer lizhikeer
 python3 scripts/ops/w6_live_flow.py post-check --action-id ACT-...
 python3 scripts/ops/w6_live_flow.py sweep --env-file .env --fast-forward-hours 6

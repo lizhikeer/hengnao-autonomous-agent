@@ -10,8 +10,9 @@
   页面明确写出 ``Blocked by SecLog-Agent`` / ``Action ID`` / ``Expires UTC``；
 * 命中 ``rate_limit`` 生效动作 → 对攻击源 IP 返回 **429 Too Many Requests**；
 * 其他正常访客 IP → 始终 **200 OK**（零误伤）；
+* `/healthz` 健康探针静默返回 200 `ok`，**不写访问日志**，避免容器探活污染证据窗口；
 * 动作到期并由 ``/tools/sweep_expired`` 撤销后，原攻击源立即恢复 **200 OK**（自动自愈）；
-* 每次请求按 Nginx combined 格式追加到靶机自己的访问日志，供实时监听脚本消费。
+* 每次业务请求按 Nginx combined 格式追加到靶机自己的访问日志，供实时监听脚本消费。
 
 边界：仅影响靶机进程自身的 HTTP 入口；动作目标按 IP 精确匹配，不做网段扩大。
 """
@@ -34,6 +35,7 @@ RATE_LIMIT_ACTION = "rate_limit"
 NORMAL_STATUS = 200
 BLOCKED_STATUS = 403
 RATE_LIMITED_STATUS = 429
+HEALTH_PATH = "/healthz"
 
 _MONTHS = (
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -264,6 +266,15 @@ class TargetApp:
         body: bytes = b"",
     ) -> Tuple[int, Dict[str, str], bytes]:
         request_headers = {str(k).lower(): v for k, v in (headers or {}).items()}
+        path_only = str(target or "/").split("?", 1)[0]
+        if path_only == HEALTH_PATH:
+            # 容器健康探针：直接返回 ok，不读台账、不写访问日志，避免污染证据窗口
+            payload = b"ok"
+            return NORMAL_STATUS, {
+                "Content-Type": "text/plain; charset=utf-8",
+                "Content-Length": str(len(payload)),
+                "Cache-Control": "no-store",
+            }, payload
         moment = self._now()
         decision = resolve_decision(
             remote_ip, actions=self._actions(moment), now=moment

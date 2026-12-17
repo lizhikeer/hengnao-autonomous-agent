@@ -140,6 +140,26 @@ def test_target_returns_403_429_200_and_recovers_after_expiry(tmp_path):
     assert "Blocked by SecLog-Agent" not in body.decode("utf-8")
 
 
+def test_healthz_probe_is_silent_and_returns_ok(tmp_path):
+    access_log = tmp_path / "lab_target_access.log"
+    app = lab_target.TargetApp(access_log=access_log, actions_fn=lambda _: [])
+
+    status, headers, body = app.handle("GET", "/healthz", "127.0.0.1")
+    assert status == 200
+    assert body == b"ok"
+    assert headers["Content-Type"].startswith("text/plain")
+    assert not access_log.exists()
+
+    # 带查询串同样走静默探活；业务路径仍正常写访问日志
+    status, _, _ = app.handle("GET", "/healthz?probe=1", "127.0.0.1")
+    assert status == 200
+    assert not access_log.exists()
+
+    status, _, _ = app.handle("GET", "/", RATE_ATTACKER)
+    assert status == 200
+    assert len(access_log.read_text(encoding="utf-8").splitlines()) == 1
+
+
 def test_rate_limit_action_post_check_passes(tmp_path):
     base = datetime(2026, 12, 17, 10, 0, 0, tzinfo=timezone.utc)
     rate = rx.evaluate_action(
@@ -414,13 +434,13 @@ def test_local_tunnel_rewrites_host_and_passes_status_headers(tmp_path):
 def test_w6_live_flow_select_evidence_and_masked_prefix():
     from scripts.ops import w6_live_flow as flow
 
-    assert flow.masked_prefix_match("216.167.122.0", "216.167.122.137")
-    assert not flow.masked_prefix_match("216.167.123.0", "216.167.122.137")
+    assert flow.masked_prefix_match("203.0.113.0", "203.0.113.45")
+    assert not flow.masked_prefix_match("203.0.114.0", "203.0.113.45")
     assert flow.masked_prefix_match("2001:db8:1:2::", "2001:db8:1:2::9")
     items = [
-        {"log_id": "LOG-1", "src_ip": "216.167.122.0", "uri_or_target": "/", "payload_summary": "", "status_code": 200},
-        {"log_id": "LOG-2", "src_ip": "216.167.122.0", "uri_or_target": "/.env", "payload_summary": "", "status_code": 200},
-        {"log_id": "LOG-3", "src_ip": "216.167.122.0", "uri_or_target": "/search",
+        {"log_id": "LOG-1", "src_ip": "203.0.113.0", "uri_or_target": "/", "payload_summary": "", "status_code": 200},
+        {"log_id": "LOG-2", "src_ip": "203.0.113.0", "uri_or_target": "/.env", "payload_summary": "", "status_code": 200},
+        {"log_id": "LOG-3", "src_ip": "203.0.113.0", "uri_or_target": "/search",
          "payload_summary": "id=1' UNION SELECT 1,2,3--", "status_code": 200},
     ]
-    assert flow.select_evidence(items, "216.167.122.137") == ["LOG-2", "LOG-3"]
+    assert flow.select_evidence(items, "203.0.113.45") == ["LOG-2", "LOG-3"]

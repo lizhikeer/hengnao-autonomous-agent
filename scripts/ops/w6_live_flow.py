@@ -10,7 +10,7 @@
 
 典型用法（NAS 上，仓库目录 ~/seclog）：
     python3 scripts/ops/w6_live_flow.py prepare \
-        --env-file .env --case-id W6-LIVE-01 --target-ip 216.167.122.137
+        --env-file .env --case-id W6-LIVE-01 --target-ip <attacker-ip>
     python3 scripts/ops/w6_live_flow.py approve \
         --env-file .env --approval-id APR-... --reviewer lizhikeer
     python3 scripts/ops/w6_live_flow.py post-check --action-id ACT-...
