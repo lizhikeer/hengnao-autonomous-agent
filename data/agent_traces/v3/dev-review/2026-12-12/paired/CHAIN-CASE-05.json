@@ -1,0 +1,27 @@
+{
+  "attack_chain_summary": "来源203.0.113.147于2026-11-03T14:41:00Z至14:51:30Z对web-prod-01发起多阶段路径穿越攻击。第一阶段(14:41:00-14:41:45)：连续尝试通过download.php读取../../../../etc/passwd(403拦截)、..%2f..%2f..%2f.env(HTTP 200/781字节)、..%2f..%2fconfig/database.yml(HTTP 200/1240字节)，.env和database.yml成功返回说明敏感配置文件已被泄露；第二阶段(14:42:30-14:43:30及14:44:30和14:51:30)：对/api/order执行user_id=1001-1006的批量枚举(各请求响应2990-3210字节，均为HTTP 200)并访问/api/user?user_id=1001(480字节)；第三阶段(14:48:00)：尝试读取..%2f..%2f..%2fetc%2fshadow被拦截(403)；zeek_conn(14:50:00)确认TCP连接SF状态持续42.6秒。资产web-prod-01不在维护窗口内，攻击源203.0.113.147不在白名单中。已确认成功泄露.env和database.yml配置文件，批量枚举订单数据影响范围待进一步应用审计确认。",
+  "attack_type": "Path_Traversal_Privilege",
+  "attacker_ip": "203.0.113.147",
+  "case_id": "CHAIN-CASE-05",
+  "evidence_log_ids": [
+    "LOG-20261103-0502",
+    "LOG-20261103-0503",
+    "LOG-20261103-0504",
+    "LOG-20261103-0505",
+    "LOG-20261103-0506",
+    "LOG-20261103-0507",
+    "LOG-20261103-0508",
+    "LOG-20261103-0509",
+    "LOG-20261103-0510",
+    "LOG-20261103-0511",
+    "LOG-20261103-0515",
+    "LOG-20261103-0517",
+    "LOG-20261103-0518"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：首查seclog_query_logs返回18条日志(data_source=clickhouse, total=18)，包含nginx_access和zeek_http/zeek_conn来源；知识检索KB-FUT-003(Path_Traversal识别规则)和KB-W3-SQLI-003/002(SQL注入相关规则)，资产上下文确认web-prod-01为HIGH重要性生产Web前端，不在维护窗口，白名单为10.0.0.40/127.0.0.1/10.0.0.77。未获取到应用层数据库审计日志，无法确认.env和database.yml泄露的具体字段内容及批量枚举返回数据的敏感度；无数据库执行审计记录；实际数据泄露范围和应用后端访问结果待确认。",
+  "victim_asset": "web-prod-01"
+}

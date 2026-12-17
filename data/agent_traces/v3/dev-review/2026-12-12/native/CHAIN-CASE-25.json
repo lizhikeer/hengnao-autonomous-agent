@@ -1,0 +1,26 @@
+{
+  "attack_chain_summary": "来源IP 203.0.113.99 在 2026-11-27T11:00:05Z 至 11:00:40Z 的 35 秒窗口内，对 web-prod-01（10.0.0.15）发起系统性暴力破解攻击。攻击同时覆盖 SSH（auth_log，端口22）和 Web（nginx_access，端口443 /admin/login.php）两个通道，依次尝试 zhangsan、lisi、wangwu、zhaoliu、sunqi、zhouba 六个不同账号，每轮间隔约7秒。auth_log 记录全部 6 次登录失败（reason=invalid_password），nginx_access 记录全部 6 次 401 响应，使用同一 Python 自动化 User-Agent（python-requests/2.31.0）。攻击来源 203.0.113.99 不在资产白名单（10.0.0.40、127.0.0.1、10.0.0.77）中，无授权记录，未命中维护窗口。后续时段（11:05-11:15）的流量均为合法用户访问，与该来源无关。证据覆盖 LOG-20261127-2501 至 LOG-20261127-2512 共 12 条日志，攻击链条完整。",
+  "attack_type": "Brute_Force",
+  "attacker_ip": "203.0.113.99",
+  "case_id": "CHAIN-CASE-25",
+  "evidence_log_ids": [
+    "LOG-20261127-2501",
+    "LOG-20261127-2502",
+    "LOG-20261127-2503",
+    "LOG-20261127-2504",
+    "LOG-20261127-2505",
+    "LOG-20261127-2506",
+    "LOG-20261127-2507",
+    "LOG-20261127-2508",
+    "LOG-20261127-2509",
+    "LOG-20261127-2510",
+    "LOG-20261127-2511",
+    "LOG-20261127-2512"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：1) seclog_query_logs 首查 case_id=CHAIN-CASE-25, trace_id=CHAIN-CASE-25, time_start=2026-11-27T11:00:05Z, time_end=2026-11-27T11:15:01Z, 返回 18 条日志; 2) seclog_search_knowledge 检索到 5 条 Brute_Force 相关卡片（MEM-DEV-016、KB-BF-002、MEM-DEV-017、KB-BF-001、MEM-DEV-018）; 3) seclog_query_logs 查询 dest_ip=203.0.113.99 返回零条结果，该来源无额外网络连接记录; 4) seclog_get_context 查询资产 web-prod-01，确认无维护窗口、来源非白名单、无授权; 5) zeek_conn 中仅见 10.0.0.15→10.0.0.30:3306 的正常数据库连接，未捕获攻击来源的连接记录。未知项：缺少 zeek_conn 中攻击来源的连接证据（conn_state 等），缺少数据库层审计日志确认暴力破解后是否进一步尝试数据库攻击。",
+  "victim_asset": "web-prod-01"
+}

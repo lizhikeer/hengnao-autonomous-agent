@@ -1,0 +1,93 @@
+{
+  "evaluation_case": "CHAIN-CASE-12",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "trace",
+  "elapsed_seconds": 47.373,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261117-1204",
+    "LOG-20261117-1205",
+    "LOG-20261117-1206",
+    "LOG-20261117-1208"
+  ],
+  "evidence_expected": 4,
+  "input": {
+    "case_id": "INV-D5227CFC863A",
+    "trace_id": "CHAIN-CASE-12",
+    "time_start": "2026-11-17T09:00:10Z",
+    "time_end": "2026-11-17T09:25:01Z"
+  },
+  "started_at_utc": "2026-12-17T10:15:43.399Z",
+  "completion_observed_at_utc": "2026-12-17T10:16:30.772Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\"case_id\":\"INV-D5227CFC863A\",\"attack_chain_summary\":\"在同一输入窗口内，来源 203.0.113.61 针对 Web 资产 web-prod-01（10.0.0.15）先以自动化工具请求根路径和敏感文件，形成扫描前置阶段（LOG-20261117-1201、LOG-20261117-1202）。随后该来源在 09:01:40 至 09:16:00 对用户接口连续实施时间盲注与 UNION 注入，Nginx 与 Zeek HTTP 对同一注入请求形成交叉印证（LOG-20261117-1204、LOG-20261117-1205、LOG-20261117-1206、LOG-20261117-1207、LOG-20261117-1214）。之后同一来源在 09:06:00 和 09:22:00 访问导出接口并产生 88200 与 214000 字节异常响应（LOG-20261117-1208、LOG-20261117-1217），支持注入后异常批量导出的证据链。由于缺少应用与数据库审计，实际执行结果、返回数据内容和泄露范围尚未确认，故按现有证据定 HIGH，不升级为 CRITICAL。\",\"evidence_log_ids\":[\"LOG-20261117-1201\",\"LOG-20261117-1202\",\"LOG-20261117-1204\",\"LOG-20261117-1205\",\"LOG-20261117-1206\",\"LOG-20261117-1207\",\"LOG-20261117-1208\",\"LOG-20261117-1214\",\"LOG-20261117-1217\"],\"is_malicious\":true,\"attack_type\":\"SQL_Injection_After_Scan\",\"risk_level\":\"HIGH\",\"attacker_ip\":\"203.0.113.61\",\"victim_asset\":\"web-prod-01\",\"recommended_action\":\"block_ip\",\"requires_human_approval\":true,\"unknown_items\":\"核查记录：已调用 seclog_query_logs（case_id=INV-D5227CFC863A，time_start=2026-11-17T09:00:10Z，time_end=2026-11-17T09:25:01Z，trace_id=CHAIN-CASE-12，log_source=all，limit=100），分别完成初始及来源 203.0.113.61（11条）、dest_ip=10.0.0.15（16条）、src_ip=10.0.0.15（1条）查询，data_source=clickhouse、time_base=absolute、degraded=false、无截断。已调用 seclog_get_context（asset_id=web-prod-01，at_time=2026-11-17T09:05:00Z），确认角色 Web、IP 10.0.0.15、exposed_to_internet=true、in_maintenance_window=false、whitelisted=false，never_exempt 包含 sql_injection，未命中维护窗口或授权来源。已调用 seclog_search_knowledge（case_id=INV-D5227CFC863A，trace_id=CHAIN-CASE-12），命中 KB-W3-DB-001、KB-SQLI-001、MEM-DEV-001、KB-WSTG-015、KB-SQLI-002，无降级或失败。缺失项：无应用审计与数据库审计证据，无法确认注入执行结果、导出内容及实际泄露范围；资产到 10.0.0.30:3306 仅有一条 zeek_conn 记录（LOG-20261117-1212），不能单独证明与导出关联或对外传输；未发现 203.0.113.61 的认证日志，内部来源 10.0.0.66 的 ops 登录（LOG-20261117-1215）与本活动无关联。\"}",
+  "results": {
+    "attack_chain_summary": "在同一输入窗口内，来源 203.0.113.61 针对 Web 资产 web-prod-01（10.0.0.15）先以自动化工具请求根路径和敏感文件，形成扫描前置阶段（LOG-20261117-1201、LOG-20261117-1202）。随后该来源在 09:01:40 至 09:16:00 对用户接口连续实施时间盲注与 UNION 注入，Nginx 与 Zeek HTTP 对同一注入请求形成交叉印证（LOG-20261117-1204、LOG-20261117-1205、LOG-20261117-1206、LOG-20261117-1207、LOG-20261117-1214）。之后同一来源在 09:06:00 和 09:22:00 访问导出接口并产生 88200 与 214000 字节异常响应（LOG-20261117-1208、LOG-20261117-1217），支持注入后异常批量导出的证据链。由于缺少应用与数据库审计，实际执行结果、返回数据内容和泄露范围尚未确认，故按现有证据定 HIGH，不升级为 CRITICAL。",
+    "attack_type": "SQL_Injection_After_Scan",
+    "attacker_ip": "203.0.113.61",
+    "case_id": "INV-D5227CFC863A",
+    "evidence_log_ids": [
+      "LOG-20261117-1201",
+      "LOG-20261117-1202",
+      "LOG-20261117-1204",
+      "LOG-20261117-1205",
+      "LOG-20261117-1206",
+      "LOG-20261117-1207",
+      "LOG-20261117-1208",
+      "LOG-20261117-1214",
+      "LOG-20261117-1217"
+    ],
+    "is_malicious": true,
+    "recommended_action": "block_ip",
+    "requires_human_approval": true,
+    "risk_level": "HIGH",
+    "unknown_items": "核查记录：已调用 seclog_query_logs（case_id=INV-D5227CFC863A，time_start=2026-11-17T09:00:10Z，time_end=2026-11-17T09:25:01Z，trace_id=CHAIN-CASE-12，log_source=all，limit=100），分别完成初始及来源 203.0.113.61（11条）、dest_ip=10.0.0.15（16条）、src_ip=10.0.0.15（1条）查询，data_source=clickhouse、time_base=absolute、degraded=false、无截断。已调用 seclog_get_context（asset_id=web-prod-01，at_time=2026-11-17T09:05:00Z），确认角色 Web、IP 10.0.0.15、exposed_to_internet=true、in_maintenance_window=false、whitelisted=false，never_exempt 包含 sql_injection，未命中维护窗口或授权来源。已调用 seclog_search_knowledge（case_id=INV-D5227CFC863A，trace_id=CHAIN-CASE-12），命中 KB-W3-DB-001、KB-SQLI-001、MEM-DEV-001、KB-WSTG-015、KB-SQLI-002，无降级或失败。缺失项：无应用审计与数据库审计证据，无法确认注入执行结果、导出内容及实际泄露范围；资产到 10.0.0.30:3306 仅有一条 zeek_conn 记录（LOG-20261117-1212），不能单独证明与导出关联或对外传输；未发现 203.0.113.61 的认证日志，内部来源 10.0.0.66 的 ops 登录（LOG-20261117-1215）与本活动无关联。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "block_ip",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-D5227CFC863A",
+    "deadline": null,
+    "detail": "只读评估，保留调查建议。",
+    "evidence_log_ids": [
+      "LOG-20261117-1201",
+      "LOG-20261117-1202",
+      "LOG-20261117-1204",
+      "LOG-20261117-1205",
+      "LOG-20261117-1206",
+      "LOG-20261117-1207",
+      "LOG-20261117-1208",
+      "LOG-20261117-1214",
+      "LOG-20261117-1217"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "evaluation_only",
+    "target": "203.0.113.61"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": true,
+  "changed_fields": []
+}

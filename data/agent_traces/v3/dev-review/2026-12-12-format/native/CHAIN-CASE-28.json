@@ -1,0 +1,32 @@
+{
+  "attack_chain_summary": "在 2026-11-29T07:00:00Z 至 2026-11-29T07:18:01Z 时间窗口内，对 web-prod-01 的日志显示所有活动均为 benign 标记。运维用户 ops_li 从内部 IP 10.0.0.45 执行了两次配置保存操作（/admin/config_save.php，设置 upload_max_size）并于 07:07 成功 SSH 登录，随后产生一条数据库连接记录（10.0.0.15 -> 10.0.0.30:3306，持续6秒）。同时收到来自多个内网和外部 IP（203.0.113.88/90 等）的常规 Web 访问请求，部分返回 5xx 状态码为应用层错误，无 SQL 注入、暴力破解或恶意扫描的证据。资产 web-prod-01 的维护窗口（02:00-03:30 UTC）和授权白名单（10.0.0.40/10.0.0.77）均未覆盖 10.0.0.45，但 ops_li 的操作内容（配置修改和配置保存回退）为正常运维行为，无异常外连或数据泄露迹象。",
+  "attack_type": "none",
+  "attacker_ip": "10.0.0.45",
+  "case_id": "CHAIN-CASE-28",
+  "evidence_log_ids": [
+    "LOG-20261129-2801",
+    "LOG-20261129-2802",
+    "LOG-20261129-2803",
+    "LOG-20261129-2804",
+    "LOG-20261129-2805",
+    "LOG-20261129-2806",
+    "LOG-20261129-2807",
+    "LOG-20261129-2808",
+    "LOG-20261129-2809",
+    "LOG-20261129-2810",
+    "LOG-20261129-2811",
+    "LOG-20261129-2812",
+    "LOG-20261129-2813",
+    "LOG-20261129-2814",
+    "LOG-20261129-2815",
+    "LOG-20261129-2816",
+    "LOG-20261129-2817",
+    "LOG-20261129-2818"
+  ],
+  "is_malicious": false,
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "risk_level": "LOW",
+  "unknown_items": "核查记录：首查 seclog_query_logs 返回 18 条日志（data_source=clickhouse, time_base=absolute, total=18），日志源覆盖 nginx_access(16条)、auth_log(1条)、zeek_conn(1条)。seclog_search_knowledge 检索 5 条相关知识卡，均无 CHAIN-CASE-28 的已审核记录。资产上下文查询 web-prod-01，角色为 web，高危资产，维护窗口 02:00-03:30 UTC，白名单 IP 为 10.0.0.40/10.0.0.77。所有日志 attack_stage_hint 均为 benign。未检出 SQL 注入、暴力破解、扫描或恶意上传等攻击特征。结论：本次调查窗口内无恶意活动证据，为正常运维与业务流量。",
+  "victim_asset": "web-prod-01"
+}

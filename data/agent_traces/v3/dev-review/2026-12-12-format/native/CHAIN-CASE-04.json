@@ -1,0 +1,26 @@
+{
+  "attack_chain_summary": "198.51.100.61 → web-prod-01。脚本内容提交后，其他来源在同一页面访问，随后原提交来源使用了该用户的同一会话。依据为 LOG-20261103-0404、LOG-20261103-0407、LOG-20261103-0409。",
+  "attack_type": "XSS",
+  "attacker_ip": "198.51.100.61",
+  "case_id": "CHAIN-CASE-04",
+  "evidence_log_ids": [
+    "LOG-20261103-0402",
+    "LOG-20261103-0403",
+    "LOG-20261103-0404",
+    "LOG-20261103-0405",
+    "LOG-20261103-0409",
+    "LOG-20261103-0410",
+    "LOG-20261103-0411",
+    "LOG-20261103-0412",
+    "LOG-20261103-0413",
+    "LOG-20261103-0414",
+    "LOG-20261103-0417",
+    "LOG-20261103-0407"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "需核对浏览器审计、会话归属和对象权限，不能仅凭响应确认数据泄露。",
+  "victim_asset": "web-prod-01"
+}

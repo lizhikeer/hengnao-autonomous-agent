@@ -1,0 +1,22 @@
+{
+  "case_id": "CHAIN-CASE-24",
+  "is_malicious": true,
+  "attack_type": "Path_Traversal_Privilege_After_Scan",
+  "risk_level": "HIGH",
+  "attacker_ip": "45.155.205.140",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261127-2401",
+    "LOG-20261127-2402",
+    "LOG-20261127-2403",
+    "LOG-20261127-2404",
+    "LOG-20261127-2405",
+    "LOG-20261127-2406",
+    "LOG-20261127-2407",
+    "LOG-20261127-2408"
+  ],
+  "attack_chain_summary": "2026-11-27T03:10:00Z至03:13:00Z期间，外部源IP 45.155.205.140 对 web-prod-01（10.0.0.15:443）发动了多阶段攻击。第一阶段为目录枚举扫描（LOG-20261127-2401），尝试访问 /.git/config 返回 404。第二阶段为路径遍历与远程命令执行（LOG-20261127-2402至LOG-20261127-2406），攻击者使用 .%2e/.%2e/.%2e 及 %2e%2e/%2e%2e/%2e%2e 编码变体尝试读取 /etc/passwd（成功返回 200，bytes_out=1180）、/etc/shadow（返回 403），并通过 /cgi-bin/.%2e/.%2e/.%2e/bin/sh 发起命令注入 POST 请求，payload_summary 包含 id 命令执行意图，返回 200。zeek_http（LOG-20261127-2407）和 zeek_conn（LOG-20261127-2408，conn_state=SF, duration=12.6s）从应用层和连接层独立佐证了同一攻击链路的持续活动。维护窗口（每日 02:00-03:30 UTC）不适用于 Path_Traversal 和 Command_Injection 的豁免（KB-W3-MW-001 never_exempt）。运维账号 ops_li（10.0.0.45）于 03:34-03:38 UTC 的正常 admin 操作（LOG-20261127-2416至LOG-20261127-2418）与攻击事件无关。/etc/passwd 实际泄露及命令执行结果缺乏数据库审计和主机侧进程日志确认，影响范围待进一步核实。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "缺少主机侧进程审计日志，无法确认 /cgi-bin 命令注入中 id 命令的实际执行结果和回显内容。缺少数据库和文件系统访问审计，无法量化 /etc/passwd 的读取影响和敏感信息泄露范围。攻击者后续行为及是否留存 WebShell 待核查。"
+}

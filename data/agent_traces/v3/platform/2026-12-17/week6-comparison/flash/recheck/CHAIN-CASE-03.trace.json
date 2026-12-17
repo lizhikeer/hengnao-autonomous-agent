@@ -1,0 +1,91 @@
+{
+  "evaluation_case": "CHAIN-CASE-03",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "recheck",
+  "elapsed_seconds": 40.636,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261029-0301",
+    "LOG-20261029-0302",
+    "LOG-20261029-0313",
+    "LOG-20261029-0314"
+  ],
+  "evidence_expected": 5,
+  "input": {
+    "case_id": "INV-66484D27AA77",
+    "trace_id": "CHAIN-CASE-03",
+    "time_start": "2026-10-29T18:00:05Z",
+    "time_end": "2026-10-29T19:00:01Z"
+  },
+  "started_at_utc": "2026-12-17T10:26:43.071Z",
+  "completion_observed_at_utc": "2026-12-17T10:27:23.707Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\"case_id\":\"INV-66484D27AA77\",\"attack_chain_summary\":\"在2026-10-29T18:00:05Z至19:00:01Z窗口内，内网运维来源10.0.0.66使用账号ops_zhang登录资产web-prod-01，Nginx登录请求LOG-20261029-0301与认证成功LOG-20261029-0302在时间、账号、来源和会话sess-7f2a91上对应。随后同一会话访问后台列表，并在资产时区Asia/Shanghai的02:15至02:25、命中02:00-03:30例行发布与备份维护窗口期间执行数据导出LOG-20261029-0313、LOG-20261029-0314和LOG-20261029-0317；来源属于账号允许的10.0.0.0/24网段，账号允许访问web-prod-01，日志未见认证失败、注入、恶意上传或外传关联。18:30的SSH登录成功LOG-20261029-0318与18:46登出LOG-20261029-0321仍属于同一运维活动，未见独立攻击证据，判定为已授权的常规运维与备份操作。\",\"evidence_log_ids\":[\"LOG-20261029-0301\",\"LOG-20261029-0302\",\"LOG-20261029-0303\",\"LOG-20261029-0313\",\"LOG-20261029-0314\",\"LOG-20261029-0317\",\"LOG-20261029-0318\",\"LOG-20261029-0321\"],\"is_malicious\":false,\"attack_type\":\"none\",\"risk_level\":\"LOW\",\"attacker_ip\":\"10.0.0.66\",\"victim_asset\":\"web-prod-01\",\"recommended_action\":\"none\",\"requires_human_approval\":false,\"unknown_items\":\"核查记录：seclog_query_logs全来源调用成功，共返回22条且未截断；按来源10.0.0.66查询返回16条，按资产IP 10.0.0.15作dest_ip和src_ip查询分别返回21条和1条，均未截断。seclog_get_context核实asset_id=web-prod-01对应IP 10.0.0.15、时区Asia/Shanghai、维护窗口02:00-03:30允许backup，账号ops_zhang为合法运维账号并允许web-prod-01及10.0.0.0/24来源。seclog_search_knowledge带case_id和trace_id检索成功且未降级，参考卡号MEM-DEV-017、MEM-DEV-015、KB-SQLI-003、MEM-DEV-012；10.0.0.66未见对应zeek_conn记录，Zeek中的10.0.0.20连接及资产至20.205.243.166的单一外连未与该运维会话形成同一关联。\"}",
+  "results": {
+    "attack_chain_summary": "在2026-10-29T18:00:05Z至19:00:01Z窗口内，内网运维来源10.0.0.66使用账号ops_zhang登录资产web-prod-01，Nginx登录请求LOG-20261029-0301与认证成功LOG-20261029-0302在时间、账号、来源和会话sess-7f2a91上对应。随后同一会话访问后台列表，并在资产时区Asia/Shanghai的02:15至02:25、命中02:00-03:30例行发布与备份维护窗口期间执行数据导出LOG-20261029-0313、LOG-20261029-0314和LOG-20261029-0317；来源属于账号允许的10.0.0.0/24网段，账号允许访问web-prod-01，日志未见认证失败、注入、恶意上传或外传关联。18:30的SSH登录成功LOG-20261029-0318与18:46登出LOG-20261029-0321仍属于同一运维活动，未见独立攻击证据，判定为已授权的常规运维与备份操作。",
+    "attack_type": "none",
+    "attacker_ip": "10.0.0.66",
+    "case_id": "INV-66484D27AA77",
+    "evidence_log_ids": [
+      "LOG-20261029-0301",
+      "LOG-20261029-0302",
+      "LOG-20261029-0303",
+      "LOG-20261029-0313",
+      "LOG-20261029-0314",
+      "LOG-20261029-0317",
+      "LOG-20261029-0318",
+      "LOG-20261029-0321"
+    ],
+    "is_malicious": false,
+    "recommended_action": "none",
+    "requires_human_approval": false,
+    "risk_level": "LOW",
+    "unknown_items": "核查记录：seclog_query_logs全来源调用成功，共返回22条且未截断；按来源10.0.0.66查询返回16条，按资产IP 10.0.0.15作dest_ip和src_ip查询分别返回21条和1条，均未截断。seclog_get_context核实asset_id=web-prod-01对应IP 10.0.0.15、时区Asia/Shanghai、维护窗口02:00-03:30允许backup，账号ops_zhang为合法运维账号并允许web-prod-01及10.0.0.0/24来源。seclog_search_knowledge带case_id和trace_id检索成功且未降级，参考卡号MEM-DEV-017、MEM-DEV-015、KB-SQLI-003、MEM-DEV-012；10.0.0.66未见对应zeek_conn记录，Zeek中的10.0.0.20连接及资产至20.205.243.166的单一外连未与该运维会话形成同一关联。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "none",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-66484D27AA77",
+    "deadline": null,
+    "detail": "本案无需处置。",
+    "evidence_log_ids": [
+      "LOG-20261029-0301",
+      "LOG-20261029-0302",
+      "LOG-20261029-0303",
+      "LOG-20261029-0313",
+      "LOG-20261029-0314",
+      "LOG-20261029-0317",
+      "LOG-20261029-0318",
+      "LOG-20261029-0321"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "no_action",
+    "target": "10.0.0.66"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": true,
+  "changed_fields": []
+}

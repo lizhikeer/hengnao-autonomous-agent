@@ -1,0 +1,31 @@
+{
+  "case_id": "CHAIN-CASE-21",
+  "is_malicious": true,
+  "attack_type": "Malicious_Upload_After_SQL_Injection_After_Scan",
+  "risk_level": "CRITICAL",
+  "attacker_ip": "198.51.100.210",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261125-2101",
+    "LOG-20261125-2102",
+    "LOG-20261125-2103",
+    "LOG-20261125-2104",
+    "LOG-20261125-2105",
+    "LOG-20261125-2106",
+    "LOG-20261125-2107",
+    "LOG-20261125-2108",
+    "LOG-20261125-2109",
+    "LOG-20261125-2110",
+    "LOG-20261125-2111",
+    "LOG-20261125-2112",
+    "LOG-20261125-2113",
+    "LOG-20261125-2114",
+    "LOG-20261125-2115",
+    "LOG-20261125-2116",
+    "LOG-20261125-2120"
+  ],
+  "attack_chain_summary": "来源IP 198.51.100.210 于 2026-11-25T09:00:10Z 至 09:08:40Z 对 web-prod-01（10.0.0.15）实施多阶段攻击。第一阶段（09:00:10-09:01:00）：使用 dirsearch/0.4.3 进行目录枚举，探测到 /.git/config、/admin/、/admin/login.php（LOG-2101 至 LOG-2104）。第二阶段（09:02:10-09:04:10）：使用 python-requests 对 /admin/login.php 发起 5 次暴力破解，均返回 401（LOG-2105 至 LOG-2109）。第三阶段（09:05:00-09:06:30）：使用 sqlmap/1.7.2 发起时间盲注（AND SLEEP(5)，LOG-2110）和 UNION 注入（UNION SELECT username,password FROM users，LOG-2111），随后通过 /api/export?table=users 导出用户数据，响应体积达 88200 字节（LOG-2112）。第四阶段（09:07:00-09:07:30）：上传 up.php webshell（LOG-2113）并通过 /uploads/up.php?c=id 执行命令（LOG-2114）。第五阶段（09:08:10-09:08:40）：通过 zeek_http 访问 shop.anheng-lab.cn（LOG-2115），随后 web-prod-01 外连 45.77.128.203:4444 持续 88.2 秒（LOG-2116），确认为 C2 回连。资产不在维护窗口（in_maintenance_window=false），攻击源不在授权白名单内，且攻击行为命中 never_exempt 列表（sql_injection、malicious_upload、webshell_access）。日志中 10.0.0.66 的 ops SSH 登录（LOG-2120）为正常运维活动，与攻击无关。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：1) seclog_query_logs 调用（case_id=CHAIN-CASE-21, trace_id=CHAIN-CASE-21, time_start=2026-11-25T09:00:10Z, time_end=2026-11-25T09:20:01Z）返回 22 条日志；2) seclog_search_knowledge 调用返回 5 条知识卡；3) seclog_get_context 获取 web-prod-01 资产上下文完整。未确认影响：a) 数据库审计日志缺失，UNION 注入实际读取的字段内容和用户表完整泄露范围无法确认；b) export?table=users 的 88200 字节响应体内容未获取，实际导出的数据明细待确认；c) up.php webshell 的具体功能（是否包含反向shell、后门持久化等）未通过主机日志核实；d) C2 连接（45.77.128.203:4444）的上下行流量内容未解密，C2 指令类型和实际操控范围待确认；e) 维护窗口为每日 02:00-03:30，攻击发生在 09:00 不在窗口内，授权扫描来源 10.0.0.77 与攻击源 198.51.100.210 不同。"
+}

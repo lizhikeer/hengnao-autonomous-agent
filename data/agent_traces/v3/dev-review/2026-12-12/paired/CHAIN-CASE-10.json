@@ -1,0 +1,23 @@
+{
+  "attack_chain_summary": "10.0.0.52 → web-prod-01。同账号的两路失败记录逐次同刻，去重后为少量间隔重试。随后登录成功，同会话只读浏览并退出。依据为 LOG-20261106-1002、LOG-20261106-1004、LOG-20261106-1005、LOG-20261106-1007、LOG-20261106-1010。",
+  "attack_type": "none",
+  "attacker_ip": "10.0.0.52",
+  "case_id": "CHAIN-CASE-10",
+  "evidence_log_ids": [
+    "LOG-20261106-1001",
+    "LOG-20261106-1002",
+    "LOG-20261106-1003",
+    "LOG-20261106-1004",
+    "LOG-20261106-1005",
+    "LOG-20261106-1006",
+    "LOG-20261106-1013",
+    "LOG-20261106-1007",
+    "LOG-20261106-1010"
+  ],
+  "is_malicious": false,
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "risk_level": "LOW",
+  "unknown_items": "仅核实该账号在当前窗口内的活动。",
+  "victim_asset": "web-prod-01"
+}

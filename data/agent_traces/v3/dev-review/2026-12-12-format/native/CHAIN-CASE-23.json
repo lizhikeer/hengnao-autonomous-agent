@@ -1,0 +1,24 @@
+{
+  "attack_chain_summary": "攻击源198.51.100.88于2026-11-26T14:00:05Z至14:21:00Z期间对web-prod-01实施了多阶段活动：首先对/api/coupon?id=参数进行连续枚举（14:00:05-14:01:45，日志LOG-20261126-2301至LOG-20261126-2309），随后批量发起/api/coupon/redeem兑换请求（14:02:20和14:02:50，日志LOG-20261126-2307和LOG-20261126-2308），最后在14:21:00（日志LOG-20261126-2318）查询订单/api/order?id=77120并返回3080字节响应。资产上下文确认198.51.100.88不在授权白名单中，维护窗口授权源为10.0.0.77且never_exempt包含sql_injection类别。参数枚举与批量兑换行为构成明确的扫描与业务层exploit，实际兑换成功与否及订单数据泄露范围需应用审计进一步确认。",
+  "attack_type": "Scan",
+  "attacker_ip": "198.51.100.88",
+  "case_id": "CHAIN-CASE-23",
+  "evidence_log_ids": [
+    "LOG-20261126-2301",
+    "LOG-20261126-2302",
+    "LOG-20261126-2303",
+    "LOG-20261126-2304",
+    "LOG-20261126-2305",
+    "LOG-20261126-2306",
+    "LOG-20261126-2307",
+    "LOG-20261126-2308",
+    "LOG-20261126-2309",
+    "LOG-20261126-2318"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：seclog_query_logs调用3次（首查18条，zeek_conn查1条，auth_log查1条，均使用case_id=CHAIN-CASE-23、trace_id=CHAIN-CASE-23、time_start=2026-11-26T14:00:05Z、time_end=2026-11-26T14:21:01Z）。seclog_search_knowledge检索到5条知识卡（MEM-DEV-001、KB-W3-SQLI-002、KB-W3-MW-001、KB-W3-DB-002）。seclog_get_context获取资产web-prod-01上下文。缺少数据库审计日志、应用操作审计记录和兑换接口调用结果，实际兑换是否成功、订单3080字节是否含敏感数据泄露范围均待确认。攻击源198.51.100.88为外部不可信IP，不在资产白名单内。",
+  "victim_asset": "web-prod-01"
+}

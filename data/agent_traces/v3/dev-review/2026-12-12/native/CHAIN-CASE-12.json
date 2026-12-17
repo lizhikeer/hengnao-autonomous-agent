@@ -1,0 +1,26 @@
+{
+  "attack_chain_summary": "2026-11-17T09:00:10Z 至 09:25:00Z 期间，外部来源 203.0.113.61 使用 sqlmap/1.7.2 对 web-prod-01（10.0.0.15）实施多阶段攻击。扫描阶段（LOG-1201、LOG-1202、LOG-1203）先后探测根路径、/.env 和 /api/user?id=1。SQL 注入阶段（LOG-1204 至 LOG-1207）执行 SLEEP 时间盲注、IF/ASCII 盲注枚举数据库名，以及 UNION SELECT 提取用户密码字段，nginx 与 zeek_http 双源确认同一请求（LOG-1206 与 LOG-1207）。数据导出阶段（LOG-1208、LOG-1217）通过 /api/export?table=users 导出 88200 字节用户表，随后 /api/export?table=orders 导出 214000 字节订单表。异常外连（LOG-1211）确认攻击源在 09:13:00Z 再次连接 10.0.0.15:443。同期 09:18:00Z 存在 10.0.0.66 的 ops 账号合法 SSH 登录（LOG-1215），属独立正常运维行为。维护窗口 KB-W3-MW-001 确认 SQL 注入为 never_exempt 类别，203.0.113.61 无授权记录。数据库审计日志缺失，实际数据泄露范围及导出授权状态待确认，但因证据充分确认为攻击行为，风险定级 HIGH。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "attacker_ip": "203.0.113.61",
+  "case_id": "CHAIN-CASE-12",
+  "evidence_log_ids": [
+    "LOG-20261117-1201",
+    "LOG-20261117-1202",
+    "LOG-20261117-1203",
+    "LOG-20261117-1204",
+    "LOG-20261117-1205",
+    "LOG-20261117-1206",
+    "LOG-20261117-1207",
+    "LOG-20261117-1208",
+    "LOG-20261117-1211",
+    "LOG-20261117-1214",
+    "LOG-20261117-1217",
+    "LOG-20261117-1215"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "1. 缺少数据库审计日志（如 MySQL slow query、binlog），无法确认 SQL 注入的实际执行结果和返回内容。2. /api/export 接口的数据导出操作未关联操作审计日志，无法确认导出是否获授权及具体数据量。3. LOG-1217 导出 orders 表的 214000 字节响应内容未被审计，实际泄露范围无法确定。4. 资产维护窗口和处置白名单未查询到 web-prod-01 针对 203.0.113.61 的 SQL 注入授权记录，来源地址无白名单映射。5. zeek_conn LOG-1211 仅记录连接状态，无法确认后续 HTTP 载荷内容。",
+  "victim_asset": "web-prod-01"
+}

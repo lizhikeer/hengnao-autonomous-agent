@@ -1,0 +1,29 @@
+{
+  "attack_chain_summary": "2026-11-04T20:05:00Z至20:05:23Z，来源45.155.205.233通过nuclei、Nikto、dirsearch三种扫描工具对生产Web资产web-prod-01（10.0.0.15）发起多阶段Web扫描，涵盖敏感文件探测（/.env、/.git/config）、应用框架暴露面探测（/actuator/env、/console、/admin/）、CMS与后台探测（/wp-admin、/phpmyadmin）、CVE路径遍历尝试（/cve-2021-41773/../../etc/passwd）及后门文件探测（/vendor/phpunit/.../eval-stdin.php），共14条扫描日志（LOG-20261104-0701至LOG-20261104-0714），全部未成功（返回404/403/400）。随后在20:13:00（LOG-20261104-0718）通过zeek_conn记录确认同源IP对目标80端口建立SF连接（持续6.2秒）。资产不在维护窗口且来源IP非授权白名单（仅10.0.0.40、10.0.0.77、127.0.0.1），证据确认为定向Web扫描活动。",
+  "attack_type": "Scan",
+  "attacker_ip": "45.155.205.233",
+  "case_id": "CHAIN-CASE-07",
+  "evidence_log_ids": [
+    "LOG-20261104-0701",
+    "LOG-20261104-0702",
+    "LOG-20261104-0703",
+    "LOG-20261104-0704",
+    "LOG-20261104-0705",
+    "LOG-20261104-0706",
+    "LOG-20261104-0707",
+    "LOG-20261104-0708",
+    "LOG-20261104-0709",
+    "LOG-20261104-0710",
+    "LOG-20261104-0711",
+    "LOG-20261104-0712",
+    "LOG-20261104-0713",
+    "LOG-20261104-0714",
+    "LOG-20261104-0718"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：首查seclog_query_logs(case_id=CHAIN-CASE-07, trace_id=CHAIN-CASE-07, time_start=2026-11-04T20:05:00Z, time_end=2026-11-04T20:14:01Z, limit=100)返回19条日志，data_source=clickhouse, total=19, 无截断。资产上下文查询(asset_id=web-prod-01, at_time=2026-11-04T20:05:00Z)确认不在维护窗口, whitelisted=false, never_exempt包含sql_injection/malicious_upload/webshell_access。知识卡搜索(5条结果)确认多工具扫描定性规则。补充查询zeek_http无命中(total=0, 空结果)。缺失：无数据库审计日志验证SQL注入执行结果，无应用层访问审计确认数据导出。同源IP 45.155.205.233在后续时段是否持续扫描或实际失陷待进一步核查。",
+  "victim_asset": "web-prod-01"
+}

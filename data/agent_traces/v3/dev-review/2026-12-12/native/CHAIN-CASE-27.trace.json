@@ -1,0 +1,38 @@
+{
+  "case_id": "CHAIN-CASE-27",
+  "split": "dev",
+  "origin": "hengnao_read_only_candidate",
+  "platform": "恒脑",
+  "canvas_version": 3,
+  "canvas_saved_at_display": "2026-12-12 03:34:35",
+  "input": {
+    "case_id": "CHAIN-CASE-27",
+    "trace_id": "CHAIN-CASE-27",
+    "time_start": "2026-11-28T06:00:00Z",
+    "time_end": "2026-11-28T06:21:01Z",
+    "service_url": "https://seclog.91666.icu:18443"
+  },
+  "started_at_utc": "2026-12-12T08:55:32.655Z",
+  "completion_observed_at_utc": "2026-12-12T08:56:55.809Z",
+  "successful_nodes": [
+    "start",
+    "node0",
+    "node1",
+    "node2",
+    "node5",
+    "end"
+  ],
+  "tool_names_reported_by_node1": [
+    "seclog_query_logs",
+    "seclog_search_knowledge"
+  ],
+  "evidence_log_id_count": 8,
+  "evidence_ids_match_case_log_pack": true,
+  "attempts": 2,
+  "first_attempt_failure": {
+    "started_at_utc": "2026-12-12T08:53:57.692Z",
+    "completion_observed_at_utc": "2026-12-12T08:55:06.518Z",
+    "node": "node2",
+    "reason": "模型引用未查询到的 LOG-20261128-2719，服务端拒绝校验。"
+  }
+}

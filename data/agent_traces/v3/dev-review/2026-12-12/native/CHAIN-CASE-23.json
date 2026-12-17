@@ -1,0 +1,24 @@
+{
+  "attack_chain_summary": "2026-11-26T14:00:05Z至14:21:00Z期间，来源198.51.100.88对资产web-prod-01发起多阶段Web攻击。第一阶段(14:00:05-14:01:45)为参数枚举侦察，连续请求/api/coupon?id=9001至9006，每次间隔20秒，返回420字节；第二阶段(14:02:20-14:02:50)利用已枚举的coupon_id尝试兑换，POST /api/coupon/redeem提交coupon_id=9003和9005及order_id=77120和77121；第三阶段(14:03:20)通过zeek_http确认/api/coupon?id=9004请求。14:21:00(UTC)，同一来源查询/api/order?id=77120，返回3080字节响应，远大于枚举请求的420字节，表明可能成功获取订单详细数据。资产web-prod-01为生产Web服务器，不在维护窗口内，来源IP未在白名单中，操作涉及never_exempt类别的sql_injection。无数据库审计日志确认实际数据泄露范围。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "attacker_ip": "198.51.100.88",
+  "case_id": "CHAIN-CASE-23",
+  "evidence_log_ids": [
+    "LOG-20261126-2301",
+    "LOG-20261126-2302",
+    "LOG-20261126-2303",
+    "LOG-20261126-2304",
+    "LOG-20261126-2305",
+    "LOG-20261126-2306",
+    "LOG-20261126-2307",
+    "LOG-20261126-2308",
+    "LOG-20261126-2309",
+    "LOG-20261126-2318"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "缺少数据库访问审计日志，无法确认参数枚举实际执行的查询内容及泄露数据范围；未确认是否有其他订单数据被导出；兑换操作的最终业务影响（是否造成资损）待核实；缺少应用层错误日志和数据库慢查询日志以确认SQL注入执行结果。",
+  "victim_asset": "web-prod-01"
+}

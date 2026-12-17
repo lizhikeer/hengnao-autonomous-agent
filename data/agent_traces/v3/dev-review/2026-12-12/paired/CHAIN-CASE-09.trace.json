@@ -1,0 +1,75 @@
+{
+  "case_id": "CHAIN-CASE-09",
+  "split": "dev",
+  "origin": "frozen_triage_live_evidence_review",
+  "input": {
+    "case_id": "CHAIN-CASE-09",
+    "trace_id": "CHAIN-CASE-09",
+    "time_start": "2026-11-05T06:00:05Z",
+    "time_end": "2026-11-05T06:30:01Z",
+    "service_url": "https://seclog.91666.icu:18443"
+  },
+  "started_at_utc": "2026-12-12T08:35:21.555909+00:00",
+  "ended_at_utc": "2026-12-12T08:35:21.714000+00:00",
+  "calls": [
+    {
+      "path": "/tools/query_logs",
+      "data_source": "clickhouse",
+      "time_base": "absolute",
+      "total": 19,
+      "mock": false,
+      "degraded": false
+    },
+    {
+      "path": "/tools/get_context",
+      "data_source": "asset_context",
+      "time_base": null,
+      "total": 1,
+      "mock": false,
+      "degraded": false
+    },
+    {
+      "path": "/tools/verify_results",
+      "verified": true
+    }
+  ],
+  "changed_fields": [
+    "attack_chain_summary",
+    "attack_type",
+    "is_malicious",
+    "recommended_action",
+    "requires_human_approval",
+    "risk_level",
+    "unknown_items"
+  ],
+  "receipt": {
+    "status": "no_action",
+    "detail": "本案无需处置。",
+    "case_id": "CHAIN-CASE-09",
+    "action": "none",
+    "target": "10.0.0.77",
+    "evidence_log_ids": [
+      "LOG-20261105-0901",
+      "LOG-20261105-0902",
+      "LOG-20261105-0903",
+      "LOG-20261105-0904",
+      "LOG-20261105-0905",
+      "LOG-20261105-0906",
+      "LOG-20261105-0907",
+      "LOG-20261105-0908",
+      "LOG-20261105-0909",
+      "LOG-20261105-0910",
+      "LOG-20261105-0913",
+      "LOG-20261105-0914",
+      "LOG-20261105-0917"
+    ],
+    "approval_id": null,
+    "deadline": null,
+    "action_id": null,
+    "expires_at": null,
+    "policy_reason": null,
+    "simulation": false,
+    "mock": false,
+    "executed": false
+  }
+}

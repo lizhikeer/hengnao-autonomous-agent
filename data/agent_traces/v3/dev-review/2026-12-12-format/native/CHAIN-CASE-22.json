@@ -1,0 +1,23 @@
+{
+  "attack_chain_summary": "攻击源198.51.100.66首先通过GET /comment.php?post=12进行侦察(LOG-20261126-2201)，随后在10:01:00通过POST向comment.php注入包含document.cookie窃取脚本的XSS载荷(LOG-20261126-2202)。攻击者利用回传的cookie劫持会话[会话标识已脱敏]，在10:04:00至10:05:40冒充合法运维账号ops_li访问后台/dashboard.php并批量查询订单API(user_id=3001/3002/3003)得到HTTP 200响应(LOG-20261126-2205至2208)。之后在10:06:00通过zeek_http发现恶意主机shop.anheng-lab.cn的回传连接(LOG-20261126-2209)，并在10:07:00通过zeek_conn确认持续时间22.4秒的外连(LOG-20261126-2210)。攻击源198.51.100.66不在资产白名单及账号授权来源IP(10.0.0.0/24等)范围内，维护窗口02:00-03:30与攻击时段不重合，排除任何授权可能。数据泄露范围及脚本实际执行结果待进一步应用审计确认。",
+  "attack_type": "C2_Exfiltration_After_XSS",
+  "attacker_ip": "198.51.100.66",
+  "case_id": "CHAIN-CASE-22",
+  "evidence_log_ids": [
+    "LOG-20261126-2201",
+    "LOG-20261126-2202",
+    "LOG-20261126-2205",
+    "LOG-20261126-2206",
+    "LOG-20261126-2207",
+    "LOG-20261126-2208",
+    "LOG-20261126-2209",
+    "LOG-20261126-2210",
+    "LOG-20261126-2218"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：1. 首查seclog_query_logs(case_id=CHAIN-CASE-22, trace_id=CHAIN-CASE-22, time_start=2026-11-26T10:00:05Z, time_end=2026-11-26T10:25:01Z, limit=100)返回18条nginx_access和zeek日志。2. 资产上下文seclog_get_context(asset_id=web-prod-01, at_time=2026-11-26T10:00:05Z)确认不在维护窗口，role=web，白名单不含198.51.100.66。3. 用户上下文seclog_get_context(user=ops_li, at_time=2026-11-26T10:04:00Z)确认为合法运维账号，授权来源10.0.0.0/24。4. seclog_search_knowledge检索4条知识卡(KB-W3-DB-001/KB-W3-MW-001/KB-W3-DB-002/MEM-DEV-001)。缺失内容：应用侧是否实际执行了恶意脚本、cookie窃取的完整范围、被批量查询的user_id=3001/3002/3003订单数据是否含敏感信息的数据库审计日志。",
+  "victim_asset": "web-prod-01"
+}

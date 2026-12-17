@@ -1,0 +1,31 @@
+{
+  "attack_chain_summary": "2026-11-04T02:10:01Z至02:12:02Z，来源198.51.100.99对跳板机nas-host-01(10.0.0.20)在auth_log中记录6次SSH密码认证失败，涉及root、admin、oracle、test、ops等多个账号，每次均伴随zeek_conn中conn_state=S0的短连接（LOG-20261104-0602/0604/0606/0608/0610/0612与对应zeek日志0601/0603/0605/0607/0609/0611）。02:13:10同一来源以ops用户成功登录并打开会话，持续至02:15:00（LOG-20261104-0613/0614/0615），session_closed确认为爆破成功后失陷。登录成功后02:15:05，被控主机10.0.0.20主动外连至45.77.128.203:9001，conn_state=SF持续33.7秒（LOG-20261104-0617），疑似C2回调。维护窗口允许运维密钥登录，但never_exempt明确包含brute_force和failed_login_spike，暴力破解无法豁免。02:20:00后10.0.0.66以ops正常登录为合法运维行为，与攻击源无关。",
+  "attack_type": "Brute_Force",
+  "attacker_ip": "198.51.100.99",
+  "case_id": "CHAIN-CASE-06",
+  "evidence_log_ids": [
+    "LOG-20261104-0601",
+    "LOG-20261104-0602",
+    "LOG-20261104-0603",
+    "LOG-20261104-0604",
+    "LOG-20261104-0605",
+    "LOG-20261104-0606",
+    "LOG-20261104-0607",
+    "LOG-20261104-0608",
+    "LOG-20261104-0609",
+    "LOG-20261104-0610",
+    "LOG-20261104-0611",
+    "LOG-20261104-0612",
+    "LOG-20261104-0613",
+    "LOG-20261104-0614",
+    "LOG-20261104-0615",
+    "LOG-20261104-0616",
+    "LOG-20261104-0617"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：首查seclog_query_logs(case_id=CHAIN-CASE-06, trace_id=CHAIN-CASE-06, time_start=2026-11-04T02:10:01Z, time_end=2026-11-04T02:32:01Z)返回21条日志，data_source=clickhouse，total=21，无截断。资产查询：nas-host-01（角色host，跳板机，criticality=high，维护窗口允许ssh_key_login，never_exempt包含brute_force和failed_login_spike）；web-prod-01（角色web，维护窗口内无匹配，never_exempt包含sql_injection/malicious_upload/webshell_access）；ops账号授权来源10.0.0.0/24、10.0.0.66、10.10.0.50。知识检索KB-BF-002(SSH暴力破解识别)、KB-BF-003(多账号凭据复用)、MEM-DEV-018(受害主机以台账IP映射为准)、KB-BF-001(Web后台口令爆破)。待核实项：外连45.77.128.203:9001的具体协议和应用层内容未捕获，C2定性需额外应用层日志佐证；ops账号爆破成功后是否执行了更多横向探测或数据窃取操作，缺乏主机层审计日志。",
+  "victim_asset": "nas-host-01"
+}

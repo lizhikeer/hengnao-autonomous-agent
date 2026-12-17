@@ -1,0 +1,27 @@
+{
+  "attack_chain_summary": "203.0.113.45 对 web-prod-01 发起多阶段攻击：首先在 10:04-10:05 UTC 通过 /upload.php 进行侦察探测（LOG-20261028-0201、LOG-20261028-0204），随后于 10:05:44 UTC 上传伪装图片类型的 Webshell（shell.php，LOG-20261028-0206）。攻击者于 10:06-10:08 UTC 通过 Webshell 执行 whoami 和 cat /etc/passwd 命令（LOG-20261028-0209、LOG-20261028-0210、LOG-20261028-0213），并从 10:07:33 UTC 起持续向 45.77.128.203:4444 建立 C2 长连接三次（LOG-20261028-0211、LOG-20261028-0214、LOG-20261028-0215），最长持续 512 秒，同时通过 8080 端口访问 beacon.php（LOG-20261028-0212）。资产 web-prod-01 在查询时刻不处于维护窗口，且 malicious_upload、webshell_access 属于 never_exempt 类别。攻击者还于 10:15 UTC 探测 /admin/ 被拒（LOG-20261028-0219）。期间 10.0.0.31、203.0.113.90、10.0.0.44 的正常访问与本次攻击无关。",
+  "attack_type": "C2_Exfiltration_After_Malicious_Upload_After_Scan",
+  "attacker_ip": "203.0.113.45",
+  "case_id": "CHAIN-CASE-02",
+  "evidence_log_ids": [
+    "LOG-20261028-0201",
+    "LOG-20261028-0204",
+    "LOG-20261028-0206",
+    "LOG-20261028-0207",
+    "LOG-20261028-0208",
+    "LOG-20261028-0209",
+    "LOG-20261028-0210",
+    "LOG-20261028-0211",
+    "LOG-20261028-0212",
+    "LOG-20261028-0213",
+    "LOG-20261028-0214",
+    "LOG-20261028-0215",
+    "LOG-20261028-0219"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "CRITICAL",
+  "unknown_items": "核查记录：首查 seclog_query_logs (case_id=CHAIN-CASE-02, trace_id=CHAIN-CASE-02, time_start=2026-10-28T10:04:12Z, time_end=2026-10-28T10:16:01Z) 返回 20 条日志，来源包括 nginx_access、zeek_conn、zeek_http。知识检索 seclog_search_knowledge 返回 5 条知识卡：KB-W3-MW-001 (维护窗口内 never_exempt 行为照常告警)、KB-W3-DB-001 (禁止对数据库资产执行 block_ip)、KB-W3-DB-002 (SQL_Injection 限速建议)、MEM-DEV-018 (Brute_Force 证据核对)。资产上下文 seclog_get_context (asset_id=web-prod-01, at_time=2026-10-28T10:07:33Z) 确认 web-prod-01 不在维护窗口 (in_maintenance_window=false)，never_exempt 类别为 sql_injection、malicious_upload、webshell_access。缺失信息：无 auth_log 日志（本次为 Web 上传攻击不涉及 SSH 认证）；数据库审计日志缺失，无法确认 /etc/passwd 读取后的数据库影响范围；C2 服务器 45.77.128.203 的归属待外部情报核实；Webshell 执行的具体命令结果仅从日志中可见请求参数，实际输出内容未在日志中完整记录。",
+  "victim_asset": "web-prod-01"
+}

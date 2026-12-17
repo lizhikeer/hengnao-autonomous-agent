@@ -1,0 +1,32 @@
+{
+  "attack_chain_summary": "2026-10-27T14:02:11Z 至 2026-10-27T14:16:05Z，来源 IP 198.51.100.23 对 web-prod-01 发起多阶段攻击。第一阶段为目录枚举扫描（LOG-20261027-0102 至 LOG-20261027-0108），使用 dirsearch/0.4.3 工具探测 /robots.txt、/.git/config、/admin/、/backup.zip、/phpmyadmin/、/config.php.bak 等敏感路径。第二阶段为暴力破解（LOG-20261027-0111 至 LOG-20261027-0121），使用 python-requests/2.31.0 对 /admin/login.php 发起多次密码尝试，auth_log 记录两条 login_failure（reason=invalid_password，用户 admin）。第三阶段为 SQL 注入（LOG-20261027-0125 至 LOG-20261027-0126），使用 sqlmap/1.7.2 工具发起时间盲注（AND SLEEP(5)--）和联合注入（UNION SELECT 1,username,password FROM users--），均返回 HTTP 200。随后利用注入漏洞批量导出数据（LOG-20261027-0127、LOG-20261027-0128），导出 users 表 500 条记录（89213 字节）和 orders 表 2000 条记录（214567 字节）。同期内网 IP 10.0.0.31、10.0.0.44 和 203.0.113.77 的登录均为独立合法流量，与攻击无关。",
+  "attack_type": "SQL_Injection_After_Brute_Force",
+  "attacker_ip": "198.51.100.23",
+  "case_id": "CHAIN-CASE-01",
+  "evidence_log_ids": [
+    "LOG-20261027-0101",
+    "LOG-20261027-0102",
+    "LOG-20261027-0103",
+    "LOG-20261027-0104",
+    "LOG-20261027-0105",
+    "LOG-20261027-0106",
+    "LOG-20261027-0107",
+    "LOG-20261027-0108",
+    "LOG-20261027-0111",
+    "LOG-20261027-0112",
+    "LOG-20261027-0113",
+    "LOG-20261027-0118",
+    "LOG-20261027-0120",
+    "LOG-20261027-0121",
+    "LOG-20261027-0125",
+    "LOG-20261027-0126",
+    "LOG-20261027-0127",
+    "LOG-20261027-0128"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：已查询 nginx_access 和 auth_log 日志源，确认攻击链各阶段证据。知识库检索返回 5 条相关知识卡，无此 case 已审核记录。资产上下文未查询，缺少 web-prod-01 的维护窗口、授权来源和 never_exempt 配置信息。缺少数据库审计日志，无法确认 SQL 注入的实际执行结果。实际泄露数据范围和受影响用户数待确认。批量导出响应为 HTTP 200，但无法确认导出数据是否被完整下载或包含敏感内容。",
+  "victim_asset": "web-prod-01"
+}

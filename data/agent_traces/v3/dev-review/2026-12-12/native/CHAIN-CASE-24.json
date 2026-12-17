@@ -1,0 +1,22 @@
+{
+  "attack_chain_summary": "2026-11-27T03:10:00Z至03:13:00Z，攻击源45.155.205.140对生产Web资产web-prod-01（10.0.0.15）发起多阶段攻击。第一阶段为扫描枚举：03:10:00Z通过GET /.git/config探测版本控制配置（LOG-20261127-2401，404）。第二阶段为路径遍历尝试：03:10:30Z和03:10:50Z分别尝试通过/ cgi-bin/.%2e/.%2e/.%2e/etc/passwd和/etc/shadow读取系统文件，均被服务器以403拦截（LOG-20261127-2402、LOG-20261127-2403）。第三阶段为路径遍历成功读取：03:11:10Z通过/icons/变径读取/etc/passwd返回200状态和1180字节内容（LOG-20261127-2404）；03:11:30Z通过URL编码变体/cgi-bin/%2e%2e/%2e%2e/%2e%2e/etc/passwd再次成功读取（LOG-20261127-2405，200，1180字节）；03:12:30Z通过zeek_http日志确认路径遍历访问（LOG-20261127-2407，200）。第四阶段为命令注入尝试：03:12:10Z通过POST请求/cgi-bin/.%2e/.%2e/.%2e/bin/sh发送命令执行payload（echo Content-Type: text/plain; echo; id），返回200（LOG-20261127-2406）。03:13:00Z的zeek_conn记录显示持续连接12.6秒（LOG-20261127-2408）。该攻击不在授权维护窗口内（窗口为02:00-03:30 Asia/Shanghai，允许deploy/backup/restart，安全测试仅授权IP 10.0.0.77），攻击源非白名单IP，never_exempt类别（sql_injection、malicious_upload、webshell_access）受保护。日志中03:20:00Z之后的流量为正常业务操作，与攻击无关联。",
+  "attack_type": "Path_Traversal_Privilege_After_Scan",
+  "attacker_ip": "45.155.205.140",
+  "case_id": "CHAIN-CASE-24",
+  "evidence_log_ids": [
+    "LOG-20261127-2401",
+    "LOG-20261127-2402",
+    "LOG-20261127-2403",
+    "LOG-20261127-2404",
+    "LOG-20261127-2405",
+    "LOG-20261127-2406",
+    "LOG-20261127-2407",
+    "LOG-20261127-2408"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "缺少应用层文件访问审计日志，无法确认/etc/passwd被读取后的实际使用情况和数据外泄范围；命令注入尝试返回200状态但缺少服务器端命令执行结果和后续行为日志，无法确认是否实际获得了远程命令执行能力；缺少数据库访问审计日志，无法确认攻击者是否通过已读取的凭据访问后端数据库；攻击者后续行为在该查询时间窗口内未观察到，无法确定是否存在持久化或横向移动。",
+  "victim_asset": "web-prod-01"
+}

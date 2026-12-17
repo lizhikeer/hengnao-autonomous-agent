@@ -1,0 +1,25 @@
+{
+  "attack_chain_summary": "203.0.113.61 使用 sqlmap 工具对 web-prod-01（10.0.0.15）发动多阶段链式攻击：首先于 09:00:10 至 09:01:10 执行目录枚举和敏感文件探测（LOG-20261117-1201、LOG-20261117-1202、LOG-20261117-1203），随后在 09:01:40 至 09:05:00 连续进行时间盲注、布尔盲注和 UNION 注入（LOG-20261117-1204、LOG-20261117-1205、LOG-20261117-1206、LOG-20261117-1207），并从 /api/export 导出 users 表数据（LOG-20261117-1208，88200 字节）；09:16:00 再次尝试 OR 注入（LOG-20261117-1214）；09:22:00 通过 zeek_http 记录再次导出 orders 表（LOG-20261117-1217，214200 字节），疑似大规模数据泄露。资产 web-prod-01 不在维护窗口内，攻击源 203.0.113.61 未授权且不属于白名单，never_exempt 规则明确包含 sql_injection。缺少应用审计和数据库审计日志，无法完全确认导出数据的实际内容和完整性。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "attacker_ip": "203.0.113.61",
+  "case_id": "CHAIN-CASE-12",
+  "evidence_log_ids": [
+    "LOG-20261117-1201",
+    "LOG-20261117-1202",
+    "LOG-20261117-1203",
+    "LOG-20261117-1204",
+    "LOG-20261117-1205",
+    "LOG-20261117-1206",
+    "LOG-20261117-1207",
+    "LOG-20261117-1208",
+    "LOG-20261117-1211",
+    "LOG-20261117-1214",
+    "LOG-20261117-1217"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：1) 首查 seclog_query_logs 使用 case_id=CHAIN-CASE-12、trace_id=CHAIN-CASE-12、time_start=2026-11-17T09:00:10Z、time_end=2026-11-17T09:25:01Z，limit=100，total=18，无截断；2) 资产上下文使用 asset_id=web-prod-01、at_time=2026-11-17T09:00:10Z 查询，确认 role=web、criticality=high、不在维护窗口、never_exempt 包含 sql_injection、攻击源不在白名单；3) 知识检索 seclog_search_knowledge 使用 case_id=CHAIN-CASE-12、query=CHAIN-CASE-12 SQL injection recon，获取 KB-W3-SQLI-003（SQL注入多态分析卡）和 MEM-DEV-001（链式攻击调查卡）；4) 日志来源覆盖 nginx_access、zeek_http、zeek_conn、auth_log，多源关联一致；5) 缺失日志源：无数据库审计（如 slow_query_log、MySQL general_log）、无应用操作审计日志，无法确认 /api/export 返回的具体数据和导出操作权限；6) 缺少 zeek_dns 日志，无法核查是否有 DNS 外连行为。",
+  "victim_asset": "web-prod-01"
+}

@@ -1,0 +1,29 @@
+{
+  "attack_chain_summary": "外部来源198.51.100.61于2026-11-03T09:13:10Z至09:13:44Z对web-prod-01发起目录枚举侦察，访问/comment.php和/feedback.php（LOG-0402、LOG-0403）。随后在09:14:20Z和09:14:25Z通过POST向/comment.php和/feedback.php注入存储型XSS载荷，分别包含document.cookie外传脚本（LOG-0404、LOG-0405），HTTP 200响应表明载荷已提交。攻击者随后利用窃取的sess-a91c会话（原属运维账号ops_li，由10.0.0.45在09:15:00Z首次建立）于09:17:00Z起冒充ops_li访问/admin/dashboard.php（LOG-0409）、/admin/user_list.php获取44100字节用户列表（LOG-0410）、/admin/export.php?table=users批量导出用户数据88600字节（LOG-0411），并于09:18:10Z通过/admin/user_edit.php对用户id=1002执行角色提权操作为admin（LOG-0412）。zeek_http（LOG-0413）和zeek_conn（LOG-0414）从独立网络来源确认了同一来源的持续访问和TCP连接。攻击者于09:22:30Z访问/logout.php退出（LOG-0417）。运维账号ops_li的正常访问活动（LOG-0406、LOG-0407、LOG-0408、LOG-0419）与攻击活动共享同一session但来源IP不同，表明会话凭证已被攻击者获取。",
+  "attack_type": "Path_Traversal_Privilege_After_XSS",
+  "attacker_ip": "198.51.100.61",
+  "case_id": "CHAIN-CASE-04",
+  "evidence_log_ids": [
+    "LOG-20261103-0402",
+    "LOG-20261103-0403",
+    "LOG-20261103-0404",
+    "LOG-20261103-0405",
+    "LOG-20261103-0409",
+    "LOG-20261103-0410",
+    "LOG-20261103-0411",
+    "LOG-20261103-0412",
+    "LOG-20261103-0413",
+    "LOG-20261103-0414",
+    "LOG-20261103-0417",
+    "LOG-20261103-0406",
+    "LOG-20261103-0407",
+    "LOG-20261103-0408",
+    "LOG-20261103-0419"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "缺少应用侧操作审计日志，无法确认XSS载荷是否实际存储并触发了cookie外传目标evil.example的接收记录；无法核实admin/export.php导出的88600字节具体内容（用户字段范围和条数）；无法确认user_edit.php提权操作是否已持久化生效及是否影响其他后台功能；无法通过auth_log验证ops_li账号是否存在异常登录或密码泄露；缺少数据库审计无法确认是否存在额外的SQL注入行为；会话sess-a91c的创建源头和泄露途径待进一步调查",
+  "victim_asset": "web-prod-01"
+}

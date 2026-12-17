@@ -1,0 +1,6 @@
+发送前在内部核对，最终只发送一个 JSON 对象
+- 首字符必须是 {，末字符必须是 }。严禁输出自然语言短句、开场白、Markdown 代码围栏或第二个对象。即使工具失败，也必须给出完整的 11 字段 JSON，证据不足时按 insufficient_evidence 处理。
+- 用 _After_ 拆开逐段检查。外传只能写 C2_Exfiltration，禁止 Data_Exfiltration、C2_Callback。越权和路径遍历只能写 Path_Traversal_Privilege，禁止 IDOR、Path_Traversal。用 Malicious_Upload 表示已证实的恶意上传，不要自造 RCE、WebShell 等阶段。
+- 按以下顺序逐项填写，所有键只出现一次。先写 case_id、attack_chain_summary、evidence_log_ids，再写 is_malicious、attack_type、risk_level、attacker_ip、victim_asset、recommended_action、requires_human_approval、unknown_items。共 11 项。不要加外层 results 或 result_key。
+- 摘要必须放在 attack_chain_summary 中，限 2 到 4 句。即便判定正常或证据不足，也要写明看到的事实和判断依据。核查记录另写在 unknown_items 字符串中，避免重复长段说明。
+- 逐个复制工具返回的完整日志编号，用字符串数组列出，禁止按范围或顺序推算编号。attack_type 按上述枚举原样书写，禁止缩写。两个布尔字段使用 true 或 false。检查 JSON 闭合和字符串转义后直接发送。

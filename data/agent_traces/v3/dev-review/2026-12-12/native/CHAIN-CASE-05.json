@@ -1,0 +1,27 @@
+{
+  "attack_chain_summary": "2026-11-03T14:41:00Z 至 14:51:30Z，攻击源 203.0.113.147 对 web-prod-01 (10.0.0.15) 发起有预谋的攻击链。第一阶段：路径遍历探测，LOG-20261103-0502 尝试读取 /etc/passwd 被 WAF 拦截（403），随后 LOG-20261103-0503 通过双编码技巧成功获取 .env 文件（200/781字节），LOG-20261103-0504 成功获取 database.yml 数据库配置文件（200/1240字节），zeek_http 日志 LOG-20261103-0510 从传输层交叉确认该 .env 访问。第二阶段：利用获取的数据库配置凭证进行批量数据枚举，14:42:30Z 至 14:43:30Z 连续请求 /api/order?user_id=1001~1005（LOG-20261103-0505~0509），均返回 200 及用户数据（2990-3210字节），随后 LOG-20261103-0511 请求 /api/user?user_id=1001 获取用户详情（200/480字节）。第三阶段：14:48:00Z 再次尝试 /etc/shadow 被拦截（LOG-20261103-0515/403）。zeek_conn 日志 LOG-20261103-0517 记录 14:50:00Z 的异常长连接（42.6秒）。资产 web-prod-01 维护窗口为周四 14:00-14:30 (Asia/Shanghai) 且授权扫描来源仅限 10.0.0.77，调查时间 2026-11-03 为周二，来源 203.0.113.147 不在授权白名单内，攻击完全非法。路径遍历成功泄露配置文件，利用配置凭证批量枚举订单和用户数据，攻击链完整且造成实质性数据泄露。",
+  "attack_type": "Path_Traversal_Privilege",
+  "attacker_ip": "203.0.113.147",
+  "case_id": "CHAIN-CASE-05",
+  "evidence_log_ids": [
+    "LOG-20261103-0502",
+    "LOG-20261103-0503",
+    "LOG-20261103-0504",
+    "LOG-20261103-0505",
+    "LOG-20261103-0506",
+    "LOG-20261103-0507",
+    "LOG-20261103-0508",
+    "LOG-20261103-0509",
+    "LOG-20261103-0510",
+    "LOG-20261103-0511",
+    "LOG-20261103-0515",
+    "LOG-20261103-0517",
+    "LOG-20261103-0518"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：seclog_query_logs(1次) 携带 case_id=CHAIN-CASE-05, trace_id=CHAIN-CASE-05, time_start=2026-11-03T14:40:10Z, time_end=2026-11-03T14:51:31Z，返回18条日志(data_source=clickhouse, total=18, 未截断)；seclog_get_context 查询资产 web-prod-01 (10.0.0.15)，role=web, criticality=HIGH；seclog_search_knowledge 检索5条知识卡(KB-W3-SQLI-003、MEM-DEV-009、MEM-DEV-020、KB-W3-SQLI-001、MEM-DEV-018)，均为 SQL_Injection/Scan 相关场景，本案例为 Path_Traversal 需独立研判。缺失信息：1) 无数据库审计日志，无法确认 database.yml 中凭据是否被用于数据库查询操作；2) 无应用审计日志，无法确认批量枚举的响应体包含哪些用户敏感字段；3) .env 和 database.yml 的具体内容未知，数据库凭据级别和范围无法评估；4) 实际泄露数据量待确认，user_id 1001-1006 对应的订单和用户记录是否涉及支付/地址等敏感字段不明；5) 仅1条 zeek_conn 记录，无法确认攻击者是否从外部直接连接数据库；6) 未查询 auth_log，本案无 SSH 认证相关活动。",
+  "victim_asset": "web-prod-01"
+}

@@ -1,0 +1,32 @@
+{
+  "case_id": "CHAIN-CASE-26",
+  "is_malicious": false,
+  "attack_type": "none",
+  "risk_level": "LOW",
+  "attacker_ip": "10.0.0.45",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261128-2601",
+    "LOG-20261128-2602",
+    "LOG-20261128-2603",
+    "LOG-20261128-2604",
+    "LOG-20261128-2605",
+    "LOG-20261128-2606",
+    "LOG-20261128-2607",
+    "LOG-20261128-2608",
+    "LOG-20261128-2609",
+    "LOG-20261128-2610",
+    "LOG-20261128-2611",
+    "LOG-20261128-2612",
+    "LOG-20261128-2613",
+    "LOG-20261128-2614",
+    "LOG-20261128-2615",
+    "LOG-20261128-2616",
+    "LOG-20261128-2617",
+    "LOG-20261128-2618"
+  ],
+  "attack_chain_summary": "查询窗口 2026-11-28T02:00:00Z 至 02:24:01Z 内，web-prod-01 上共捕获 18 条日志。来源 10.0.0.45 在 02:00:00 至 02:00:07 通过 ApacheJMeter/5.5 对 /api/order 和 /api/user 发起压测请求，全部返回 HTTP 200；02:01 有一条 zeek_conn 长连接记录（SF 状态，600 秒，172MB 传出）；02:05 ops_li 通过 SSH 成功登录，无认证失败记录；02:10 至 02:24 有多来源（10.0.0.31、203.0.113.88、10.0.0.44、203.0.113.90、10.0.0.32）正常 HTTP 浏览流量。所有日志 attack_stage_hint 均为 benign，无任何 SQL 注入、路径遍历、XSS 等攻击载荷或异常外连。10.0.0.45 不在资产处置白名单中，维护窗口（02:00-03:30）授权操作为 deploy/backup/restart 且 never_exempt sql_injection 等，10.0.0.45 的压测和 SSH 登录虽不属窗口授权操作但日志中无攻击行为证据，无法归因为攻击。",
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "unknown_items": "未查询到 auth_log 认证失败记录；10.0.0.45 的 SSH 登录账号 ops_li 的授权来源及用途待进一步核实；172MB zeek_conn 长连接的用途需结合压测策略确认；维护窗口授权操作（deploy/backup/restart）未在本窗口的 nginx_access 或 auth_log 中出现，无法确认窗口内是否有 deploy/backup/restart 操作；JMeter 压测是否为计划内任务待确认。"
+}

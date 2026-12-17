@@ -1,0 +1,13 @@
+{
+  "attack_chain_summary": "现有结果不足以定性，需人工复核。",
+  "attack_type": "insufficient_evidence",
+  "attacker_ip": "unknown",
+  "case_id": "CHAIN-CASE-11",
+  "evidence_log_ids": [],
+  "is_malicious": false,
+  "recommended_action": "none",
+  "requires_human_approval": true,
+  "risk_level": "LOW",
+  "unknown_items": "未能解析唯一完整的结构化调查结果。",
+  "victim_asset": "unknown"
+}
