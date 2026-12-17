@@ -1,0 +1,279 @@
+[
+  {
+    "input": {
+      "src_ip": "10.0.0.66",
+      "asset_id": "web-prod-01",
+      "alert_summary": "同一来源多次访问该资产，请跨源核实行为与影响。",
+      "time_start": "2026-10-29T17:45:05Z",
+      "time_end": "2026-10-29T19:15:01Z",
+      "case_id": "INV-7A084AB1488A"
+    },
+    "queries": [
+      {
+        "tool": "get_context",
+        "arguments": {
+          "asset_id": "web-prod-01",
+          "at_time": "2026-10-29T17:45:05Z"
+        },
+        "data_source": "asset_context",
+        "mock": false,
+        "asset_ip": "10.0.0.15"
+      },
+      {
+        "tool": "query_logs",
+        "arguments": {
+          "case_id": "INV-7A084AB1488A",
+          "time_start": "2026-10-29T17:45:05Z",
+          "time_end": "2026-10-29T19:15:01Z",
+          "src_ip": "10.0.0.66",
+          "limit": 200
+        },
+        "data_source": "clickhouse",
+        "mock": false,
+        "time_base": "absolute",
+        "total": 16,
+        "log_ids": [
+          "LOG-20261029-0302",
+          "LOG-20261029-0301",
+          "LOG-20261029-0303",
+          "LOG-20261029-0304",
+          "LOG-20261029-0305",
+          "LOG-20261029-0306",
+          "LOG-20261029-0307",
+          "LOG-20261029-0308",
+          "LOG-20261029-0309",
+          "LOG-20261029-0310",
+          "LOG-20261029-0313",
+          "LOG-20261029-0314",
+          "LOG-20261029-0317",
+          "LOG-20261029-0318",
+          "LOG-20261029-0320",
+          "LOG-20261029-0321"
+        ]
+      },
+      {
+        "tool": "query_logs",
+        "arguments": {
+          "case_id": "INV-7A084AB1488A",
+          "time_start": "2026-10-29T17:45:05Z",
+          "time_end": "2026-10-29T19:15:01Z",
+          "dest_ip": "10.0.0.15",
+          "limit": 200
+        },
+        "data_source": "clickhouse",
+        "mock": false,
+        "time_base": "absolute",
+        "total": 21,
+        "log_ids": [
+          "LOG-20261029-0302",
+          "LOG-20261029-0301",
+          "LOG-20261029-0303",
+          "LOG-20261029-0304",
+          "LOG-20261029-0305",
+          "LOG-20261029-0306",
+          "LOG-20261029-0307",
+          "LOG-20261029-0308",
+          "LOG-20261029-0309",
+          "LOG-20261029-0310",
+          "LOG-20261029-0311",
+          "LOG-20261029-0313",
+          "LOG-20261029-0314",
+          "LOG-20261029-0315",
+          "LOG-20261029-0316",
+          "LOG-20261029-0317",
+          "LOG-20261029-0318",
+          "LOG-20261029-0319",
+          "LOG-20261029-0320",
+          "LOG-20261029-0321",
+          "LOG-20261029-0322"
+        ]
+      },
+      {
+        "tool": "query_logs",
+        "arguments": {
+          "case_id": "INV-7A084AB1488A",
+          "time_start": "2026-10-29T17:45:05Z",
+          "time_end": "2026-10-29T19:15:01Z",
+          "src_ip": "10.0.0.15",
+          "limit": 200
+        },
+        "data_source": "clickhouse",
+        "mock": false,
+        "time_base": "absolute",
+        "total": 1,
+        "log_ids": [
+          "LOG-20261029-0312"
+        ]
+      }
+    ],
+    "utc": "2026-12-17T10:12:11.894039+00:00",
+    "evaluation_case": "CHAIN-CASE-03",
+    "matched_log_ids": [
+      "LOG-20261029-0301",
+      "LOG-20261029-0302",
+      "LOG-20261029-0303",
+      "LOG-20261029-0304",
+      "LOG-20261029-0305",
+      "LOG-20261029-0306",
+      "LOG-20261029-0307",
+      "LOG-20261029-0308",
+      "LOG-20261029-0309",
+      "LOG-20261029-0310",
+      "LOG-20261029-0311",
+      "LOG-20261029-0312",
+      "LOG-20261029-0313",
+      "LOG-20261029-0314",
+      "LOG-20261029-0315",
+      "LOG-20261029-0316",
+      "LOG-20261029-0317",
+      "LOG-20261029-0318",
+      "LOG-20261029-0319",
+      "LOG-20261029-0320",
+      "LOG-20261029-0321",
+      "LOG-20261029-0322"
+    ],
+    "extra_log_ids": [],
+    "source_counts": {
+      "auth_log": 3,
+      "nginx_access": 16,
+      "zeek_conn": 3
+    }
+  },
+  {
+    "input": {
+      "src_ip": "198.51.100.210",
+      "asset_id": "web-prod-01",
+      "alert_summary": "同一来源多次访问该资产，请跨源核实行为与影响。",
+      "time_start": "2026-11-25T08:45:10Z",
+      "time_end": "2026-11-25T09:35:01Z",
+      "case_id": "INV-D9BA90EB2CE5"
+    },
+    "queries": [
+      {
+        "tool": "get_context",
+        "arguments": {
+          "asset_id": "web-prod-01",
+          "at_time": "2026-11-25T08:45:10Z"
+        },
+        "data_source": "asset_context",
+        "mock": false,
+        "asset_ip": "10.0.0.15"
+      },
+      {
+        "tool": "query_logs",
+        "arguments": {
+          "case_id": "INV-D9BA90EB2CE5",
+          "time_start": "2026-11-25T08:45:10Z",
+          "time_end": "2026-11-25T09:35:01Z",
+          "src_ip": "198.51.100.210",
+          "limit": 200
+        },
+        "data_source": "clickhouse",
+        "mock": false,
+        "time_base": "absolute",
+        "total": 15,
+        "log_ids": [
+          "LOG-20261125-2101",
+          "LOG-20261125-2102",
+          "LOG-20261125-2103",
+          "LOG-20261125-2104",
+          "LOG-20261125-2105",
+          "LOG-20261125-2106",
+          "LOG-20261125-2107",
+          "LOG-20261125-2108",
+          "LOG-20261125-2109",
+          "LOG-20261125-2110",
+          "LOG-20261125-2111",
+          "LOG-20261125-2112",
+          "LOG-20261125-2113",
+          "LOG-20261125-2114",
+          "LOG-20261125-2115"
+        ]
+      },
+      {
+        "tool": "query_logs",
+        "arguments": {
+          "case_id": "INV-D9BA90EB2CE5",
+          "time_start": "2026-11-25T08:45:10Z",
+          "time_end": "2026-11-25T09:35:01Z",
+          "dest_ip": "10.0.0.15",
+          "limit": 200
+        },
+        "data_source": "clickhouse",
+        "mock": false,
+        "time_base": "absolute",
+        "total": 19,
+        "log_ids": [
+          "LOG-20261125-2101",
+          "LOG-20261125-2102",
+          "LOG-20261125-2103",
+          "LOG-20261125-2104",
+          "LOG-20261125-2105",
+          "LOG-20261125-2106",
+          "LOG-20261125-2107",
+          "LOG-20261125-2108",
+          "LOG-20261125-2109",
+          "LOG-20261125-2110",
+          "LOG-20261125-2111",
+          "LOG-20261125-2112",
+          "LOG-20261125-2113",
+          "LOG-20261125-2114",
+          "LOG-20261125-2115",
+          "LOG-20261125-2117",
+          "LOG-20261125-2119",
+          "LOG-20261125-2121",
+          "LOG-20261125-2122"
+        ]
+      },
+      {
+        "tool": "query_logs",
+        "arguments": {
+          "case_id": "INV-D9BA90EB2CE5",
+          "time_start": "2026-11-25T08:45:10Z",
+          "time_end": "2026-11-25T09:35:01Z",
+          "src_ip": "10.0.0.15",
+          "limit": 200
+        },
+        "data_source": "clickhouse",
+        "mock": false,
+        "time_base": "absolute",
+        "total": 2,
+        "log_ids": [
+          "LOG-20261125-2116",
+          "LOG-20261125-2118"
+        ]
+      }
+    ],
+    "utc": "2026-12-17T10:12:33.181240+00:00",
+    "evaluation_case": "CHAIN-CASE-21",
+    "matched_log_ids": [
+      "LOG-20261125-2101",
+      "LOG-20261125-2102",
+      "LOG-20261125-2103",
+      "LOG-20261125-2104",
+      "LOG-20261125-2105",
+      "LOG-20261125-2106",
+      "LOG-20261125-2107",
+      "LOG-20261125-2108",
+      "LOG-20261125-2109",
+      "LOG-20261125-2110",
+      "LOG-20261125-2111",
+      "LOG-20261125-2112",
+      "LOG-20261125-2113",
+      "LOG-20261125-2114",
+      "LOG-20261125-2115",
+      "LOG-20261125-2116",
+      "LOG-20261125-2117",
+      "LOG-20261125-2118",
+      "LOG-20261125-2119",
+      "LOG-20261125-2121",
+      "LOG-20261125-2122"
+    ],
+    "extra_log_ids": [],
+    "source_counts": {
+      "nginx_access": 18,
+      "zeek_http": 1,
+      "zeek_conn": 2
+    }
+  }
+]

@@ -1,0 +1,89 @@
+{
+  "evaluation_case": "CHAIN-CASE-22",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "trace",
+  "elapsed_seconds": 121.541,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261126-2202",
+    "LOG-20261126-2204",
+    "LOG-20261126-2205",
+    "LOG-20261126-2206"
+  ],
+  "evidence_expected": 4,
+  "input": {
+    "case_id": "INV-126B32BB0950",
+    "trace_id": "CHAIN-CASE-22",
+    "time_start": "2026-11-26T10:00:05Z",
+    "time_end": "2026-11-26T10:25:01Z"
+  },
+  "started_at_utc": "2026-12-17T10:16:37.665Z",
+  "completion_observed_at_utc": "2026-12-17T10:18:39.206Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\n  \"case_id\": \"INV-126B32BB0950\",\n  \"attack_chain_summary\": \"2026-11-26 10:01:00 至 10:25:00 UTC，外部来源 198.51.100.66 针对 web-prod-01 的评论接口提交含脚本的载荷（LOG-20261126-2202）；管理员 ops_li 于 10:03:00 加载该页面（LOG-20261126-2204）后，攻击者自 10:04:00 起从外部来源复用同一会话访问后台（LOG-20261126-2205），并连续请求 user_id=3001、3002、3003 的订单接口，至 10:25:00 登出（LOG-20261126-2206、LOG-20261126-2207、LOG-20261126-2208、LOG-20261126-2218）。上述链路支持 XSS 注入后会话被异地复用并形成对象级越权访问，已确认的是请求成功响应，实际订单内容与泄露范围待应用审计确认。资产上下文显示事件发生于资产时区 18:00-18:25，不在 02:00-03:30 例行维护窗口或仅限 10.0.0.77 的周四 14:00-14:30 授权扫描窗口；10.0.0.45 位于账号允许来源内，而 198.51.100.66 不在允许来源或资产白名单中，无适用授权豁免。\",\n  \"evidence_log_ids\": [\"LOG-20261126-2202\", \"LOG-20261126-2204\", \"LOG-20261126-2205\", \"LOG-20261126-2206\", \"LOG-20261126-2207\", \"LOG-20261126-2208\", \"LOG-20261126-2218\"],\n  \"is_malicious\": true,\n  \"attack_type\": \"Path_Traversal_Privilege_After_XSS\",\n  \"risk_level\": \"HIGH\",\n  \"attacker_ip\": \"198.51.100.66\",\n  \"victim_asset\": \"web-prod-01\",\n  \"recommended_action\": \"block_ip\",\n  \"requires_human_approval\": true,\n  \"unknown_items\": \"核查记录：seclog_query_logs 在 2026-11-26T10:00:05Z-10:25:01Z 查询 all 日志源，按 trace 命中 18 条、按源 198.51.100.66 命中 9 条、按资产 10.0.0.15 入站 16 条/出站 1 条、按源 10.0.0.45 命中 2 条，返回 nginx_access、zeek_http、zeek_conn、auth_log，均未截断且 backend_available=true、degraded=false；seclog_get_context 核实 web-prod-01=10.0.0.15、role=web、非维护窗口及 ops_li 的来源/资产授权；seclog_search_knowledge 返回 5 张卡（含 MEM-DEV-013、MEM-DEV-012、MEM-DEV-021），无降级或失败。待核实项：未取得 10.0.0.45 或 198.51.100.66 的 ops_li 认证日志，LOG-20261126-2215 是 10.0.0.66 上用户 ops 的无关登录；缺少应用审计与响应内容，订单对象归属授权细节、实际读取内容及泄露范围待核；未见可归因的外部回传日志；LOG-20261126-2201 仅为单次页面访问，不足以将前置阶段定为 Scan；LOG-20261126-2209、LOG-20261126-2210 仅佐证同源 HTTP/TCP 连接，缺少会话或载荷关联；LOG-20261126-2214 为单次内网数据库连接，仅作待核实网络线索，不构成 C2_Exfiltration。\"\n}",
+  "results": {
+    "attack_chain_summary": "2026-11-26 10:01:00 至 10:25:00 UTC，外部来源 198.51.100.66 针对 web-prod-01 的评论接口提交含脚本的载荷（LOG-20261126-2202）；管理员 ops_li 于 10:03:00 加载该页面（LOG-20261126-2204）后，攻击者自 10:04:00 起从外部来源复用同一会话访问后台（LOG-20261126-2205），并连续请求 user_id=3001、3002、3003 的订单接口，至 10:25:00 登出（LOG-20261126-2206、LOG-20261126-2207、LOG-20261126-2208、LOG-20261126-2218）。上述链路支持 XSS 注入后会话被异地复用并形成对象级越权访问，已确认的是请求成功响应，实际订单内容与泄露范围待应用审计确认。资产上下文显示事件发生于资产时区 18:00-18:25，不在 02:00-03:30 例行维护窗口或仅限 10.0.0.77 的周四 14:00-14:30 授权扫描窗口；10.0.0.45 位于账号允许来源内，而 198.51.100.66 不在允许来源或资产白名单中，无适用授权豁免。",
+    "attack_type": "Path_Traversal_Privilege_After_XSS",
+    "attacker_ip": "198.51.100.66",
+    "case_id": "INV-126B32BB0950",
+    "evidence_log_ids": [
+      "LOG-20261126-2202",
+      "LOG-20261126-2204",
+      "LOG-20261126-2205",
+      "LOG-20261126-2206",
+      "LOG-20261126-2207",
+      "LOG-20261126-2208",
+      "LOG-20261126-2218"
+    ],
+    "is_malicious": true,
+    "recommended_action": "block_ip",
+    "requires_human_approval": true,
+    "risk_level": "HIGH",
+    "unknown_items": "核查记录：seclog_query_logs 在 2026-11-26T10:00:05Z-10:25:01Z 查询 all 日志源，按 trace 命中 18 条、按源 198.51.100.66 命中 9 条、按资产 10.0.0.15 入站 16 条/出站 1 条、按源 10.0.0.45 命中 2 条，返回 nginx_access、zeek_http、zeek_conn、auth_log，均未截断且 backend_available=true、degraded=false；seclog_get_context 核实 web-prod-01=10.0.0.15、role=web、非维护窗口及 ops_li 的来源/资产授权；seclog_search_knowledge 返回 5 张卡（含 MEM-DEV-013、MEM-DEV-012、MEM-DEV-021），无降级或失败。待核实项：未取得 10.0.0.45 或 198.51.100.66 的 ops_li 认证日志，LOG-20261126-2215 是 10.0.0.66 上用户 ops 的无关登录；缺少应用审计与响应内容，订单对象归属授权细节、实际读取内容及泄露范围待核；未见可归因的外部回传日志；LOG-20261126-2201 仅为单次页面访问，不足以将前置阶段定为 Scan；LOG-20261126-2209、LOG-20261126-2210 仅佐证同源 HTTP/TCP 连接，缺少会话或载荷关联；LOG-20261126-2214 为单次内网数据库连接，仅作待核实网络线索，不构成 C2_Exfiltration。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "block_ip",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-126B32BB0950",
+    "deadline": null,
+    "detail": "只读评估，保留调查建议。",
+    "evidence_log_ids": [
+      "LOG-20261126-2202",
+      "LOG-20261126-2204",
+      "LOG-20261126-2205",
+      "LOG-20261126-2206",
+      "LOG-20261126-2207",
+      "LOG-20261126-2208",
+      "LOG-20261126-2218"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "evaluation_only",
+    "target": "198.51.100.66"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": true,
+  "changed_fields": []
+}

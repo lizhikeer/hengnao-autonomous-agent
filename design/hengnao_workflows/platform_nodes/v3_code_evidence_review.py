@@ -54,18 +54,26 @@ def review_triage(seed, triage):
 def _window_rows(seed):
     if seed.get("run_mode") or not seed.get("case_id"):
         raise ValueError("仅接收同案只读评估")
-    query = {k: seed[k] for k in ("case_id", "trace_id", "time_start", "time_end")}
+    query = {k: seed[k] for k in ("case_id", "time_start", "time_end")}
     start, end = _time(query["time_start"]), _time(query["time_end"])
-    if not query["trace_id"].strip() or start >= end:
+    if start >= end:
+        raise ValueError("无效时间窗")
+    if "trace_id" not in seed:
+        return _free_rows(seed, query, start, end)
+    if not (seed["trace_id"] or "").strip():
         raise ValueError("需要有效场景和时间窗")
-    receipt = _post_json("/tools/query_logs", {**query, "limit": 200})
+    return _fetch_rows(query, start, end, "trace_id", seed["trace_id"])
+
+
+def _fetch_rows(query, start, end, key, value):
+    receipt = _post_json("/tools/query_logs", {**query, key: value, "limit": 200})
     rows, meta = receipt["items"], receipt["meta"]
     if (not _live(receipt, "clickhouse") or meta["time_base"] != "absolute"
-            or meta["total"] != len(rows) or not rows):
+            or meta["total"] != len(rows) or (key == "trace_id" and not rows)):
         raise ValueError("未取得完整实库绝对窗口")
     ids = set()
     for row in rows:
-        if (row["trace_id"] != query["trace_id"] or not row["log_id"].strip()
+        if (row.get(key) != value or not row["log_id"].strip()
                 or row["log_id"] in ids or not start <= _time(row["timestamp"]) < end):
             raise ValueError("日志跨案、越窗或编号无效")
         ids.add(row["log_id"])
@@ -73,7 +81,33 @@ def _window_rows(seed):
     return rows
 
 
+def _free_rows(seed, query, start, end):
+    # The API treats CHAIN-* case IDs as implicit scenario filters. Never
+    # feed a returned scenario identifier back into a free investigation.
+    aid = (seed.get("asset_id") or "").strip()
+    src = str(ip_address(seed.get("src_ip")))
+    if not aid or seed["case_id"].strip().upper().startswith("CHAIN-"):
+        raise ValueError("需要独立调查编号和资产")
+    ctx = _post_json("/tools/get_context", {"asset_id": aid, "at_time": query["time_start"]})
+    asset = ctx.get("asset_context") or {}
+    if not _live(ctx, "asset_context") or asset.get("asset_id") != aid:
+        raise ValueError("无法确认目标资产")
+    host = str(ip_address(asset["ip"]))
+    rows = {}
+    for key, value in (("src_ip", src), ("dest_ip", host), ("src_ip", host)):
+        for row in _fetch_rows(query, start, end, key, value):
+            if row["asset_id"] != aid:
+                continue
+            if rows.setdefault(row["log_id"], row) != row:
+                raise ValueError("同一日志编号返回不同内容")
+    return sorted(rows.values(), key=lambda r: _time(r["timestamp"]))
+
+
 def _review_window(seed, result, rows):
+    if "trace_id" not in seed and result["evidence_log_ids"]:
+        if (result["victim_asset"] != seed["asset_id"]
+                or not any(r["src_ip"] == seed["src_ip"] and r["log_id"] in result["evidence_log_ids"] for r in rows)):
+            raise ValueError("引用缺少初始来源与目标资产的关联")
     if result["case_id"] != seed["case_id"] or not set(result["evidence_log_ids"]) <= {r["log_id"] for r in rows}:
         raise ValueError("原始引用不属于本次查询")
     if result["evidence_log_ids"]:
