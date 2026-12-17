@@ -164,6 +164,19 @@ def normalize_lines(
         number = int(serials.get(date_key, 0)) + 1
         serials[date_key] = number
         record["log_id"] = f"LOG-{date_key}-{number:04d}"
+        # 查询串是在 parse 之后补进 payload_summary 的，这里结合 payload 重新推断攻击阶段；
+        # ingest_clickhouse 要求 18 字段中的 attack_stage_hint 非空，弱特征未命中时按规范记为 unknown
+        hint = record.get("attack_stage_hint") or normalize_logs.infer_stage_hint(
+            "nginx_access",
+            record.get("action_or_method"),
+            record.get("uri_or_target"),
+            record.get("payload_summary"),
+            record.get("user_agent"),
+            record.get("src_ip"),
+            record.get("dest_ip"),
+            record.get("status_code"),
+        )
+        record["attack_stage_hint"] = hint or "unknown"
         if normalize_logs.validate_record(record):
             skipped += 1
             continue

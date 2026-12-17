@@ -56,8 +56,10 @@ def test_normalize_lines_builds_valid_18_field_record_and_masks_for_ingest():
     assert first["src_ip"] == EXTERNAL  # 告警/处置仍需完整来源 IP
     assert "UNION SELECT" in first["payload_summary"]
     assert "id=1' UNION SELECT" in first["payload_summary"]
+    assert first["attack_stage_hint"] == "exploitation"
     assert second["log_id"] == "LOG-20261217-0002"
     assert second["src_ip"] == INTERNAL
+    assert second["attack_stage_hint"] == "benign"
 
     masked = watch.mask_records_for_ingest(records)
     assert masked[0]["src_ip"] == "45.77.128.0"
