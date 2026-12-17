@@ -1,0 +1,619 @@
+#!/usr/bin/env python3
+"""实时日志监听与自动告警触发（Issue #82 · P1）。
+
+每 ``--interval`` 秒（默认 10 秒）轮询靶机新增访问日志：
+1. 按字节偏移只读取新增行，复用 ``scripts/log_cleaners/normalize_logs.py`` 洗成 18 字段，
+   入库 ClickHouse 前对外部 IP 做末段脱敏（告警与处置仍使用完整来源 IP）；
+2. 调用现有 ``scripts/detect_clues.py`` 做规则 + UEBA 基线初筛；
+3. 正常请求静默放行；筛出高可疑线索后组装标准告警 JSON：
+   - 配置了恒脑开放服务凭据（``HENGNAO_OPENAPI_BASE_URL`` / ``HENGNAO_APP_KEY`` /
+     ``HENGNAO_APP_SECRET`` / ``HENGNAO_AGENT_ID``）→ 自动 POST 拉起恒脑工作流；
+   - 未配置或调用失败 → 落盘待查工单 ``pending_tickets.jsonl`` + 复用
+     ``notify_bridge`` / ``email_notifier`` 发送受控测试告警邮件（无 SMTP 凭据自动进 outbox）
+     + 终端高亮输出告警载荷；
+4. 游标文件记录文件偏移与按日日志序号，失败时不推进游标，下轮自动重试。
+
+用法：
+    python scripts/ops/realtime_watch_trigger.py --once          # 处理一轮后退出
+    python scripts/ops/realtime_watch_trigger.py                 # 每 10 秒持续监听
+    python scripts/ops/realtime_watch_trigger.py --once --skip-clickhouse  # 本地离线演练
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Optional
+from urllib.parse import unquote
+
+ROOT = Path(__file__).resolve().parents[2]
+for _path in (str(ROOT), str(ROOT / "src")):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from ai_engine.redaction import redact_text  # noqa: E402
+from operations import lab_target, notify_bridge, response_executor  # noqa: E402
+from scripts.log_cleaners import normalize_logs  # noqa: E402
+
+DEFAULT_INTERVAL = 10.0
+DEFAULT_ASSET_ID = "web-prod-01"
+DEFAULT_DEST_IP = "10.0.0.15"
+#: 规则命中里属于"高可疑"的攻击类型；扫描/注入/上传/外连等单条即触发告警。
+HIGH_SIGNAL_TYPES = frozenset(
+    {
+        "sql_injection",
+        "xss",
+        "path_traversal",
+        "malicious_upload",
+        "webshell_access",
+        "scanning_probe",
+        "c2_exfiltration",
+        "c2_callback",
+        "suspicious_outbound",
+        "data_exfiltration",
+        "brute_force",
+        "credential_stuffing",
+    }
+)
+ACTION_BY_TYPE = {
+    "sql_injection": "block_ip",
+    "xss": "block_ip",
+    "path_traversal": "block_ip",
+    "malicious_upload": "block_ip_short_term",
+    "webshell_access": "block_ip",
+    "scanning_probe": "block_ip_short_term",
+    "c2_exfiltration": "block_ip_short_term",
+    "c2_callback": "block_ip_short_term",
+    "suspicious_outbound": "block_ip_short_term",
+    "data_exfiltration": "block_ip_short_term",
+    "brute_force": "block_ip_short_term",
+    "credential_stuffing": "block_ip_short_term",
+}
+
+
+def _utc_iso(moment: Optional[datetime] = None) -> str:
+    return (moment or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def mask_external_ip(value: str) -> str:
+    """仅对外部可路由 IP 脱敏末段（IPv4 -> /24，IPv6 -> /64）；内网/回环保留原值。"""
+    text = str(value or "").strip()
+    if not text:
+        return text
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError:
+        return text
+    if not addr.is_global:
+        return text
+    prefix = 24 if addr.version == 4 else 64
+    return str(ipaddress.ip_network(f"{addr}/{prefix}", strict=False).network_address)
+
+
+def mask_records_for_ingest(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """返回脱敏副本用于 ClickHouse 入库（不改动供检测与告警使用的原始记录）。"""
+    masked: list[dict[str, Any]] = []
+    for record in records:
+        item = dict(record)
+        for field in ("src_ip", "dest_ip"):
+            if item.get(field):
+                item[field] = mask_external_ip(str(item[field]))
+        masked.append(item)
+    return masked
+
+
+def _extract_query(line: str) -> str:
+    request = ""
+    if line.startswith("{"):
+        try:
+            obj = json.loads(line)
+            request = str(obj.get("request") or obj.get("request_uri") or obj.get("uri") or "")
+        except json.JSONDecodeError:
+            request = ""
+    else:
+        parts = line.split('"')
+        request = parts[1] if len(parts) > 1 else ""
+    target = request.split(" ")[1] if len(request.split(" ")) > 1 else request
+    if "?" not in target:
+        return ""
+    return unquote(target.split("?", 1)[1])[:500]
+
+
+def normalize_lines(
+    lines: list[str],
+    *,
+    state: dict[str, Any],
+    trace_id: str = "LAB-TARGET",
+    asset_id: str = DEFAULT_ASSET_ID,
+    dest_ip: str = DEFAULT_DEST_IP,
+    dest_port: int = 80,
+) -> tuple[list[dict[str, Any]], int]:
+    """复用 normalize_logs 把靶机原始访问日志洗成 18 字段并通过 Schema 校验。"""
+    records: list[dict[str, Any]] = []
+    skipped = 0
+    serials = state.setdefault("serials", {})
+    for line in lines:
+        record = normalize_logs.parse_nginx_line(
+            line, trace_id, asset_id, dest_ip=dest_ip, dest_port=dest_port
+        )
+        if record is None:
+            skipped += 1
+            continue
+        query = _extract_query(line)
+        if query and not record.get("payload_summary"):
+            record["payload_summary"] = redact_text(query)
+        elif record.get("payload_summary"):
+            record["payload_summary"] = redact_text(str(record["payload_summary"]))
+        date_key = str(record.get("timestamp") or "")[:10].replace("-", "") or datetime.now(
+            timezone.utc
+        ).strftime("%Y%m%d")
+        number = int(serials.get(date_key, 0)) + 1
+        serials[date_key] = number
+        record["log_id"] = f"LOG-{date_key}-{number:04d}"
+        # 查询串是在 parse 之后补进 payload_summary 的，这里结合 payload 重新推断攻击阶段；
+        # ingest_clickhouse 要求 18 字段中的 attack_stage_hint 非空，弱特征未命中时按规范记为 unknown
+        hint = record.get("attack_stage_hint") or normalize_logs.infer_stage_hint(
+            "nginx_access",
+            record.get("action_or_method"),
+            record.get("uri_or_target"),
+            record.get("payload_summary"),
+            record.get("user_agent"),
+            record.get("src_ip"),
+            record.get("dest_ip"),
+            record.get("status_code"),
+        )
+        record["attack_stage_hint"] = hint or "unknown"
+        if normalize_logs.validate_record(record):
+            skipped += 1
+            continue
+        records.append(record)
+    return records, skipped
+
+
+def read_new_lines(path: Path, offset: int) -> tuple[list[str], int]:
+    """按字节偏移读取完整新增行；半行留待下一轮，文件截断则从头读。"""
+    if not path.exists():
+        return [], 0
+    if path.stat().st_size < offset:
+        offset = 0
+    with path.open("rb") as handle:
+        handle.seek(offset)
+        chunk = handle.read()
+    if not chunk:
+        return [], offset
+    last_newline = chunk.rfind(b"\n")
+    if last_newline < 0:
+        return [], offset
+    data = chunk[: last_newline + 1]
+    lines = data.decode("utf-8", "replace").splitlines()
+    return [line for line in lines if line.strip()], offset + len(data)
+
+
+def _load_state(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {"offset": 0, "serials": {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data.setdefault("offset", 0)
+            data.setdefault("serials", {})
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {"offset": 0, "serials": {}}
+
+
+def _save_state(path: Path, state: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, path)
+
+
+def _run_clickhouse_ingest(records: list[dict[str, Any]], project_root: Path) -> None:
+    if not records:
+        return
+    script = project_root / "scripts" / "ingest_clickhouse.py"
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", suffix=".jsonl", delete=False, prefix="lab_target_batch_"
+    ) as handle:
+        temp_path = Path(handle.name)
+        for record in mask_records_for_ingest(records):
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--input",
+                str(temp_path),
+                "--batch-note",
+                "realtime_watch_trigger 靶机实时监听",
+            ],
+            cwd=str(project_root),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f"ClickHouse 入库失败（exit={completed.returncode}）："
+                f"{(completed.stderr or completed.stdout)[-500:]}"
+            )
+    finally:
+        try:
+            temp_path.unlink()
+        except OSError:
+            pass
+
+
+def run_detection(records: list[dict[str, Any]], project_root: Path) -> list[dict[str, Any]]:
+    if not records:
+        return []
+    script = project_root / "scripts" / "detect_clues.py"
+    with tempfile.TemporaryDirectory(prefix="lab_target_detect_") as temp_dir:
+        batch = Path(temp_dir) / "batch.jsonl"
+        output = Path(temp_dir) / "clues.json"
+        batch.write_text(
+            "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
+            encoding="utf-8",
+        )
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--from-files",
+                temp_dir,
+                "--output",
+                str(output),
+            ],
+            cwd=str(project_root),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f"detect_clues 初筛失败（exit={completed.returncode}）："
+                f"{(completed.stderr or completed.stdout)[-500:]}"
+            )
+        try:
+            payload = json.loads(output.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"detect_clues 输出不可解析：{exc}") from exc
+        return [item for item in payload if isinstance(item, dict)]
+
+
+def is_high_suspicion(anomaly: dict[str, Any]) -> bool:
+    risk_level = str(anomaly.get("risk_level") or "").lower()
+    try:
+        score = float(anomaly.get("risk_score") or 0)
+    except (TypeError, ValueError):
+        score = 0.0
+    attack_type = str(anomaly.get("attack_type") or "").lower()
+    return risk_level in {"high", "critical"} or score >= 60 or attack_type in HIGH_SIGNAL_TYPES
+
+
+def build_alert(
+    anomalies: list[dict[str, Any]],
+    records: list[dict[str, Any]],
+    *,
+    asset_id: str,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """把高可疑异常整理成与调查/邮件/开放服务兼容的 11 字段标准告警 JSON。"""
+    moment = now or datetime.now(timezone.utc)
+    ordered = sorted(
+        anomalies,
+        key=lambda item: (
+            {"low": 1, "medium": 2, "high": 3, "critical": 4}.get(
+                str(item.get("risk_level") or "").lower(), 0
+            ),
+            float(item.get("risk_score") or 0),
+        ),
+        reverse=True,
+    )
+    primary = ordered[0]
+    attack_type = str(primary.get("attack_type") or "unknown")
+    known_log_ids = {str(record.get("log_id") or "") for record in records}
+    evidence_ids: list[str] = []
+    for item in ordered:
+        for log_id in item.get("related_event_ids") or []:
+            text = str(log_id)
+            if text in known_log_ids and text not in evidence_ids:
+                evidence_ids.append(text)
+        event_id = str(item.get("event_id") or "")
+        if event_id and event_id not in evidence_ids and event_id in known_log_ids:
+            evidence_ids.append(event_id)
+    if not evidence_ids:
+        evidence_ids = [str(record.get("log_id") or "") for record in records if record.get("log_id")][:5]
+    attacker_ip = str(
+        primary.get("src_ip")
+        or (primary.get("evidence") or {}).get("src_ip")
+        or (evidence_ids and next((r.get("src_ip") for r in records if r.get("log_id") == evidence_ids[0]), ""))
+        or ""
+    )
+    recommended = ACTION_BY_TYPE.get(attack_type.lower(), "block_ip_short_term")
+    rules = "；".join(primary.get("rule_hits") or []) or "规则初筛"
+    summary = (
+        f"靶机实时监听于 {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} 发现 {attack_type} 高可疑线索"
+        f"（命中 {len(ordered)} 条，规则：{rules}），涉及 {len(records)} 条新增访问日志，"
+        f"证据日志 {', '.join(evidence_ids[:6])}。"
+    )
+    return {
+        "case_id": f"LAB-TARGET-{moment.strftime('%Y%m%d%H%M%S')}",
+        "is_malicious": True,
+        "attack_type": attack_type,
+        "risk_level": str(primary.get("risk_level") or "HIGH").upper(),
+        "attacker_ip": attacker_ip,
+        "victim_asset": asset_id,
+        "evidence_log_ids": evidence_ids,
+        "attack_chain_summary": summary,
+        "recommended_action": recommended,
+        "requires_human_approval": True,
+        "unknown_items": "靶机实时监听仅完成规则/基线初筛，攻击定性与处置须经人工或恒脑工作流进一步核验。",
+    }
+
+
+def openapi_config(env: Optional[dict[str, str]] = None) -> Optional[dict[str, str]]:
+    values = env if env is not None else os.environ
+    base = str(
+        values.get("HENGNAO_OPENAPI_BASE_URL") or values.get("HENGNAO_OPENAPI_URL") or ""
+    ).strip().rstrip("/")
+    app_key = str(values.get("HENGNAO_APP_KEY") or "").strip()
+    app_secret = str(values.get("HENGNAO_APP_SECRET") or "").strip()
+    agent_id = str(values.get("HENGNAO_AGENT_ID") or "").strip()
+    if not (base and app_key and app_secret and agent_id):
+        return None
+    return {
+        "base_url": base,
+        "app_key": app_key,
+        "app_secret": app_secret,
+        "agent_id": agent_id,
+    }
+
+
+def _hengnao_sign(app_key: str, app_secret: str, timestamp_ms: str) -> str:
+    data = f"{timestamp_ms}\n{app_secret}\n{app_key}"
+    digest = hmac.new(app_secret.encode("utf-8"), data.encode("utf-8"), hashlib.sha256).digest()
+    return timestamp_ms + base64.b64encode(digest).decode("ascii")
+
+
+def post_to_hengnao(
+    alert: dict[str, Any],
+    config: dict[str, str],
+    *,
+    opener: Callable[..., Any] = urllib.request.urlopen,
+) -> dict[str, Any]:
+    timestamp = str(int(time.time() * 1000))
+    headers = {
+        "appKey": config["app_key"],
+        "sign": _hengnao_sign(config["app_key"], config["app_secret"], timestamp),
+        "Content-Type": "application/json",
+    }
+    body = json.dumps(
+        {
+            "id": config["agent_id"],
+            "inputs": {"input": json.dumps(alert, ensure_ascii=False)},
+            "stream": False,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        f"{config['base_url']}/open/api/v2/agent/execute",
+        data=body,
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with opener(request, timeout=15) as response:
+            raw = response.read().decode("utf-8", "replace")
+        payload = json.loads(raw)
+        ok = payload.get("code") in {0, 200} if isinstance(payload, dict) else False
+        return {"status": "sent" if ok else "failed", "response": payload}
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+
+
+def write_pending_ticket(
+    alert: dict[str, Any],
+    *,
+    state_dir: Optional[Path] = None,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    moment = now or datetime.now(timezone.utc)
+    directory = Path(state_dir) if state_dir is not None else response_executor.state_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    record = {
+        "ticket_id": f"TKT-{moment.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}",
+        "created_at": _utc_iso(moment),
+        "status": "pending",
+        "source": "realtime_watch_trigger",
+        "alert": alert,
+    }
+    path = directory / "pending_tickets.jsonl"
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+    return record
+
+
+def send_alert_notification(alert: dict[str, Any]) -> dict[str, Any]:
+    """复用现有 notify_bridge / email_notifier；无 SMTP 凭据时自动进 outbox。"""
+    payload = {
+        "case_id": alert["case_id"],
+        "action": alert["recommended_action"],
+        "target": alert["attacker_ip"],
+        "target_ip": alert["attacker_ip"],
+        "target_type": "web",
+        "evidence_log_ids": alert["evidence_log_ids"],
+        "risk_level": alert["risk_level"],
+        "attack_type": alert["attack_type"],
+        "detail": alert["attack_chain_summary"],
+        "unknown_items": alert["unknown_items"],
+    }
+    return notify_bridge.notify_response_event("approval_required", payload)
+
+
+def print_highlighted_alert(alert: dict[str, Any], stream: Any = None) -> None:
+    target = stream if stream is not None else sys.stdout
+    target.write("\033[1;31m[ALERT]\033[0m " + json.dumps(alert, ensure_ascii=False) + "\n")
+    target.flush()
+
+
+def dispatch_alert(
+    alert: dict[str, Any],
+    *,
+    env: Optional[dict[str, str]] = None,
+    state_dir: Optional[Path] = None,
+    now: Optional[datetime] = None,
+    opener: Callable[..., Any] = urllib.request.urlopen,
+) -> dict[str, Any]:
+    """优先 OpenAPI；未配置或调用失败则走工单 + 邮件/outbox + 终端高亮回退。"""
+    config = openapi_config(env)
+    openapi_error = ""
+    if config is not None:
+        result = post_to_hengnao(alert, config, opener=opener)
+        if result["status"] == "sent":
+            return {"route": "openapi", "openapi": result}
+        openapi_error = json.dumps(result, ensure_ascii=False)[:300]
+
+    ticket = write_pending_ticket(alert, state_dir=state_dir, now=now)
+    notification = send_alert_notification(alert)
+    print_highlighted_alert(alert)
+    output: dict[str, Any] = {
+        "route": "fallback",
+        "ticket_id": ticket["ticket_id"],
+        "notification_status": notification.get("status"),
+        "notification": notification,
+    }
+    if openapi_error:
+        output["openapi_error"] = openapi_error
+    return output
+
+
+def process_once(
+    *,
+    log_file: Path,
+    state_file: Path,
+    project_root: Path = ROOT,
+    asset_id: str = DEFAULT_ASSET_ID,
+    dest_ip: str = DEFAULT_DEST_IP,
+    trace_id: str = "LAB-TARGET",
+    skip_clickhouse: bool = False,
+    env: Optional[dict[str, str]] = None,
+    now: Optional[datetime] = None,
+    detector: Optional[Callable[[list[dict[str, Any]]], list[dict[str, Any]]]] = None,
+) -> dict[str, Any]:
+    state = _load_state(state_file)
+    offset = int(state.get("offset") or 0)
+    lines, new_offset = read_new_lines(Path(log_file), offset)
+    summary: dict[str, Any] = {
+        "log_file": str(log_file),
+        "offset": offset,
+        "new_lines": len(lines),
+        "normalized": 0,
+        "skipped": 0,
+        "anomalies": 0,
+        "high_suspicion": 0,
+        "alert": None,
+        "dispatch": None,
+        "checked_at": _utc_iso(now),
+    }
+    if not lines:
+        state["offset"] = new_offset
+        state["last_polled_at"] = summary["checked_at"]
+        _save_state(state_file, state)
+        summary["offset"] = new_offset
+        return summary
+
+    records, skipped = normalize_lines(
+        lines,
+        state=state,
+        trace_id=trace_id,
+        asset_id=asset_id,
+        dest_ip=dest_ip,
+    )
+    summary.update(normalized=len(records), skipped=skipped)
+    if records and not skip_clickhouse:
+        _run_clickhouse_ingest(records, project_root)
+    anomalies = detector(records) if detector is not None else run_detection(records, project_root)
+    high = [item for item in anomalies if is_high_suspicion(item)]
+    summary.update(anomalies=len(anomalies), high_suspicion=len(high))
+    if high:
+        alert = build_alert(high, records, asset_id=asset_id, now=now)
+        summary["alert"] = alert
+        summary["dispatch"] = dispatch_alert(
+            alert, env=env, state_dir=state_file.parent, now=now
+        )
+    state["offset"] = new_offset
+    state["last_polled_at"] = summary["checked_at"]
+    _save_state(state_file, state)
+    summary["offset"] = new_offset
+    return summary
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="靶机实时日志监听与自动告警触发")
+    parser.add_argument("--log-file", type=Path, default=lab_target.log_path())
+    parser.add_argument(
+        "--state-file",
+        type=Path,
+        default=response_executor.state_dir() / "realtime_watch_cursor.json",
+    )
+    parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
+    parser.add_argument("--once", action="store_true", help="只轮询处理一轮后退出（测试/演练）")
+    parser.add_argument("--skip-clickhouse", action="store_true", help="跳过入库（离线测试/演练）")
+    parser.add_argument("--project-root", type=Path, default=ROOT)
+    parser.add_argument("--asset-id", default=DEFAULT_ASSET_ID)
+    parser.add_argument("--dest-ip", default=DEFAULT_DEST_IP)
+    parser.add_argument("--trace-id", default="LAB-TARGET")
+    args = parser.parse_args(argv)
+
+    print(
+        f"[watch] log={args.log_file} interval={args.interval}s "
+        f"state={args.state_file} clickhouse={'skip' if args.skip_clickhouse else 'on'}",
+        flush=True,
+    )
+    while True:
+        try:
+            summary = process_once(
+                log_file=args.log_file,
+                state_file=args.state_file,
+                project_root=args.project_root.resolve(),
+                asset_id=args.asset_id,
+                dest_ip=args.dest_ip,
+                trace_id=args.trace_id,
+                skip_clickhouse=args.skip_clickhouse,
+            )
+            if args.once:
+                print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)
+                return 0
+            if summary.get("new_lines"):
+                print(
+                    f"[watch] +{summary['new_lines']} lines, normalized={summary['normalized']}, "
+                    f"high={summary['high_suspicion']} route={(summary.get('dispatch') or {}).get('route', '-')}",
+                    flush=True,
+                )
+        except Exception as exc:  # 单轮失败不退出持续监听，游标未推进会自动重试
+            print(f"[watch] ERROR {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            if args.once:
+                return 1
+        time.sleep(max(0.0, float(args.interval)))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

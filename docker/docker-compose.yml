@@ -121,3 +121,80 @@ services:
     logging:
       driver: json-file
       options: { max-size: "20m", max-file: "3" }
+
+  # --- W6 亮点：独立隔离靶机（受控自防御 HTTP 入口） ---
+  # 实时读取同一状态卷中的 response_executor 生效台账，对攻击源返回 403/429、正常访客 200。
+  # 仅绑定宿主机 127.0.0.1:18082（避开已占用端口），不修改 NAS 宿主机 SSH / 校园物理防火墙。
+  lab-target:
+    build:
+      context: ..
+      dockerfile: docker/api/Dockerfile
+    image: seclog-api:0.1.0
+    container_name: seclog-lab-target
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      SECLOG_STATE_DIR: /app/data/state
+      LAB_TARGET_ASSET_ID: ${LAB_TARGET_ASSET_ID:-web-prod-01}
+      LAB_TARGET_ACCESS_LOG: /app/data/state/lab_target_access.log
+      TZ: Asia/Shanghai
+    command: ["python", "scripts/ops/lab_target_server.py", "--host", "0.0.0.0", "--port", "8080"]
+    volumes:
+      - ${SECLOG_DATA_ROOT:-/vol4/seclog}/state:/app/data/state
+      # 靶机/监听脚本与镜像内同版；挂载仓库代码可在不重建 1.5G 知识库镜像的情况下热更新
+      - ../scripts:/app/scripts:ro
+      - ../src:/app/src:ro
+    ports:
+      - "${LAB_TARGET_BIND_IP:-127.0.0.1}:${LAB_TARGET_PORT:-18082}:8080"
+    depends_on:
+      api:
+        condition: service_started
+    # 覆盖镜像继承的 8000 端口健康检查（靶机实际监听 8080；/healthz 静默探活不写访问日志）
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).status == 200 else 1)\""]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+  # --- W6 亮点：靶机日志 10 秒轮询监听与自动告警 ---
+  lab-watch:
+    build:
+      context: ..
+      dockerfile: docker/api/Dockerfile
+    image: seclog-api:0.1.0
+    container_name: seclog-lab-watch
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      SECLOG_STATE_DIR: /app/data/state
+      LAB_TARGET_ACCESS_LOG: /app/data/state/lab_target_access.log
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_HTTP_PORT: 8123
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-log_ai}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-seclog}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      TZ: Asia/Shanghai
+    command: ["python", "scripts/ops/realtime_watch_trigger.py", "--interval", "10"]
+    volumes:
+      - ${SECLOG_DATA_ROOT:-/vol4/seclog}/state:/app/data/state
+      - ../scripts:/app/scripts:ro
+      - ../src:/app/src:ro
+    depends_on:
+      api:
+        condition: service_started
+      lab-target:
+        condition: service_started
+    # 监听循环进程不提供 HTTP 端口，禁用镜像继承的 8000 健康检查避免误报 unhealthy
+    healthcheck:
+      disable: true
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }

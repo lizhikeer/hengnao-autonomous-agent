@@ -38,3 +38,5 @@ npm-debug.log*
 # === W3 运行时产物（可由脚本重建，不入库）===
 /data/state/
 /data/agent_traces/w3_e2e/
+# W6 候选案例卡独立待审区（由 scripts/ops/propose_case_memory.py 生成）
+/data/case_memories_pending/
