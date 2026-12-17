@@ -1,7 +1,9 @@
 # 恒脑 Agent 单轮评测报告
 
 - 评测案例总数：20
-- 生成时间：2026-11-30 19:43:59（本地）
+- 生成时间：2026-12-08 19:25:57（本地）
+
+> [警告] **Agent 未提交**（该 case 无任何输出）：chain-case-21, chain-case-22, chain-case-23, chain-case-24, chain-case-25, chain-case-26, chain-case-27, chain-case-28, chain-case-29, chain-case-30
 
 ## 一、单轮评测指标汇总
 

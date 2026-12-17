@@ -1,0 +1,24 @@
+{
+  "case_id": "CHAIN-CASE-16",
+  "is_malicious": true,
+  "attack_type": "SQL_Injection_After_Scan",
+  "risk_level": "CRITICAL",
+  "attacker_ip": "198.51.100.201",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261119-1604",
+    "LOG-20261119-1605",
+    "LOG-20261119-1606",
+    "LOG-20261119-1607",
+    "LOG-20261119-1608",
+    "LOG-20261119-1611",
+    "LOG-20261119-1614",
+    "LOG-20261119-1617",
+    "LOG-20261119-1601",
+    "LOG-20261119-1610"
+  ],
+  "attack_chain_summary": "2026-11-19T18:10:00Z，来源 198.51.100.201 使用 sqlmap/1.7.2 对 web-prod-01（10.0.0.15）发起 /.env 目录枚举（LOG-20261119-1604，404），随后在 18:12 至 18:40 期间通过同一来源对该资产连续发起多轮 SQL 注入：时间盲注 AND SLEEP(5)（LOG-20261119-1605，HTTP 200）、UNION SELECT 查询用户凭据（LOG-20261119-1606/1607，HTTP 200，2140字节，nginx_access 与 zeek_http 交叉验证）、布尔注入 OR '1'='1（LOG-20261119-1611，HTTP 200，4800字节）及 POST /admin/login.php 注入（LOG-20261119-1614，HTTP 200，payload 含 OR 1=1 尝试）。注入成功后，来源 198.51.100.201 通过 /api/export 接口发起异常数据导出：18:16 导出 users 表（LOG-20261119-1608，88200字节）和 18:55 导出 orders 表（LOG-20261119-1617，214000字节），涉及用户凭据和订单数据的大规模泄露。资产 web-prod-01 处于非维护时段，198.51.100.201 不在处置白名单中，且 never_exempt 明确包含 sql_injection。同期 ops_zhang 从 10.0.0.66 的正常运维登录（LOG-20261119-1601, LOG-20261119-1610）与攻击无关。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "缺少数据库层审计日志，无法确认 UNION SELECT 实际返回的完整用户凭据范围；/api/export 接口的访问控制策略和导出行为基线待核实；无法确认 orders 和 users 表数据泄露的具体字段范围和受影响用户数量；无法确认攻击者是否已通过注入修改数据或植入后门；admin/login.php 的注入是否成功登录后台待验证。"
+}

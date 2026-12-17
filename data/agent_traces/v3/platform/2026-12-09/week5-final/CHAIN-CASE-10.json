@@ -1,0 +1,21 @@
+{
+  "attack_chain_summary": "来源IP 10.0.0.52（非资产白名单IP）于2026-11-06T08:20:01Z至08:21:10Z期间，对资产web-prod-01（10.0.0.15）的SSH服务（auth_log: LOG-20261106-1002、LOG-20261106-1004）和Web登录接口（nginx_access: LOG-20261106-1001、LOG-20261106-1003）同时发起多次密码认证失败，随后于08:22:30Z通过SSH（auth_log: LOG-20261106-1006）和Web（nginx_access: LOG-20261106-1005）两个通道成功登录账号zhangsan。登录后访问了admin/dashboard.php、admin/user_list.php、admin/order_list.php等后台资源，并于08:25:00Z登出。该来源IP不在资产web-prod-01的处置白名单（10.0.0.40、127.0.0.1、10.0.0.77）中，认证获取的访问权限不具备合法性。另见一条服务器主动外连记录（LOG-20261106-1013），单目标20.205.243.166:443，连接状态SF、持续4.7秒，仅此一次外连不足以判定为C2活动，作为待核实网络线索保留。",
+  "attack_type": "Brute_Force",
+  "attacker_ip": "10.0.0.52",
+  "case_id": "CHAIN-CASE-10",
+  "evidence_log_ids": [
+    "LOG-20261106-1001",
+    "LOG-20261106-1002",
+    "LOG-20261106-1003",
+    "LOG-20261106-1004",
+    "LOG-20261106-1005",
+    "LOG-20261106-1006",
+    "LOG-20261106-1013"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "核查记录：1) seclog_query_logs 首查 case_id=CHAIN-CASE-10, trace_id=CHAIN-CASE-10, time_start=2026-11-06T08:20:01Z, time_end=2026-11-06T08:31:01Z, limit=100，返回16条，total=16，data_source=clickhouse, time_base=absolute, 未截断。2) seclog_search_knowledge 查询 case_id=CHAIN-CASE-10，返回4条相关知识卡，无与本案直接匹配的审核记录。3) seclog_get_context 查询 asset_id=web-prod-01, at_time=2026-11-06T08:22:30Z，资产角色web，in_maintenance_window=false，白名单10.0.0.40/127.0.0.1/10.0.0.77，blast_radius=对外主站封禁即业务中断。待核实项：服务器外连20.205.243.166:443的用途及是否受授权；用户lisi于08:30:00Z从同IP SSH登录是否为同一操作人员后续活动；登录后的正常后台浏览是否确认为攻击者操作还是合法用户行为；缺少nginx_access中登录后页面的详细请求参数和响应体内容，无法确认数据导出量；缺少数据库审计日志，无法确认zhangsan账号是否存在SQL注入操作；缺少zeek_http日志，无法进一步确认外连请求细节。",
+  "victim_asset": "web-prod-01"
+}

@@ -1,0 +1,29 @@
+{
+  "case_id": "CHAIN-CASE-13",
+  "is_malicious": true,
+  "attack_type": "Brute_Force",
+  "risk_level": "HIGH",
+  "attacker_ip": "10.0.0.15",
+  "victim_asset": "db-core-01",
+  "evidence_log_ids": [
+    "LOG-20261118-1301",
+    "LOG-20261118-1302",
+    "LOG-20261118-1303",
+    "LOG-20261118-1304",
+    "LOG-20261118-1305",
+    "LOG-20261118-1306",
+    "LOG-20261118-1307",
+    "LOG-20261118-1308",
+    "LOG-20261118-1309",
+    "LOG-20261118-1310",
+    "LOG-20261118-1311",
+    "LOG-20261118-1312",
+    "LOG-20261118-1313",
+    "LOG-20261118-1314",
+    "LOG-20261118-1319"
+  ],
+  "attack_chain_summary": "2026-11-18T03:00:05Z至03:50:00Z期间，来源IP 10.0.0.15（资产web-prod-01）对目标资产db-core-01（10.0.0.30，核心数据库）实施了多阶段攻击。第一阶段（03:00:05-03:00:50）进行端口扫描，依次探测22/3306/6379/5432端口，对应zeek_conn日志LOG-20261118-1301至LOG-20261118-1304（conn_state=S0）。第二阶段（03:02:10-03:06:30）实施SSH暴力破解，依次尝试root（LOG-20261118-1306）、postgres（LOG-20261118-1308）、oracle（LOG-20261118-1310）账号认证失败，随后以backup账号成功登录（LOG-20261118-1311），认证日志与zeek_conn短连接（conn_state=S0）一一对应。第三阶段（03:07:00-03:15:00）攻击者建立持久SSH会话（LOG-20261118-1313，conn_state=SF，持续420秒，发出180KB数据），并连接MySQL数据库（LOG-20261118-1314，SF，持续96.4秒，发出4MB数据），存在大规模数据外传。攻击后10.0.0.15于03:50:00外连Azure IP 20.205.243.166:443（LOG-20261118-1319）。db-core-01资产上下文标记为whitelisted且criticality=critical，never_exempt包含suspicious_outbound；维护窗口（02:00-03:30）期间活动不在授权范围内，10.0.0.15不在whitelisted_ips列表（仅允许10.0.0.40/127.0.0.1/10.0.0.77），never_exempt进一步限制了自动处置。同期LOG-20261118-1315（10.0.0.40备份流量）为正常运维流量，与攻击无关。",
+  "recommended_action": "block_ip_short_term",
+  "requires_human_approval": true,
+  "unknown_items": "核查记录：已调用seclog_query_logs（case_id=CHAIN-CASE-13, trace_id=CHAIN-CASE-13, time_start=2026-11-18T03:00:05Z, time_end=2026-11-18T03:50:01Z, limit=100）获19条日志；二次查询限定dest_ip=10.0.0.30获10条关联日志。已调用seclog_get_context获取db-core-01（database/critical/whitelisted）、web-prod-01（web/HIGH）、nas-host-01（host/HIGH）、backup-01（host/MEDIUM）资产上下文。已调用seclog_search_knowledge检索到MEM-DEV-016（长周期低频SSH口令尝试卡，推荐block_ip_short_term）、KB-BF-002（SSH暴力破解识别卡）、以及目录遍历/授权扫描相关卡。未找到：backup账号的权限上下文、10.0.0.15的账号上下文、db-core-01的MySQL查询审计日志、10.0.0.30的SSH会话操作日志、20.205.243.166的连接审计详情。无法确认backup账号的合法性、实际泄露数据范围、SSH会话中执行的具体命令、以及外连Azure的目的。"
+}

@@ -1,0 +1,23 @@
+{
+  "case_id": "CHAIN-CASE-29",
+  "is_malicious": false,
+  "attack_type": "SQL_Injection_After_Scan",
+  "risk_level": "HIGH",
+  "attacker_ip": "10.0.0.77",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261129-2901",
+    "LOG-20261129-2902",
+    "LOG-20261129-2903",
+    "LOG-20261129-2904",
+    "LOG-20261129-2905",
+    "LOG-20261129-2906",
+    "LOG-20261129-2907",
+    "LOG-20261129-2908",
+    "LOG-20261129-2911"
+  ],
+  "attack_chain_summary": "来源 IP 10.0.0.77 在 2026-11-29T14:00:05Z 至 14:01:20Z 期间对 web-prod-01 (10.0.0.15) 发起了使用 Acunetix 漏洞扫描工具的 Web 扫描活动，包括目录枚举探测（/.env、/admin/、/backup.zip、/server-status）、路径遍历尝试（../../etc/passwd）和 SQL 注入探测（?id=1'）。随后在 14:09:00Z 建立持续 38 秒的 TCP 连接并传输大量数据（58000 字节）。该活动发生在周四 14:00-14:30 授权扫描窗口内，来源 IP 10.0.0.77 为安全测试组授权扫描源，allowed_actions 包含 vuln_scan 和 probe。但路径遍历探针超出常规扫描范围。窗口 never_exempt 不包含 sql_injection，但 SQL 注入仅见探测无执行证据。整体判定为授权扫描活动中的越界探测行为。",
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "unknown_items": "1. 10.0.0.77 的扫描行为是否超出授权 scope（路径遍历 ../../etc/passwd）需要人工确认。2. 14:15:00Z 的 zeek_conn 日志显示 web-prod-01 连接数据库 10.0.0.30:3306，可能为正常业务流量，需结合数据库审计确认。3. 58000 字节外连数据的性质需要进一步核实。4. 扫描工具 Acunetix 的扫描范围和强度是否符合安全测试组授权规范。"
+}

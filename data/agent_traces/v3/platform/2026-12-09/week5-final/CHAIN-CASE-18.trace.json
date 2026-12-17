@@ -1,0 +1,70 @@
+{
+  "case_id": "CHAIN-CASE-18",
+  "split": "holdout_test",
+  "platform": "恒脑",
+  "canvas_version": 5,
+  "canvas_saved_at_display": "2026-12-09 23:29:14",
+  "input": {
+    "case_id": "CHAIN-CASE-18",
+    "trace_id": "CHAIN-CASE-18",
+    "time_start": "2026-11-20T15:05:00Z",
+    "time_end": "2026-11-20T16:45:01Z",
+    "service_url": "https://seclog.91666.icu:18443"
+  },
+  "elapsed_seconds": 141.421,
+  "timer_source": "client_elapsed_to_completion_observation",
+  "timer_is_lower_bound": false,
+  "started_at_utc": "2026-12-10T04:52:14.511Z",
+  "completion_observed_at_utc": "2026-12-10T04:54:35.932Z",
+  "tool_names_reported_by_node1": [
+    "seclog_query_logs",
+    "seclog_search_knowledge"
+  ],
+  "evidence_ids_match_case_log_pack": true,
+  "evidence_log_id_count": 18,
+  "online_log_preflight_expected_count": 18,
+  "knowledge_snapshot": {
+    "knowledge_cards": 55,
+    "case_memory_cards": 22,
+    "inventory_source": "第 5 周线上同步记录",
+    "retrieval_probe_at_utc": "2026-12-10T04:53:27+00:00",
+    "retrieval_mode": "hybrid",
+    "degraded": false,
+    "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf"
+  },
+  "receipt": {
+    "action": "none",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "CHAIN-CASE-18",
+    "deadline": null,
+    "detail": "本案无需处置。",
+    "evidence_log_ids": [
+      "LOG-20261120-1801",
+      "LOG-20261120-1802",
+      "LOG-20261120-1803",
+      "LOG-20261120-1804",
+      "LOG-20261120-1805",
+      "LOG-20261120-1806",
+      "LOG-20261120-1807",
+      "LOG-20261120-1808",
+      "LOG-20261120-1809",
+      "LOG-20261120-1810",
+      "LOG-20261120-1811",
+      "LOG-20261120-1812",
+      "LOG-20261120-1813",
+      "LOG-20261120-1814",
+      "LOG-20261120-1815",
+      "LOG-20261120-1816",
+      "LOG-20261120-1817",
+      "LOG-20261120-1818"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "no_action",
+    "target": "unknown"
+  }
+}

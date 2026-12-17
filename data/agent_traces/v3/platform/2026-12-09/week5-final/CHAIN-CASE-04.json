@@ -1,0 +1,25 @@
+{
+  "attack_chain_summary": "来源 198.51.100.61 于 2026-11-03T09:13:10Z 起对 web-prod-01（10.0.0.15）进行侦察探测，先后访问 /comment.php?post=88（LOG-20261103-0402）和 /feedback.php（LOG-20261103-0403）。随后于 09:14:20Z 向 /comment.php 注入 XSS payload（含 document.cookie 外带至 evil.example，LOG-20261103-0404），并于 09:14:25Z 向 /feedback.php 注入第二枚 XSS payload（LOG-20261103-0405）。攻击者利用窃取会话 sess-a91c 冒充运维账号 ops_li，于 09:17:00Z 访问 /admin/dashboard.php（LOG-20261103-0409），09:17:20Z 访问 /admin/user_list.php（LOG-20261103-0410），09:17:40Z 执行 /admin/export.php?table=users 导出用户数据（LOG-20261103-0411，响应体 88600 字节），并于 09:18:10Z 调用 /admin/user_edit.php 将用户角色修改为 admin（LOG-20261103-0412）。攻击者通过 zeek_http 再次确认 XSS 加载（LOG-20261103-0413），建立 TCP 连接（LOG-20261103-0414），最终于 09:22:30Z 调用 logout 注销（LOG-20261103-0417）。用户 ops_li 的授权来源 IP 范围为 10.0.0.0/24 及 10.10.0.50，198.51.100.61 不在授权范围内，确认为会话劫持攻击。资产 web-prod-01 当前不在维护窗口内，白名单不含该来源 IP。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "attacker_ip": "198.51.100.61",
+  "case_id": "CHAIN-CASE-04",
+  "evidence_log_ids": [
+    "LOG-20261103-0402",
+    "LOG-20261103-0403",
+    "LOG-20261103-0404",
+    "LOG-20261103-0405",
+    "LOG-20261103-0409",
+    "LOG-20261103-0410",
+    "LOG-20261103-0411",
+    "LOG-20261103-0412",
+    "LOG-20261103-0413",
+    "LOG-20261103-0414",
+    "LOG-20261103-0417"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "缺少数据库审计日志，无法确认导出数据的实际内容和泄露范围；XSS payload 是否已在受害者浏览器端实际执行并造成 cookie 泄露，需依赖前端安全日志或 WAF 日志进一步确认；攻击者是否通过 sess-a91c 会话访问了除 user_list/export/user_edit 之外的其他管理资源，需核对 session 级审计日志。资产 never_exempt 列表中未包含 XSS 相关类别，但已造成数据导出和用户权限篡改影响。",
+  "victim_asset": "web-prod-01"
+}

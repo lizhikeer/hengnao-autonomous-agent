@@ -1,0 +1,32 @@
+{
+  "case_id": "CHAIN-CASE-28",
+  "is_malicious": false,
+  "attack_type": "none",
+  "risk_level": "LOW",
+  "attacker_ip": "unknown",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261129-2801",
+    "LOG-20261129-2802",
+    "LOG-20261129-2803",
+    "LOG-20261129-2804",
+    "LOG-20261129-2805",
+    "LOG-20261129-2806",
+    "LOG-20261129-2807",
+    "LOG-20261129-2808",
+    "LOG-20261129-2809",
+    "LOG-20261129-2810",
+    "LOG-20261129-2811",
+    "LOG-20261129-2812",
+    "LOG-20261129-2813",
+    "LOG-20261129-2814",
+    "LOG-20261129-2815",
+    "LOG-20261129-2816",
+    "LOG-20261129-2817",
+    "LOG-20261129-2818"
+  ],
+  "attack_chain_summary": "在 2026-11-29T07:00:00Z 至 07:18:01Z 时间窗口内，目标资产 web-prod-01 (10.0.0.15) 共记录 18 条日志，来源包括 nginx_access(15条)、auth_log(1条)、zeek_conn(1条)。运维人员 ops_li 从内部 IP 10.0.0.45 对管理页面 /admin/config_save.php 执行两次 POST 请求修改 upload_max_size 配置(日志 LOG-20261129-2801、LOG-20261129-2809)，随后于 07:07:00Z 通过 SSH 成功登录(日志 LOG-20261129-2812)，web-prod-01 于 07:08:00Z 发起至数据库 10.0.0.30:3306 的 TCP 连接(日志 LOG-20261129-2813)。其余请求来自 203.0.113.88、10.0.0.31、203.0.113.90、10.0.0.32、10.0.0.44、10.0.0.66 等 IP，访问 /api/order、/product/12、/cart、/ 等正常业务路径，状态码 200/500/502 均属常规业务波动。所有日志的 attack_stage_hint 均为 benign。资产维护窗口为 02:00-03:30 UTC，查询时段 07:00-07:18 UTC 不命中任何窗口。未发现 SQL 注入、暴力破解、恶意上传、XSS 或异常外连等攻击行为证据。查询 seclog_search_knowledge 检索到 5 条知识卡但无一与本案场景匹配，结论为无攻击行为。",
+  "recommended_action": "none",
+  "requires_human_approval": false,
+  "unknown_items": "已核查 nginx_access(18条全量)、auth_log(1条)、zeek_conn(1条)；资产上下文 web-prod-01 已核对，确认不处于维护窗口。查询 seclog_search_knowledge 调用 5 条知识卡，卡号 KB-W3-MW-001、KB-W3-DB-002、MEM-DEV-016、MEM-DEV-002 均与本场景无直接匹配。无异常日志需要补充核查。"
+}

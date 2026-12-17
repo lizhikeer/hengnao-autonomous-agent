@@ -1,0 +1,25 @@
+{
+  "attack_chain_summary": "攻击者203.0.113.61于2026-11-17T09:00:10Z至09:25:00Z对资产web-prod-01发起多阶段攻击。第一阶段为目录枚举与敏感路径探测（LOG-1201 根目录请求、LOG-1202 /.env 返回404、LOG-1203 参数探测）。第二阶段使用sqlmap工具发起时间盲注（LOG-1204 SLEEP(5)、LOG-1205 ASCII(SUBSTR(database(),1,1)>100）、布尔盲注及UNION注入（LOG-1206 UNION SELECT username,password FROM users），响应字节数从正常36字节跃升至2140字节。第三阶段在同源发起批量数据导出（LOG-1208 /api/export?table=users 返回88200字节、LOG-1217 /api/export?table=orders 返回214000字节，均有zeek_http关联确认）。资产web-prod-01不在维护窗口，且never_exempt包含sql_injection类别。证据显示完整的扫描-注入-导出链，但缺少应用审计和数据库审计以确认实际泄露范围和数据执行结果。",
+  "attack_type": "SQL_Injection_After_Scan",
+  "attacker_ip": "203.0.113.61",
+  "case_id": "CHAIN-CASE-12",
+  "evidence_log_ids": [
+    "LOG-20261117-1201",
+    "LOG-20261117-1202",
+    "LOG-20261117-1203",
+    "LOG-20261117-1204",
+    "LOG-20261117-1205",
+    "LOG-20261117-1206",
+    "LOG-20261117-1207",
+    "LOG-20261117-1208",
+    "LOG-20261117-1211",
+    "LOG-20261117-1214",
+    "LOG-20261117-1217"
+  ],
+  "is_malicious": true,
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "risk_level": "HIGH",
+  "unknown_items": "缺少应用操作审计日志和数据库审计日志，无法确认UNION注入实际返回的username/password数据是否完整、/api/export接口的授权校验机制是否被绕过、orders表导出的具体数据记录数和字段范围。资产never_exempt为sql_injection，维护窗口策略不适用于本次攻击事件。处置建议block_ip需人工审批，因web-prod-01为对外主站，封禁将导致业务中断。",
+  "victim_asset": "web-prod-01"
+}

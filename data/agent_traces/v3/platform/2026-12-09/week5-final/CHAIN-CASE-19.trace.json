@@ -1,0 +1,48 @@
+{
+  "case_id": "CHAIN-CASE-19",
+  "split": "holdout_test",
+  "platform": "恒脑",
+  "canvas_version": 5,
+  "canvas_saved_at_display": "2026-12-09 23:29:14",
+  "input": {
+    "case_id": "CHAIN-CASE-19",
+    "trace_id": "CHAIN-CASE-19",
+    "time_start": "2026-11-20T07:30:00Z",
+    "time_end": "2026-11-20T08:10:01Z",
+    "service_url": "https://seclog.91666.icu:18443"
+  },
+  "elapsed_seconds": 172.864,
+  "timer_source": "client_elapsed_to_completion_observation",
+  "timer_is_lower_bound": false,
+  "started_at_utc": "2026-12-10T04:54:43.529Z",
+  "completion_observed_at_utc": "2026-12-10T04:57:36.393Z",
+  "tool_names_reported_by_node1": [],
+  "evidence_ids_match_case_log_pack": true,
+  "evidence_log_id_count": 0,
+  "online_log_preflight_expected_count": 18,
+  "knowledge_snapshot": {
+    "knowledge_cards": 55,
+    "case_memory_cards": 22,
+    "inventory_source": "第 5 周线上同步记录",
+    "retrieval_probe_at_utc": "2026-12-10T04:53:27+00:00",
+    "retrieval_mode": "hybrid",
+    "degraded": false,
+    "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf"
+  },
+  "receipt": {
+    "action": "none",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "CHAIN-CASE-19",
+    "deadline": null,
+    "detail": "需要复核证据，无处置申请。",
+    "evidence_log_ids": [],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "manual_review",
+    "target": "unknown"
+  }
+}

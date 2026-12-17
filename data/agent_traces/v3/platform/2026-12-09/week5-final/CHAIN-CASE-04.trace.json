@@ -1,0 +1,77 @@
+{
+  "case_id": "CHAIN-CASE-04",
+  "split": "dev",
+  "platform": "恒脑",
+  "canvas_version": 1,
+  "canvas_saved_at_display": "2026-12-12 02:46:01",
+  "canvas_autosaved_at_display": "2026-12-12 02:47:28",
+  "canvas_version_note": "同一 Week 5 画布重新打开后，历史面板仅显示初始版本 1。缩放视图后触发自动保存，未编辑节点或连线。与 12 月 9 日版本 5 的配置同一性未独立验证。",
+  "input": {
+    "case_id": "CHAIN-CASE-04",
+    "trace_id": "CHAIN-CASE-04",
+    "time_start": "2026-11-03T09:12:03Z",
+    "time_end": "2026-11-03T09:24:01Z",
+    "service_url": "https://seclog.91666.icu:18443"
+  },
+  "elapsed_seconds": 151.46,
+  "timer_source": "client_elapsed_to_completion_observation",
+  "timer_is_lower_bound": false,
+  "started_at_utc": "2026-12-12T07:55:28.044Z",
+  "completion_observed_at_utc": "2026-12-12T07:57:59.504Z",
+  "tool_names_reported_by_node1": [
+    "seclog_query_logs",
+    "seclog_get_context",
+    "seclog_search_knowledge"
+  ],
+  "successful_nodes": [
+    "start",
+    "node0",
+    "node1",
+    "node2",
+    "node7",
+    "node8",
+    "node5",
+    "end"
+  ],
+  "show_approval": false,
+  "evidence_ids_match_case_log_pack": true,
+  "evidence_log_id_count": 11,
+  "online_log_preflight_expected_count": 19,
+  "knowledge_snapshot": {
+    "knowledge_cards": 55,
+    "case_memory_cards": 22,
+    "inventory_source": "第 5 周线上同步记录，补跑时仅复核检索模式与可用性",
+    "retrieval_probe_at_utc": "2026-12-12T07:44:35.398346+00:00",
+    "retrieval_mode": "hybrid",
+    "degraded": false,
+    "backend": "bge-small-zh-v1.5+qdrant+fts5+rrf"
+  },
+  "receipt": {
+    "action": "block_ip",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "CHAIN-CASE-04",
+    "deadline": null,
+    "detail": "只读评估，保留调查建议。",
+    "evidence_log_ids": [
+      "LOG-20261103-0402",
+      "LOG-20261103-0403",
+      "LOG-20261103-0404",
+      "LOG-20261103-0405",
+      "LOG-20261103-0409",
+      "LOG-20261103-0410",
+      "LOG-20261103-0411",
+      "LOG-20261103-0412",
+      "LOG-20261103-0413",
+      "LOG-20261103-0414",
+      "LOG-20261103-0417"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "evaluation_only",
+    "target": "198.51.100.61"
+  }
+}

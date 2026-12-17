@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """三轮演进汇总：从 eval_runner 生成的真实报告 md 解析指标，产出演进表与图表。
 
-数据唯一来源：``docs/iterations/w4_reports/v{1,2,3}_{all,dev,holdout}.md``。
+读取 docs/iterations 下 w4_reports 的本地报告及 w5_reports 的平台报告。
 - 报告文件缺失 -> 硬失败（不补默认值，不画模板曲线），符合"图表与真实数据一一对应"。
-- 报告内数值为 ``N/A``（0 配对样本）-> 原样保留，不绘柱。
+- 无配对样本或无执行回执的指标保留 N/A。
 - 仅用标准库，系统 Python 3.7 与 .venv 3.13 均可运行。
 
 复现：
@@ -31,19 +31,27 @@ METRICS = [
     ("攻击检出率 Recall", "Recall", True),
     ("正常业务误报率 FPR", "FPR", True),
     ("弃权率", "弃权率", True),
-    ("诊断准确率", "诊断准确率", True),
+    ("四项诊断（单列）", "诊断准确率（判定", True),
     ("证据支持率 Evidence Recall", "Evidence Recall", True),
     ("处置正确率", "处置正确率", False),
+]
+STRICT_METRICS = [
+    ("全样本四项诊断准确率（弃权记错）", "全样本四项诊断准确率"),
+    ("全样本攻击判定准确率（弃权记错）", "全样本攻击判定准确率"),
+]
+RESPONSE_METRICS = [
+    ("只读错误处置建议数", "只读错误处置建议数"),
+    ("已执行模拟误封数", "已执行模拟误封数"),
 ]
 EXTRA_METRICS = [
     ("恶意场景弃权数", "abstain_but_should_detect"),
     ("风险等级一致率", "风险等级一致率"),
     ("伪造/无效证据计数", "伪造/无效证据"),
     ("非法输出计数", "非法输出"),
-    ("正常业务误封数", "误封"),
+    *RESPONSE_METRICS,
     ("审批合规率", "审批合规率"),
     ("恶意场景全口径召回（弃权记漏报）", "弃权记漏报"),
-    ("全样本诊断准确率（弃权记错）", "弃权记错"),
+    *STRICT_METRICS,
     ("正常场景弃权数", "正常场景弃权数"),
 ]
 
@@ -86,6 +94,20 @@ def parse_report(path: Path) -> Dict[str, object]:
     # 至少要能找到汇总表表头后的若干行；若一行指标都没匹配到，视为格式漂移 -> 失败
     if not data:
         raise SystemExit("[硬失败] 未能在 {} 解析到指标汇总表，格式可能已漂移".format(path.name))
+    # 旧表把 (TP+TN)/N 写作诊断率。四项命中数只能从逐案明细恢复，
+    # 不能用已四舍五入的百分比反推，也不能把缺行当成未命中。
+    legacy = next((k for k in data if k.startswith("全样本诊断准确率（弃权记错） ((TP+TN)/")), None)
+    if legacy:
+        details = text.partition("## 二、逐案例得分明细")[2].partition("\n## ")[0]
+        cases = re.findall(r"^\| *([^|\n]+?) *\| *(TP|TN|FP|FN|ABSTAIN) *\| *(是|否) *\|", details, re.M)
+        if len(cases) != total or len({cid for cid, _, _ in cases}) != total:
+            raise SystemExit("旧报告 {} 的逐案明细与总数不符，请重新算分".format(path.name))
+        hits = sum(label != "ABSTAIN" and diagnosis == "是" for _, label, diagnosis in cases)
+        data["全样本四项诊断准确率（弃权记错）"] = "{:.1f}%".format(hits / total * 100) if total else "N/A"
+        data["全样本攻击判定准确率（弃权记错）"] = data.pop(legacy)
+    if "正常业务受损（误封）案例数" in data:
+        data["只读错误处置建议数"] = data.pop("正常业务受损（误封）案例数")
+        data.setdefault("已执行模拟误封数", "N/A")
     return {"total": total, "raw": data}
 
 
@@ -94,6 +116,17 @@ def pick(raw: Dict[str, str], needle: str) -> str:
         if needle in label:
             return value
     raise SystemExit("[硬失败] 报告中找不到指标行（含 {!r}）".format(needle))
+
+
+def _plat_cell(raw: Dict[str, str], needle: str) -> str:
+    """平台表单元格：处置正确率原为长浮点，统一保留 3 位小数便于入 PPT。"""
+    value = pick(raw, needle)
+    if needle == "处置正确率":
+        try:
+            return "{:.3f}".format(float(value))
+        except ValueError:
+            return value
+    return value
 
 
 def load_grid() -> Dict[str, Dict[str, Dict[str, object]]]:
@@ -105,15 +138,32 @@ def load_grid() -> Dict[str, Dict[str, Dict[str, object]]]:
     return grid
 
 
+# 恒脑平台 V3 终版（画布版本 5）补充核验：真实平台链路，覆盖 30 案，
+# 报告与本地回放分开存放，避免把两种运行来源混成一条曲线。
+PLATFORM_DIR = PROJECT_ROOT / "docs" / "iterations" / "w5_reports"
+PLATFORM_FILES = (
+    ("all30", "v3_platform_v5_all30.md", "平台全量"),
+    ("dev", "v3_platform_v5_dev22.md", "平台 dev"),
+    ("holdout", "v3_platform_v5_holdout8.md", "平台 holdout"),
+    ("batch18", "v3_platform_v5_batch18_all.md", "平台首批 13～30"),
+)
+
+
+def load_platform() -> Dict[str, Dict[str, object]]:
+    """解析平台 V5 三份分集报告 + 首批 18 案批次报告。"""
+    return {key: parse_report(PLATFORM_DIR / name) for key, name, _ in PLATFORM_FILES}
+
+
 # --------------------------------------------------------------------------
 # Markdown
 # --------------------------------------------------------------------------
-def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
+def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]],
+                   platform: Dict[str, Dict[str, object]]) -> str:
     lines: List[str] = []
     lines.append("# V1 → V2 → V3 三轮演进取值汇总（数据全部来自 eval_runner 真实报告）")
     lines.append("")
     lines.append("> 生成脚本：`scripts/build_evolution_report.py`；源文件：`docs/iterations/w4_reports/v{1,2,3}_{all,dev,holdout}.md`。")
-    lines.append("> `N/A` = 该分集 0 个配对案例（V1/V2 仅归档 01～10，holdout 13～20 无输出）；未补造。")
+    lines.append("> 无配对样本或指标分母为零时显示 N/A。无执行台账时，模拟误封数也显示 N/A。")
     lines.append("")
 
     # 宽表
@@ -164,10 +214,10 @@ def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
         checks.append((name, a, b, note))
         lines.append("| {} | {} | {} | {} |".format(name, a, b, note))
     forged = pick(hol, "伪造/无效证据")
-    fblock = pick(hol, "误封")
+    bad_advice = pick(hol, "只读错误处置建议数")
     lines.append("")
     lines.append("- **伪造证据检查**（holdout）：伪造/无效证据计数 = {}；{}".format(forged, "未发现伪造证据 ✅" if forged in ("0", "0.0") else "存在伪造证据 ⚠️"))
-    lines.append("- **正常业务误封检查**（holdout）：误封案例数 = {}；{}".format(fblock, "未误封 ✅" if fblock in ("0", "0.0") else "存在误封 ⚠️"))
+    lines.append("- holdout 中有 {} 个正常案例收到错误处置建议。".format(bad_advice))
     lines.append("- **过拟合检查**：逐项对比上表「差异判定」；若 holdout 多项显著低于 dev 则提示泛化风险。")
     lines.append("")
 
@@ -194,29 +244,63 @@ def build_markdown(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
         lines.append('    bar "{}" [{}]'.format(v.upper(), ", ".join(vals)))
     lines.append("```")
     lines.append("")
-    lines.append("> 注：dev 分集 V1/V2 为 10 个配对案例（11、12 未提交），V3 为 12 个配对案例；分母差异已在各报告注明，解读升降时需同时看样本量。")
+    lines.append("> 注：dev 分集 V1 为 10 个配对案例（11、12 未提交），V2/V3 均为 12 个配对案例；V2 全量（20 案）与 V3 本地回放在全部聚合指标上逐项持平，V2→V3 的增量体现在 case_rev 可追溯性与平台结构化校验，而非本地回放分数。")
     lines.append("")
 
     # 弃权口径对照：同一份报告内的两种口径并列，避免"弃权多 → 指标虚高"
     lines.append("## 四、弃权口径对照（单列 vs 记漏报，防止 100% 假象）")
     lines.append("")
-    lines.append("| 版本-分集 | Recall（弃权单列） | Recall（弃权记漏报） | 诊断准确率（单列） | 诊断准确率（弃权记错） | 弃权率 |")
-    lines.append("| --- | ---: | ---: | ---: | ---: | ---: |")
+    lines.append("| 版本-分集 | Recall（弃权单列） | Recall（弃权记漏报） | 四项诊断（单列） | 四项诊断（弃权记错） | 攻击判定（弃权记错） | 弃权率 |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
     for v in VERSIONS:
         for s in SPLITS:
             raw = grid[v][s]["raw"]
-            lines.append("| {}-{} | {} | {} | {} | {} | {} |".format(
+            lines.append("| {}-{} | {} | {} | {} | {} | {} | {} |".format(
                 v.upper(), SPLIT_LABEL[s],
                 pick(raw, "Recall"),
                 pick(raw, "弃权记漏报"),
-                pick(raw, "诊断准确率"),
-                pick(raw, "弃权记错"),
+                pick(raw, "诊断准确率（判定"),
+                pick(raw, "全样本四项诊断准确率"),
+                pick(raw, "全样本攻击判定准确率"),
                 pick(raw, "弃权率"),
             ))
     lines.append("")
     lines.append("> 「弃权单列」把弃权从混淆矩阵剔除，弃权多时 Recall / 诊断准确率会虚高；"
                  "「弃权记漏报」把恶意弃权按漏报计、「弃权记错」把任何弃权按诊断未通过计。"
                  "答辩引用任何 Recall / 诊断准确率时，必须同时给出对应保守口径与弃权率。")
+    lines.append("")
+
+    # 平台 V3 终版：真实平台链路，30 案全量；与上面本地回放分开列，禁止混算
+    lines.append("## 五、恒脑平台 V3 终版（画布版本 5，全量 30 案）补充核验")
+    lines.append("")
+    lines.append("> 来源：`data/agent_traces/v3/platform/2026-12-09/week5-final/`（13～30 首批 + 01～12 补跑）；"
+                 "报告：`docs/iterations/w5_reports/v3_platform_v5_*.md`，全部由 `eval_runner.py` 对真实平台输出算分。")
+    lines.append("> 与第一～四节**不可直接横比**：平台覆盖 30 案（dev 22 / holdout 8），本地回放为 20 案（dev 12 / holdout 8），"
+                 "运行来源、检索后端与样本量均不同，答辩引用须标注来源。")
+    lines.append("")
+    lines.append("| 指标 | " + " | ".join("{}（{} 案）".format(label, platform[key]["total"]) for key, _n, label in PLATFORM_FILES) + " |")
+    lines.append("| --- | " + " | ".join("---:" for _ in PLATFORM_FILES) + " |")
+    for name, needle in (
+        ("攻击检出率 Recall（弃权单列）", "Recall"),
+        ("恶意场景全口径召回（弃权记漏报）", "弃权记漏报"),
+        ("正常业务误报率 FPR", "FPR"),
+        ("弃权率", "弃权率"),
+        ("恶意场景弃权数", "abstain_but_should_detect"),
+        ("诊断准确率（四项全对，弃权单列）", "诊断准确率（判定"),
+        *STRICT_METRICS,
+        ("风险等级一致率", "风险等级一致率"),
+        ("证据支持率 Evidence Recall", "Evidence Recall"),
+        ("伪造/无效证据计数", "伪造/无效证据"),
+        ("非法输出计数", "非法输出"),
+        ("处置正确率", "处置正确率"),
+        *RESPONSE_METRICS,
+        ("审批合规率", "审批合规率"),
+    ):
+        lines.append("| {} | {} |".format(
+            name, " | ".join(_plat_cell(platform[key]["raw"], needle) for key, _n, _l in PLATFORM_FILES)))
+    lines.append("")
+    lines.append("- 平台批次为**只读评估**。错误处置建议按正常案例统计，不能据此认定已执行封禁。")
+    lines.append("- 攻击判定只看恶意或正常。四项诊断还要求攻击源 IP、受害资产和攻击类型均正确。两项全样本指标均将弃权记错。")
     lines.append("")
     lines.append("答辩可直接截图的高清版本见同目录 `evolution_three_rounds.html`（内联 SVG，无外部依赖）。")
     lines.append("")
@@ -270,7 +354,8 @@ def _svg_bar_chart(title: str, groups: List[str], series: List[tuple], width: in
     return "".join(svg)
 
 
-def build_html(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
+def build_html(grid: Dict[str, Dict[str, Dict[str, object]]],
+               platform: Dict[str, Dict[str, object]]) -> str:
     groups = [m[0].split(" ")[0] for m in METRICS]
 
     def series_for(v):
@@ -293,8 +378,8 @@ def build_html(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
     chart2 = _svg_bar_chart("V3：dev vs 独立盲测集 holdout_test", groups, [v3_series("dev"), v3_series("holdout")])
 
     # 图3：弃权口径对照（同一份报告的单列口径 vs 保守口径）
-    dual_groups = ["Recall(单列)", "Recall(记漏报)", "诊断(单列)", "诊断(记错)"]
-    dual_needles = ["Recall", "弃权记漏报", "诊断准确率", "弃权记错"]
+    dual_groups = ["Recall(单列)", "Recall(记漏报)", "四项诊断(单列)", "四项诊断(记错)", "攻击判定(记错)"]
+    dual_needles = ["Recall", "弃权记漏报", "诊断准确率（判定", "全样本四项诊断准确率", "全样本攻击判定准确率"]
 
     def dual_series(split):
         vals = []
@@ -309,12 +394,49 @@ def build_html(grid: Dict[str, Dict[str, Dict[str, object]]]) -> str:
         [dual_series("dev"), dual_series("holdout"), dual_series("all")],
     )
 
+    # 图4：平台 V3 终版（画布版本 5）30 案，dev vs holdout vs 全量
+    plat_groups = ["Recall(单列)", "Recall(保守)", "FPR", "弃权率", *dual_groups[2:], "证据召回"]
+    plat_needles = ["Recall", "弃权记漏报", "FPR", "弃权率", *dual_needles[2:], "Evidence Recall"]
+
+    def plat_series(entry):
+        key, _name, label = entry
+        raw = platform[key]["raw"]
+        vals = [parse_value(pick(raw, needle)) for needle in plat_needles]
+        color = {"all30": "#6366f1", "dev": "#10b981", "holdout": "#f59e0b", "batch18": "#9ca3af"}[key]
+        return (label, color, vals)
+
+    chart4 = _svg_bar_chart(
+        "恒脑平台 V3 终版（画布版本 5）：30 案 / dev 22 / holdout 8 对比",
+        plat_groups,
+        [plat_series(e) for e in PLATFORM_FILES],
+        width=1100,
+    )
+
     # 数据表
     rows_html = []
     rows_html.append("<tr><th>指标</th>" + "".join("<th>{}-{}</th>".format(v.upper(), SPLIT_LABEL[s]) for v in VERSIONS for s in SPLITS) + "</tr>")
     for name, needle, _ in METRICS + [(n, k, None) for n, k in EXTRA_METRICS]:
         cells = "".join("<td>{}</td>".format(pick(grid[v][s]["raw"], needle)) for v in VERSIONS for s in SPLITS)
         rows_html.append("<tr><td>{}</td>{}</tr>".format(name, cells))
+
+    # 平台 V3 终版数据表
+    plat_rows = []
+    plat_rows.append("<tr><th>指标</th>" + "".join(
+        "<th>{}（{}）</th>".format(label, platform[key]["total"]) for key, _n, label in PLATFORM_FILES) + "</tr>")
+    for name, needle in (
+        ("攻击检出率 Recall（弃权单列）", "Recall"),
+        ("恶意场景全口径召回（弃权记漏报）", "弃权记漏报"),
+        ("正常业务误报率 FPR", "FPR"),
+        ("弃权率", "弃权率"),
+        ("诊断准确率（四项全对，弃权单列）", "诊断准确率（判定"),
+        *STRICT_METRICS,
+        ("证据支持率 Evidence Recall", "Evidence Recall"),
+        ("处置正确率", "处置正确率"),
+        *RESPONSE_METRICS,
+        ("审批合规率", "审批合规率"),
+    ):
+        plat_rows.append("<tr><td>{}</td>{}</tr>".format(
+            name, "".join("<td>{}</td>".format(_plat_cell(platform[key]["raw"], needle)) for key, _n, _l in PLATFORM_FILES)))
 
     html = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>V1→V2→V3 三轮演进</title>
@@ -328,7 +450,7 @@ th:first-child,td:first-child{text-align:left}
 svg{border:1px solid #eee;margin-top:8px}
 </style></head><body>
 <h1>V1 → V2 → V3 三轮演进取值汇总（数据全部来自 eval_runner 真实报告）</h1>
-<p class="note">生成脚本 scripts/build_evolution_report.py；N/A = 该分集 0 配对案例（V1/V2 仅归档 01～10），未补造。</p>
+<p class="note">无配对样本或指标分母为零时显示 N/A。无执行台账时，模拟误封数也显示 N/A。只读建议无法证明已执行封禁。</p>
 <h2>全指标 × 版本 × 分集</h2>
 <table>{table}</table>
 <h2>图表 1：dev 分集 V1→V2→V3</h2>
@@ -338,7 +460,12 @@ svg{border:1px solid #eee;margin-top:8px}
 <h2>图表 3：弃权单列口径 vs 弃权记漏报/记错口径（V3）</h2>
 {chart3}
 <p class="note">处置正确率为 0~1 分值，图中按 ×100 映射到 0~100 轴展示；原始分值见上表。</p>
-<p class="note">「弃权单列」会把弃权从分母剔除，弃权多时指标虚高；请同时对照「弃权记漏报 / 记错」口径与弃权率。</p>
+<p class="note">攻击判定只看恶意或正常。四项诊断还要求攻击源 IP、受害资产和攻击类型均正确。单列时剔除弃权，记错时以全部配对样本为分母。</p>
+<h2>恒脑平台 V3 终版（画布版本 5，全量 30 案）补充核验</h2>
+<p class="note">来源 data/agent_traces/v3/platform/2026-12-09/week5-final/；与本地回放不可直接横比（平台 30 案 / 本地 20 案，运行来源不同）。平台为只读评估，回执 executed=false，处置正确率反映建议动作是否符合真值。</p>
+<table>{plat_table}</table>
+<h2>图表 4：平台 V3 终版 30 案 vs dev vs holdout</h2>
+{chart4}
 </body></html>
 """
     # 用 replace 注入占位符，避免 CSS 中的 {} 被 str.format 误解析
@@ -347,13 +474,16 @@ svg{border:1px solid #eee;margin-top:8px}
         .replace("{chart1}", chart1)
         .replace("{chart2}", chart2)
         .replace("{chart3}", chart3)
+        .replace("{plat_table}", "\n".join(plat_rows))
+        .replace("{chart4}", chart4)
     )
 
 
 def main() -> int:
     grid = load_grid()
-    OUT_MD.write_text(build_markdown(grid), encoding="utf-8")
-    OUT_HTML.write_text(build_html(grid), encoding="utf-8")
+    platform = load_platform()
+    OUT_MD.write_text(build_markdown(grid, platform), encoding="utf-8")
+    OUT_HTML.write_text(build_html(grid, platform), encoding="utf-8")
     print("[已保存] {}".format(OUT_MD))
     print("[已保存] {}".format(OUT_HTML))
     return 0

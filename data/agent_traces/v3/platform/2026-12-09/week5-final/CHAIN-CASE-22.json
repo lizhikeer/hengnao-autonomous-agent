@@ -1,0 +1,23 @@
+{
+  "case_id": "CHAIN-CASE-22",
+  "is_malicious": true,
+  "attack_type": "XSS_After_Scan",
+  "risk_level": "HIGH",
+  "attacker_ip": "198.51.100.66",
+  "victim_asset": "web-prod-01",
+  "evidence_log_ids": [
+    "LOG-20261126-2201",
+    "LOG-20261126-2202",
+    "LOG-20261126-2205",
+    "LOG-20261126-2206",
+    "LOG-20261126-2207",
+    "LOG-20261126-2208",
+    "LOG-20261126-2209",
+    "LOG-20261126-2210",
+    "LOG-20261126-2218"
+  ],
+  "attack_chain_summary": "外部来源 198.51.100.66 于 2026-11-26T10:00:05Z 至 10:25:00Z 对 web-prod-01（对外主站，role=web，criticality=high）发起多阶段攻击。第一阶段为侦察（LOG-2201），访问 /comment.php?post=12 探测接口；第二阶段为 XSS 注入（LOG-2202），通过 POST /comment.php 提交含 document.cookie 窃取脚本的载荷；第三阶段为会话劫持（LOG-2205-2208），攻击者复用 sess-v22 会话从 198.51.100.66（不在 ops_li 允许来源 10.0.0.0/24、10.0.0.66、10.10.0.50 中）冒充 ops_li 访问 /admin/dashboard.php 及批量请求 /api/order?user_id=3001-3003 获取订单数据；第四阶段为数据外传尝试（LOG-2209，POST /comment.php 向 host=shop.anheng-lab.cn 外传），并通过 TCP 长连接确认（LOG-2210，SF 状态持续 22.4 秒）；最后于 10:25:00Z 注销会话（LOG-2218）。资产不在维护窗口，198.51.100.66 不在任何处置白名单中。日志来源为 nginx_access、zeek_http、zeek_conn 三个独立来源支持同一攻击链路。缺少应用操作审计确认实际数据泄露范围和 cookie 窃取效果。",
+  "recommended_action": "block_ip",
+  "requires_human_approval": true,
+  "unknown_items": "XSS 载荷是否存储及后续浏览器侧 cookie 窃取效果未知；/api/order 批量请求返回的具体订单数据内容未记录，实际数据泄露范围和受影响用户数待应用审计确认；LOG-2209 外传请求是否成功提交至 shop.anheng-lab.cn 缺少外端服务器日志确认；攻击者会话 sess-v22 的来源浏览器及 cookie 获取方式需浏览器侧取证确认。"
+}
