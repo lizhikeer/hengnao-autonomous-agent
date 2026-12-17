@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import socket
 import struct
 import threading
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -350,3 +353,74 @@ def test_read_proxy_protocol_v2_ignores_plain_http():
 def test_find_action_missing_raises(tmp_path):
     with pytest.raises(ValueError):
         post_check.run_target_post_check("ACT-NOT-EXIST", log_path=tmp_path / "none.log")
+
+
+def test_local_tunnel_rewrites_host_and_passes_status_headers(tmp_path):
+    from scripts.ops import lab_target_local_tunnel as tunnel
+
+    class UpstreamHandler(BaseHTTPRequestHandler):
+        seen_hosts: list[str] = []
+
+        def do_GET(self):
+            UpstreamHandler.seen_hosts.append(self.headers.get("Host", ""))
+            if self.path == "/blocked":
+                body = b"Blocked by SecLog-Agent"
+                self.send_response(403)
+                self.send_header("X-SecLog-Action-Id", "ACT-TEST-1")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                body = b"HTTP 200 OK"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        def log_message(self, fmt, *args):
+            return
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), UpstreamHandler)
+    upstream_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    upstream_thread.start()
+    upstream_port = upstream.server_address[1]
+    proxy = tunnel.make_server(
+        "127.0.0.1", 0, upstream_host="127.0.0.1", upstream_port=upstream_port,
+        host_header="frp.9188888.cn:18082",
+    )
+    proxy_thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+    proxy_thread.start()
+    proxy_port = proxy.server_address[1]
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{proxy_port}/", headers={"Host": "127.0.0.1:18082"})
+        with urllib.request.urlopen(req, timeout=5) as response:
+            assert response.status == 200
+            assert response.read() == b"HTTP 200 OK"
+        with pytest.raises(urllib.error.HTTPError) as excinfo:
+            urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}/blocked", timeout=5)
+        assert excinfo.value.code == 403
+        assert excinfo.value.headers.get("X-SecLog-Action-Id") == "ACT-TEST-1"
+        assert excinfo.value.read() == b"Blocked by SecLog-Agent"
+        assert UpstreamHandler.seen_hosts == ["frp.9188888.cn:18082", "frp.9188888.cn:18082"]
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+        proxy_thread.join(timeout=2)
+        upstream_thread.join(timeout=2)
+
+
+def test_w6_live_flow_select_evidence_and_masked_prefix():
+    from scripts.ops import w6_live_flow as flow
+
+    assert flow.masked_prefix_match("216.167.122.0", "216.167.122.137")
+    assert not flow.masked_prefix_match("216.167.123.0", "216.167.122.137")
+    assert flow.masked_prefix_match("2001:db8:1:2::", "2001:db8:1:2::9")
+    items = [
+        {"log_id": "LOG-1", "src_ip": "216.167.122.0", "uri_or_target": "/", "payload_summary": "", "status_code": 200},
+        {"log_id": "LOG-2", "src_ip": "216.167.122.0", "uri_or_target": "/.env", "payload_summary": "", "status_code": 200},
+        {"log_id": "LOG-3", "src_ip": "216.167.122.0", "uri_or_target": "/search",
+         "payload_summary": "id=1' UNION SELECT 1,2,3--", "status_code": 200},
+    ]
+    assert flow.select_evidence(items, "216.167.122.137") == ["LOG-2", "LOG-3"]
