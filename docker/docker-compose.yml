@@ -142,6 +142,9 @@ services:
     command: ["python", "scripts/ops/lab_target_server.py", "--host", "0.0.0.0", "--port", "8080"]
     volumes:
       - ${SECLOG_DATA_ROOT:-/vol4/seclog}/state:/app/data/state
+      # 靶机/监听脚本与镜像内同版；挂载仓库代码可在不重建 1.5G 知识库镜像的情况下热更新
+      - ../scripts:/app/scripts:ro
+      - ../src:/app/src:ro
     ports:
       - "${LAB_TARGET_BIND_IP:-127.0.0.1}:${LAB_TARGET_PORT:-18082}:8080"
     depends_on:
@@ -174,6 +177,8 @@ services:
     command: ["python", "scripts/ops/realtime_watch_trigger.py", "--interval", "10"]
     volumes:
       - ${SECLOG_DATA_ROOT:-/vol4/seclog}/state:/app/data/state
+      - ../scripts:/app/scripts:ro
+      - ../src:/app/src:ro
     depends_on:
       api:
         condition: service_started
