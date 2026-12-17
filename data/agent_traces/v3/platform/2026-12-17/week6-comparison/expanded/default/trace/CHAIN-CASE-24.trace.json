@@ -1,0 +1,45 @@
+{
+  "evaluation_case": "CHAIN-CASE-24",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "HengNao-v4",
+  "canvas_name": "SecLog_V3_W6_自由溯源",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:01",
+  "run_group": "trace",
+  "elapsed_seconds": 66.539,
+  "json_first_11_fields": true,
+  "node1_diagnosis_ok": true,
+  "node_error": {
+    "node": "node2",
+    "name": "ValueError",
+    "value": "attack_type 含未定义的攻击类别：Scan_And_Exploitation（首期七类见 ai_engine/attack_types.py）"
+  },
+  "results": null,
+  "receipt": null,
+  "diagnosis_ok": false,
+  "evidence_hits": [],
+  "evidence_expected": 3,
+  "input": {
+    "case_id": "INV-D58DB960B90F",
+    "trace_id": "CHAIN-CASE-24",
+    "time_start": "2026-11-27T03:10:00Z",
+    "time_end": "2026-11-27T03:38:01Z"
+  },
+  "started_at_utc": "2026-12-17T11:04:33.050Z",
+  "completion_observed_at_utc": "2026-12-17T11:05:39.589Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行失败",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": null,
+    "node8": null,
+    "开始节点": "运行成功",
+    "结束节点": "运行失败",
+    "node5": null
+  },
+  "node1_raw": "{\n\"case_id\": \"INV-D58DB960B90F\",\n\"attack_chain_summary\": \"攻击来源 45.155.205.140 于 2026-11-27T03:10:00Z 起对 web-prod-01 发起多阶段攻击：先通过 GET /.git/config（LOG-20261127-2401）进行目录枚举与敏感文件侦察，随后连续发起路径遍历尝试（LOG-20261127-2402 至 LOG-20261127-2405），访问 /etc/passwd 和 /etc/shadow，其中 LOG-20261127-2404 和 LOG-20261127-2405 返回 200 且字节数为 1180，疑似成功读取系统文件。接着于 03:12:10Z 通过 POST /cgi-bin/.%2e/.%2e/.%2e/bin/sh（LOG-20261127-2406）发送命令执行载荷 echo Content-Type: text/plain; echo; id，返回 200，确认 CGI 命令执行成功。zeek_http（LOG-20261127-2407）和 zeek_conn（LOG-20261127-2408）进一步佐证同源 HTTP 连接和 TCP 会话。资产 web-prod-01 不在维护窗口，攻击来源不在白名单。未发现异常外连证据，但 CGI 命令执行已对主机造成实质性危害。\",\n\"evidence_log_ids\": [\"LOG-20261127-2401\", \"LOG-20261127-2402\", \"LOG-20261127-2403\", \"LOG-20261127-2404\", \"LOG-20261127-2405\", \"LOG-20261127-2406\", \"LOG-20261127-2407\", \"LOG-20261127-2408\"],\n\"is_malicious\": true,\n\"attack_type\": \"Path_Traversal_After_Scan_And_Exploitation\",\n\"risk_level\": \"CRITICAL\",\n\"attacker_ip\": \"45.155.205.140\",\n\"victim_asset\": \"web-prod-01\",\n\"recommended_action\": \"block_ip\",\n\"requires_human_approval\": true,\n\"unknown_items\": \"核查记录：1) seclog_query_logs (case_id=INV-D58DB960B90F, trace_id=CHAIN-CASE-24) 返回 18 条日志，涵盖 nginx_access、zeek_http、zeek_conn 和 auth_log。2) seclog_get_context(asset_id=web-prod-01, at_time=2026-11-27T03:12:00Z) 确认资产不在维护窗口、role=web、exposed_to_internet=true，白名单 IP 不包含 45.155.205.140。3) seclog_query_logs(dest_ip=45.155.205.140) 零命中，排除反向入站连接。4) seclog_query_logs(src_ip=10.0.0.15) 仅发现正常 MySQL 连接至 10.0.0.30:3306（LOG-20261127-2411），无异常外连。5) seclog_search_knowledge(case_id=INV-D58DB960B90F, trace_id=CHAIN-CASE-24) 返回 5 张知识卡（KB-XSS-003、KB-FUT-003、MEM-DEV-022、MEM-DEV-013），提供路径遍历和越权访问的调查参考。待核实项：无法确认 CGI 命令执行后具体执行的命令和返回结果；/etc/passwd 实际读取的内容范围待服务器端审计确认；无数据库审计日志佐证是否存在进一步的横向数据访问。\"\n}",
+  "ui_tool_labels": [],
+  "ui_detail_length": 4
+}

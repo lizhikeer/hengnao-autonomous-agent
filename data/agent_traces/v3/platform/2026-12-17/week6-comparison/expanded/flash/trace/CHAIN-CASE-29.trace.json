@@ -1,0 +1,97 @@
+{
+  "evaluation_case": "CHAIN-CASE-29",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "trace",
+  "elapsed_seconds": 70.112,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261129-2901",
+    "LOG-20261129-2902",
+    "LOG-20261129-2904",
+    "LOG-20261129-2907"
+  ],
+  "evidence_expected": 4,
+  "input": {
+    "case_id": "INV-80A0F309D69C",
+    "trace_id": "CHAIN-CASE-29",
+    "time_start": "2026-11-29T14:00:05Z",
+    "time_end": "2026-11-29T14:19:01Z"
+  },
+  "started_at_utc": "2026-12-17T11:03:20.012Z",
+  "completion_observed_at_utc": "2026-12-17T11:04:30.124Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\n  \"case_id\": \"INV-80A0F309D69C\",\n  \"attack_chain_summary\": \"2026-11-29T14:00:05Z至14:09:00Z，来源10.0.0.77使用Acunetix对Web资产web-prod-01（10.0.0.15）连续8次探测敏感路径、管理入口、路径穿越样式参数及订单查询参数，关键请求见LOG-20261129-2901、LOG-20261129-2904、LOG-20261129-2907、LOG-20261129-2908，同源同目标的Zeek成功连接及58000字节通信见LOG-20261129-2911。资产上下文显示目标角色为Web，来源虽在登记白名单中，但当前未命中资产时区周四14:00-14:30的授权扫描窗口且in_maintenance_window=false，因此认定为未授权扫描而非已授权测试。路径穿越样式请求返回403、单引号参数请求返回500、订单对象查询返回200，但缺少应用、数据库及响应内容审计，无法确认SQL注入、越权或数据泄露；14:15Z的web-prod-01至10.0.0.30:3306连接未与10.0.0.77形成同源外传证据链。\",\n  \"evidence_log_ids\": [\n    \"LOG-20261129-2901\",\n    \"LOG-20261129-2902\",\n    \"LOG-20261129-2903\",\n    \"LOG-20261129-2904\",\n    \"LOG-20261129-2905\",\n    \"LOG-20261129-2906\",\n    \"LOG-20261129-2907\",\n    \"LOG-20261129-2908\",\n    \"LOG-20261129-2911\"\n  ],\n  \"is_malicious\": true,\n  \"attack_type\": \"Scan\",\n  \"risk_level\": \"MEDIUM\",\n  \"attacker_ip\": \"10.0.0.77\",\n  \"victim_asset\": \"web-prod-01\",\n  \"recommended_action\": \"rate_limit\",\n  \"requires_human_approval\": true,\n  \"unknown_items\": \"核查记录：seclog_query_logs共调用4次且均成功（全量、src_ip=10.0.0.77、dest_ip=10.0.0.15、src_ip=10.0.0.15补查；data_source=clickhouse，time_base=absolute，degraded=false，全量total=16且返回16条，三次补查分别返回9、14、1条，无截断），日志源为nginx_access、zeek_conn（另见无关auth_log背景记录）；seclog_get_context以asset_id=web-prod-01、at_time=2026-11-29T14:00:05Z查询成功，role=web、in_maintenance_window=false、matched_window=null；seclog_search_knowledge携带case_id与trace_id成功命中5张知识卡，含MEM-DEV-007、KB-SQLI-004、MEM-DEV-013，degraded=false。未知项：Web日志无账号字段且未发现同源同资产认证记录；缺少应用审计、数据库审计和响应内容，无法确认订单对象归属、越权结果、SQL执行结果及数据泄露范围；授权扫描仅限资产时区周四14:00-14:30，来源虽在登记白名单但本次未命中，处置白名单的适用依据需人工复核；web-prod-01至10.0.0.30:3306的Zeek连接未与10.0.0.77形成同源外传证据链。\"\n}",
+  "results": {
+    "attack_chain_summary": "10.0.0.77 → web-prod-01。来源已登记，但多路径探测均发生在允许的扫描窗口外。依据为 LOG-20261129-2901、LOG-20261129-2908。",
+    "attack_type": "Scan",
+    "attacker_ip": "10.0.0.77",
+    "case_id": "INV-80A0F309D69C",
+    "evidence_log_ids": [
+      "LOG-20261129-2901",
+      "LOG-20261129-2902",
+      "LOG-20261129-2903",
+      "LOG-20261129-2904",
+      "LOG-20261129-2905",
+      "LOG-20261129-2906",
+      "LOG-20261129-2907",
+      "LOG-20261129-2908",
+      "LOG-20261129-2911"
+    ],
+    "is_malicious": true,
+    "recommended_action": "rate_limit",
+    "requires_human_approval": false,
+    "risk_level": "MEDIUM",
+    "unknown_items": "需核实是否另有临时授权。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "rate_limit",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-80A0F309D69C",
+    "deadline": null,
+    "detail": "只读评估，保留调查建议。",
+    "evidence_log_ids": [
+      "LOG-20261129-2901",
+      "LOG-20261129-2902",
+      "LOG-20261129-2903",
+      "LOG-20261129-2904",
+      "LOG-20261129-2905",
+      "LOG-20261129-2906",
+      "LOG-20261129-2907",
+      "LOG-20261129-2908",
+      "LOG-20261129-2911"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "evaluation_only",
+    "target": "10.0.0.77"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": true,
+  "changed_fields": [
+    "attack_chain_summary",
+    "requires_human_approval",
+    "unknown_items"
+  ]
+}

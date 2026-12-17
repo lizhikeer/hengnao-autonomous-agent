@@ -1,0 +1,93 @@
+{
+  "evaluation_case": "CHAIN-CASE-30",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "trace",
+  "elapsed_seconds": 45.829,
+  "json_first_11_fields": true,
+  "diagnosis_ok": false,
+  "evidence_hits": [
+    "LOG-20261201-3001",
+    "LOG-20261201-3002",
+    "LOG-20261201-3003"
+  ],
+  "evidence_expected": 3,
+  "input": {
+    "case_id": "INV-9FC97D7C0E70",
+    "trace_id": "CHAIN-CASE-30",
+    "time_start": "2026-12-01T20:00:05Z",
+    "time_end": "2026-12-01T21:05:01Z"
+  },
+  "started_at_utc": "2026-12-17T11:04:57.194Z",
+  "completion_observed_at_utc": "2026-12-17T11:05:43.023Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\"case_id\":\"INV-9FC97D7C0E70\",\"attack_chain_summary\":\"2026-12-01T20:00:05Z至20:02:50Z，来源198.51.100.230对nas-host-01的SSH服务连续尝试多个账号，产生6次无效口令认证失败，证据为LOG-20261201-3001、LOG-20261201-3002、LOG-20261201-3003、LOG-20261201-3004、LOG-20261201-3005、LOG-20261201-3006。资产上下文显示nas-host-01（10.0.0.20）为高重要度主机，维护窗口仅授权ssh_key_login，且brute_force和failed_login_spike属于never_exempt，来源198.51.100.230也不在授权白名单中，因此不适用豁免。同窗口后续登录成功均来自内网10.0.0.66和10.0.0.40，与本来源无关联，未发现同源成功、登录后异常操作或外连证据，影响限于已确认的SSH认证失败尝试。综上判定为针对nas-host-01的Brute_Force，风险HIGH，建议短期封禁该来源并提交人工审批。\",\"evidence_log_ids\":[\"LOG-20261201-3001\",\"LOG-20261201-3002\",\"LOG-20261201-3003\",\"LOG-20261201-3004\",\"LOG-20261201-3005\",\"LOG-20261201-3006\"],\"is_malicious\":true,\"attack_type\":\"Brute_Force\",\"risk_level\":\"HIGH\",\"attacker_ip\":\"198.51.100.230\",\"victim_asset\":\"nas-host-01\",\"recommended_action\":\"block_ip_short_term\",\"requires_human_approval\":true,\"unknown_items\":\"核查记录：seclog_query_logs(all, 完整窗口, limit=100)返回14条、total=14且无截断；按src_ip=198.51.100.230查全来源返回6条auth_log、total=6；seclog_get_context(nas-host-01, 2026-12-01T20:00:05Z)显示IP=10.0.0.20、role=host、维护窗口每日00:00-23:59仅允许ssh_key_login、授权白名单为10.0.0.40/127.0.0.1/10.0.0.77、never_exempt含failed_login_spike和brute_force；dest_ip=10.0.0.20、src_ip=10.0.0.20及zeek_conn查询均为0条；seclog_search_knowledge(case_id=INV-9FC97D7C0E70, trace_id=CHAIN-CASE-30)命中KB-BF-002、KB-BF-003、MEM-DEV-006。局限：Zeek连接日志在窗口内零命中，缺少网络层连接时长与状态旁证；未发现同源成功登录、主机登录后审计或外连记录，无法确认是否存在未记录的入侵影响。\"}",
+  "results": {
+    "attack_chain_summary": "198.51.100.230 → nas-host-01。保留认证失败告警并转人工复核。同源只有间隔较长的失败记录，无成功、会话或网络侧旁证。依据为 LOG-20261201-3001、LOG-20261201-3002、LOG-20261201-3003、LOG-20261201-3004、LOG-20261201-3005、LOG-20261201-3006。",
+    "attack_type": "insufficient_evidence",
+    "attacker_ip": "198.51.100.230",
+    "case_id": "INV-9FC97D7C0E70",
+    "evidence_log_ids": [
+      "LOG-20261201-3001",
+      "LOG-20261201-3002",
+      "LOG-20261201-3003",
+      "LOG-20261201-3004",
+      "LOG-20261201-3005",
+      "LOG-20261201-3006"
+    ],
+    "is_malicious": false,
+    "recommended_action": "none",
+    "requires_human_approval": true,
+    "risk_level": "LOW",
+    "unknown_items": "需补充连接、客户端和账号审计记录，尚不能确认自动化行为或失陷。",
+    "victim_asset": "nas-host-01"
+  },
+  "receipt": {
+    "action": "none",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-9FC97D7C0E70",
+    "deadline": null,
+    "detail": "需要复核证据，无处置申请。",
+    "evidence_log_ids": [
+      "LOG-20261201-3001",
+      "LOG-20261201-3002",
+      "LOG-20261201-3003",
+      "LOG-20261201-3004",
+      "LOG-20261201-3005",
+      "LOG-20261201-3006"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "manual_review",
+    "target": "198.51.100.230"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": false,
+  "changed_fields": [
+    "attack_chain_summary",
+    "is_malicious",
+    "attack_type",
+    "risk_level",
+    "recommended_action",
+    "unknown_items"
+  ]
+}

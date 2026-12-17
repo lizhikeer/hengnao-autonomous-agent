@@ -1,0 +1,93 @@
+{
+  "evaluation_case": "CHAIN-CASE-30",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "HengNao-v4",
+  "canvas_name": "SecLog_V3_W6_自由溯源",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:01",
+  "run_group": "trace",
+  "elapsed_seconds": 63.37,
+  "json_first_11_fields": false,
+  "diagnosis_ok": false,
+  "evidence_hits": [
+    "LOG-20261201-3001",
+    "LOG-20261201-3002",
+    "LOG-20261201-3003"
+  ],
+  "evidence_expected": 3,
+  "input": {
+    "case_id": "INV-74A8F60C95E7",
+    "trace_id": "CHAIN-CASE-30",
+    "time_start": "2026-12-01T20:00:05Z",
+    "time_end": "2026-12-01T21:05:01Z"
+  },
+  "started_at_utc": "2026-12-17T11:12:53.328Z",
+  "completion_observed_at_utc": "2026-12-17T11:13:56.698Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "知识卡检索成功，找到 5 条 Brute_Force 相关经验卡，其中 MEM-DEV-018 特别强调以台账 IP 映射和认证日志为准。\n\n现在汇总所有证据：\n\n**攻击链事实：**\n- `198.51.100.230` 在 20:00:05–20:02:50 对 `nas-host-01`（IP 10.0.0.20）的 SSH 服务进行了 6 次密码认证失败，涉及 root、admin、oracle、test、ops 共 5 个不同账号\n- 资产 `nas-host-01` 是 HIGH 关键性运维跳板机，维护窗口允许的 `ssh_key_login` 与 brute_force 同在 `never_exempt` 列表中——暴力破解不受豁免\n- 同期 `10.0.0.66`（ops）和 `10.0.0.40`（backup）有合法 SSH 登录，来源不同、用途正常\n- 无 zeek_conn 记录，无外连证据\n\n风险等级：HIGH（反复密码认证暴力破解，关键主机，never_exempt 类别）。处置建议：block_ip_short_term（主机角色限制）。\n\n```json\n{\"case_id\":\"INV-74A8F60C95E7\",\"attack_chain_summary\":\"2026-12-01T20:00:05Z 至 20:02:50Z，来源 198.51.100.230 对 NAS 跳板机 nas-host-01（10.0.0.20）的 SSH 服务依次以 root、admin、oracle、test、ops 共 5 个账号发起密码认证失败，间隔约 35 秒，构成 Brute_Force 攻击（auth_log LOG-20261201-3001 至 LOG-20261201-3006）。资产维护窗口允许 ssh_key_login，但 failed_login_spike 和 brute_force 列入 never_exempt，该攻击不受维护窗口豁免。同期 10.0.0.66（ops）和 10.0.0.40（backup）有正常合法 SSH 登录记录，与攻击来源无关。未检索到 zeek_conn 外连证据，无进一步失陷迹象。\",\"evidence_log_ids\":[\"LOG-20261201-3001\",\"LOG-20261201-3002\",\"LOG-20261201-3003\",\"LOG-20261201-3004\",\"LOG-20261201-3005\",\"LOG-20261201-3006\"],\"is_malicious\":true,\"attack_type\":\"Brute_Force\",\"risk_level\":\"HIGH\",\"attacker_ip\":\"198.51.100.230\",\"victim_asset\":\"nas-host-01\",\"recommended_action\":\"block_ip_short_term\",\"requires_human_approval\":true,\"unknown_items\":\"核查记录：已调用 seclog_query_logs（case_id 原样携带 trace_id，limit=100，total=14，data_source=clickhouse，time_base=absolute，未截断）；seclog_get_context（asset_id=nas-host-01，at_time=2026-12-01T20:00:05Z，asset 确认为 NAS 跳板机，role=host，criticality=high，never_exempt=failed_login_spike,brute_force）；seclog_query_logs dest_ip=198.51.100.230（入站）零命中；seclog_query_logs dest_ip=10.0.0.20（资产 IP 入站）零命中；seclog_query_logs src_ip=10.0.0.20（资产出站）零命中，zeek_conn 日志缺失或本场景未记录；seclog_search_knowledge（case_id 附带 trace_id，共 5 条，卡号 MEM-DEV-018/KB-BF-002/KB-BF-001/MEM-DEV-010）。未知项：缺少 zeek_conn 日志验证连接详情及外连排查；缺少数据库/文件审计确认登录成功后的实际影响。\"}\n```",
+  "results": {
+    "attack_chain_summary": "198.51.100.230 → nas-host-01。保留认证失败告警并转人工复核。同源只有间隔较长的失败记录，无成功、会话或网络侧旁证。依据为 LOG-20261201-3001、LOG-20261201-3002、LOG-20261201-3003、LOG-20261201-3004、LOG-20261201-3005、LOG-20261201-3006。",
+    "attack_type": "insufficient_evidence",
+    "attacker_ip": "198.51.100.230",
+    "case_id": "INV-74A8F60C95E7",
+    "evidence_log_ids": [
+      "LOG-20261201-3001",
+      "LOG-20261201-3002",
+      "LOG-20261201-3003",
+      "LOG-20261201-3004",
+      "LOG-20261201-3005",
+      "LOG-20261201-3006"
+    ],
+    "is_malicious": false,
+    "recommended_action": "none",
+    "requires_human_approval": true,
+    "risk_level": "LOW",
+    "unknown_items": "需补充连接、客户端和账号审计记录，尚不能确认自动化行为或失陷。",
+    "victim_asset": "nas-host-01"
+  },
+  "receipt": {
+    "action": "none",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-74A8F60C95E7",
+    "deadline": null,
+    "detail": "需要复核证据，无处置申请。",
+    "evidence_log_ids": [
+      "LOG-20261201-3001",
+      "LOG-20261201-3002",
+      "LOG-20261201-3003",
+      "LOG-20261201-3004",
+      "LOG-20261201-3005",
+      "LOG-20261201-3006"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "manual_review",
+    "target": "198.51.100.230"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": false,
+  "changed_fields": [
+    "attack_chain_summary",
+    "is_malicious",
+    "attack_type",
+    "risk_level",
+    "recommended_action",
+    "unknown_items"
+  ]
+}

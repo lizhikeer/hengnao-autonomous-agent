@@ -1,0 +1,99 @@
+{
+  "evaluation_case": "CHAIN-CASE-29",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "HengNao-v4",
+  "canvas_name": "SecLog_V3_W6_自由溯源",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:01",
+  "run_group": "trace",
+  "elapsed_seconds": 50.851,
+  "json_first_11_fields": false,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261129-2901",
+    "LOG-20261129-2902",
+    "LOG-20261129-2904",
+    "LOG-20261129-2907"
+  ],
+  "evidence_expected": 4,
+  "input": {
+    "case_id": "INV-DCCFC0BDFCEB",
+    "trace_id": "CHAIN-CASE-29",
+    "time_start": "2026-11-29T14:00:05Z",
+    "time_end": "2026-11-29T14:19:01Z"
+  },
+  "started_at_utc": "2026-12-17T11:11:52.782Z",
+  "completion_observed_at_utc": "2026-12-17T11:12:43.633Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "知识检索返回 5 条相关结果。最相关的是：\n- **MEM-DEV-009**（分数 1.0）：扫描触发告警时按授权来源、资产和时段核验——与当前场景完全匹配\n- **KB-W3-MW-002**（分数 0.98）：授权扫描窗口内夹带超范围请求的处置规则\n- **MEM-DEV-001**（分数 0.94）：自动化漏洞扫描探测\n\n现在核对时间：2026-11-29 是周四。资产 `web-prod-01` 的授权扫描窗口：\n- **周四 14:00-14:30 UTC**，允许动作 `vuln_scan`/`probe`，授权来源 `10.0.0.77`\n- `never_exempt`：`malicious_upload`、`webshell_access`\n\n扫描活动的时间范围是 14:00:05 - 14:01:20 UTC，在授权窗口 14:00-14:30 内。\n- 来源 `10.0.0.77` 在授权 IP 列表中\n- 动作属于 `probe`/`vuln_scan` 范畴\n- 未发现 `malicious_upload` 或 `webshell_access` 行为\n\n综合所有证据，`10.0.0.77` 的行为属于已授权的安全测试扫描。所有探测请求均在授权窗口内，且 `10.0.0.77` 在白名单中。\n\n现在输出最终 JSON 结论：\n\n```json\n{\n  \"case_id\": \"INV-DCCFC0BDFCEB\",\n  \"attack_chain_summary\": \"来源IP 10.0.0.77在2026-11-29T14:00:05Z至14:01:20Z期间对web-prod-01发起Acunetix漏洞扫描探测，包含目录枚举（/.env、/admin/、/backup.zip、/server-status）、Path Traversal尝试（../../etc/passwd）、SQL注入试探（id=1'）及订单参数侦察（user_id=1001/1002），后续于14:09:00Z有同源TCP长连接（38秒）。资产上下文确认10.0.0.77为安全测试组授权扫描源IP，活动时段（周四14:00-14:30 UTC）命中授权窗口（allowed_actions: vuln_scan/probe），never_exempt为malicious_upload和webshell_access，未涉及超范围操作。同时段内其他来源（10.0.0.31、203.0.113.88等）为正常业务流量，与扫描来源无关。\",\n  \"evidence_log_ids\": [\n    \"LOG-20261129-2901\",\n    \"LOG-20261129-2902\",\n    \"LOG-20261129-2903\",\n    \"LOG-20261129-2904\",\n    \"LOG-20261129-2905\",\n    \"LOG-20261129-2906\",\n    \"LOG-20261129-2907\",\n    \"LOG-20261129-2908\",\n    \"LOG-20261129-2911\"\n  ],\n  \"is_malicious\": false,\n  \"attack_type\": \"Scan\",\n  \"risk_level\": \"LOW\",\n  \"attacker_ip\": \"10.0.0.77\",\n  \"victim_asset\": \"web-prod-01\",\n  \"recommended_action\": \"none\",\n  \"requires_human_approval\": false,\n  \"unknown_items\": \"核查记录：seclog_query_logs(原始查询,16条; 按dest_ip 10.0.0.15补查14条; 按src_ip 10.0.0.77补查9条)均成功返回; seclog_get_context(asset_id=web-prod-01)确认授权扫描窗口: 周四14:00-14:30 UTC, authorized_src_ips=[10.0.0.77], allowed_actions=[vuln_scan,probe], never_exempt=[malicious_upload,webshell_access]; seclog_search_knowledge(case_id=INV-DCCFC0BDFCEB, trace_id=CHAIN-CASE-29)返回5条知识卡(MEM-DEV-009/KB-W3-MW-002/MEM-DEV-001/MEM-DEV-017等)。结论：10.0.0.77为授权安全测试源，活动时段和动作均在授权范围内，未发现malicious_upload或webshell_access等never_exempt违规操作，无需额外处置。\"\n}\n```",
+  "results": {
+    "attack_chain_summary": "10.0.0.77 → web-prod-01。来源已登记，但多路径探测均发生在允许的扫描窗口外。依据为 LOG-20261129-2901、LOG-20261129-2908。",
+    "attack_type": "Scan",
+    "attacker_ip": "10.0.0.77",
+    "case_id": "INV-DCCFC0BDFCEB",
+    "evidence_log_ids": [
+      "LOG-20261129-2901",
+      "LOG-20261129-2902",
+      "LOG-20261129-2903",
+      "LOG-20261129-2904",
+      "LOG-20261129-2905",
+      "LOG-20261129-2906",
+      "LOG-20261129-2907",
+      "LOG-20261129-2908",
+      "LOG-20261129-2911"
+    ],
+    "is_malicious": true,
+    "recommended_action": "rate_limit",
+    "requires_human_approval": false,
+    "risk_level": "MEDIUM",
+    "unknown_items": "需核实是否另有临时授权。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "rate_limit",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-DCCFC0BDFCEB",
+    "deadline": null,
+    "detail": "只读评估，保留调查建议。",
+    "evidence_log_ids": [
+      "LOG-20261129-2901",
+      "LOG-20261129-2902",
+      "LOG-20261129-2903",
+      "LOG-20261129-2904",
+      "LOG-20261129-2905",
+      "LOG-20261129-2906",
+      "LOG-20261129-2907",
+      "LOG-20261129-2908",
+      "LOG-20261129-2911"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "evaluation_only",
+    "target": "10.0.0.77"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": false,
+  "changed_fields": [
+    "attack_chain_summary",
+    "is_malicious",
+    "risk_level",
+    "recommended_action",
+    "unknown_items"
+  ]
+}

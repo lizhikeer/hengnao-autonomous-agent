@@ -1,8 +1,12 @@
 # V3 答辩审批画布
 
-## 第 6 周答辩定版（#78）
+## 第 6 周正式运行（#81）
 
-答辩只使用 **`SecLog_V3_Week5_审批验收`**。本次保存后历史面板显示 **版本 3，2026-12-17 03:30:21**，以下五次运行均使用该版本。重新打开画布后历史编号曾从 1 重新开始，核对时同时看画布名、保存时间和[审批记录](../../data/agent_traces/v3/platform/2026-12-17/week6-approval/approval-demo.trace.json)中的节点 SHA-256。只读副本和下文第 5 周结果仅供追溯。
+正式运行选择 **`SecLog_V3_W6_DeepSeek对照` 版本 4**（平台显示保存于 2026-12-17 05:06:05）。[22 案对照及答辩图表](../../data/agent_traces/v3/platform/2026-12-17/week6-comparison/expanded/README.md)采用只读首跑。演示人工审批时，使用同一副本的[模拟批准与拒绝记录](../../data/agent_traces/v3/platform/2026-12-17/week6-comparison/README.md#case-21-原生审批与台账)核对回执。原审批画布保留备用。
+
+## 第 6 周原审批画布（#78）
+
+以下五次运行均使用 **`SecLog_V3_Week5_审批验收` 版本 3**，平台显示保存于 2026-12-17 03:30:21。重新打开画布后历史编号曾从 1 重新开始，核对时同时看画布名、保存时间和[审批记录](../../data/agent_traces/v3/platform/2026-12-17/week6-approval/approval-demo.trace.json)中的节点 SHA-256。
 
 | 公网模拟审批 | 提交至弹窗（秒） | 提交至完成（秒） | 报告 | 台账 active 增量 |
 | --- | ---: | ---: | --- | ---: |

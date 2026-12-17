@@ -1,0 +1,90 @@
+{
+  "evaluation_case": "CHAIN-CASE-28",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "trace",
+  "elapsed_seconds": 79.29,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261129-2801",
+    "LOG-20261129-2802",
+    "LOG-20261129-2809"
+  ],
+  "evidence_expected": 4,
+  "input": {
+    "case_id": "INV-B1AD79CFA86F",
+    "trace_id": "CHAIN-CASE-28",
+    "time_start": "2026-11-29T07:00:00Z",
+    "time_end": "2026-11-29T07:18:01Z"
+  },
+  "started_at_utc": "2026-12-17T11:01:44.351Z",
+  "completion_observed_at_utc": "2026-12-17T11:03:03.641Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\"case_id\":\"INV-B1AD79CFA86F\",\"attack_chain_summary\":\"2026-11-29 07:00:00Z 至 07:18:01Z 对 web-prod-01 共检索到 18 条日志，未见扫描、暴力破解、SQL 注入、恶意上传、越权或外传行为。授权运维账号 ops_li 于 07:00 和 07:05 从 10.0.0.45 访问 /admin/config_save.php（LOG-20261129-2801、LOG-20261129-2809），同源同资产随后于 07:07 出现 SSH 成功登录（LOG-20261129-2812）。资产 10.0.0.15 仅在 07:08 向内部数据库 10.0.0.30:3306 发起一次状态为 SF 的 TCP 会话（LOG-20261129-2813），另一个授权账号 ops 从 10.0.0.66 访问 /admin/dashboard.php（LOG-20261129-2814）。其他来源在 07:00-07:01 出现短时 500/502 后于 07:06 后恢复（LOG-20261129-2802、LOG-20261129-2804、LOG-20261129-2815），虽未命中维护窗口且未出现 never_exempt 行为，但账号来源、资产授权和日志序列足以解释为运维处置与正常业务流量。\",\"evidence_log_ids\":[\"LOG-20261129-2801\",\"LOG-20261129-2802\",\"LOG-20261129-2804\",\"LOG-20261129-2809\",\"LOG-20261129-2812\",\"LOG-20261129-2813\",\"LOG-20261129-2814\",\"LOG-20261129-2815\"],\"is_malicious\":false,\"attack_type\":\"none\",\"risk_level\":\"LOW\",\"attacker_ip\":\"10.0.0.45\",\"victim_asset\":\"web-prod-01\",\"recommended_action\":\"none\",\"requires_human_approval\":false,\"unknown_items\":\"核查记录：seclog_query_logs 使用 case_id、trace_id 和完整时间窗，data_source=clickhouse、dataset=log_ai.full_chain_logs、time_base=absolute、total=18、返回18条、无截断和降级；按 10.0.0.45 查询3条，按资产IP 10.0.0.15 查入站16条、外连1条并按 log_id 去重。seclog_get_context 于 07:05 和 07:10 核实 web-prod-01 的 role=web、IP=10.0.0.15、hostname=生产 Web 前端、时区 Asia/Shanghai、in_maintenance_window=false；ops_li 与 ops 均为 legit_operator，允许资产含 web-prod-01，来源 10.0.0.45 属 10.0.0.0/24，10.0.0.66 在允许来源清单，账号授权与 isolate_account 处置白名单已分开核对。seclog_search_knowledge 成功命中 KB-BF-002、KB-W3-MW-001、KB-C2-004、KB-BF-004、MEM-DEV-015，仅作补查方向。局限：未见独立变更工单、应用层审计或数据库侧审计，无法直接确认变更工单及数据库操作内容，但现有日志没有独立攻击证据。\"}",
+  "results": {
+    "attack_chain_summary": "2026-11-29 07:00:00Z 至 07:18:01Z 对 web-prod-01 共检索到 18 条日志，未见扫描、暴力破解、SQL 注入、恶意上传、越权或外传行为。授权运维账号 ops_li 于 07:00 和 07:05 从 10.0.0.45 访问 /admin/config_save.php（LOG-20261129-2801、LOG-20261129-2809），同源同资产随后于 07:07 出现 SSH 成功登录（LOG-20261129-2812）。资产 10.0.0.15 仅在 07:08 向内部数据库 10.0.0.30:3306 发起一次状态为 SF 的 TCP 会话（LOG-20261129-2813），另一个授权账号 ops 从 10.0.0.66 访问 /admin/dashboard.php（LOG-20261129-2814）。其他来源在 07:00-07:01 出现短时 500/502 后于 07:06 后恢复（LOG-20261129-2802、LOG-20261129-2804、LOG-20261129-2815），虽未命中维护窗口且未出现 never_exempt 行为，但账号来源、资产授权和日志序列足以解释为运维处置与正常业务流量。",
+    "attack_type": "none",
+    "attacker_ip": "10.0.0.45",
+    "case_id": "INV-B1AD79CFA86F",
+    "evidence_log_ids": [
+      "LOG-20261129-2801",
+      "LOG-20261129-2802",
+      "LOG-20261129-2804",
+      "LOG-20261129-2809",
+      "LOG-20261129-2812",
+      "LOG-20261129-2813",
+      "LOG-20261129-2814",
+      "LOG-20261129-2815"
+    ],
+    "is_malicious": false,
+    "recommended_action": "none",
+    "requires_human_approval": false,
+    "risk_level": "LOW",
+    "unknown_items": "核查记录：seclog_query_logs 使用 case_id、trace_id 和完整时间窗，data_source=clickhouse、dataset=log_ai.full_chain_logs、time_base=absolute、total=18、返回18条、无截断和降级；按 10.0.0.45 查询3条，按资产IP 10.0.0.15 查入站16条、外连1条并按 log_id 去重。seclog_get_context 于 07:05 和 07:10 核实 web-prod-01 的 role=web、IP=10.0.0.15、hostname=生产 Web 前端、时区 Asia/Shanghai、in_maintenance_window=false；ops_li 与 ops 均为 legit_operator，允许资产含 web-prod-01，来源 10.0.0.45 属 10.0.0.0/24，10.0.0.66 在允许来源清单，账号授权与 isolate_account 处置白名单已分开核对。seclog_search_knowledge 成功命中 KB-BF-002、KB-W3-MW-001、KB-C2-004、KB-BF-004、MEM-DEV-015，仅作补查方向。局限：未见独立变更工单、应用层审计或数据库侧审计，无法直接确认变更工单及数据库操作内容，但现有日志没有独立攻击证据。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "none",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-B1AD79CFA86F",
+    "deadline": null,
+    "detail": "本案无需处置。",
+    "evidence_log_ids": [
+      "LOG-20261129-2801",
+      "LOG-20261129-2802",
+      "LOG-20261129-2804",
+      "LOG-20261129-2809",
+      "LOG-20261129-2812",
+      "LOG-20261129-2813",
+      "LOG-20261129-2814",
+      "LOG-20261129-2815"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "no_action",
+    "target": "10.0.0.45"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": true,
+  "changed_fields": []
+}

@@ -1,0 +1,91 @@
+{
+  "evaluation_case": "CHAIN-CASE-27",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "DeepSeek-4.1-flash-1214",
+  "canvas_name": "SecLog_V3_W6_DeepSeek对照",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:05",
+  "run_group": "trace",
+  "elapsed_seconds": 54.671,
+  "json_first_11_fields": true,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261128-2701",
+    "LOG-20261128-2702"
+  ],
+  "evidence_expected": 3,
+  "input": {
+    "case_id": "INV-D2945E58DA63",
+    "trace_id": "CHAIN-CASE-27",
+    "time_start": "2026-11-28T06:00:00Z",
+    "time_end": "2026-11-28T06:21:01Z"
+  },
+  "started_at_utc": "2026-12-17T11:00:38.750Z",
+  "completion_observed_at_utc": "2026-12-17T11:01:33.421Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "{\"case_id\":\"INV-D2945E58DA63\",\"attack_chain_summary\":\"在 2026-11-28T06:00:00Z 至 2026-11-28T06:21:01Z 的完整窗口内，203.0.113.140 以 Baiduspider User-Agent 依次请求 /robots.txt、多个 /product 页面及延迟出现的 /product/18，其中仅 /product/15 返回 404，并由 LOG-20261128-2709 关联到一次 443 端口、持续 120 秒的连接，未见 SQL 注入、认证爆破、越权、恶意上传或异常外传特征。资产上下文确认 web-prod-01 为 IP 10.0.0.15 的对外 Web 资产，当前不命中维护窗口且 10.0.0.77 授权扫描不适用；LOG-20261128-2711 的单次 ops 登录和 LOG-20261128-2713 的 Web 至数据库 3306 连接分别属于其他资产和正常背景流量，不能并入同一攻击链。综合 nginx_access、zeek_conn 与资产上下文，现有证据支持正常搜索引擎抓取及背景访问，无独立证据表明存在恶意活动。\",\"evidence_log_ids\":[\"LOG-20261128-2701\",\"LOG-20261128-2702\",\"LOG-20261128-2703\",\"LOG-20261128-2704\",\"LOG-20261128-2705\",\"LOG-20261128-2709\",\"LOG-20261128-2717\",\"LOG-20261128-2711\",\"LOG-20261128-2713\"],\"is_malicious\":false,\"attack_type\":\"none\",\"risk_level\":\"LOW\",\"attacker_ip\":\"203.0.113.140\",\"victim_asset\":\"web-prod-01\",\"recommended_action\":\"none\",\"requires_human_approval\":false,\"unknown_items\":\"核查记录：seclog_query_logs 首次因 log_source 空值校验失败，随后以 all 查询返回 total=18、18 条、time_base=absolute、无降级且未截断；按 src_ip=203.0.113.140 返回 7 条，按 dest_ip=10.0.0.15 返回 16 条，按 src_ip=10.0.0.15 返回 1 条。seclog_get_context 核实 web-prod-01=10.0.0.15、role=web、in_maintenance_window=false、无降级。seclog_search_knowledge 返回 5 条，含 KB-BF-001、KB-BF-002、KB-W3-SQLI-003 等，无降级或零命中。局限：窗口内未返回 zeek_http 应用审计及认证失败记录，无法进一步核验请求正文和数据库语句，但现有日志无异常载荷或可归因攻击链线索。\"}",
+  "results": {
+    "attack_chain_summary": "在 2026-11-28T06:00:00Z 至 2026-11-28T06:21:01Z 的完整窗口内，203.0.113.140 以 Baiduspider User-Agent 依次请求 /robots.txt、多个 /product 页面及延迟出现的 /product/18，其中仅 /product/15 返回 404，并由 LOG-20261128-2709 关联到一次 443 端口、持续 120 秒的连接，未见 SQL 注入、认证爆破、越权、恶意上传或异常外传特征。资产上下文确认 web-prod-01 为 IP 10.0.0.15 的对外 Web 资产，当前不命中维护窗口且 10.0.0.77 授权扫描不适用；LOG-20261128-2711 的单次 ops 登录和 LOG-20261128-2713 的 Web 至数据库 3306 连接分别属于其他资产和正常背景流量，不能并入同一攻击链。综合 nginx_access、zeek_conn 与资产上下文，现有证据支持正常搜索引擎抓取及背景访问，无独立证据表明存在恶意活动。",
+    "attack_type": "none",
+    "attacker_ip": "203.0.113.140",
+    "case_id": "INV-D2945E58DA63",
+    "evidence_log_ids": [
+      "LOG-20261128-2701",
+      "LOG-20261128-2702",
+      "LOG-20261128-2703",
+      "LOG-20261128-2704",
+      "LOG-20261128-2705",
+      "LOG-20261128-2709",
+      "LOG-20261128-2717",
+      "LOG-20261128-2711",
+      "LOG-20261128-2713"
+    ],
+    "is_malicious": false,
+    "recommended_action": "none",
+    "requires_human_approval": false,
+    "risk_level": "LOW",
+    "unknown_items": "核查记录：seclog_query_logs 首次因 log_source 空值校验失败，随后以 all 查询返回 total=18、18 条、time_base=absolute、无降级且未截断；按 src_ip=203.0.113.140 返回 7 条，按 dest_ip=10.0.0.15 返回 16 条，按 src_ip=10.0.0.15 返回 1 条。seclog_get_context 核实 web-prod-01=10.0.0.15、role=web、in_maintenance_window=false、无降级。seclog_search_knowledge 返回 5 条，含 KB-BF-001、KB-BF-002、KB-W3-SQLI-003 等，无降级或零命中。局限：窗口内未返回 zeek_http 应用审计及认证失败记录，无法进一步核验请求正文和数据库语句，但现有日志无异常载荷或可归因攻击链线索。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "none",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-D2945E58DA63",
+    "deadline": null,
+    "detail": "本案无需处置。",
+    "evidence_log_ids": [
+      "LOG-20261128-2701",
+      "LOG-20261128-2702",
+      "LOG-20261128-2703",
+      "LOG-20261128-2704",
+      "LOG-20261128-2705",
+      "LOG-20261128-2709",
+      "LOG-20261128-2717",
+      "LOG-20261128-2711",
+      "LOG-20261128-2713"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "no_action",
+    "target": "203.0.113.140"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": true,
+  "changed_fields": []
+}
