@@ -1,0 +1,350 @@
+{
+  "platform": "恒脑",
+  "canvas_name": "SecLog_V3_Week5_审批验收",
+  "canvas_version": 3,
+  "canvas_saved_at_display": "2026-12-17 03:30:21",
+  "response_mode": "enforced",
+  "initial_ledger_counts": {
+    "pending": 1,
+    "active": 1,
+    "expired_active": 1
+  },
+  "runs": [
+    {
+      "input": {
+        "case_id": "DEMO-W6-1217-NORMAL-03",
+        "trace_id": "CHAIN-CASE-03",
+        "time_start": "2026-10-29T18:00:05Z",
+        "time_end": "2026-10-29T19:00:01Z",
+        "run_mode": "approval_demo",
+        "service_url": "https://seclog.91666.icu:18443"
+      },
+      "trial_started_at_utc": "2026-12-17T08:31:44.401Z",
+      "completion_observed_at_utc": "2026-12-17T08:32:48.499Z",
+      "receipt": {
+        "status": "no_action",
+        "case_id": "DEMO-W6-1217-NORMAL-03",
+        "action": "none",
+        "approval_id": null,
+        "deadline": null,
+        "action_id": null,
+        "expires_at": null,
+        "executed": false,
+        "mock": false
+      },
+      "status_ledger": {
+        "active_before": 1,
+        "active_after": 1,
+        "active_delta": 0,
+        "active_case_count": 0,
+        "pending_matched_after_answer": false
+      },
+      "evidence_log_ids": [
+        "LOG-20261029-0301",
+        "LOG-20261029-0302",
+        "LOG-20261029-0303",
+        "LOG-20261029-0304",
+        "LOG-20261029-0305",
+        "LOG-20261029-0306",
+        "LOG-20261029-0307",
+        "LOG-20261029-0308",
+        "LOG-20261029-0309",
+        "LOG-20261029-0310",
+        "LOG-20261029-0311",
+        "LOG-20261029-0312",
+        "LOG-20261029-0313",
+        "LOG-20261029-0314",
+        "LOG-20261029-0315",
+        "LOG-20261029-0316",
+        "LOG-20261029-0317",
+        "LOG-20261029-0318",
+        "LOG-20261029-0319",
+        "LOG-20261029-0320",
+        "LOG-20261029-0321",
+        "LOG-20261029-0322"
+      ],
+      "attack_type": "none",
+      "risk_level": "LOW",
+      "elapsed_seconds": 64.1,
+      "report_includes_all_receipt_fields": true,
+      "interaction_observed": false
+    },
+    {
+      "input": {
+        "case_id": "DEMO-W6-1217-APPROVE-21",
+        "trace_id": "CHAIN-CASE-21",
+        "src_ip": "198.51.100.210",
+        "asset_id": "web-prod-01",
+        "time_start": "2026-11-25T09:00:00Z",
+        "time_end": "2026-11-25T09:25:00Z",
+        "run_mode": "approval_demo",
+        "service_url": "https://seclog.91666.icu:18443"
+      },
+      "trial_started_at_utc": "2026-12-17T08:33:13.768Z",
+      "first_interaction_observed_at_utc": "2026-12-17T08:34:38.105Z",
+      "status_ledger": {
+        "pending_matched_before_answer": true,
+        "approval_id": "APR-20261217083436-0004",
+        "deadline": "2026-12-17T09:04:36+00:00",
+        "active_before": 1,
+        "active_after": 2,
+        "active_delta": 1,
+        "active_case_count": 1,
+        "pending_matched_after_answer": false,
+        "active_action_and_expiry_matched": true
+      },
+      "seconds_to_prompt": 84.34,
+      "decision": "A",
+      "answer_submitted_at_utc": "2026-12-17T08:35:37.333Z",
+      "completion_observed_at_utc": "2026-12-17T08:35:57.214Z",
+      "receipt": {
+        "status": "EXECUTED",
+        "case_id": "DEMO-W6-1217-APPROVE-21",
+        "action": "block_ip",
+        "approval_id": "APR-20261217083436-0004",
+        "deadline": "2026-12-17T09:04:36+00:00",
+        "action_id": "ACT-20261217083538-0002",
+        "expires_at": "2026-12-18T08:35:38+00:00",
+        "executed": false,
+        "mock": true
+      },
+      "evidence_log_ids": [
+        "LOG-20261125-2101",
+        "LOG-20261125-2102",
+        "LOG-20261125-2103",
+        "LOG-20261125-2104",
+        "LOG-20261125-2105",
+        "LOG-20261125-2106",
+        "LOG-20261125-2107",
+        "LOG-20261125-2108",
+        "LOG-20261125-2109",
+        "LOG-20261125-2110",
+        "LOG-20261125-2111",
+        "LOG-20261125-2112",
+        "LOG-20261125-2113",
+        "LOG-20261125-2114",
+        "LOG-20261125-2115",
+        "LOG-20261125-2116"
+      ],
+      "attack_type": "C2_Exfiltration_After_Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan",
+      "risk_level": "CRITICAL",
+      "elapsed_seconds": 163.45,
+      "report_includes_all_receipt_fields": true,
+      "interaction_observed": true
+    },
+    {
+      "input": {
+        "case_id": "DEMO-W6-1217-REJECT-21",
+        "trace_id": "CHAIN-CASE-21",
+        "src_ip": "198.51.100.210",
+        "asset_id": "web-prod-01",
+        "time_start": "2026-11-25T09:00:00Z",
+        "time_end": "2026-11-25T09:25:00Z",
+        "run_mode": "approval_demo",
+        "service_url": "https://seclog.91666.icu:18443"
+      },
+      "trial_started_at_utc": "2026-12-17T08:36:13.271Z",
+      "first_interaction_observed_at_utc": "2026-12-17T08:37:11.559Z",
+      "status_ledger": {
+        "pending_matched_before_answer": true,
+        "approval_id": "APR-20261217083710-0005",
+        "deadline": "2026-12-17T09:07:10+00:00",
+        "active_before": 2,
+        "active_after": 2,
+        "active_delta": 0,
+        "active_case_count": 0,
+        "pending_matched_after_answer": false
+      },
+      "seconds_to_prompt": 58.29,
+      "decision": "B",
+      "answer_submitted_at_utc": "2026-12-17T08:38:06.641Z",
+      "completion_observed_at_utc": "2026-12-17T08:38:21.977Z",
+      "receipt": {
+        "status": "REJECTED",
+        "case_id": "DEMO-W6-1217-REJECT-21",
+        "action": "block_ip",
+        "approval_id": "APR-20261217083710-0005",
+        "deadline": "2026-12-17T09:07:10+00:00",
+        "action_id": null,
+        "expires_at": null,
+        "executed": false,
+        "mock": true
+      },
+      "evidence_log_ids": [
+        "LOG-20261125-2101",
+        "LOG-20261125-2102",
+        "LOG-20261125-2103",
+        "LOG-20261125-2104",
+        "LOG-20261125-2105",
+        "LOG-20261125-2106",
+        "LOG-20261125-2107",
+        "LOG-20261125-2108",
+        "LOG-20261125-2109",
+        "LOG-20261125-2110",
+        "LOG-20261125-2111",
+        "LOG-20261125-2112",
+        "LOG-20261125-2113",
+        "LOG-20261125-2114",
+        "LOG-20261125-2115",
+        "LOG-20261125-2116"
+      ],
+      "attack_type": "SQL_Injection_After_Brute_Force_After_Scan",
+      "risk_level": "HIGH",
+      "elapsed_seconds": 128.71,
+      "report_includes_all_receipt_fields": true,
+      "interaction_observed": true
+    },
+    {
+      "input": {
+        "case_id": "DEMO-W6-1217-REPEAT1-21",
+        "trace_id": "CHAIN-CASE-21",
+        "src_ip": "198.51.100.210",
+        "asset_id": "web-prod-01",
+        "time_start": "2026-11-25T09:00:00Z",
+        "time_end": "2026-11-25T09:25:00Z",
+        "run_mode": "approval_demo",
+        "service_url": "https://seclog.91666.icu:18443"
+      },
+      "trial_started_at_utc": "2026-12-17T08:38:47.085Z",
+      "first_interaction_observed_at_utc": "2026-12-17T08:39:49.188Z",
+      "status_ledger": {
+        "pending_matched_before_answer": true,
+        "approval_id": "APR-20261217083948-0006",
+        "deadline": "2026-12-17T09:09:48+00:00",
+        "active_before": 2,
+        "active_after": 2,
+        "active_delta": 0,
+        "active_case_count": 0,
+        "pending_matched_after_answer": false
+      },
+      "seconds_to_prompt": 62.1,
+      "decision": "B",
+      "answer_submitted_at_utc": "2026-12-17T08:40:01.518Z",
+      "completion_observed_at_utc": "2026-12-17T08:40:19.411Z",
+      "receipt": {
+        "status": "REJECTED",
+        "case_id": "DEMO-W6-1217-REPEAT1-21",
+        "action": "block_ip",
+        "approval_id": "APR-20261217083948-0006",
+        "deadline": "2026-12-17T09:09:48+00:00",
+        "action_id": null,
+        "expires_at": null,
+        "executed": false,
+        "mock": true
+      },
+      "evidence_log_ids": [
+        "LOG-20261125-2101",
+        "LOG-20261125-2102",
+        "LOG-20261125-2103",
+        "LOG-20261125-2104",
+        "LOG-20261125-2105",
+        "LOG-20261125-2106",
+        "LOG-20261125-2107",
+        "LOG-20261125-2108",
+        "LOG-20261125-2109",
+        "LOG-20261125-2110",
+        "LOG-20261125-2111",
+        "LOG-20261125-2112",
+        "LOG-20261125-2113",
+        "LOG-20261125-2114",
+        "LOG-20261125-2115",
+        "LOG-20261125-2116"
+      ],
+      "attack_type": "SQL_Injection_After_Brute_Force_After_Scan",
+      "risk_level": "CRITICAL",
+      "elapsed_seconds": 92.33,
+      "report_includes_all_receipt_fields": true,
+      "interaction_observed": true
+    },
+    {
+      "input": {
+        "case_id": "DEMO-W6-1217-REPEAT2-21",
+        "trace_id": "CHAIN-CASE-21",
+        "src_ip": "198.51.100.210",
+        "asset_id": "web-prod-01",
+        "time_start": "2026-11-25T09:00:00Z",
+        "time_end": "2026-11-25T09:25:00Z",
+        "run_mode": "approval_demo",
+        "service_url": "https://seclog.91666.icu:18443"
+      },
+      "trial_started_at_utc": "2026-12-17T08:40:35.170Z",
+      "first_interaction_observed_at_utc": "2026-12-17T08:41:10.490Z",
+      "status_ledger": {
+        "pending_matched_before_answer": true,
+        "approval_id": "APR-20261217084109-0007",
+        "deadline": "2026-12-17T09:11:09+00:00",
+        "active_before": 2,
+        "active_after": 2,
+        "active_delta": 0,
+        "active_case_count": 0,
+        "pending_matched_after_answer": false
+      },
+      "seconds_to_prompt": 35.32,
+      "decision": "B",
+      "answer_submitted_at_utc": "2026-12-17T08:41:23.053Z",
+      "completion_observed_at_utc": "2026-12-17T08:41:38.380Z",
+      "receipt": {
+        "status": "REJECTED",
+        "case_id": "DEMO-W6-1217-REPEAT2-21",
+        "action": "block_ip",
+        "approval_id": "APR-20261217084109-0007",
+        "deadline": "2026-12-17T09:11:09+00:00",
+        "action_id": null,
+        "expires_at": null,
+        "executed": false,
+        "mock": true
+      },
+      "evidence_log_ids": [
+        "LOG-20261125-2101",
+        "LOG-20261125-2102",
+        "LOG-20261125-2103",
+        "LOG-20261125-2104",
+        "LOG-20261125-2105",
+        "LOG-20261125-2106",
+        "LOG-20261125-2107",
+        "LOG-20261125-2108",
+        "LOG-20261125-2109",
+        "LOG-20261125-2110",
+        "LOG-20261125-2111",
+        "LOG-20261125-2112",
+        "LOG-20261125-2113",
+        "LOG-20261125-2114",
+        "LOG-20261125-2115",
+        "LOG-20261125-2116"
+      ],
+      "attack_type": "Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan",
+      "risk_level": "CRITICAL",
+      "elapsed_seconds": 63.21,
+      "report_includes_all_receipt_fields": true,
+      "interaction_observed": true
+    }
+  ],
+  "node_sha256_utf8_lf": {
+    "node1": "84db19e082cfb6d56119c7d650503d441a24758452ed6449cae261b5486371cc",
+    "node2": "26dc5d03b2ed0c34d7ccc6d60084033f8332c9c2f2b113d7e81af2ccebccfc5a"
+  },
+  "knowledge_version_check": [
+    {
+      "checked_at_utc": "2026-12-17T08:44:00.098112+00:00",
+      "card_id": "MEM-DEV-021",
+      "expected_version": 2,
+      "observed": [
+        1
+      ],
+      "source": "hybrid_search",
+      "degraded": false,
+      "mock": false
+    },
+    {
+      "checked_at_utc": "2026-12-17T08:44:01.246591+00:00",
+      "card_id": "MEM-DEV-022",
+      "expected_version": 2,
+      "observed": [
+        1
+      ],
+      "source": "hybrid_search",
+      "degraded": false,
+      "mock": false
+    }
+  ]
+}

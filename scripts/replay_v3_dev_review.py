@@ -152,8 +152,7 @@ def score(directory, cards, retries=None):
                 raise ValueError(cid)
             pairs.append((cid, score_case(original, result, ids)))
         summary = aggregate(pairs)
-        # diagnosis_accuracy_strict in the shared scorer measures binary
-        # classification. Count all four diagnostic fields separately.
+        # Preserve the four-field count for comparisons with older scorer versions.
         hits = sum(item["diagnosis_ok"] and not item["abstain"] for _, item in pairs)
         summary["four_field_hits"] = hits
         summary["four_field_accuracy_including_abstentions"] = hits / len(pairs)

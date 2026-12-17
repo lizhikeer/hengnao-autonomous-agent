@@ -158,7 +158,7 @@ def test_out_of_window_rows_fail_closed(run):
 
 @pytest.fixture
 def bundle(monkeypatch):
-    """Exercise the exact node text installed on the independent canvas."""
+    """Exercise the exact code generated for node2."""
     monkeypatch.setitem(sys.modules, "runtime", SimpleNamespace(Args=object))
     namespace = {}
     exec(compile(build(), "<node2>", "exec"), namespace)
@@ -179,14 +179,50 @@ def bundle(monkeypatch):
         return {"verified": True, "triage": payload["results"]}
 
     namespace["_post_json"] = post
-    def invoke(cid, raw):
+    def invoke(cid, raw, **seed_overrides):
         seed = load(FROZEN / f"{cid}.trace.json")["input"]
+        seed.update(seed_overrides)
         card = next(c for c in manifest["cases"] if c["case_id"] == cid and c["split"] == "dev")
         rows[:] = load(ROOT / card["log_file"])
         args = SimpleNamespace(input=SimpleNamespace(seed=json.dumps(seed), input=raw))
         return namespace["handler"](args), verdicts
 
     return invoke
+
+
+def test_node2_approval_mode_keeps_case_separate_from_trace(bundle):
+    raw = load(FROZEN / "CHAIN-CASE-21.json")
+    raw["case_id"] = "DEMO-APPROVAL"
+    result, checks = bundle("CHAIN-CASE-21", raw, case_id=raw["case_id"], run_mode="approval_demo")
+    assert result["result_key"] == raw
+    assert checks == [raw["attack_type"]] * 2
+
+
+def test_approval_mode_missing_json_never_opens_approval(bundle):
+    response, _ = bundle("CHAIN-CASE-21", "调查完成", run_mode="approval_demo")
+    assert "invalid_json" in response["format_audit"]
+    out = response["result_key"]
+    assert out["attack_type"] == "insufficient_evidence" and out["recommended_action"] == "none"
+
+
+def test_single_syntax_repair_preserves_strings_and_checks_alias(bundle):
+    raw = load(FROZEN / "CHAIN-CASE-08.json")
+    raw.update(attack_type="Data_Exfiltration", unknown_items='comma,} and "quotes",]')
+    text = json.dumps(raw)[:-1] + ", }"
+    response, checks = bundle(raw["case_id"], text)
+    assert response["result_key"]["unknown_items"] == raw["unknown_items"]
+    assert checks == ["C2_Exfiltration"] * 2
+    assert response["format_audit"] == ["trailing_comma", "attack_type_alias"]
+
+
+def test_repair_never_bypasses_evidence_or_ambiguity_checks(bundle):
+    raw = load(FROZEN / "CHAIN-CASE-08.json")
+    raw.update(attack_type="Data_Exfiltration", evidence_log_ids=["LOG-19991231-0001"])
+    text = json.dumps(raw)[:-1] + ",}"
+    with pytest.raises(ValueError):
+        bundle(raw["case_id"], text)
+    result, _ = bundle(raw["case_id"], text + json.dumps(raw))
+    assert result["result_key"]["attack_type"] == "insufficient_evidence"
 
 
 def test_platform_bundle_rechecks_the_original_model_output(bundle):
