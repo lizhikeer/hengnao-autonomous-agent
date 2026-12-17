@@ -1,0 +1,99 @@
+{
+  "evaluation_case": "CHAIN-CASE-22",
+  "split": "dev",
+  "origin": "hengnao_platform",
+  "model_rev": "HengNao-v4",
+  "canvas_name": "SecLog_V3_W6_自由溯源",
+  "canvas_version": 4,
+  "canvas_saved_at_display": "2026-12-17 05:06:01",
+  "run_group": "trace",
+  "elapsed_seconds": 102.419,
+  "json_first_11_fields": false,
+  "diagnosis_ok": true,
+  "evidence_hits": [
+    "LOG-20261126-2202",
+    "LOG-20261126-2204",
+    "LOG-20261126-2205",
+    "LOG-20261126-2206"
+  ],
+  "evidence_expected": 4,
+  "input": {
+    "case_id": "INV-EAC60FF7ADFB",
+    "trace_id": "CHAIN-CASE-22",
+    "time_start": "2026-11-26T10:00:05Z",
+    "time_end": "2026-11-26T10:25:01Z"
+  },
+  "started_at_utc": "2026-12-17T10:22:01.435Z",
+  "completion_observed_at_utc": "2026-12-17T10:23:43.854Z",
+  "node_status": {
+    "node0": "运行成功",
+    "node2": "运行成功",
+    "node1": "运行成功",
+    "node6": null,
+    "node7": "运行成功",
+    "node8": "运行成功",
+    "开始节点": "运行成功",
+    "结束节点": "运行成功",
+    "node5": "运行成功"
+  },
+  "node1_raw": "```json\n{\n  \"case_id\": \"INV-EAC60FF7ADFB\",\n  \"attack_chain_summary\": \"2026-11-26T10:00:05Z 起，来源 198.51.100.66 对生产 Web 资产 web-prod-01（10.0.0.15）发起多阶段攻击：首先通过 GET /comment.php?post=12 进行侦察（LOG-2201），随后 POST /comment.php 注入 XSS payload 试图窃取 cookie（LOG-2202，payload 含 document.cookie 外发到 evil.example）。攻击者随后劫持合法运维会话 sess-v22，以 ops_li 身份访问 /admin/dashboard.php 和连续查询 /api/order?user_id=3001/3002/3003 的批量订单数据（LOG-2205~LOG-2208），构成越权读取行为。后续 zeek_http 日志（LOG-2209）和 zeek_conn 日志（LOG-2210）显示有到 shop.anheng-lab.cn 的外联线索和持续 22.4 秒的 TCP 连接，但仅单次外连不足以确认为 C2 回连。运维人员 ops_li 从内网 10.0.0.45 的正常访问（LOG-2203~LOG-2204）可确认 sess-v22 为合法会话，但被攻击者复用。资产 web-prod-01 不处于维护窗口，198.51.100.66 不在白名单且无授权。\",\n  \"evidence_log_ids\": [\n    \"LOG-20261126-2201\",\n    \"LOG-20261126-2202\",\n    \"LOG-20261126-2205\",\n    \"LOG-20261126-2206\",\n    \"LOG-20261126-2207\",\n    \"LOG-20261126-2208\",\n    \"LOG-20261126-2209\",\n    \"LOG-20261126-2210\",\n    \"LOG-20261126-2218\"\n  ],\n  \"is_malicious\": true,\n  \"attack_type\": \"Path_Traversal_Privilege_After_XSS\",\n  \"risk_level\": \"HIGH\",\n  \"attacker_ip\": \"198.51.100.66\",\n  \"victim_asset\": \"web-prod-01\",\n  \"recommended_action\": \"block_ip\",\n  \"requires_human_approval\": true,\n  \"unknown_items\": \"核查记录：已调用 seclog_query_logs（case_id=INV-EAC60FF7ADFB, trace_id=CHAIN-CASE-22, 时间窗 2026-11-26T10:00:05Z~10:25:01Z, limit=100, 返回 18 条, data_source=clickhouse, time_base=absolute）；已调用 seclog_search_knowledge（case_id=INV-EAC60FF7ADFB, trace_id=CHAIN-CASE-22, 返回 5 条知识卡）；已调用 seclog_get_context（asset_id=web-prod-01, at_time=2026-11-26T10:04:00Z, 资产不处于维护窗口, 198.51.100.66 不在白名单）；已按 dest_ip=10.0.0.15 和 src_ip=10.0.0.15 补查入站与出站连接。缺失项：无 auth_log 记录显示该场景下的认证事件，无法确认 ops_li 登录来源；缺少数据库审计日志，订单数据实际被读取量和影响范围无法确认；外联到 shop.anheng-lab.cn 仅单次 zeek_http 记录，无后续回连或数据传输证据，是否构成 C2 待核实；XSS payload 执行结果（cookie 是否实际被窃取）无法从当前日志确认。\"\n}\n```",
+  "results": {
+    "attack_chain_summary": "2026-11-26T10:00:05Z 起，来源 198.51.100.66 对生产 Web 资产 web-prod-01（10.0.0.15）发起多阶段攻击：首先通过 GET /comment.php?post=12 进行侦察（LOG-2201），随后 POST /comment.php 注入 XSS payload 试图窃取 cookie（LOG-2202，payload 含 document.cookie 外发到 evil.example）。攻击者随后劫持合法运维会话 sess-v22，以 ops_li 身份访问 /admin/dashboard.php 和连续查询 /api/order?user_id=3001/3002/3003 的批量订单数据（LOG-2205~LOG-2208），构成越权读取行为。后续 zeek_http 日志（LOG-2209）和 zeek_conn 日志（LOG-2210）显示有到 shop.anheng-lab.cn 的外联线索和持续 22.4 秒的 TCP 连接，但仅单次外连不足以确认为 C2 回连。运维人员 ops_li 从内网 10.0.0.45 的正常访问（LOG-2203~LOG-2204）可确认 sess-v22 为合法会话，但被攻击者复用。资产 web-prod-01 不处于维护窗口，198.51.100.66 不在白名单且无授权。",
+    "attack_type": "Path_Traversal_Privilege_After_XSS",
+    "attacker_ip": "198.51.100.66",
+    "case_id": "INV-EAC60FF7ADFB",
+    "evidence_log_ids": [
+      "LOG-20261126-2201",
+      "LOG-20261126-2202",
+      "LOG-20261126-2205",
+      "LOG-20261126-2206",
+      "LOG-20261126-2207",
+      "LOG-20261126-2208",
+      "LOG-20261126-2209",
+      "LOG-20261126-2210",
+      "LOG-20261126-2218",
+      "LOG-20261126-2203",
+      "LOG-20261126-2204"
+    ],
+    "is_malicious": true,
+    "recommended_action": "block_ip",
+    "requires_human_approval": true,
+    "risk_level": "HIGH",
+    "unknown_items": "核查记录：已调用 seclog_query_logs（case_id=INV-EAC60FF7ADFB, trace_id=CHAIN-CASE-22, 时间窗 2026-11-26T10:00:05Z~10:25:01Z, limit=100, 返回 18 条, data_source=clickhouse, time_base=absolute）；已调用 seclog_search_knowledge（case_id=INV-EAC60FF7ADFB, trace_id=CHAIN-CASE-22, 返回 5 条知识卡）；已调用 seclog_get_context（asset_id=web-prod-01, at_time=2026-11-26T10:04:00Z, 资产不处于维护窗口, 198.51.100.66 不在白名单）；已按 dest_ip=10.0.0.15 和 src_ip=10.0.0.15 补查入站与出站连接。缺失项：无 auth_log 记录显示该场景下的认证事件，无法确认 ops_li 登录来源；缺少数据库审计日志，订单数据实际被读取量和影响范围无法确认；外联到 shop.anheng-lab.cn 仅单次 zeek_http 记录，无后续回连或数据传输证据，是否构成 C2 待核实；XSS payload 执行结果（cookie 是否实际被窃取）无法从当前日志确认。",
+    "victim_asset": "web-prod-01"
+  },
+  "receipt": {
+    "action": "block_ip",
+    "action_id": null,
+    "approval_id": null,
+    "case_id": "INV-EAC60FF7ADFB",
+    "deadline": null,
+    "detail": "只读评估，保留调查建议。",
+    "evidence_log_ids": [
+      "LOG-20261126-2201",
+      "LOG-20261126-2202",
+      "LOG-20261126-2205",
+      "LOG-20261126-2206",
+      "LOG-20261126-2207",
+      "LOG-20261126-2208",
+      "LOG-20261126-2209",
+      "LOG-20261126-2210",
+      "LOG-20261126-2218",
+      "LOG-20261126-2203",
+      "LOG-20261126-2204"
+    ],
+    "executed": false,
+    "expires_at": null,
+    "mock": false,
+    "policy_reason": null,
+    "simulation": false,
+    "status": "evaluation_only",
+    "target": "198.51.100.66"
+  },
+  "ui_tool_labels": [],
+  "ui_detail_length": 4,
+  "node1_diagnosis_ok": true,
+  "changed_fields": [
+    "evidence_log_ids"
+  ]
+}

@@ -65,7 +65,7 @@ def _review_model(args):
     seed = _object(args.input.seed)
     # Only node7 consumes the original run mode. Investigation stays
     # read-only and keeps the independent approval ID and source trace ID.
-    if seed.get("run_mode") in ("approval_demo", "evaluation"):
+    if seed.get("run_mode") == "evaluation" or (seed.get("run_mode") == "approval_demo" and "trace_id" in seed):
         seed.pop("run_mode")
     rows = _window_rows(seed)
     audit = []
