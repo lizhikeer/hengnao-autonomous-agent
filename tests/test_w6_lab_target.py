@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
+import struct
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -261,6 +263,88 @@ def test_real_http_server_enforces_statuses(tmp_path):
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=3)
+
+
+def _proxy_v2_header(src_ip: str, src_port: int = 45678, dst_port: int = 18082) -> bytes:
+    """构造 frp 使用的 PROXY protocol v2 TCP 头。"""
+    if ":" in src_ip:
+        family = 0x21
+        addr = socket.inet_pton(socket.AF_INET6, src_ip)
+        dst = socket.inet_pton(socket.AF_INET6, "::1")
+        payload = addr + dst + struct.pack("!HH", src_port, dst_port)
+    else:
+        family = 0x11
+        addr = socket.inet_pton(socket.AF_INET, src_ip)
+        dst = socket.inet_pton(socket.AF_INET, "127.0.0.1")
+        payload = addr + dst + struct.pack("!HH", src_port, dst_port)
+    return b"\r\n\r\n\x00\r\nQUIT\n" + bytes([0x21, family]) + struct.pack("!H", len(payload)) + payload
+
+
+def test_proxy_protocol_v2_recovers_real_client_ip(tmp_path):
+    base = datetime(2026, 12, 17, 10, 0, 0, tzinfo=timezone.utc)
+    real_ip = "203.0.113.88"
+    rate = rx.evaluate_action(
+        "rate_limit",
+        target_type="web",
+        target_ip=real_ip,
+        evidence_log_ids=EVIDENCE,
+        case_id=CASE,
+        now=base,
+    )
+    access_log = tmp_path / "lab_target_access.log"
+    app = lab_target.TargetApp(
+        access_log=access_log, now_fn=lambda: base + timedelta(seconds=10)
+    )
+    httpd = server.make_server("127.0.0.1", 0, app=app)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    port = httpd.server_address[1]
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+            sock.sendall(
+                _proxy_v2_header(real_ip)
+                + b"GET / HTTP/1.1\r\nHost: lab-target\r\nConnection: close\r\n\r\n"
+            )
+            response = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                response += chunk
+        assert response.startswith(b"HTTP/1.0 429") or response.startswith(b"HTTP/1.1 429")
+        assert f"X-SecLog-Action-Id: {rate['action_id']}".encode() in response
+        line = access_log.read_text(encoding="utf-8").splitlines()[-1]
+        assert line.startswith(real_ip + " ")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=3)
+
+
+@pytest.mark.parametrize(
+    ("src_ip", "want"),
+    [("203.0.113.9", ("203.0.113.9", 45678)), ("2001:db8::7", ("2001:db8::7", 45678))],
+)
+def test_read_proxy_protocol_v2_parses_ipv4_and_ipv6(src_ip, want):
+    left, right = socket.socketpair()
+    try:
+        left.sendall(_proxy_v2_header(src_ip))
+        assert server.read_proxy_protocol_v2(right) == want
+    finally:
+        left.close()
+        right.close()
+
+
+def test_read_proxy_protocol_v2_ignores_plain_http():
+    left, right = socket.socketpair()
+    try:
+        left.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert server.read_proxy_protocol_v2(right) is None
+        # 未消费任何字节，后续仍可正常读取 HTTP 请求行
+        assert right.recv(64).startswith(b"GET / HTTP/1.1")
+    finally:
+        left.close()
+        right.close()
 
 
 def test_find_action_missing_raises(tmp_path):
