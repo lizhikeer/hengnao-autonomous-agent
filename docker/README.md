@@ -158,3 +158,27 @@ docker exec seclog-clickhouse clickhouse-client --user seclog --password "$PW" \
 | 8123 / 9000 | ClickHouse HTTP / Native | 127.0.0.1 |
 | 6333 / 6334 | Qdrant HTTP / gRPC | 127.0.0.1 |
 | 18080 | **已被宿主机其他服务占用**，样本站点改用 18081 | — |
+| 18082 | W6 独立隔离靶机（`seclog-lab-target`，默认仅回环；演示期可按需临时对外） | 127.0.0.1 |
+
+---
+
+## 八、W6 亮点服务（独立靶机 / 实时监听）
+
+`docker-compose.yml` 额外提供两个服务，均复用 `seclog-api` 镜像，与 API 共享 `${SECLOG_DATA_ROOT}/state` 状态卷：
+
+| 服务 | 容器 | 作用 |
+| :--- | :--- | :--- |
+| `lab-target` | `seclog-lab-target` | 独立隔离靶机 HTTP 入口：实时读取 `executed_enforcements.jsonl` 生效台账，对攻击源返回 403/429、正常访客 200；日志写入 `/app/data/state/lab_target_access.log` |
+| `lab-watch` | `seclog-lab-watch` | 每 10 秒轮询靶机新增日志，18 字段规范化 + 外部 IP 末段脱敏入库 ClickHouse + `detect_clues` 初筛；命中后调用恒脑 OpenAPI 或回退工单/outbox/终端高亮 |
+
+```bash
+cd ~/seclog/docker
+docker compose --env-file ../.env up -d --build api lab-target lab-watch
+docker logs -f seclog-lab-watch
+docker exec seclog-lab-target tail -f /app/data/state/lab_target_access.log
+
+# 靶机处置后置核验（在容器内或宿主机项目目录执行）
+docker exec seclog-lab-target python scripts/ops/lab_target_post_check.py --action-id ACT-... --json
+```
+
+安全边界：`LAB_TARGET_BIND_IP` 默认 `127.0.0.1`；仅在答辩演示需要同学/亲友直连靶机端口时才临时改为 `0.0.0.0` 或 `[::]` 并重起 `lab-target`，演示后立即改回。只开放靶机自身端口，不触碰 NAS 宿主机 SSH 与校园物理防火墙。详细运行手册见 `docs/第6周_亮点冲刺_靶机自防御与案例自进化.md`。
