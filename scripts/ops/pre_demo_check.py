@@ -233,16 +233,16 @@ def run_http_checks(base_url: str, *, check_mcp: bool = True, timeout: int = 30)
             and len(card_ids) > 0
             and "MEM-DEV-008" not in card_ids
         )
-        checks.append(
-            {
-                "name": "search_knowledge:hybrid",
-                "ok": ok,
-                "detail": (
-                    f"source={meta.get('data_source')} degraded={meta.get('degraded')} "
-                    f"mode={meta.get('retrieval_mode')} top5={card_ids}"
-                ),
-            }
+        detail = (
+            f"http={code} source={meta.get('data_source')} degraded={meta.get('degraded')} "
+            f"mode={meta.get('retrieval_mode')} top5={card_ids}"
         )
+        if code != 200 and isinstance(body, dict):
+            # 同时识别旧容器的 Transformers 异常和新版挂载检查，不打印整段异常或凭据。
+            error = str((body.get("details") or {}).get("error", ""))
+            if "Unrecognized model" in error or "ModelMountError" in error:
+                detail = f"http={code} BGE 模型加载失败，请检查 BGE_HOST_PATH 和 knowledge.compose.yml"
+        checks.append({"name": "search_knowledge:hybrid", "ok": ok, "detail": detail})
     except Exception as exc:
         checks.append(
             {"name": "search_knowledge:hybrid", "ok": False, "detail": f"{type(exc).__name__}: {exc}"}

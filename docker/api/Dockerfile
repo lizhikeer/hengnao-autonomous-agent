@@ -27,6 +27,8 @@ COPY config/ /app/config/
 COPY data/full_chain_logs/ /app/data/full_chain_logs/
 COPY data/knowledge_cards/ /app/data/knowledge_cards/
 COPY data/case_memories/ /app/data/case_memories/
+COPY data/retrieval_eval/ /app/data/retrieval_eval/
+COPY scripts/ops/verify_knowledge_release.py /app/scripts/ops/
 COPY design/knowledge/ /app/design/knowledge/
 COPY scripts/ingest_knowledge.py scripts/eval_knowledge_retrieval.py scripts/ingest_clickhouse.py /app/scripts/
 COPY scripts/ops/sync_knowledge_index.py scripts/ops/pre_demo_check.py /app/scripts/ops/

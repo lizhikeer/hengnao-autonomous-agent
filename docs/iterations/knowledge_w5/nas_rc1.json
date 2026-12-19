@@ -1,0 +1,360 @@
+{
+  "checked_at": "2026-12-13T01:18:16+00:00",
+  "manifest_sha256": {
+    "knowledge_cards": "265b7d12479ece1fb0523313051222c8c81d2cd6864c5e4ba77a601a4a9901c3",
+    "case_memories": "38521a12034f30dc7aff3917ff087a329d36bdfde464c215eb15772613a1ca81"
+  },
+  "expected_count": 77,
+  "source_counts": {
+    "security_knowledge": 55,
+    "verified_error_revision": 18,
+    "verified_correct_case": 4
+  },
+  "evidence": {
+    "dataset_manifest_sha256": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "development_cases_used": 12,
+    "holdout_cases_excluded": 8,
+    "verified_log_references": 85,
+    "references_by_card": {
+      "MEM-DEV-001": 4,
+      "MEM-DEV-002": 3,
+      "MEM-DEV-003": 3,
+      "MEM-DEV-004": 3,
+      "MEM-DEV-005": 3,
+      "MEM-DEV-006": 5,
+      "MEM-DEV-007": 2,
+      "MEM-DEV-008": 5,
+      "MEM-DEV-009": 3,
+      "MEM-DEV-010": 3,
+      "MEM-DEV-011": 2,
+      "MEM-DEV-012": 3,
+      "MEM-DEV-013": 3,
+      "MEM-DEV-014": 3,
+      "MEM-DEV-015": 3,
+      "MEM-DEV-016": 10,
+      "MEM-DEV-017": 5,
+      "MEM-DEV-018": 4,
+      "MEM-DEV-019": 4,
+      "MEM-DEV-020": 4,
+      "MEM-DEV-021": 6,
+      "MEM-DEV-022": 4
+    }
+  },
+  "endpoint": "https://seclog.91666.icu:18443/tools/search_knowledge",
+  "observed_by_type": {
+    "security_knowledge": 55,
+    "verified_error_revision": 18,
+    "verified_correct_case": 4
+  },
+  "differences": {},
+  "observed": {
+    "KB-BF-001": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-BF-002": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-BF-003": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-BF-004": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-C2-001": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-C2-002": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-C2-003": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-C2-004": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-FUT-001": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-FUT-002": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-FUT-003": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-FUT-004": [
+      4,
+      "security_knowledge"
+    ],
+    "KB-SQLI-001": [
+      3,
+      "security_knowledge"
+    ],
+    "KB-SQLI-002": [
+      3,
+      "security_knowledge"
+    ],
+    "KB-SQLI-003": [
+      3,
+      "security_knowledge"
+    ],
+    "KB-SQLI-004": [
+      3,
+      "security_knowledge"
+    ],
+    "KB-W3-BF-001": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-W3-BF-002": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-BF-003": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-W3-DB-001": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-DB-002": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-DB-003": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-MW-001": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-MW-002": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-MW-003": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-NET-001": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-NET-002": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-W3-NET-003": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-SQLI-001": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-W3-SQLI-002": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-W3-SQLI-003": [
+      1,
+      "security_knowledge"
+    ],
+    "KB-WSTG-001": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-002": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-003": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-004": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-005": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-006": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-007": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-008": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-009": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-010": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-011": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-012": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-013": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-014": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-015": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-016": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-017": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-018": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-019": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-WSTG-020": [
+      2,
+      "security_knowledge"
+    ],
+    "KB-XSS-001": [
+      3,
+      "security_knowledge"
+    ],
+    "KB-XSS-002": [
+      3,
+      "security_knowledge"
+    ],
+    "KB-XSS-003": [
+      3,
+      "security_knowledge"
+    ],
+    "KB-XSS-004": [
+      3,
+      "security_knowledge"
+    ],
+    "MEM-DEV-001": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-002": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-003": [
+      2,
+      "verified_correct_case"
+    ],
+    "MEM-DEV-004": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-005": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-006": [
+      1,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-007": [
+      2,
+      "verified_correct_case"
+    ],
+    "MEM-DEV-008": [
+      1,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-009": [
+      1,
+      "verified_correct_case"
+    ],
+    "MEM-DEV-010": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-011": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-012": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-013": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-014": [
+      2,
+      "verified_correct_case"
+    ],
+    "MEM-DEV-015": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-016": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-017": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-018": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-019": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-020": [
+      2,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-021": [
+      1,
+      "verified_error_revision"
+    ],
+    "MEM-DEV-022": [
+      1,
+      "verified_error_revision"
+    ]
+  }
+}

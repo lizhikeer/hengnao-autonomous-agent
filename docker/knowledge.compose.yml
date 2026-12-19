@@ -10,8 +10,16 @@ services:
       KNOWLEDGE_SQLITE_PATH: /app/work/knowledge.sqlite3
       OMP_NUM_THREADS: "2"
     mem_limit: 2g
+    # API 存活时仍可能缺模型。探活只读配置与文件大小，完整编码在发布前运行一次。
+    healthcheck:
+      test: ["CMD", "python", "-m", "src.knowledge.model_check", "--health"]
     volumes:
-      - ${BGE_HOST_PATH:?set BGE_HOST_PATH to the model directory}:/app/models/bge-small-zh-v1.5:ro
+      - type: bind
+        source: ${BGE_HOST_PATH:?set BGE_HOST_PATH to the model directory}
+        target: /app/models/bge-small-zh-v1.5
+        read_only: true
+        bind:
+          create_host_path: false
       - knowledge_work:/app/work
 volumes:
   knowledge_work:

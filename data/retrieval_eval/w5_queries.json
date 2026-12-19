@@ -1,0 +1,25 @@
+[
+  {
+    "query": "管理员会话的客户端和来源都发生变化，怎样把日常浏览和异常复用的证据分开？",
+    "expected": "MEM-DEV-021",
+    "attack_category": "XSS",
+    "scenario_id": "CHAIN-CASE-22"
+  },
+  {
+    "query": "同一下载接口有拒绝响应和成功响应，哪些日志能证明文件实际被读出？",
+    "expected": "MEM-DEV-022",
+    "attack_category": "Path_Traversal_Privilege"
+  },
+  {
+    "query": "会话来源切换后连续查询别人的订单，核查对象级权限需要哪些证据？",
+    "expected": "KB-WSTG-009",
+    "attack_category": "Path_Traversal_Privilege",
+    "scenario_id": "CHAIN-CASE-22"
+  },
+  {
+    "query": "同一用户连续更换业务对象编号发起兑换，如何判断越权访问是否成功？",
+    "expected": "KB-WSTG-009",
+    "attack_category": "Path_Traversal_Privilege",
+    "scenario_id": "CHAIN-CASE-23"
+  }
+]
