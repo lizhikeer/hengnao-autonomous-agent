@@ -10,8 +10,7 @@
     * ``business_impact``：非目标正常访客是否出现 5xx（是否误伤）；
     * ``blocked_retries``：观测窗口内目标被靶机防线直接 403/429 拒绝的重试次数。
 
-说明：``blocked_retries`` 是防线正常工作的证据，不视为"攻击仍在成功"；
-只有目标拿到未被阻断的响应或出现异常状态时，后置核验才会失败。
+通过条件为动作有效期内命中预期拒绝码、对照访客收到 200 且未观察到业务误伤。
 """
 
 from __future__ import annotations
@@ -83,6 +82,13 @@ def run_target_post_check(
 
     target = str(record.get("target") or "").strip()
     executed_at = _parse_ts(record.get("executed_at") or record.get("ts"))
+    expires_at = _parse_ts(record.get("expires_at"))
+    revoked_at = _parse_ts(record.get("revoked_at"))
+    if not target or not executed_at or not expires_at or expires_at <= executed_at:
+        raise ValueError("缺少有效的处置目标或起止时间")
+    if record.get("action") not in {*lab_target.BLOCK_ACTIONS, lab_target.RATE_LIMIT_ACTION}:
+        raise ValueError("仅支持靶机 IP 限速和封禁的效果核验")
+    end = min(expires_at, revoked_at) if revoked_at else expires_at
     records = load_target_logs(
         Path(log_path) if log_path is not None else lab_target.log_path(),
         asset_id=asset_id,
@@ -91,29 +97,34 @@ def run_target_post_check(
     recent: list[dict[str, Any]] = []
     for row in records:
         stamp = _parse_ts(row.get("timestamp"))
-        if executed_at is not None and (stamp is None or stamp <= executed_at):
+        # 到期后的 200 属于恢复证据，不能算作处置期间绕过。
+        if stamp is None or stamp <= executed_at or stamp >= end or stamp > moment:
             continue
         recent.append(row)
 
-    blocked_status = {lab_target.BLOCKED_STATUS, lab_target.RATE_LIMITED_STATUS}
+    expected = (
+        lab_target.RATE_LIMITED_STATUS
+        if record["action"] == lab_target.RATE_LIMIT_ACTION
+        else lab_target.BLOCKED_STATUS
+    )
     blocked_retries = [
         row
         for row in recent
         if str(row.get("src_ip") or "") == target
-        and row.get("status_code") in blocked_status
+        and row.get("status_code") == expected
     ]
     bypassed = [
         row
         for row in recent
         if str(row.get("src_ip") or "") == target
-        and row.get("status_code") not in blocked_status
+        and row.get("status_code") != expected
     ]
     observation = [
         row
         for row in recent
         if not (
             str(row.get("src_ip") or "") == target
-            and row.get("status_code") in blocked_status
+            and row.get("status_code") == expected
         )
     ]
     check = response_executor.run_post_check(action_id, observation, now=moment)
@@ -128,13 +139,40 @@ def run_target_post_check(
                 "处置未完全生效"
             ),
         )
+    elif not blocked_retries:
+        effect.update(passed=False, detail=f"未观察到目标请求返回 {expected}，阻断效果待核实")
     else:
-        effect["blocked_retries"] = len(blocked_retries)
-        effect.setdefault(
-            "detail",
-            f"目标 {target or '<未指定>'} 的攻击请求已归零或被 403/429 拒绝，攻击已停止",
-        )
+        effect.update(blocked_retries=len(blocked_retries), detail=f"目标请求均返回 {expected}")
     business = dict(check["business_impact"])
+    # 同时存在其他限速或封禁时，受控来源的拒绝响应不能作为普通访客的样本。
+    controlled_windows = [
+        (
+            item["target"],
+            _parse_ts(item.get("executed_at")),
+            _parse_ts(item.get("revoked_at")),
+            _parse_ts(item.get("expires_at")),
+        )
+        for item in actions
+        if item.get("target") and item.get("action") in {*lab_target.BLOCK_ACTIONS, lab_target.RATE_LIMIT_ACTION}
+    ]
+    controls = []
+    for row in recent:
+        src = row.get("src_ip")
+        if not src or src == target:
+            continue
+        stamp = _parse_ts(row["timestamp"])
+        if any(
+            ip == src and start and start <= stamp
+            and (not revoked or stamp < revoked) and (not expiry or stamp < expiry)
+            for ip, start, revoked, expiry in controlled_windows
+        ):
+            continue
+        controls.append(row.get("status_code"))
+    business["normal_successes"] = controls.count(200)
+    if 403 in controls or 429 in controls:
+        business.update(passed=False, detail="未受控来源出现 403 或 429，需排查误拦")
+    elif 200 not in controls and business["passed"]:
+        business.update(passed=False, detail="缺少正常访客的 200 对照记录")
     passed = bool(effect.get("passed") and business.get("passed"))
     return {
         **check,
@@ -143,7 +181,7 @@ def run_target_post_check(
         "blocked_retries": len(blocked_retries),
         "observed_logs": len(recent),
         "summary": (
-            "攻击停止 + 正常业务无 5xx 误伤"
+            f"目标请求返回 {expected}，对照访客访问成功"
             if passed
             else "后置核验未通过，请检查阻断范围或正常业务响应"
         ),

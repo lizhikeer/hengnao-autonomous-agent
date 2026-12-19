@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from scripts.ops import propose_case_memory as propose
-from src.knowledge.config import KnowledgeConfig
+from src.knowledge.config import PROJECT_ROOT, KnowledgeConfig
 from src.knowledge.loader import SourceManifest
 from src.knowledge.schema import CardValidator
 from src.knowledge.search import KnowledgeService
@@ -227,6 +229,64 @@ def test_propose_generates_pending_1_1_card_with_redacted_evidence_and_manifest(
     assert record["sha256"] == hashlib.sha256(card_path.read_bytes()).hexdigest()
     assert set(HOLDOUT) <= set(manifest["excluded_scenario_ids"])
     assert "--approve-by" in report["approve_command"]
+    assert report["relative_card_path"] in report["approve_command"]
+    assert card["attack_category"] == "Brute_Force"
+
+
+def test_automatic_draft_cannot_be_published_as_reviewed(env_root, tmp_path):
+    root = env_root["root"]
+    report = propose.propose_case_memory(env_root["trace"], root=root)
+    assert not report["ready_for_approval"] and "approve_command" not in report
+    path = Path(report["card_path"])
+    card = json.loads(path.read_text(encoding="utf-8"))
+    assert card["case_details"]["verification"]["method"] == "unverified"
+    assert card["case_details"]["outcome"] == "inconclusive"
+    assert card["recommended_action"] == "none"
+    assert set(card["case_details"]["dimension_labels"].values()) == {"unknown"}
+    manifest = SourceManifest(Path(report["manifest_path"]), root)
+    service = KnowledgeService(KnowledgeConfig(sqlite_path=str(tmp_path / "pending.sqlite3")))
+    try:
+        assert service.ingest_files([path], manifest=manifest)[0]["status"] == "pending"
+        with pytest.raises(ValueError):
+            service.ingest_files([path], manifest=manifest, reviewed_by="test-only")
+        assert service._vectors is None
+    finally:
+        service.close()
+
+
+def test_refuses_foreign_logs_and_unrelated_receipt(env_root):
+    root = env_root["root"]
+    source = root / "data/full_chain_logs/chain_case_06_test.json"
+    rows = json.loads(source.read_text(encoding="utf-8"))
+    rows[0]["trace_id"] = "CHAIN-CASE-05"
+    other = _write(root / "other.json", rows)
+    with pytest.raises(ValueError, match="其他日志链"):
+        propose.propose_case_memory(env_root["trace"], root=root, raw_logs=other)
+    for receipt, error in [
+        ({"case_id": "CHAIN-CASE-05"}, "调查编号"),
+        ({"executed": False, "mock": True}, "不能确认实际处置效果"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            propose.propose_case_memory(
+                env_root["trace"], env_root["review"], root=root,
+                receipt_path=_write(root / "receipt.json", receipt),
+            )
+    assert not (root / "data/case_memories_pending").exists()
+
+
+def test_approval_does_not_replace_candidates_or_source_files(env_root):
+    root = env_root["root"]
+    for bad_id in ("../outside", "a/b", "manifest"):
+        with pytest.raises(ValueError, match="候选编号"):
+            propose.propose_case_memory(env_root["trace"], root=root, card_id=bad_id)
+    with pytest.raises(ValueError, match="独立待审区"):
+        propose.propose_case_memory(env_root["trace"], root=root, output_dir=root / "data/case_memories")
+    report = propose.propose_case_memory(env_root["trace"], root=root, card_id="MEM-DEV-901")
+    with pytest.raises(ValueError, match="已存在"):
+        propose.propose_case_memory(env_root["trace"], root=root, card_id="MEM-DEV-901")
+    with pytest.raises(ValueError, match="相同内容"):
+        propose.propose_case_memory(env_root["trace"], root=root)
+    assert hashlib.sha256(Path(report["card_path"]).read_bytes()).hexdigest() == report["sha256"]
 
 
 def test_holdout_trace_is_blocked_with_exit_code_3_and_nothing_written(env_root, capsys):
@@ -333,5 +393,53 @@ def test_pending_card_not_searchable_until_admin_approval(env_root, tmp_path):
         assert after[0]["review_status"] == "approved"
         assert after[0]["reviewed_by"] == "lizhikeer"
         assert after[0]["card_type"] == "verified_error_revision"
+    finally:
+        service.close()
+
+
+@pytest.mark.skipif(not os.getenv("BGE_MODEL_PATH"), reason="需本地 BGE small 权重")
+def test_real_memory_in_full_library(tmp_path):
+    """把开发集复核样例和全部现有卡放进临时库，核对审核前、跨案及同案三种结果。"""
+    config = KnowledgeConfig(
+        model_path=os.environ["BGE_MODEL_PATH"],
+        sqlite_path=str(tmp_path / "full.sqlite3"),
+        qdrant_path=str(tmp_path / "qdrant"),
+    )
+    service = KnowledgeService(config)
+    query = "SSH 多账号认证失败后登录成功，如何核实会话已建立和账号失陷的区别？"
+    candidate = "MEM-DEMO-SSH"
+
+    def top_three(exclude=None):
+        filters = {"attack_category": "Brute_Force", "exclude_scenario_ids": exclude or []}
+        return [row["card_id"] for row in service.search(query, top_k=3, filters=filters)]
+
+    work = PROJECT_ROOT / "work"
+    work.mkdir(exist_ok=True)
+    try:
+        count = 0
+        for library in ("knowledge_cards", "case_memories"):
+            source = SourceManifest(PROJECT_ROOT / "data" / library / "manifest.json", PROJECT_ROOT)
+            rows = service.ingest_files(
+                [PROJECT_ROOT / name for name in source.files], manifest=source, reviewed_by="test-only"
+            )
+            assert all(item["status"] == "published" for item in rows)
+            count += len(rows)
+        with tempfile.TemporaryDirectory(dir=work) as folder:
+            proposal = propose.propose_case_memory(
+                PROJECT_ROOT / "data/agent_traces/v3/platform/2026-11-29/CHAIN-CASE-06.json",
+                PROJECT_ROOT / "tests/fixtures/ssh_case_review.json",
+                root=PROJECT_ROOT, output_dir=Path(folder), card_id=candidate,
+            )
+            manifest = SourceManifest(Path(proposal["manifest_path"]), PROJECT_ROOT)
+            paths = [Path(proposal["card_path"])]
+            assert service.ingest_files(paths, manifest=manifest)[0]["status"] == "pending"
+            before = top_three()
+            assert before and candidate not in before
+            result = service.ingest_files(paths, manifest=manifest, reviewed_by="test-only")
+            assert result[0]["status"] == "published"
+            after = top_three()
+            same = top_three(["CHAIN-CASE-06"])
+            print({"base": count, "pending": before, "approved": after, "same_case": same})
+            assert candidate in after and candidate not in same
     finally:
         service.close()

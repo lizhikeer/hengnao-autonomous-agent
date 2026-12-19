@@ -47,18 +47,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from . import asset_context, datasource, knowledge_adapter, response_http
 from .config import (
     HIGH_RISK_ACTIONS,
-    LIMIT_DEFAULT,
     TIME_WINDOW_MIN_MINUTES,
     parse_time_window,
 )
 from .evidence_check import registry
-from .mock_data import (
-    MOCK_REFERENCE_TIME,
-    MOCK_ASSET_CONTEXT,
-    MOCK_USER_PROFILE,
-    query_mock_logs,
-    search_mock_knowledge,
-)
 from .schemas import (
     ApproveResponseRequest,
     ErrorBody,
@@ -1102,8 +1094,17 @@ def sweep_expired(
         http_status, code, msg = auth_err
         return _error(http_status, code, msg, {"endpoint": "/tools/sweep_expired"})
 
-    swept = response_executor.sweep_expired_actions()
-    settled = response_executor.expire_pending()
+    return settle_expired()
+
+
+_sweep_lock = threading.Lock()
+
+
+def settle_expired() -> SweepExpiredResponse:
+    """单进程部署下，定时任务与已鉴权的人工结算共用一把锁，避免重复撤销和通知。"""
+    with _sweep_lock:
+        swept = response_executor.sweep_expired_actions()
+        settled = response_executor.expire_pending()
     _audit(
         "sweep_expired",
         {"revoked": [item.get("action_id") for item in swept], "pending_settled": len(settled)},

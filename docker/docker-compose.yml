@@ -126,9 +126,8 @@ services:
   # 实时读取同一状态卷中的 response_executor 生效台账，对攻击源返回 403/429、正常访客 200。
   # 仅绑定宿主机 127.0.0.1:18082（避开已占用端口），不修改 NAS 宿主机 SSH / 校园物理防火墙。
   lab-target:
-    build:
-      context: ..
-      dockerfile: docker/api/Dockerfile
+    # 只复用 API 构建的镜像，避免不含 WITH_KNOWLEDGE 的构建覆盖同名镜像。
+    pull_policy: never
     image: seclog-api:0.1.0
     container_name: seclog-lab-target
     restart: unless-stopped
@@ -164,9 +163,7 @@ services:
 
   # --- W6 亮点：靶机日志 10 秒轮询监听与自动告警 ---
   lab-watch:
-    build:
-      context: ..
-      dockerfile: docker/api/Dockerfile
+    pull_policy: never
     image: seclog-api:0.1.0
     container_name: seclog-lab-watch
     restart: unless-stopped

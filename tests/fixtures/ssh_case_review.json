@@ -1,0 +1,26 @@
+{
+  "case_id": "CHAIN-CASE-06",
+  "title": "SSH 多账号认证失败后登录成功，如何区分已建立会话与账号失陷",
+  "summary": "按来源和目标主机排列认证失败、成功及会话开关记录。连接时长能佐证会话建立，账号是否被盗用还需核查登录授权。",
+  "investigation_goal": "同一来源的多账号尝试与后续成功登录有何关联，现有证据能确认哪些影响？",
+  "trigger_conditions": ["同一来源短时间尝试多个 SSH 账号，随后其中一个账号登录成功。"],
+  "rule_condition": "认证成功后，同一账号出现会话开启记录，网络连接的来源、目标与时段一致。",
+  "rule_next_step": "核实账号授权、登录凭据类型与主机命令审计，单独调查会话关闭后的外连。",
+  "keywords": ["SSH", "多账号认证失败", "会话建立", "账号失陷", "授权核验"],
+  "attack_category": "Brute_Force",
+  "outcome": "confirmed_attack",
+  "final_judgement": "多账号口令尝试和后续会话建立均有证据。登录者身份、授权情况及会话内操作仍待核实。",
+  "error_reason": "把成功登录和会话建立直接解释为攻击者已取得账号权限，缺少账号授权和操作审计佐证。",
+  "corrected_steps": [
+    "区分同一账号的不同来源，按时间关联失败、成功、会话开启和关闭记录。",
+    "对照连接状态与持续时间，再用账号授权和主机审计判断是否失陷。"
+  ],
+  "dimension_labels": {"diagnosis": "incorrect", "evidence": "correct", "response": "not_applicable"},
+  "response_result": "not_executed",
+  "response_summary": "只读调查，未执行处置。",
+  "verification": {
+    "method": "controlled_experiment",
+    "reference": "data/full_chain_logs/chain_case_06_ssh_brute_lateral.json",
+    "notes": "开发集测试样例。0613 至 0616 支持成功登录与会话建立，0618 来自另一来源。"
+  }
+}

@@ -1,8 +1,10 @@
 """同一进程提供 REST 与 MCP，保证两种调用方式使用同一案例证据表。"""
-from contextlib import asynccontextmanager
+import asyncio
+import logging
 import os
+from contextlib import asynccontextmanager
 
-from api.app import app as rest_app
+from api.app import _response_mode, app as rest_app, response_executor, settle_expired
 from starlette.applications import Starlette
 from starlette.routing import Mount
 from mcp_server.server import (mcp, seclog_health, seclog_query_logs,
@@ -46,11 +48,35 @@ mcp.settings.streamable_http_path = "/"
 mcp.settings.stateless_http = True
 
 
+async def _sweep_loop(stop: asyncio.Event, interval: int) -> None:
+    """启动时补结算停机期间到期的动作。文件读写和通知在工作线程中完成。"""
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(settle_expired)
+        except Exception:
+            logging.getLogger(__name__).exception("处置到期结算失败，下轮重试")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval)
+        except asyncio.TimeoutError:
+            continue
+
+
 @asynccontextmanager
 async def lifespan(app):
     async with mcp.session_manager.run():
         async with investigation_mcp.session_manager.run():
-            yield
+            interval = (
+                response_executor.load_policy()["sweep_seconds"]
+                if _response_mode() == "enforced" else 0
+            )
+            stop = asyncio.Event()
+            task = asyncio.create_task(_sweep_loop(stop, interval)) if interval else None
+            try:
+                yield
+            finally:
+                stop.set()
+                if task:
+                    await task
 
 
 app = Starlette(lifespan=lifespan, routes=[

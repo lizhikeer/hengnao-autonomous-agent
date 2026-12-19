@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
 import socket
 import struct
 import threading
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
@@ -128,7 +127,8 @@ def test_target_returns_403_429_200_and_recovers_after_expiry(tmp_path):
     assert receipt["effect_verification"]["passed"] is True
     assert receipt["business_impact"]["passed"] is True
     assert receipt["blocked_retries"] == 1
-    assert "攻击停止" in receipt["summary"]
+    assert receipt["business_impact"]["normal_successes"] == 2
+    assert "403" in receipt["summary"]
 
     # 到期 sweep 后目标立即恢复 200（自动自愈）
     later = base + timedelta(minutes=1441)
@@ -180,6 +180,64 @@ def test_rate_limit_action_post_check_passes(tmp_path):
     )
     assert receipt["passed"] is True
     assert receipt["blocked_retries"] == 1
+
+
+def test_check_needs_both_visitors_and_excludes_future_and_recovery(tmp_path):
+    base = datetime(2026, 12, 17, 10, tzinfo=timezone.utc)
+    action = _approve_block(BLOCK_ATTACKER, base)["action_id"]
+    path = tmp_path / "visits.log"
+
+    def visit(ip, status, minutes):
+        line = lab_target.format_access_log(
+            remote_ip=ip, method="GET", target="/", status=status, bytes_sent=12,
+            now=base + timedelta(minutes=minutes),
+        )
+        lab_target.append_access_log(line, path)
+
+    def check(minutes):
+        return post_check.run_target_post_check(
+            action, log_path=path, now=base + timedelta(minutes=minutes)
+        )
+
+    assert not check(1)["passed"]
+    visit(BLOCK_ATTACKER, 403, 2)
+    visit(NORMAL, 200, 4)
+    assert not check(3)["passed"]
+    visit(BLOCK_ATTACKER, 200, 1441)
+    assert check(1442)["passed"]
+    visit(NORMAL, 429, 6)
+    assert not check(7)["business_impact"]["passed"]
+    visit(BLOCK_ATTACKER, 429, 7)
+    assert not check(8)["effect_verification"]["passed"]
+
+
+def test_service_reconciles_expired_actions_once_on_start(monkeypatch):
+    from api import app as api_app
+    from api import service
+
+    base = datetime.now(timezone.utc) - timedelta(days=2)
+    action = _approve_block(BLOCK_ATTACKER, base)["action_id"]
+    notifications = []
+    monkeypatch.setattr(api_app, "_safe_notify", lambda event, payload: notifications.append(event))
+    assert rx.load_policy()["sweep_seconds"] == 300
+
+    async def run():
+        stop = asyncio.Event()
+        task = asyncio.create_task(service._sweep_loop(stop, 300))
+        try:
+            for _ in range(100):
+                if notifications:
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
+    assert notifications == ["revoked"]
+    assert api_app.settle_expired().count == 0
+    assert rx.list_actions()[0]["action_id"] == action
+    assert rx.list_actions()[0]["lifecycle"] == rx.REVOKED
 
 
 def test_post_check_fails_if_target_bypasses_enforcement(tmp_path):
