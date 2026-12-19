@@ -77,6 +77,19 @@ python scripts/eval_knowledge_retrieval.py
 
 NAS 配置使用 `docker/docker-compose.yml` 叠加 `docker/knowledge.compose.yml`。在宿主机指定 `BGE_HOST_PATH` 为 small 权重目录，API 容器只读挂载模型并通过卷保存 SQLite，向量使用现有 Qdrant 服务。容器内同样运行上述管理命令。
 
+**恢复 BGE 检索**。若巡检返回 503 并提示模型加载失败，先核对项目根目录 `.env` 的 `BGE_HOST_PATH`。该目录下应直接包含 `config.json`、`modules.json`、`1_Pooling/`、分词器和权重文件。确认待审批单已处理后，在仓库根目录执行。预检失败会保留原容器。
+
+~~~sh
+(
+  set -e
+  compose() { docker compose --env-file .env -f docker/docker-compose.yml -f docker/knowledge.compose.yml "$@"; }
+  compose build api
+  compose run --rm --no-deps -T api python -m src.knowledge.model_check
+  compose up -d --wait --no-deps --no-build --force-recreate api
+  compose exec -T api python scripts/ops/pre_demo_check.py --url http://127.0.0.1:8000
+)
+~~~
+
 部署后运行 `python scripts/eval_knowledge_retrieval.py --url https://主机:端口`。脚本用两个独立调查编号依次查询日志和知识，检查真实混合检索标识、跨阶段召回、错题正文和同案排除。
 
 需要 JSON 同步报告时，用 `scripts/ops/sync_knowledge_index.py --manifest data/case_memories/manifest.json --output work/case-sync.json` 暂存该清单。发布时附加 `--approve-by 审核人标识`，报告记录实际发布数和检索验证结果。词面降级模式只使用知识卡。

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .config import MODEL_ID, VECTOR_SIZE
+from .model_check import check_model_files
 
 QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
 
@@ -48,6 +49,8 @@ class BGEEncoder:
 
     def __init__(self, model_path: str = MODEL_ID, *, model: Any = None) -> None:
         if model is None:
+            if model_path != MODEL_ID:
+                check_model_files(Path(model_path))
             from sentence_transformers import SentenceTransformer
 
             try:

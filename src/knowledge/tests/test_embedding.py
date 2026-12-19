@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ import pytest
 from src.knowledge.config import PROJECT_ROOT, KnowledgeConfig
 from src.knowledge.embedding import QUERY_PREFIX, BGEEncoder
 from src.knowledge.loader import SourceManifest
+from src.knowledge.model_check import ModelMountError, check_model_files
 from src.knowledge.search import KnowledgeService
 
 
@@ -47,6 +49,25 @@ class ModelStub:
     def encode(self, texts, **kwargs):
         self.inputs.extend(texts)
         return np.ones((len(texts), 512))
+
+
+def test_empty_or_incomplete_mount_fails_before_loading_transformers(tmp_path):
+    with pytest.raises(ModelMountError, match="config.json"):
+        BGEEncoder(str(tmp_path))
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    with pytest.raises(ModelMountError, match="结构不符"):
+        check_model_files(tmp_path)
+    config.write_text(
+        json.dumps({"model_type": "bert", "hidden_size": 512, "num_hidden_layers": 4}),
+        encoding="utf-8",
+    )
+    (tmp_path / "1_Pooling").mkdir()
+    for name in ("modules.json", "1_Pooling/config.json", "model.safetensors", "vocab.txt"):
+        with pytest.raises(ModelMountError, match=name):
+            check_model_files(tmp_path)
+        (tmp_path / name).write_bytes(b"test-only")
+    check_model_files(tmp_path)
 
 
 def test_encoder_prefix_length_and_normalization():
