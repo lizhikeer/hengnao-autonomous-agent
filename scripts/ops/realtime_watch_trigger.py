@@ -35,7 +35,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import unquote
@@ -246,7 +246,8 @@ def _run_clickhouse_ingest(records: list[dict[str, Any]], project_root: Path) ->
             ],
             cwd=str(project_root),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             timeout=120,
         )
         if completed.returncode != 0:
@@ -283,7 +284,8 @@ def run_detection(records: list[dict[str, Any]], project_root: Path) -> list[dic
             ],
             cwd=str(project_root),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             timeout=120,
         )
         if completed.returncode != 0:
@@ -369,6 +371,26 @@ def build_alert(
     }
 
 
+def investigation_input(alert: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
+    """按入库后的来源与事件时间组装恒脑只读输入，不把规则初筛结论当作模型答案。"""
+    stamps = [
+        datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
+        for row in records if row["log_id"] in alert["evidence_log_ids"]
+    ]
+    if not stamps:
+        raise ValueError("告警缺少对应日志时间")
+    return {
+        "case_id": alert["case_id"],
+        "src_ip": mask_external_ip(alert["attacker_ip"]),
+        "asset_id": alert["victim_asset"],
+        "time_start": _utc_iso(min(stamps) - timedelta(minutes=15)),
+        "time_end": _utc_iso(max(stamps) + timedelta(minutes=15)),
+        "run_mode": "evaluation",
+        "evidence_log_ids": alert["evidence_log_ids"],
+        "summary": "靶机访问异常。来源按入库规则脱敏，请按证据编号核对，避免混入同网段其他访客。",
+    }
+
+
 def openapi_config(env: Optional[dict[str, str]] = None) -> Optional[dict[str, str]]:
     values = env if env is not None else os.environ
     base = str(
@@ -432,6 +454,7 @@ def post_to_hengnao(
 def write_pending_ticket(
     alert: dict[str, Any],
     *,
+    investigation: Optional[dict[str, Any]] = None,
     state_dir: Optional[Path] = None,
     now: Optional[datetime] = None,
 ) -> dict[str, Any]:
@@ -444,6 +467,7 @@ def write_pending_ticket(
         "status": "pending",
         "source": "realtime_watch_trigger",
         "alert": alert,
+        "investigation": investigation,
     }
     path = directory / "pending_tickets.jsonl"
     with path.open("a", encoding="utf-8") as handle:
@@ -477,6 +501,7 @@ def print_highlighted_alert(alert: dict[str, Any], stream: Any = None) -> None:
 def dispatch_alert(
     alert: dict[str, Any],
     *,
+    investigation: Optional[dict[str, Any]] = None,
     env: Optional[dict[str, str]] = None,
     state_dir: Optional[Path] = None,
     now: Optional[datetime] = None,
@@ -486,12 +511,12 @@ def dispatch_alert(
     config = openapi_config(env)
     openapi_error = ""
     if config is not None:
-        result = post_to_hengnao(alert, config, opener=opener)
+        result = post_to_hengnao(investigation or alert, config, opener=opener)
         if result["status"] == "sent":
             return {"route": "openapi", "openapi": result}
         openapi_error = json.dumps(result, ensure_ascii=False)[:300]
 
-    ticket = write_pending_ticket(alert, state_dir=state_dir, now=now)
+    ticket = write_pending_ticket(alert, investigation=investigation, state_dir=state_dir, now=now)
     notification = send_alert_notification(alert)
     print_highlighted_alert(alert)
     output: dict[str, Any] = {
@@ -553,12 +578,30 @@ def process_once(
     anomalies = detector(records) if detector is not None else run_detection(records, project_root)
     high = [item for item in anomalies if is_high_suspicion(item)]
     summary.update(anomalies=len(anomalies), high_suspicion=len(high))
-    if high:
-        alert = build_alert(high, records, asset_id=asset_id, now=now)
-        summary["alert"] = alert
-        summary["dispatch"] = dispatch_alert(
-            alert, env=env, state_dir=state_file.parent, now=now
+    # 同轮可能有多个来源。各自保留独立案件和证据，避免正常访客被归入最高风险事件。
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    by_id = {row["log_id"]: row["src_ip"] for row in records}
+    for item in high:
+        source = item.get("src_ip") or (item.get("evidence") or {}).get("src_ip")
+        if not source:
+            sources = {by_id[k] for k in item.get("related_event_ids", []) if k in by_id}
+            if len(sources) == 1:
+                source = sources.pop()
+        if not source or source not in by_id.values():
+            raise ValueError("高风险线索缺少可关联的来源地址")
+        grouped.setdefault(source, []).append(item)
+    summary["investigations"] = []
+    for source, findings in grouped.items():
+        related = [row for row in records if row["src_ip"] == source]
+        alert = build_alert(findings, related, asset_id=asset_id, now=now)
+        alert["case_id"] += "-" + uuid.uuid4().hex[:8]
+        investigation = investigation_input(alert, related)
+        dispatch = dispatch_alert(
+            alert, investigation=investigation, env=env, state_dir=state_file.parent, now=now
         )
+        summary["investigations"].append({"input": investigation, "dispatch": dispatch})
+        if summary["alert"] is None:
+            summary.update(alert=alert, dispatch=dispatch)
     state["offset"] = new_offset
     state["last_polled_at"] = summary["checked_at"]
     _save_state(state_file, state)

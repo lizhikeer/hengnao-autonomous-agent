@@ -237,6 +237,39 @@ def test_process_once_with_real_detect_clues_triggers_alert(tmp_path):
     assert summary["dispatch"]["route"] == "fallback"
 
 
+def test_watch_separates_sources_and_supplies_read_only_workflow_inputs(tmp_path, monkeypatch):
+    log = tmp_path / "visits.log"
+    log.write_text("\n".join(_line(ip, "/") for ip in (EXTERNAL, INTERNAL, "127.0.0.1")) + "\n",
+                   encoding="utf-8")
+    sent = []
+
+    def capture(payload, config, **kwargs):
+        sent.append(payload)
+        return {"status": "sent"}
+
+    def detect(records):
+        return [
+            {"src_ip": r["src_ip"], "attack_type": "Scan", "risk_level": "high",
+             "related_event_ids": [item["log_id"] for item in records]}
+            for r in records[:2]
+        ]
+
+    monkeypatch.setattr(watch, "openapi_config", lambda env: {"agent_id": "test"})
+    monkeypatch.setattr(watch, "post_to_hengnao", capture)
+    watch.process_once(
+        log_file=log, state_file=tmp_path / "cursor.json", skip_clickhouse=True,
+        env={}, now=NOW, detector=detect,
+    )
+    assert len(sent) == 2 and sent[0]["case_id"] != sent[1]["case_id"]
+    assert [item["src_ip"] for item in sent] == [watch.mask_external_ip(EXTERNAL), INTERNAL]
+    for i, item in enumerate(sent, start=1):
+        assert item["evidence_log_ids"] == [f"LOG-20261217-{i:04d}"]
+        assert item["time_start"].startswith("2026-12-17T09:45:05")
+        assert item["time_end"].startswith("2026-12-17T10:15:05")
+        assert item["asset_id"] == "web-prod-01" and item["run_mode"] == "evaluation"
+        assert not {"trace_id", "is_malicious", "recommended_action"} & item.keys()
+
+
 class _FakeResponse:
     def __init__(self, payload: dict):
         self._raw = json.dumps(payload).encode("utf-8")

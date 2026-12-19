@@ -289,7 +289,14 @@ def load_policy(config_dir: Optional[Path] = None) -> Dict[str, Any]:
         "on_timeout": timeout_raw,
     }
 
+    lifecycle = policy_doc.get("lifecycle", {})
+    if not isinstance(lifecycle, dict) or not isinstance(lifecycle.get("auto_revoke", False), bool):
+        raise PolicyLoadError("lifecycle.auto_revoke 必须为布尔值")
+    minutes = lifecycle.get("check_interval_minutes", 5)
+    if type(minutes) is not int or minutes < 1:
+        raise PolicyLoadError("lifecycle.check_interval_minutes 必须为正整数")
     return {
+        "sweep_seconds": minutes * 60 if lifecycle.get("auto_revoke") else 0,
         "version": policy_doc.get("version"),
         "config_dir": str(base),
         "actions": actions,
@@ -899,7 +906,7 @@ def expire_pending(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """
     moment = now or _now()
     settled: List[Dict[str, Any]] = []
-    for order in _pending.values():
+    for order in list(_pending.values()):
         if order["status"] != PENDING_APPROVAL or moment < order["deadline_at"]:
             continue
         order.update(

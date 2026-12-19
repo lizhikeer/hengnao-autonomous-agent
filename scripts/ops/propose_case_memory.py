@@ -3,7 +3,7 @@
 
 输入：
     --trace  恒脑 V3 调查输出归档 JSON（11 字段：case_id / attack_type / evidence_log_ids / ...）
-    --review 人工复核纠偏 JSON（可含 disposition_receipt 处置回执字段）
+    --review 可选人工复核 JSON。省略时生成未核实草稿，不能直接发布。
     --receipt 可选：独立处置回执 JSON，合并进 review["disposition_receipt"]
 
 流程：
@@ -29,6 +29,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -39,9 +40,10 @@ for _path in (str(ROOT), str(ROOT / "src")):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from src.ai_engine.attack_types import VALID_CODES  # noqa: E402
 from src.ai_engine.redaction import redact_text  # noqa: E402
 from src.knowledge.loader import scenario_key, scenario_references  # noqa: E402
-from src.knowledge.schema import CardValidator, normalize_card, utc_now  # noqa: E402
+from src.knowledge.schema import CardValidator, canonical_hash, normalize_card, utc_now  # noqa: E402
 
 DEFAULT_HOLDOUT = tuple(f"CHAIN-CASE-{number:02d}" for number in range(13, 21))
 REPO_BLOB = "https://github.com/lizhikeer/hengnao-autonomous-agent/blob/main/"
@@ -71,10 +73,9 @@ def _utc_ms(value: Any) -> str:
                 moment = moment.replace(tzinfo=timezone.utc)
             moment = moment.astimezone(timezone.utc)
             return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
-        except ValueError:
-            pass
-    now = datetime.now(timezone.utc)
-    return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
+        except ValueError as exc:
+            raise ValueError("时间字段格式无效") from exc
+    raise ValueError("缺少时间字段")
 
 
 def _rel(path: Optional[Path], root: Path) -> str:
@@ -141,12 +142,9 @@ def holdout_guard_data(root: Path) -> tuple[set[str], set[str], list[str]]:
     excluded_raw: list[str] = []
     dataset_manifest = root / "data" / "full_chain_logs" / "dataset_manifest.json"
     if dataset_manifest.exists():
-        try:
-            document = json.loads(dataset_manifest.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            document = {}
+        document = json.loads(dataset_manifest.read_text(encoding="utf-8"))
         splits = document.get("splits") or {}
-        excluded_raw = list(splits.get("holdout_test") or []) or list(DEFAULT_HOLDOUT)
+        excluded_raw = [*DEFAULT_HOLDOUT, *(splits.get("holdout_test") or [])]
         holdout_cases = set(excluded_raw)
         for case in document.get("cases") or []:
             if not isinstance(case, dict):
@@ -154,26 +152,18 @@ def holdout_guard_data(root: Path) -> tuple[set[str], set[str], list[str]]:
             case_id = str(case.get("case_id") or "")
             if case_id in holdout_cases or case.get("split") in {"holdout_test", "holdout"}:
                 if case_id:
-                    holdout_cases.add(case_id)
-                for key in ("log_file", "truth_file"):
-                    relative = case.get(key)
-                    if not relative:
-                        continue
-                    for row in _iter_rows(root / relative):
-                        if row.get("log_id"):
-                            log_ids.add(str(row["log_id"]))
-                        for item in row.get("evidence_log_ids") or []:
-                            log_ids.add(str(item))
+                    excluded_raw.append(case_id)
+                # 只取日志编号，不需要读取独立评测答案。
+                rows = _iter_rows(root / case["log_file"])
+                if not rows or any(not row.get("log_id") for row in rows):
+                    raise ValueError("独立评测日志编号清单不完整，暂停生成候选")
+                log_ids.update(str(row["log_id"]) for row in rows)
     else:
         excluded_raw = list(DEFAULT_HOLDOUT)
     memory_manifest = root / "data" / "case_memories" / "manifest.json"
     if memory_manifest.exists():
-        try:
-            memory = json.loads(memory_manifest.read_text(encoding="utf-8"))
-            for item in memory.get("excluded_scenario_ids") or []:
-                excluded_raw.append(str(item))
-        except (OSError, json.JSONDecodeError):
-            pass
+        memory = json.loads(memory_manifest.read_text(encoding="utf-8"))
+        excluded_raw.extend(str(item) for item in memory.get("excluded_scenario_ids") or [])
     for item in excluded_raw or list(DEFAULT_HOLDOUT):
         scenario_ids.add(scenario_key(str(item)))
     return scenario_ids, log_ids, list(dict.fromkeys(excluded_raw))
@@ -190,16 +180,14 @@ def detect_holdout_contamination(
     text = json.dumps(payload, ensure_ascii=False, default=str)
     hits: list[str] = []
     for match in HOLDOUT_CASE_PATTERN.finditer(text):
-        key = scenario_key(match.group(0))
-        for holdout in scenario_ids:
-            if key == holdout or key.endswith(holdout):
-                hits.append(match.group(0))
-                break
+        hits.append(match.group(0))
+    hits.extend(sorted(scenario_references(payload) & scenario_ids))
+    upper = text.upper()
     for log_id in sorted(log_ids):
-        if log_id in text:
+        if log_id.upper() in upper:
             hits.append(log_id)
     for path in paths:
-        if path is not None and "holdout" in str(path).lower():
+        if path is not None and ("holdout" in str(path).lower() or HOLDOUT_CASE_PATTERN.search(path.name)):
             hits.append(str(path))
     return list(dict.fromkeys(hits))
 
@@ -213,7 +201,6 @@ def _snapshot_summary(row: dict[str, Any]) -> str:
         "dest_port",
         "action_or_method",
         "user",
-        "session_id",
         "uri_or_target",
         "payload_summary",
         "status_code",
@@ -266,12 +253,7 @@ def load_raw_logs(
             ]
     for path in candidates:
         rows = _iter_rows(path)
-        if rows and (
-            any(str(row.get("trace_id") or "").upper() == case_id.upper() for row in rows)
-            or path.name.lower().startswith(f"chain_case_{case_id[-2:].lower()}")
-        ):
-            return rows, _rel(path, root)
-        if rows and raw_logs is None and manifest_path.exists():
+        if any(scenario_key(str(row.get("trace_id") or "")) == scenario_key(case_id) for row in rows):
             return rows, _rel(path, root)
     raise ValueError(f"找不到案件 {case_id} 的原始证据日志，可用 --raw-logs 显式指定")
 
@@ -309,6 +291,33 @@ def _infer_card_type(review: dict[str, Any]) -> str:
     return "verified_error_revision" if has_error else "verified_correct_case"
 
 
+def _check_review(review: dict[str, Any], case_id: str) -> bool:
+    """调查结论、人工复核、实际处置分别取证。空复核或模拟回执不能证明调查正确。"""
+    receipt = review.get("disposition_receipt") or {}
+    origin = review.get("origin") or {}
+    verification = review.get("verification") or {}
+    labels = review.get("dimension_labels") or {}
+    for item in (review, receipt, origin, verification, labels):
+        if not isinstance(item, dict):
+            raise ValueError("复核、来源、维度和回执应为 JSON 对象")
+        if item.get("case_id") and item["case_id"] != case_id:
+            raise ValueError("复核或处置回执与调查编号不一致")
+    if receipt.get("mock") is True or receipt.get("executed") is False:
+        if review.get("response_result") in {"effective", "ineffective"}:
+            raise ValueError("模拟或未执行的回执不能确认实际处置效果")
+    if verification.get("method", "unverified") not in VERIFICATION_METHODS:
+        raise ValueError("不支持的复核方式")
+    return bool(
+        verification.get("method") in {"controlled_experiment", "human_evidence_review"}
+        and _nullable(verification.get("reference"))
+        and _nullable(review.get("title"))
+        and _nullable(review.get("final_judgement"))
+        and review.get("outcome") in {"confirmed_attack", "benign"}
+        and all(labels.get(key) in {"correct", "incorrect"} for key in ("diagnosis", "evidence"))
+        and labels.get("response") in {"correct", "incorrect", "not_applicable"}
+    )
+
+
 def _next_card_id(root: Path, output_dir: Path) -> str:
     existing: set[str] = set()
     for directory in (root / "data" / "case_memories", output_dir):
@@ -338,38 +347,60 @@ def build_card(
     case_id = str(trace.get("case_id") or trace.get("trace_id") or review.get("case_id") or "").strip()
     if not case_id:
         raise ValueError("调查输出缺少 case_id / trace_id")
-    trace_id = str(trace.get("trace_id") or case_id).strip()
+    confirmed = _check_review(review, case_id)
+    trace_id = str(trace.get("trace_id") or review.get("trace_id") or case_id).strip()
     tenant_id = str(review.get("tenant_id") or os.getenv("KNOWLEDGE_TENANT_ID", "default")).strip() or "default"
     split = str(dataset_split or review.get("dataset_split") or "development").strip()
     if split not in {"development", "production"}:
         raise ValueError("案例卡 dataset_split 只能是 development 或 production")
 
-    rows, raw_rel = load_raw_logs(root, case_id=case_id, raw_logs=raw_logs)
-    raw_map = {str(row.get("log_id") or ""): row for row in rows if row.get("log_id")}
+    rows, raw_rel = load_raw_logs(root, case_id=trace_id, raw_logs=raw_logs)
     evidence_ids_raw = review.get("evidence_log_ids") or trace.get("evidence_log_ids") or []
-    evidence_ids = [str(item).strip() for item in evidence_ids_raw if str(item).strip()]
-    if not evidence_ids:
+    if not isinstance(evidence_ids_raw, list) or not evidence_ids_raw:
         raise ValueError("调查输出与复核均未提供 evidence_log_ids，无法生成案例证据")
+    evidence_ids = list(dict.fromkeys(str(item).strip() for item in evidence_ids_raw))
+    raw_map = {}
+    for row in rows:
+        log_id = row.get("log_id")
+        if not log_id or log_id not in evidence_ids:
+            continue
+        if log_id in raw_map:
+            raise ValueError("原始日志存在重复证据编号")
+        if scenario_key(str(row.get("trace_id") or "")) != scenario_key(trace_id):
+            raise ValueError("引用证据来自其他日志链")
+        raw_map[log_id] = row
     missing = [log_id for log_id in evidence_ids if log_id not in raw_map]
     if missing:
         raise ValueError(f"证据日志不在原始日志中：{', '.join(missing[:8])}")
 
     card_type = _infer_card_type(review)
     attack_type = _text(trace.get("attack_type") or review.get("attack_type"), "unknown_attack")
-    attack_category = _text(review.get("attack_category") or trace.get("attack_type"), attack_type)
-    recommended_action = _text(trace.get("recommended_action"), "block_ip_short_term")
-    outcome = str(review.get("outcome") or ("confirmed_attack" if trace.get("is_malicious") else "benign"))
+    category = _text(review.get("attack_category"), attack_type)
+    known = {code.lower(): code for code in VALID_CODES}
+    categories = list(dict.fromkeys(
+        known.get(part.lower(), part) for part in category.split("_After_") if part
+    ))
+    attack_category = categories[0] if categories else "unknown_attack"
+    recommended_action = _text(review.get("recommended_action") or trace.get("recommended_action"), "none")
+    outcome = str(review.get("outcome") or "inconclusive")
     if outcome not in OUTCOME_VALUES:
         raise ValueError(f"review.outcome 非法：{outcome}")
     risk_level = str(review.get("risk_level") or trace.get("risk_level") or "medium").lower()
     if risk_level not in RISK_VALUES:
         raise ValueError(f"risk_level 非法：{risk_level}")
-    recommended_action = str(recommended_action)
+    if outcome != "confirmed_attack" or (
+        (review.get("dimension_labels") or {}).get("response") == "incorrect"
+        and not review.get("recommended_action")
+    ):
+        recommended_action = "none"
 
     now = utc_now()
     trace_rel = _rel(trace_path, root)
     review_rel = _rel(review_path, root)
     observed_logs = [raw_map[log_id] for log_id in evidence_ids]
+    hits = detect_holdout_contamination(observed_logs, root=root)
+    if hits:
+        raise HoldoutContaminationError(hits)
     log_sources = sorted(
         {str(row.get("log_source") or "") for row in observed_logs if row.get("log_source")}
     )
@@ -379,8 +410,10 @@ def build_card(
         row = raw_map[log_id]
         suffix = log_id.rsplit("-", 1)[-1][-4:]
         evidence_id = f"E{suffix}" if suffix.isdigit() else f"E{index:04d}"
-        if evidence_id in used_ids:
-            evidence_id = f"E{index:04d}"
+        fallback = index
+        while evidence_id in used_ids:
+            evidence_id = f"E{fallback:04d}"
+            fallback += 1
         used_ids.add(evidence_id)
         summary = _snapshot_summary(row)
         evidence_refs.append(
@@ -419,16 +452,14 @@ def build_card(
             "accessed_at": now,
         },
     ]
+    if review_path is None:
+        default_sources = [item for item in default_sources if item["source_id"] != "SRC-REVIEW"]
     sources = review.get("sources") if isinstance(review.get("sources"), list) and review.get("sources") else default_sources
     source_ids = [str(item.get("source_id")) for item in sources if isinstance(item, dict) and item.get("source_id")]
 
-    title = _text(review.get("title"), f"{attack_type} 调查结论与人工复核")
+    title = _text(review.get("title"), f"{case_id} 待核实的 {attack_type} 调查记录")
     final_judgement = _text(
-        review.get("final_judgement")
-        or review.get("error_revision_note")
-        or review.get("error_reason")
-        or trace.get("attack_chain_summary"),
-        f"{case_id} 经人工复核确认的调查结论",
+        review.get("final_judgement"), "待复核调查结论及支持证据",
     )
     summary = _text(review.get("summary"), final_judgement[:400])
     investigation_goal = _text(
@@ -473,11 +504,7 @@ def build_card(
     )
     lessons = _string_list(review.get("lessons"), [final_judgement])
 
-    default_labels = (
-        {"diagnosis": "correct", "evidence": "correct", "response": "not_applicable"}
-        if card_type == "verified_correct_case"
-        else {"diagnosis": "incorrect", "evidence": "incorrect", "response": "not_applicable"}
-    )
+    default_labels = dict.fromkeys(("diagnosis", "evidence", "response"), "unknown")
     dimension_labels = {**default_labels, **(review.get("dimension_labels") or {})}
     for key in ("diagnosis", "evidence", "response"):
         if dimension_labels.get(key) not in DIMENSION_VALUES:
@@ -557,14 +584,11 @@ def build_card(
             }
         ]
     verification = review.get("verification")
-    if not isinstance(verification, dict) or verification.get("method") not in VERIFICATION_METHODS:
+    if not confirmed:
         verification = {
-            "method": "human_evidence_review",
-            "reference": _repo_uri(review_rel) if review_path is not None else None,
-            "notes": _text(
-                review.get("verification_notes"),
-                "人工逐条核对调查输出、原始日志与处置回执后生成候选案例卡；发布前须由管理员批准。",
-            ),
+            "method": "unverified",
+            "reference": None,
+            "notes": "待补充复核依据、题目、结论、事件性质和三项判断。",
         }
     else:
         verification = {
@@ -572,18 +596,19 @@ def build_card(
             "reference": _nullable(verification.get("reference")),
             "notes": _text(verification.get("notes"), "人工复核生成"),
         }
-    response_result = str(review.get("response_result") or "not_executed")
+    receipt = review.get("disposition_receipt") or {}
+    simulated = receipt.get("mock") is True or receipt.get("executed") is False
+    response_result = str(review.get("response_result") or ("not_executed" if simulated else "unknown"))
     if response_result not in RESPONSE_RESULTS:
         raise ValueError(f"response_result 非法：{response_result}")
     response_summary = _text(
         review.get("response_summary"),
-        review.get("response_summary")
-        or f"推荐动作 {recommended_action}；处置需人工审批后按策略执行，到期自动解除。",
+        "模拟回执或未执行，实际效果待核实。" if simulated else "处置效果待核实。",
     )
     origin_raw = review.get("origin") if isinstance(review.get("origin"), dict) else {}
-    scenario_ids = [str(item).strip() for item in (origin_raw.get("scenario_ids") or [case_id]) if str(item).strip()]
-    if not scenario_ids:
-        scenario_ids = [case_id]
+    if origin_raw.get("trace_id") and origin_raw["trace_id"] != trace_id:
+        raise ValueError("复核来源与实际日志链不一致")
+    scenario_ids = list(dict.fromkeys([trace_id, *(origin_raw.get("scenario_ids") or [])]))
     origin = {
         "case_id": str(origin_raw.get("case_id") or case_id),
         "investigation_id": str(origin_raw.get("investigation_id") or review.get("investigation_id") or case_id),
@@ -611,6 +636,7 @@ def build_card(
         "analysis_rules": analysis_rules,
         "applicability_limits": applicability_limits,
         "attack_category": attack_category,
+        "related_attack_categories": categories[1:],
         "mitre_id": review.get("mitre_id") or None,
         "applicable_log_sources": log_sources,
         "keywords": keywords,
@@ -637,7 +663,7 @@ def build_card(
             "symptom_summary": title,
             "environment_summary": _text(
                 review.get("environment_summary"),
-                f"案件 {case_id} 的恒脑 V3 调查输出归档与人工复核/处置回执。",
+                f"案件 {case_id} 的恒脑 V3 调查输出归档。",
             ),
             "investigation_summary": investigation_steps,
             "original_judgement": original_judgement,
@@ -663,7 +689,11 @@ def build_card(
         raise HoldoutContaminationError(leaked)
 
     normalized = normalize_card(card, tenant_id=tenant_id)
-    CardValidator().validate(normalized)
+    validator = CardValidator()
+    validator.validate(normalized)
+    if confirmed:
+        # 审核态有额外条件。预检只验证副本，写出的卡始终待审。
+        validator.validate(normalize_card(normalized, tenant_id=tenant_id, reviewed_by="preflight"))
     return normalized, chosen_card_id
 
 
@@ -674,38 +704,76 @@ def write_pending_card(
     output_dir: Optional[Path] = None,
 ) -> dict[str, Any]:
     target_dir = Path(output_dir) if output_dir is not None else root / "data" / "case_memories_pending"
-    if not target_dir.resolve().is_relative_to(Path(root).resolve()):
+    target_dir = target_dir.resolve()
+    if not target_dir.is_relative_to(Path(root).resolve()):
         raise ValueError("候选案例卡待审区必须位于项目根目录内，便于管理员通过来源清单受控导入")
+    if target_dir == root.resolve() or any(
+        target_dir.is_relative_to((root / "data" / name).resolve())
+        for name in ("case_memories", "knowledge_cards", "full_chain_logs", "agent_traces")
+    ):
+        raise ValueError("必须使用独立待审区")
+    if not re.fullmatch(r"MEM-[a-zA-Z0-9_-]{1,96}", card["card_id"]):
+        raise ValueError("候选编号须以 MEM- 开头，仅使用字母、数字、下划线和连字符")
     target_dir.mkdir(parents=True, exist_ok=True)
-    path = target_dir / f"{card['card_id']}.json"
-    content = json.dumps(card, ensure_ascii=False, indent=2) + "\n"
-    path.write_text(content, encoding="utf-8")
-    sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    # 并发提交时只能有一个写者读取并替换清单。其他进程保留原始调查记录供重试。
+    lock = target_dir / ".proposal.lock"
+    with lock.open("x", encoding="utf-8"):
+        pass
+    try:
+        return _persist_candidate(card, root, target_dir)
+    finally:
+        lock.unlink(missing_ok=True)
 
+
+def _persist_candidate(card: dict[str, Any], root: Path, target_dir: Path) -> dict[str, Any]:
+    path = target_dir / f"{card['card_id']}.json"
     manifest_path = target_dir / "manifest.json"
+    if manifest_path.is_symlink():
+        raise ValueError("待审清单不能是符号链接")
     _, _, excluded_raw = holdout_guard_data(root)
     if manifest_path.exists():
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            manifest = {}
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+            raise ValueError("待审清单格式错误")
     else:
         manifest = {}
     manifest.setdefault("version", 1)
     manifest["excluded_scenario_ids"] = excluded_raw
     files = manifest.setdefault("files", {})
-    try:
-        relative = path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        relative = path.name
+    relative = path.relative_to(root.resolve()).as_posix()
+    if path.exists() or relative in files:
+        raise ValueError("待审编号已存在，请另选编号，保留原始记录")
+    # 重跑时有效期起点和自动生成的来源访问时间会改变，去重时只比较实际案例内容。
+    stable = {**card, "valid_from": None}
+    stable["sources"] = [{**source, "accessed_at": None} for source in card["sources"]]
+    fingerprint = canonical_hash(stable)
+    for record in files.values():
+        if record.get("tenant_id") == card["tenant_id"] and record.get("content_hash") == fingerprint:
+            raise ValueError(f"相同内容已在待审清单中：{record['card_ids'][0]}")
+    content = (json.dumps(card, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    sha256 = hashlib.sha256(content).hexdigest()
     files[relative] = {
+        "content_hash": fingerprint,
         "tenant_id": card["tenant_id"],
         "dataset_split": card["dataset_split"],
         "card_ids": [card["card_id"]],
         "scenario_ids": list(card["origin"]["scenario_ids"]),
         "sha256": sha256,
     }
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with path.open("xb") as stream:
+        stream.write(content)
+    # 清单写完再原子替换，避免审核端读到半份 JSON。
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=target_dir, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+        temporary.replace(manifest_path)
+    except OSError:
+        path.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        raise
     return {
         "card_id": card["card_id"],
         "version": card["version"],
@@ -720,7 +788,7 @@ def write_pending_card(
 
 def propose_case_memory(
     trace_path: Path,
-    review_path: Path,
+    review_path: Optional[Path] = None,
     *,
     root: Path,
     receipt_path: Optional[Path] = None,
@@ -731,7 +799,7 @@ def propose_case_memory(
     dataset_split: Optional[str] = None,
 ) -> dict[str, Any]:
     trace = json.loads(Path(trace_path).read_text(encoding="utf-8"))
-    review = json.loads(Path(review_path).read_text(encoding="utf-8"))
+    review = json.loads(Path(review_path).read_text(encoding="utf-8")) if review_path else {}
     if not isinstance(trace, dict) or not isinstance(review, dict):
         raise ValueError("trace 与 review 必须是 JSON 对象")
     if receipt_path is not None:
@@ -746,7 +814,7 @@ def propose_case_memory(
     )
     if hits:
         raise HoldoutContaminationError(hits)
-    card, chosen_card_id = build_card(
+    card, _ = build_card(
         trace,
         review,
         root=root,
@@ -759,22 +827,23 @@ def propose_case_memory(
         review_path=review_path,
     )
     report = write_pending_card(card, root=root, output_dir=output_dir)
-    output_rel = Path(report["card_path"]).parent
-    try:
-        output_rel = output_rel.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        pass
-    report["approve_command"] = (
-        f"python scripts/ingest_knowledge.py ingest --library case_memories "
-        f"--input {output_rel} --manifest {output_rel}/manifest.json --approve-by <审核人>"
-    )
+    # 仅对本次复核的单张卡展示审批命令，禁止顺带发布同目录的其他候选。
+    ready = card["case_details"]["verification"]["method"] != "unverified"
+    report["ready_for_approval"] = ready
+    if ready:
+        relative = report["relative_card_path"]
+        manifest = Path(relative).with_name("manifest.json").as_posix()
+        report["approve_command"] = (
+            'python scripts/ingest_knowledge.py ingest --library case_memories '
+            f'--input "{relative}" --manifest "{manifest}" --approve-by 审核人标识'
+        )
     return report
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="候选案例卡生成（pending 隔离 + 盲测门禁）")
     parser.add_argument("--trace", type=Path, required=True, help="恒脑 V3 调查输出归档 JSON")
-    parser.add_argument("--review", type=Path, required=True, help="人工复核纠偏 JSON")
+    parser.add_argument("--review", type=Path, help="人工复核 JSON，省略时只生成未核实草稿")
     parser.add_argument("--receipt", type=Path, default=None, help="可选：独立处置回执 JSON")
     parser.add_argument("--raw-logs", type=Path, default=None, help="可选：原始日志文件/目录")
     parser.add_argument("--card-id", default=None)

@@ -173,7 +173,7 @@ docker exec seclog-clickhouse clickhouse-client --user seclog --password "$PW" \
 
 ```bash
 cd ~/seclog/docker
-docker compose --env-file ../.env up -d --no-build lab-target lab-watch
+docker compose --env-file ../.env up -d --no-build --no-deps lab-target lab-watch
 docker logs -f seclog-lab-watch
 docker exec seclog-lab-target tail -f /app/data/state/lab_target_access.log
 
