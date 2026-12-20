@@ -32,7 +32,7 @@ _SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-from ai_engine.redaction import redact_text
+from ai_engine.redaction import redact_text  # noqa: E402
 from ai_engine import attack_types  # noqa: E402
 from ai_engine import behavior_rules  # noqa: E402
 from ai_engine.results_schema import AgentResults, build_insufficient_evidence  # noqa: E402
@@ -1154,8 +1154,10 @@ class InvestigationSession:
 
     def _focus_time(self) -> Optional[str]:
         """被调查行为的代表时间：最后一条非 benign 日志，否则最后一条日志。"""
-        suspicious = [l for l in self.logs if self._stage_of(l) != "benign" and l.get("timestamp")]
-        pool = suspicious or [l for l in self.logs if l.get("timestamp")]
+        suspicious = [
+            row for row in self.logs if self._stage_of(row) != "benign" and row.get("timestamp")
+        ]
+        pool = suspicious or [row for row in self.logs if row.get("timestamp")]
         return pool[-1]["timestamp"] if pool else None
 
     def _build_non_attack(
@@ -1823,7 +1825,7 @@ class InvestigationSession:
             "risk_level": {
                 "value": risk,
                 "rule": risk_rule,
-                "log_ids": sorted(str(l["log_id"]) for l in risk_pool if l.get("log_id")),
+                "log_ids": sorted(str(row["log_id"]) for row in risk_pool if row.get("log_id")),
             },
             "attacker_ip": {
                 # 与 AgentResults 口径一致：定位不到就是 unknown
@@ -1844,7 +1846,10 @@ class InvestigationSession:
         if not self._guess_attacker_ip(facts) and facts["has_attack"]:
             missing.append("处置目标未能定位，交人工复核，不建议封禁")
         times = [log.get("timestamp") for log in facts["attack"]]
-        if len(facts.get("kinds", [])) > 1 and (len(set(times)) < len(times) or any(len(kinds) > 1 for kinds in facts["log_kinds"].values())):
+        if len(set(facts.get("kinds", []))) > 1 and (
+            len(set(times)) < len(times)
+            or any(len(kinds) > 1 for kinds in facts["log_kinds"].values())
+        ):
             missing.append("部分分类同时命中，时序不确定；主分类外的类别保留在 conclusion_basis")
         if facts["has_attack"]:
             if action == "none":

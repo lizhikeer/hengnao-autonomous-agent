@@ -246,11 +246,13 @@ class TargetApp:
         asset_id: Optional[str] = None,
         now_fn: Optional[Callable[[], datetime]] = None,
         actions_fn: Optional[Callable[[datetime], List[Dict[str, Any]]]] = None,
+        missing_prefix: Optional[str] = None,
     ) -> None:
         self.access_log = Path(access_log) if access_log is not None else log_path()
         self.asset_id = (asset_id or os.getenv("LAB_TARGET_ASSET_ID", "web-prod-01")).strip()
         self._now = now_fn or _now
         self._actions_fn = actions_fn
+        self._missing_prefix = missing_prefix
 
     def _actions(self, moment: datetime) -> List[Dict[str, Any]]:
         if self._actions_fn is not None:
@@ -280,6 +282,9 @@ class TargetApp:
             remote_ip, actions=self._actions(moment), now=moment
         )
         status, content_type, text = render_page(decision, target, self.asset_id)
+        # 隔离演练以无业务数据的虚构路径产生真实 404，封禁或限速仍优先执行。
+        if status == NORMAL_STATUS and self._missing_prefix and path_only.startswith(self._missing_prefix):
+            status, content_type, text = 404, "text/plain", "Not Found"
         payload = text.encode("utf-8")
         user = str(request_headers.get("x-lab-user") or "-")
         if user == "-" and "?" in str(target):

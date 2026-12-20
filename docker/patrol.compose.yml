@@ -1,0 +1,43 @@
+# 独立运行。只挂载演练程序、只读模型及专用实验卷，不共享正式库和执行台账。
+services:
+  patrol:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    container_name: seclog-patrol
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    mem_limit: 2g
+    cpus: 2
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    environment:
+      BGE_MODEL_PATH: /app/models/bge-small-zh-v1.5
+      OMP_NUM_THREADS: "2"
+      HF_HUB_OFFLINE: "1"
+      TOKENIZERS_PARALLELISM: "false"
+    volumes:
+      - type: bind
+        source: ${BGE_HOST_PATH:?set BGE_HOST_PATH to the model directory}
+        target: /app/models/bge-small-zh-v1.5
+        read_only: true
+        bind:
+          create_host_path: false
+      - ../scripts:/app/scripts:ro
+      - ../src/knowledge/text.py:/app/src/knowledge/text.py:ro
+      - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - patrol_data:/app/work
+    command: ["python", "-u", "scripts/ops/patrol_lab.py", "serve"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18083/healthz',timeout=2).close()"]
+      start_period: 120s
+      interval: 10s
+      timeout: 4s
+      retries: 3
+volumes:
+  patrol_data:

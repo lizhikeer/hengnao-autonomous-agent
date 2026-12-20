@@ -1,0 +1,94 @@
+"""隔离靶机的跨轮巡检、来源归属、授权边界与实际回执校验。"""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from scripts.ops import patrol_lab as lab
+from src.knowledge.text import expand_query
+
+
+class RetrievalFixture:
+    def search(self, query, *, top_k, filters):
+        assert filters["exclude_scenario_ids"]
+        return [{"card_id": "test-only", "investigation_steps": []}]
+
+
+def test_missing_page_terms_only_expand_relevant_queries():
+    question = "同一 IP 请求很多不存在的页面"
+    assert "目录扫描" in expand_query(question)
+    assert expand_query(question, category="Brute_Force") == question
+    for text in ("单个页面不存在", "大量登录失败", "偶发 404"):
+        assert expand_query(text) == text
+
+
+def test_same_error_count_different_behavior(tmp_path, monkeypatch):
+    monkeypatch.setattr(lab, "DATA", tmp_path)
+    # configure 会重写这三个变量。预先登记原值，测试结束后恢复主项目的 30 分钟策略。
+    for key in ("SECLOG_STATE_DIR", "SECLOG_RESPONSE_DB", "SECLOG_CONFIG_DIR"):
+        monkeypatch.setenv(key, "")
+    lab.configure()
+    path = tmp_path / "access.log"
+    target = lab.lab_target.TargetApp(access_log=path, missing_prefix="/fictional/")
+    source = "127.0.0.9"
+    control = "127.0.0.8"
+    state = {}
+    for i in range(5):
+        assert target.handle("GET", f"/fictional/{i}", source)[0] == 404
+        assert target.handle("GET", "/fictional/reload", control)[0] == 404
+        if i == 2:
+            lab.patrol(RetrievalFixture(), state, path)
+            assert not lab.executor.list_actions()
+    lab.patrol(RetrievalFixture(), state, path)
+    report = lab.read(tmp_path / f"{source}.json")
+    assert report["diagnosis"] == "Scan"
+    trace = lab.read(tmp_path / report["case_id"] / "trace.json")
+    assert "部分分类同时命中" not in trace["unknown_items"]
+    assert "action" not in lab.read(tmp_path / f"{control}.json")
+    assert target.handle("GET", "/", source)[0] == 429
+    assert target.handle("GET", "/", control)[0] == 200
+    lab.patrol(RetrievalFixture(), state, path)
+    assert len(lab.executor.list_actions()) == 1
+    record = report["action"]["record"]
+    assert len(record["evidence_log_ids"]) == 5
+    end = datetime.fromisoformat(record["expires_at"])
+    assert end - datetime.fromisoformat(record["executed_at"]) == timedelta(minutes=1)
+    assert lab.executor.sweep_expired_actions(now=end)
+    assert target.handle("GET", "/", source)[0] == 200
+    lab.executor.reset_cache()
+
+
+def test_approval_and_evidence_cannot_be_skipped():
+    rows = [
+        {"uri_or_target": f"/fictional/{i}", "status_code": 404, "src_ip": "127.0.0.7",
+         "asset_id": lab.ASSET, "log_id": str(i)} for i in range(5)
+    ]
+    result = {
+        "evidence_log_ids": [str(i) for i in range(5)], "attacker_ip": "127.0.0.7",
+        "victim_asset": lab.ASSET, "is_malicious": True, "attack_type": "Scan",
+        "recommended_action": "rate_limit", "requires_human_approval": False,
+    }
+    assert lab.eligible(result, rows)
+    assert not lab.eligible({**result, "requires_human_approval": True}, rows)
+    assert not lab.eligible({**result, "attacker_ip": "192.0.2.1"}, rows)
+    assert not lab.eligible({**result, "recommended_action": "block_ip"}, rows)
+    assert not lab.eligible(result, rows[:-1])
+    rows[0]["src_ip"] = "127.0.0.8"
+    assert not lab.eligible(result, rows)
+
+
+@pytest.mark.parametrize("change", [{"after": [429, 200]}, {"during": [429, 429]}, {"action_id": "other"}])
+def test_failed_experiments_are_not_published(change):
+    now = datetime.now(UTC).isoformat()
+    action = {"action_id": "A", "expires_at": now, "record": {"case_id": "C", "target": "127.0.0.9"}}
+    report = {"case_id": "C", "source": "127.0.0.9", "action": action}
+    visits = {
+        "action_id": "A", "source": "127.0.0.9", "case": "C", "before": [200, 200],
+        "misses": [404] * 5, "during": [429, 200], "after": [200, 200], "recovered_at": now,
+    }
+    check = {
+        "action_id": "A", "lifecycle": lab.executor.REVOKED, "passed": True,
+        "blocked_retries": 1, "business_impact": {"normal_successes": 1},
+    }
+    assert lab.audit_closure(report, visits, check)
+    assert not lab.audit_closure(report, {**visits, **change}, check)
