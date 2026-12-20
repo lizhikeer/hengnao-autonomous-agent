@@ -46,10 +46,12 @@ for _path in (str(ROOT), str(ROOT / "src")):
         sys.path.insert(0, _path)
 
 from ai_engine.redaction import redact_text  # noqa: E402
+from ai_engine.results_schema import AgentResults  # noqa: E402
 from operations import lab_target, notify_bridge, response_executor  # noqa: E402
 from scripts.log_cleaners import normalize_logs  # noqa: E402
 
 DEFAULT_INTERVAL = 10.0
+OPENAPI_TIMEOUT_SECONDS = 180
 DEFAULT_ASSET_ID = "web-prod-01"
 DEFAULT_DEST_IP = "10.0.0.15"
 #: 规则命中里属于"高可疑"的攻击类型；扫描/注入/上传/外连等单条即触发告警。
@@ -387,7 +389,7 @@ def investigation_input(alert: dict[str, Any], records: list[dict[str, Any]]) ->
         "time_end": _utc_iso(max(stamps) + timedelta(minutes=15)),
         "run_mode": "evaluation",
         "evidence_log_ids": alert["evidence_log_ids"],
-        "summary": "靶机访问异常。来源按入库规则脱敏，请按证据编号核对，避免混入同网段其他访客。",
+        "alert_summary": "靶机访问异常。来源按入库规则脱敏，请按证据编号核对，避免混入同网段其他访客。",
     }
 
 
@@ -413,6 +415,20 @@ def _hengnao_sign(app_key: str, app_secret: str, timestamp_ms: str) -> str:
     data = f"{timestamp_ms}\n{app_secret}\n{app_key}"
     digest = hmac.new(app_secret.encode("utf-8"), data.encode("utf-8"), hashlib.sha256).digest()
     return timestamp_ms + base64.b64encode(digest).decode("ascii")
+
+
+def _read_investigation_result(payload: dict[str, Any], case_id: str) -> dict[str, Any]:
+    """开放服务封装结束节点输出，当前画布的 result_key 是 JSON 字符串。"""
+    data = payload.get("data")
+    output = data.get("results") if isinstance(data, dict) else None
+    if isinstance(output, dict) and "result_key" in output:
+        output = output["result_key"]
+    if isinstance(output, str):
+        output = json.loads(output)
+    result = AgentResults.model_validate(output)
+    if result.case_id != case_id:
+        raise ValueError("回执属于其他调查")
+    return result.model_dump()
 
 
 def post_to_hengnao(
@@ -442,13 +458,25 @@ def post_to_hengnao(
         method="POST",
     )
     try:
-        with opener(request, timeout=15) as response:
+        # 画布多轮查证可超过一分钟，等待完整结果后再判断是否转待办。
+        with opener(request, timeout=OPENAPI_TIMEOUT_SECONDS) as response:
             raw = response.read().decode("utf-8", "replace")
         payload = json.loads(raw)
-        ok = payload.get("code") in {0, 200} if isinstance(payload, dict) else False
-        return {"status": "sent" if ok else "failed", "response": payload}
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        return {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+    except urllib.error.HTTPError as exc:
+        return {"status": "failed", "error": "http_error", "http_status": exc.code}
+    except (OSError, ValueError) as exc:
+        return {"status": "failed", "error": type(exc).__name__}
+    code = payload.get("code") if isinstance(payload, dict) else None
+    if str(code) not in {"0", "200"}:
+        numeric = str(code)
+        valid_code = len(numeric) <= 7 and numeric.isascii() and numeric.removeprefix("-").isdigit()
+        return {"status": "failed", "error": "platform_rejected", "code": int(numeric) if valid_code else None}
+    if alert.get("run_mode") != "evaluation":
+        return {"status": "sent"}
+    try:
+        return {"status": "sent", "result": _read_investigation_result(payload, alert["case_id"])}
+    except (ValueError, KeyError):
+        return {"status": "failed", "error": "invalid_investigation_result"}
 
 
 def write_pending_ticket(
@@ -513,6 +541,13 @@ def dispatch_alert(
     if config is not None:
         result = post_to_hengnao(investigation or alert, config, opener=opener)
         if result["status"] == "sent":
+            if investigation and "result" in result:
+                # 只存结构化结论，供后续核对和生成待审案例。
+                directory = Path(state_dir) if state_dir is not None else response_executor.state_dir()
+                directory.mkdir(parents=True, exist_ok=True)
+                record = {"observed_at": _utc_iso(now), "input": investigation, "result": result["result"]}
+                with (directory / "hengnao_investigations.jsonl").open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             return {"route": "openapi", "openapi": result}
         openapi_error = json.dumps(result, ensure_ascii=False)[:300]
 
@@ -609,6 +644,28 @@ def process_once(
     return summary
 
 
+def openapi_smoke() -> int:
+    """用已有正常运维开发场景验证 OpenAPI 认证与结构化回执。"""
+    config = openapi_config()
+    if config is None:
+        print("缺少恒脑开放服务配置", file=sys.stderr)
+        return 1
+    result = post_to_hengnao(
+        {
+            "case_id": f"INV-OPENAPI-{uuid.uuid4().hex[:12]}",
+            "src_ip": "10.0.0.66",
+            "asset_id": "web-prod-01",
+            "time_start": "2026-10-29T17:45:05Z",
+            "time_end": "2026-10-29T19:15:01Z",
+            "run_mode": "evaluation",
+            "alert_summary": "同一来源多次访问该资产，请跨源核实行为与影响。",
+        },
+        config,
+    )
+    print(json.dumps(result, ensure_ascii=False))
+    return int(result["status"] != "sent")
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="靶机实时日志监听与自动告警触发")
     parser.add_argument("--log-file", type=Path, default=lab_target.log_path())
@@ -620,11 +677,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
     parser.add_argument("--once", action="store_true", help="只轮询处理一轮后退出（测试/演练）")
     parser.add_argument("--skip-clickhouse", action="store_true", help="跳过入库（离线测试/演练）")
+    parser.add_argument("--openapi-smoke", action="store_true", help="仅调用恒脑调查已归档的正常运维场景")
     parser.add_argument("--project-root", type=Path, default=ROOT)
     parser.add_argument("--asset-id", default=DEFAULT_ASSET_ID)
     parser.add_argument("--dest-ip", default=DEFAULT_DEST_IP)
     parser.add_argument("--trace-id", default="LAB-TARGET")
     args = parser.parse_args(argv)
+    if args.openapi_smoke:
+        return openapi_smoke()
 
     print(
         f"[watch] log={args.log_file} interval={args.interval}s "
