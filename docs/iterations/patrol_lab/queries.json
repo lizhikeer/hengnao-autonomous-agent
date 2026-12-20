@@ -1,0 +1,86 @@
+{
+  "before": [
+    {
+      "question": "几秒钟内同一 IP 请求了很多不存在的页面，是否需要限制请求频率？",
+      "ids": [
+        "KB-BF-001",
+        "KB-FUT-003",
+        "KB-SQLI-002",
+        "KB-WSTG-004",
+        "KB-FUT-002"
+      ]
+    },
+    {
+      "question": "怎样区分浏览器反复打开一条坏链接和目录枚举？",
+      "ids": [
+        "MEM-LAB-HTTP-404",
+        "MEM-DEV-017",
+        "KB-FUT-002",
+        "MEM-DEV-010",
+        "MEM-DEV-008"
+      ]
+    },
+    {
+      "question": "开始限速后怎样确认被限制的客户端和其他访客访问情况，并检查自动恢复？",
+      "ids": [
+        "MEM-LAB-HTTP-404",
+        "KB-W3-DB-002",
+        "KB-BF-004",
+        "KB-WSTG-013",
+        "MEM-DEV-022"
+      ]
+    },
+    {
+      "question": "收到大量登录失败记录后如何判断账号是否被盗用？",
+      "ids": [
+        "MEM-DEV-006",
+        "MEM-DEV-017",
+        "KB-W3-BF-001",
+        "KB-WSTG-007",
+        "MEM-DEV-010"
+      ]
+    }
+  ],
+  "after": [
+    {
+      "question": "几秒钟内同一 IP 请求了很多不存在的页面，是否需要限制请求频率？",
+      "ids": [
+        "MEM-LAB-HTTP-404",
+        "KB-FUT-002",
+        "KB-FUT-003",
+        "KB-BF-001",
+        "KB-SQLI-004"
+      ]
+    },
+    {
+      "question": "怎样区分浏览器反复打开一条坏链接和目录枚举？",
+      "ids": [
+        "MEM-LAB-HTTP-404",
+        "MEM-DEV-017",
+        "KB-FUT-002",
+        "MEM-DEV-010",
+        "MEM-DEV-008"
+      ]
+    },
+    {
+      "question": "开始限速后怎样确认被限制的客户端和其他访客访问情况，并检查自动恢复？",
+      "ids": [
+        "MEM-LAB-HTTP-404",
+        "KB-W3-DB-002",
+        "KB-BF-004",
+        "KB-WSTG-013",
+        "MEM-DEV-022"
+      ]
+    },
+    {
+      "question": "收到大量登录失败记录后如何判断账号是否被盗用？",
+      "ids": [
+        "MEM-DEV-006",
+        "MEM-DEV-017",
+        "KB-W3-BF-001",
+        "KB-WSTG-007",
+        "MEM-DEV-010"
+      ]
+    }
+  ]
+}

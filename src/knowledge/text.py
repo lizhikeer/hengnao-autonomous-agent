@@ -62,6 +62,14 @@ def expand_query(text: str, *, category: str | None = None) -> str:
         return text + " 周期外连 Zeek 信标 Beacon"
     if periodic and any(word in text for word in ("联系", "通信", "连接", "联络")):
         return text + " 周期通信 Zeek 连接间隔 信标"
+    # 多个页面不存在是扫描排查线索。单次失效链接或登录失败不扩展为目录枚举。
+    if category in (None, "", "Scan"):
+        missing_page = any(
+            word in text
+            for word in ("不存在的页面", "不存在的路径", "页面不存在", "路径不存在", "找不到页面", "无效页面", "404")
+        )
+        if missing_page and any(word in text for word in ("很多", "多个", "不同", "大量", "多条")):
+            return text + " 404 同源访问 不同路径 目录扫描 目录枚举 正常访问 限速"
     return text
 
 

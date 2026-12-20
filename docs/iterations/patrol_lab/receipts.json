@@ -1,0 +1,326 @@
+[
+  {
+    "case_id": "PATROL-13d116fc8e84",
+    "status": "verified",
+    "tools": [
+      "query_logs",
+      "get_context",
+      "search_knowledge",
+      "query_logs",
+      "query_logs"
+    ],
+    "retrieved": [
+      "MEM-DEV-009",
+      "KB-FUT-002",
+      "MEM-DEV-007",
+      "KB-W3-MW-002",
+      "KB-WSTG-017"
+    ],
+    "diagnosis": "Scan",
+    "action": {
+      "event": "executed",
+      "ts": "2026-12-20T04:29:14+00:00",
+      "action": "rate_limit",
+      "target_type": "web",
+      "target": "127.0.0.2",
+      "evidence_log_ids": [
+        "LOG-20261220-0004",
+        "LOG-20261220-0006",
+        "LOG-20261220-0008",
+        "LOG-20261220-0010",
+        "LOG-20261220-0012"
+      ],
+      "policy_reason": "ALLOWED",
+      "case_id": "PATROL-13d116fc8e84",
+      "action_id": "ACT-20261220042914-0001",
+      "executed_at": "2026-12-20T04:29:14+00:00",
+      "expires_at": "2026-12-20T04:30:14+00:00",
+      "max_duration_minutes": 1
+    },
+    "observed": {
+      "case": "PATROL-13d116fc8e84",
+      "source": "127.0.0.2",
+      "before": [
+        200,
+        200
+      ],
+      "misses": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "latency_seconds": 1.502,
+      "action_id": "ACT-20261220042914-0001",
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "recovered_at": "2026-12-20T04:30:16+00:00"
+    },
+    "post_check": {
+      "action_id": "ACT-20261220042914-0001",
+      "action": "rate_limit",
+      "target": "127.0.0.2",
+      "target_type": "web",
+      "lifecycle": "REVOKED",
+      "checked_at": "2026-12-20T04:30:16+00:00",
+      "effect_verification": {
+        "post_check": "effect_verification",
+        "target_requests": 0,
+        "malicious_requests": 0,
+        "passed": true,
+        "detail": "目标请求均返回 429",
+        "blocked_retries": 1
+      },
+      "business_impact": {
+        "post_check": "business_impact",
+        "non_target_requests": 1,
+        "server_errors": 0,
+        "passed": true,
+        "detail": "非目标业务未出现 5xx，未观察到误伤",
+        "normal_successes": 1
+      },
+      "blocked_retries": 1,
+      "observed_logs": 2,
+      "summary": "目标请求返回 429，对照访客访问成功",
+      "passed": true
+    },
+    "base": {
+      "cards": 77,
+      "profile": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1"
+    },
+    "pending_top3": [
+      "MEM-DEV-009",
+      "KB-FUT-002",
+      "MEM-DEV-007"
+    ],
+    "published": {
+      "card_id": "MEM-LAB-HTTP-404",
+      "version": 1,
+      "status": "published",
+      "points": 1
+    },
+    "top3": [
+      "MEM-LAB-HTTP-404",
+      "MEM-DEV-009",
+      "KB-FUT-002"
+    ],
+    "same_case": [
+      "MEM-DEV-009",
+      "KB-FUT-002",
+      "MEM-DEV-007"
+    ]
+  },
+  {
+    "case_id": "PATROL-6ab9ebe9fb37",
+    "status": "verified",
+    "tools": [
+      "query_logs",
+      "get_context",
+      "search_knowledge",
+      "query_logs",
+      "query_logs"
+    ],
+    "retrieved": [
+      "MEM-LAB-HTTP-404",
+      "MEM-DEV-009",
+      "KB-FUT-002",
+      "MEM-DEV-007",
+      "KB-W3-MW-002"
+    ],
+    "diagnosis": "Scan",
+    "action": {
+      "event": "executed",
+      "ts": "2026-12-20T04:30:45+00:00",
+      "action": "rate_limit",
+      "target_type": "web",
+      "target": "127.0.0.4",
+      "evidence_log_ids": [
+        "LOG-20261220-0020",
+        "LOG-20261220-0022",
+        "LOG-20261220-0024",
+        "LOG-20261220-0026",
+        "LOG-20261220-0028"
+      ],
+      "policy_reason": "ALLOWED",
+      "case_id": "PATROL-6ab9ebe9fb37",
+      "action_id": "ACT-20261220043045-0001",
+      "executed_at": "2026-12-20T04:30:45+00:00",
+      "expires_at": "2026-12-20T04:31:45+00:00",
+      "max_duration_minutes": 1
+    },
+    "observed": {
+      "case": "PATROL-6ab9ebe9fb37",
+      "source": "127.0.0.4",
+      "before": [
+        200,
+        200
+      ],
+      "misses": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "latency_seconds": 1.802,
+      "action_id": "ACT-20261220043045-0001",
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "recovered_at": "2026-12-20T04:31:47+00:00"
+    },
+    "post_check": {
+      "action_id": "ACT-20261220043045-0001",
+      "action": "rate_limit",
+      "target": "127.0.0.4",
+      "target_type": "web",
+      "lifecycle": "REVOKED",
+      "checked_at": "2026-12-20T04:31:47+00:00",
+      "effect_verification": {
+        "post_check": "effect_verification",
+        "target_requests": 0,
+        "malicious_requests": 0,
+        "passed": true,
+        "detail": "目标请求均返回 429",
+        "blocked_retries": 1
+      },
+      "business_impact": {
+        "post_check": "business_impact",
+        "non_target_requests": 1,
+        "server_errors": 0,
+        "passed": true,
+        "detail": "非目标业务未出现 5xx，未观察到误伤",
+        "normal_successes": 1
+      },
+      "blocked_retries": 1,
+      "observed_logs": 2,
+      "summary": "目标请求返回 429，对照访客访问成功",
+      "passed": true
+    },
+    "base": {
+      "cards": 77,
+      "profile": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1"
+    },
+    "reused": true,
+    "top3": [
+      "MEM-LAB-HTTP-404",
+      "MEM-DEV-009",
+      "KB-FUT-002"
+    ]
+  },
+  {
+    "case_id": "PATROL-66290a140e2b",
+    "status": "verified",
+    "tools": [
+      "query_logs",
+      "get_context",
+      "search_knowledge",
+      "query_logs",
+      "query_logs"
+    ],
+    "retrieved": [
+      "MEM-LAB-HTTP-404",
+      "KB-FUT-002",
+      "KB-WSTG-003",
+      "MEM-DEV-007",
+      "KB-W3-NET-003"
+    ],
+    "diagnosis": "Scan",
+    "action": {
+      "event": "executed",
+      "ts": "2026-12-20T04:34:51+00:00",
+      "action": "rate_limit",
+      "target_type": "web",
+      "target": "127.0.0.4",
+      "evidence_log_ids": [
+        "LOG-20261220-0036",
+        "LOG-20261220-0038",
+        "LOG-20261220-0040",
+        "LOG-20261220-0042",
+        "LOG-20261220-0044"
+      ],
+      "policy_reason": "ALLOWED",
+      "case_id": "PATROL-66290a140e2b",
+      "action_id": "ACT-20261220043451-0001",
+      "executed_at": "2026-12-20T04:34:51+00:00",
+      "expires_at": "2026-12-20T04:35:51+00:00",
+      "max_duration_minutes": 1
+    },
+    "observed": {
+      "case": "PATROL-66290a140e2b",
+      "source": "127.0.0.4",
+      "before": [
+        200,
+        200
+      ],
+      "misses": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "latency_seconds": 1.504,
+      "action_id": "ACT-20261220043451-0001",
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "recovered_at": "2026-12-20T04:35:53+00:00"
+    },
+    "post_check": {
+      "action_id": "ACT-20261220043451-0001",
+      "action": "rate_limit",
+      "target": "127.0.0.4",
+      "target_type": "web",
+      "lifecycle": "REVOKED",
+      "checked_at": "2026-12-20T04:35:53+00:00",
+      "effect_verification": {
+        "post_check": "effect_verification",
+        "target_requests": 0,
+        "malicious_requests": 0,
+        "passed": true,
+        "detail": "目标请求均返回 429",
+        "blocked_retries": 1
+      },
+      "business_impact": {
+        "post_check": "business_impact",
+        "non_target_requests": 1,
+        "server_errors": 0,
+        "passed": true,
+        "detail": "非目标业务未出现 5xx，未观察到误伤",
+        "normal_successes": 1
+      },
+      "blocked_retries": 1,
+      "observed_logs": 2,
+      "summary": "目标请求返回 429，对照访客访问成功",
+      "passed": true
+    },
+    "base": {
+      "cards": 77,
+      "profile": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1"
+    },
+    "reused": true,
+    "top3": [
+      "MEM-LAB-HTTP-404",
+      "KB-FUT-002",
+      "KB-WSTG-003"
+    ]
+  }
+]

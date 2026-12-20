@@ -1,0 +1,209 @@
+{
+  "tenant_id": "default",
+  "card_id": "MEM-LAB-HTTP-404",
+  "version": 1,
+  "schema_version": "1.1",
+  "card_type": "verified_correct_case",
+  "title": "同源连续访问不同路径返回 404，核查目录扫描及限速误伤",
+  "attack_category": "Scan",
+  "mitre_id": null,
+  "source_reference": "urn:seclog:patrol:PATROL-13d116fc8e84",
+  "dataset_split": "development",
+  "review_status": "approved",
+  "reviewed_by": "isolated-controlled-test",
+  "reviewed_at": "2026-12-20T04:30:16.970Z",
+  "valid_from": "2026-12-20T04:30:16.861Z",
+  "valid_until": null,
+  "created_at": "2026-12-20T04:30:16.858Z",
+  "updated_at": "2026-12-20T04:30:16.858Z",
+  "analysis_rules": [
+    {
+      "conclusion": "已在受控演练中确认目录探测，未观察到目标资源读取成功。",
+      "condition": "排除授权检查和失效链接重试后，同一来源仍连续访问多个不存在的路径。",
+      "data_ids": [
+        "D1"
+      ],
+      "next_step": "核实是否有成功响应，限速期间对照目标的 429 与普通访客的 200。",
+      "rule_id": "R1",
+      "source_ids": [
+        "SRC-LOGS"
+      ]
+    }
+  ],
+  "applicability_limits": [
+    "仅在隔离靶机验证。404 不能证明资源已泄露，阈值需结合业务基线。"
+  ],
+  "case_details": {
+    "corrected_steps": [],
+    "dimension_labels": {
+      "diagnosis": "correct",
+      "evidence": "correct",
+      "response": "correct"
+    },
+    "environment_summary": "容器回环 HTTP 靶机，规则调查器与 BGE 混合检索。",
+    "error_reason": "",
+    "final_judgement": "已在受控演练中确认目录探测，未观察到目标资源读取成功。",
+    "investigation_summary": [
+      "按 Web 访问日志中的来源和时间分组，对路径去重，排除反复刷新同一失效页面。",
+      "核对授权来源和维护时段，区分扫描行为和已成功访问。",
+      "核对处置单、两类访客响应及到期后的访问恢复情况。"
+    ],
+    "investigation_trace": [
+      {
+        "action": "按 Web 访问日志中的来源和时间分组，对路径去重，排除反复刷新同一失效页面。",
+        "conclusion": "已在受控演练中确认目录探测，未观察到目标资源读取成功。",
+        "evidence_ids": [
+          "E0004",
+          "E0006",
+          "E0008",
+          "E0010",
+          "E0012"
+        ],
+        "next_step": "核实是否有成功响应，限速期间对照目标的 429 与普通访客的 200。",
+        "observation": "排除授权检查和失效链接重试后，同一来源仍连续访问多个不存在的路径。",
+        "question": "同一来源短时访问多个不同页面均返回 404，如何判断扫描并核验限速是否误伤？",
+        "rule_ids": [
+          "R1"
+        ],
+        "step_id": "S1"
+      }
+    ],
+    "lessons": [
+      "已在受控演练中确认目录探测，未观察到目标资源读取成功。"
+    ],
+    "original_judgement": "Scan：攻击源 127.0.0.2 对 web-prod-01 实施：扫描探测 5 次。",
+    "outcome": "confirmed_attack",
+    "response_result": "effective",
+    "response_summary": "目标来源限速返回 429，普通访客保持 200，到期后两者均返回 200。",
+    "risk_level": "medium",
+    "symptom_summary": "同源连续访问不同路径返回 404，核查目录扫描及限速误伤",
+    "verification": {
+      "method": "controlled_experiment",
+      "notes": "依据 visits.json、post_check.json 与执行器到期审计交叉核验。",
+      "reference": "urn:seclog:patrol:PATROL-13d116fc8e84"
+    }
+  },
+  "error_revision_note": "",
+  "investigation_goal": "同一来源短时访问多个不同页面均返回 404，如何判断扫描并核验限速是否误伤？",
+  "investigation_steps": [
+    "按 Web 访问日志中的来源和时间分组，对路径去重，排除反复刷新同一失效页面。",
+    "核对授权来源和维护时段，区分扫描行为和已成功访问。",
+    "核对处置单、两类访客响应及到期后的访问恢复情况。"
+  ],
+  "key_indicators": [
+    "同一来源在 30 秒内访问至少 5 条不同路径且均收到 404。"
+  ],
+  "recommended_action": "rate_limit",
+  "related_attack_categories": [],
+  "required_data": [
+    {
+      "data_id": "D1",
+      "description": "PATROL-13d116fc8e84 的原始全链路日志（nginx_access）",
+      "fields": [
+        "timestamp",
+        "src_ip",
+        "dest_ip",
+        "asset_id",
+        "action_or_method",
+        "uri_or_target",
+        "payload_summary",
+        "status_code",
+        "bytes_out"
+      ],
+      "if_missing": "列出缺失字段与日志源，保留未知项，不凭单一记录推断未观察到的阶段。",
+      "log_sources": [
+        "nginx_access"
+      ],
+      "purpose": "逐条核对攻击请求、响应状态与来源资产，支撑证据边界判断。"
+    }
+  ],
+  "summary": "对照访问日志中的来源、去重路径数和响应码，并用正常访客检查限速范围。",
+  "trigger_conditions": [
+    "同一来源在 30 秒内访问至少 5 条不同路径且均收到 404。"
+  ],
+  "applicable_log_sources": [
+    "nginx_access"
+  ],
+  "keywords": [
+    "目录扫描",
+    "404",
+    "同源",
+    "限速",
+    "误伤",
+    "正常访客"
+  ],
+  "sources": [
+    {
+      "accessed_at": "2026-12-20T04:30:16.851Z",
+      "locator": "evidence.json, visits.json, post_check.json",
+      "source_id": "SRC-LOGS",
+      "title": "隔离实验的访问证据与处置回执",
+      "uri": "urn:seclog:patrol:PATROL-13d116fc8e84"
+    }
+  ],
+  "origin": {
+    "agent_run_id": null,
+    "attack_chain_id": null,
+    "case_id": "PATROL-13d116fc8e84",
+    "event_id": null,
+    "investigation_id": "PATROL-13d116fc8e84",
+    "judgement_id": null,
+    "scenario_ids": [
+      "PATROL-13d116fc8e84"
+    ],
+    "source_feedback_id": null,
+    "trace_id": "PATROL-13d116fc8e84"
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "E0004",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261220-0004",
+      "locator": "work/patrol/PATROL-13d116fc8e84/evidence.json#LOG-20261220-0004",
+      "observed_at": "2026-12-20T04:29:11.000Z",
+      "snapshot_summary": "timestamp=2026-12-20T04:29:11Z asset_id=web-prod-01 src_ip=127.0.0.2 dest_ip=10.0.0.15 dest_port=80 action_or_method=GET uri_or_target=/fictional/page-0 status_code=404 bytes_out=9",
+      "snapshot_sha256": "9da773cc7c804b7184d5855f3aea80f2d3cd2f20f57701a1b99e3a2178e537f2"
+    },
+    {
+      "evidence_id": "E0006",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261220-0006",
+      "locator": "work/patrol/PATROL-13d116fc8e84/evidence.json#LOG-20261220-0006",
+      "observed_at": "2026-12-20T04:29:11.000Z",
+      "snapshot_summary": "timestamp=2026-12-20T04:29:11Z asset_id=web-prod-01 src_ip=127.0.0.2 dest_ip=10.0.0.15 dest_port=80 action_or_method=GET uri_or_target=/fictional/page-1 status_code=404 bytes_out=9",
+      "snapshot_sha256": "ffd680cd9fc9a83d71b74c2091a05a53bb2ce4701c440e00066a093cb2e05b41"
+    },
+    {
+      "evidence_id": "E0008",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261220-0008",
+      "locator": "work/patrol/PATROL-13d116fc8e84/evidence.json#LOG-20261220-0008",
+      "observed_at": "2026-12-20T04:29:12.000Z",
+      "snapshot_summary": "timestamp=2026-12-20T04:29:12Z asset_id=web-prod-01 src_ip=127.0.0.2 dest_ip=10.0.0.15 dest_port=80 action_or_method=GET uri_or_target=/fictional/page-2 status_code=404 bytes_out=9",
+      "snapshot_sha256": "bf261b07fa2a48a39979823b857427aea0b7a24a4514aed2f9fb187b5775c7fd"
+    },
+    {
+      "evidence_id": "E0010",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261220-0010",
+      "locator": "work/patrol/PATROL-13d116fc8e84/evidence.json#LOG-20261220-0010",
+      "observed_at": "2026-12-20T04:29:12.000Z",
+      "snapshot_summary": "timestamp=2026-12-20T04:29:12Z asset_id=web-prod-01 src_ip=127.0.0.2 dest_ip=10.0.0.15 dest_port=80 action_or_method=GET uri_or_target=/fictional/page-3 status_code=404 bytes_out=9",
+      "snapshot_sha256": "260ecdc9cd58585b63667e17e6a3f191d37858f3fb1d92e9496c0e629ab192ab"
+    },
+    {
+      "evidence_id": "E0012",
+      "ref_type": "log",
+      "source_table": "security_logs",
+      "source_id": "LOG-20261220-0012",
+      "locator": "work/patrol/PATROL-13d116fc8e84/evidence.json#LOG-20261220-0012",
+      "observed_at": "2026-12-20T04:29:12.000Z",
+      "snapshot_summary": "timestamp=2026-12-20T04:29:12Z asset_id=web-prod-01 src_ip=127.0.0.2 dest_ip=10.0.0.15 dest_port=80 action_or_method=GET uri_or_target=/fictional/page-4 status_code=404 bytes_out=9",
+      "snapshot_sha256": "fb1bff1e3e44b8bf093be90bd963e7e16f2d6bd852d215ce60cd58759ceebd32"
+    }
+  ]
+}
