@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
+from operations import case_feedback
 from operations import response_executor as executor
 
 from . import response_http
@@ -58,6 +59,7 @@ def investigations():
                FROM investigations ORDER BY updated DESC LIMIT 60"""
         ).fetchall()
     recent = []
+    feedback = case_feedback.statuses()
     for row in rows:
         item = dict(row)
         result = json.loads(item.pop("result") or "{}")
@@ -69,9 +71,39 @@ def investigations():
             model_effect=(result.get("effect_review") or {}).get("verified"),
             recommendation=model.get("recommended_action"),
             memory_reused=result.get("model_reused"),
+            feedback=feedback.get(item["case_id"]),
         )
         recent.append(item)
     return recent
+
+
+def _patrol_root():
+    path = os.getenv("SECLOG_PATROL_DATABASE")
+    if not path or not case_feedback.location():
+        raise HTTPException(503, "未启用巡检案例复核")
+    return Path(path).parent
+
+
+@router.get("/review/cases/{case_id}", tags=["处置工作台"])
+def inspect_candidate(case_id: str, _: str = Depends(reviewer)):
+    try:
+        data = case_feedback.inspect_case(_patrol_root(), case_id)
+    except (ValueError, OSError, TypeError, KeyError) as exc:
+        raise HTTPException(404, "未找到可核验的候选") from exc
+    return JSONResponse(data, headers=HEADERS)
+
+
+@router.post("/review/cases/{case_id}", tags=["处置工作台"])
+def submit_feedback(case_id: str, feedback: case_feedback.Feedback, name: str = Depends(reviewer)):
+    try:
+        data = case_feedback.submit(_patrol_root(), case_id, feedback, name)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, "该案例已提交复核") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (OSError, KeyError, TypeError, sqlite3.Error) as exc:
+        raise HTTPException(503, "无法核实候选或保存决定") from exc
+    return JSONResponse(data, headers=HEADERS)
 
 
 @router.get("/console", include_in_schema=False)

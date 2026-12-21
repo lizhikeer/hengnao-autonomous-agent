@@ -54,3 +54,7 @@ fieldset{margin:0;padding:0;border:none}
   dl{grid-template-columns:82px 1fr;padding:12px;font-size:13px}
 }
 [hidden]{display:none!important}
+select{display:block;width:100%;font:inherit;color:inherit;padding:8px;background:white;border:1px solid #cbd7df;border-radius:7px;margin-top:6px}
+.grades{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+#details p{margin:10px 0;overflow-wrap:anywhere}
+#assessment p{margin-top:12px}fieldset{min-inline-size:0}

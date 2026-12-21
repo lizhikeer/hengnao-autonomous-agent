@@ -23,7 +23,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from ai_engine.investigation import InvestigationSession
 from api.asset_context import get_asset_context
-from operations import lab_target
+from operations import case_feedback, lab_target
 from operations import response_executor as executor
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
@@ -616,6 +616,7 @@ def serve() -> None:
                         save(DATA / job["case_id"] / "result.json", failed)
                         queue.complete(DATA, job["case_id"], failed)
                         print(job["case_id"], "needs_review", type(exc).__name__, flush=True)
+                case_feedback.process_one(DATA, ROOT, kb)
                 time.sleep(1)
         finally:
             httpd.shutdown()

@@ -32,11 +32,29 @@
       <form id="review">
         <h2 id="dialogTitle"></h2>
         <div id="details"></div>
+        <fieldset id="assessment" hidden disabled>
+          <label>审核决定<select name="decision" id="choice" required>
+            <option value="">选择处理方式</option><option value="confirm">确认并收录</option>
+            <option value="correct">修订后收录</option><option value="reject">拒绝入库</option>
+          </select></label>
+          <label>最终结论或拒绝原因<textarea name="conclusion" minlength="5" maxlength="400" required></textarea></label>
+          <fieldset id="publish">
+            <label>事件性质<select name="outcome" required>
+              <option value="">请选择</option><option value="confirmed_attack">确认攻击</option><option value="benign">正常行为</option>
+            </select></label>
+            <div class="grades"></div>
+            <label>案例标题<input name="title" maxlength="100" required></label>
+            <label>适用条件<input name="condition" maxlength="240" required></label>
+            <label id="why">错误原因<input name="error_reason" maxlength="300" required></label>
+            <label>后续查证或修订步骤<textarea name="next_step" maxlength="300" rows="2" required></textarea></label>
+          </fieldset>
+          <p>仅收录至隔离演练库。证据不足时可取消并保留待审。</p>
+        </fieldset>
         <fieldset id="approval">
           <label>预期效果<input name="expected_effect" maxlength="500" required></label>
           <label>回滚方案<input name="rollback_plan" maxlength="500" required></label>
         </fieldset>
-        <label>处理原因<textarea name="reason" maxlength="500" rows="3" required></textarea></label>
+        <label id="reason">处理原因<textarea name="reason" maxlength="500" rows="3" required></textarea></label>
         <p id="error" role="alert"></p>
         <div class="actions"><button type="button" id="cancel">取消</button><button class="primary" id="confirm">确认</button></div>
       </form>

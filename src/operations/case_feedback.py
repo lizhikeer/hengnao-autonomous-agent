@@ -1,0 +1,214 @@
+"""演练案例复核。把审核人的决定与本次证据快照绑定，只有巡检进程可以写实验索引。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Feedback(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    snapshot: str = Field(pattern=r"^[0-9a-f]{64}$")
+    decision: Literal["confirm", "correct", "reject"]
+    outcome: Literal["confirmed_attack", "benign"] | None = None
+    diagnosis: Literal["correct", "incorrect"] | None = None
+    evidence: Literal["correct", "incorrect"] | None = None
+    response: Literal["correct", "incorrect", "not_applicable"] | None = None
+    title: str = Field(default="", max_length=100)
+    condition: str = Field(default="", max_length=240)
+    conclusion: str = Field(min_length=5, max_length=400)
+    next_step: str = Field(default="", max_length=300)
+    error_reason: str = Field(default="", max_length=300)
+
+
+def location():
+    return os.getenv("SECLOG_FEEDBACK_DATABASE", "")
+
+
+@contextmanager
+def _db():
+    if not location():
+        raise ValueError("未启用案例复核")
+    with closing(sqlite3.connect(location(), timeout=3)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("""CREATE TABLE IF NOT EXISTS feedback (
+            case_id TEXT PRIMARY KEY, reviewer TEXT NOT NULL, created TEXT NOT NULL,
+            decision TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL,
+            card_id TEXT, failure TEXT)""")
+        yield db
+
+
+def inspect_case(root, case):
+    if not re.fullmatch(r"PATROL-[a-f0-9]{12}", case):
+        raise ValueError("调查编号无效")
+    folder = Path(root) / case
+    result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    rows = json.loads((folder / "evidence.json").read_text(encoding="utf-8"))
+    candidate = "MEM-REVIEW-" + case
+    if result["case_id"] != case or result["status"] != "needs_review" or result.get("candidate") != candidate:
+        raise ValueError("该调查没有可复核的候选案例")
+    card = json.loads((folder / "pending" / (candidate + ".json")).read_text(encoding="utf-8"))
+    if card["review_status"] != "pending" or card["origin"]["case_id"] != case or card["card_id"] != candidate:
+        raise ValueError("案例来源或审核状态不一致")
+    verdict = result["hengnao"]["result"]
+    cited = set(verdict["evidence_log_ids"])
+    if (
+        verdict["case_id"] != case or not cited or not cited <= {r["log_id"] for r in rows}
+        or any(r["trace_id"] != case for r in rows)
+        or len({r["log_id"] for r in rows}) != len(rows)
+    ):
+        raise ValueError("证据不属于本次调查")
+    if any(
+        r["src_ip"] != rows[0]["src_ip"] or r["asset_id"] != "web-prod-01" or r["status_code"] != 404
+        or not re.fullmatch(r"/fictional/(page-\d+|same-missing-page)", r["uri_or_target"])
+        for r in rows
+    ):
+        raise ValueError("仅支持同源隔离靶机访问证据")
+    digest = hashlib.sha256(json.dumps([result, card, rows], sort_keys=True).encode()).hexdigest()
+    return {
+        "case_id": case, "snapshot": digest, "candidate": candidate,
+        "conclusion": verdict["attack_chain_summary"], "diagnosis": verdict["attack_type"],
+        "executed": bool(result.get("action")), "effect": (result.get("post_check") or {}).get("passed"),
+        "recommended": verdict["recommended_action"],
+        "evidence": [
+            {**{k: r[k] for k in ("log_id", "timestamp", "src_ip", "uri_or_target", "status_code")},
+             "cited": r["log_id"] in cited}
+            for r in rows
+        ],
+    }
+
+
+def validate(snapshot, feedback):
+    if feedback.snapshot != snapshot["snapshot"]:
+        raise ValueError("证据已经变化，请重新查看后复核")
+    if feedback.decision == "reject":
+        return
+    labels = [feedback.diagnosis, feedback.evidence, feedback.response]
+    if not all([*labels, feedback.title, feedback.outcome, feedback.condition, feedback.next_step]):
+        raise ValueError("请填写适用条件、查证步骤、结论和三项复核结果")
+    if (feedback.response == "not_applicable") == snapshot["executed"]:
+        raise ValueError("处置评价与实际执行状态不一致")
+    if feedback.decision == "correct":
+        if "incorrect" not in labels or not feedback.error_reason:
+            raise ValueError("纠错须指出错误维度、原因和正确做法")
+    elif "incorrect" in labels or feedback.error_reason:
+        raise ValueError("有错误的调查应选择纠错")
+    if feedback.diagnosis == "correct" and (
+        snapshot["diagnosis"] == "insufficient_evidence"
+        or (feedback.outcome == "confirmed_attack") != (snapshot["diagnosis"] == "Scan")
+    ):
+        raise ValueError("原诊断未得出该结论，请选择纠错或暂缓审核")
+    if feedback.response == "correct" and snapshot["effect"] is not True:
+        raise ValueError("缺少支持处置有效的独立回执")
+    if feedback.outcome == "confirmed_attack":
+        rows = snapshot["evidence"]
+        times = [datetime.fromisoformat(r["timestamp"]) for r in rows]
+        if len({r["uri_or_target"] for r in rows}) < 5 or (max(times) - min(times)).total_seconds() > 30:
+            raise ValueError("该组证据不足以确认靶机目录探测")
+    elif snapshot["executed"] and feedback.response == "correct":
+        raise ValueError("正常访客被限速应标记为处置错误")
+
+
+def submit(root, case, feedback, reviewer):
+    snapshot = inspect_case(root, case)
+    validate(snapshot, feedback)
+    state = "rejected" if feedback.decision == "reject" else "queued"
+    with _db() as db:
+        db.execute(
+            "INSERT INTO feedback(case_id,reviewer,created,decision,payload,state) VALUES(?,?,?,?,?,?)",
+            (case, reviewer, datetime.now(UTC).isoformat(), feedback.decision, feedback.model_dump_json(), state),
+        )
+    return {"case_id": case, "state": state}
+
+
+def statuses():
+    if not location() or not Path(location()).exists():
+        return {}
+    with _db() as db:
+        rows = db.execute("SELECT case_id,state,reviewer,created,decision,card_id FROM feedback")
+        return {row["case_id"]: dict(row) for row in rows}
+
+
+def process_one(root, project, kb):
+    """单个巡检进程接续处理，保留原候选与审批原文。已发布卡重试时不重复建索引。"""
+    if not location() or not Path(location()).exists():
+        return
+    with _db() as db:
+        item = db.execute("SELECT * FROM feedback WHERE state='queued' ORDER BY created LIMIT 1").fetchone()
+    if item is None:
+        return
+    try:
+        card_id = _publish(root, project, kb, item)
+    except Exception as exc:  # noqa: BLE001 - 隔离单份审核失败，不能中断到期解除
+        with _db() as db:
+            db.execute("UPDATE feedback SET state='failed',failure=? WHERE case_id=?",
+                       (type(exc).__name__, item["case_id"]))
+        return
+    with _db() as db:
+        db.execute("UPDATE feedback SET state='published',card_id=? WHERE case_id=?", (card_id, item["case_id"]))
+
+
+def _publish(root, project, kb, item):
+    from scripts.ops.propose_case_memory import propose_case_memory
+    from src.knowledge.loader import SourceManifest
+
+    case = item["case_id"]
+    folder = root / case
+    snapshot = inspect_case(root, case)
+    feedback = Feedback.model_validate_json(item["payload"])
+    validate(snapshot, feedback)
+    if feedback.decision not in {"correct", "confirm"} or feedback.decision != item["decision"]:
+        raise ValueError("无发布授权")
+    card_id = "MEM-HUMAN-" + case
+    previous = kb.store.get("default", card_id, 1)
+    if previous:
+        if previous["review_status"] != "approved" or previous["origin"]["source_feedback_id"] != feedback.snapshot:
+            raise ValueError("已有卡片与复核记录冲突")
+        return card_id
+    output = folder / "reviewed"
+    manifest = output / "manifest.json"
+    if not manifest.exists():
+        review = {
+            "case_id": case, "title": feedback.title, "summary": feedback.conclusion,
+            "trigger_conditions": [feedback.condition], "rule_condition": feedback.condition,
+            "rule_next_step": feedback.next_step, "investigation_steps": [feedback.next_step],
+            "outcome": feedback.outcome, "attack_category": "Scan",
+            "final_judgement": feedback.conclusion, "source_feedback_id": feedback.snapshot,
+            "dimension_labels": {k: getattr(feedback, k) for k in ("diagnosis", "evidence", "response")},
+            "verification": {
+                "method": "human_evidence_review", "reference": "urn:seclog:feedback:" + feedback.snapshot,
+                "notes": feedback.conclusion,
+            },
+            "response_result": "not_executed" if not snapshot["executed"] else
+                ("effective" if snapshot["effect"] is True and feedback.response == "correct" else "unknown"),
+            "response_summary": "未执行处置" if not snapshot["executed"] else "处置回执见本案 result.json",
+            "applicability_limits": ["仅在隔离靶机中复核。使用前须核对本站授权范围和流量基线。"],
+            "evidence_log_ids": [r["log_id"] for r in snapshot["evidence"]],
+        }
+        if feedback.decision == "correct":
+            review.update(error_reason=feedback.error_reason, corrected_steps=[feedback.next_step])
+        path = folder / "human_review.json"
+        path.write_text(json.dumps(review, ensure_ascii=False), encoding="utf-8")
+        proposal = propose_case_memory(
+            folder / "hengnao.json", path, root=project, raw_logs=folder / "evidence.json",
+            card_id=card_id, output_dir=output,
+        )
+        if not proposal["ready_for_approval"]:
+            raise ValueError("复核信息不完整")
+    card = output / (card_id + ".json")
+    raw = json.loads(card.read_text(encoding="utf-8"))
+    if raw["origin"]["source_feedback_id"] != feedback.snapshot or raw["origin"]["case_id"] != case:
+        raise ValueError("案例与复核不一致")
+    published = kb.ingest_files([card], manifest=SourceManifest(manifest, project), reviewed_by=item["reviewer"])[0]
+    if published["status"] != "published":
+        raise ValueError("索引未发布")
+    return card_id

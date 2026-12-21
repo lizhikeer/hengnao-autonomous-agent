@@ -1,5 +1,17 @@
 # 独立运行。只挂载演练程序、只读模型及专用实验卷，不共享正式库和执行台账。
 services:
+  feedback-init:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - case_feedback:/app/work
+    command: ["python", "-c", "import os; os.makedirs('/app/work/reviews', mode=0o700, exist_ok=True)"]
+    healthcheck:
+      disable: true
   notify:
     profiles: ["smtp"]
     image: seclog-api:0.5.0-rc1
@@ -22,6 +34,8 @@ services:
       - patrol_data:/app/work
     command: ["python", "-u", "-m", "scripts.ops.patrol_notify"]
   patrol:
+    depends_on:
+      feedback-init: {condition: service_completed_successfully}
     image: seclog-api:0.5.0-rc1
     pull_policy: never
     container_name: seclog-patrol
@@ -37,6 +51,7 @@ services:
       - /tmp:rw,nosuid,nodev,size=256m
     environment:
       BGE_MODEL_PATH: /app/models/bge-small-zh-v1.5
+      SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
       OMP_NUM_THREADS: "2"
       HF_HUB_OFFLINE: "1"
       TOKENIZERS_PARALLELISM: "false"
@@ -53,6 +68,8 @@ services:
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
       - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
+      - case_feedback:/feedback
       - patrol_data:/app/work
     command: ["python", "-u", "scripts/ops/patrol_lab.py", "serve"]
     healthcheck:
@@ -63,3 +80,4 @@ services:
       retries: 3
 volumes:
   patrol_data:
+  case_feedback:

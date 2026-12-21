@@ -44,6 +44,7 @@ function description(r) {
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["初查结论",label(r.diagnosis)],["恒脑建议",label(r.recommendation)],["本地核验",check(r.effect)],
     ["恒脑复查",check(r.model_effect)],["候选案例",r.candidate],["记忆复用",r.memory_reused?"已引用历史案例":""],
+    ["审核人",r.feedback?.reviewer],["收录编号",r.feedback?.card_id],
     ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
     ["到期时间",date(r.expires_at)],["解除时间",date(r.revoked_at)],["解除人",label(r.revoked_by)],
     ["解除原因",label(r.revoke_reason)],["审批人",label(r.approved_by || r.rejected_by)],
@@ -54,10 +55,42 @@ function description(r) {
   for(const [name,value] of fields) if(value) dl.append(el("dt",name),el("dd",value));
   return dl;
 }
-function decide(r,decision,title) {
+const reviewStates={queued:"待入库",published:"已收录",failed:"入库失败",rejected:"未收录"};
+for(const [field,title] of Object.entries({diagnosis:"诊断",evidence:"证据",response:"处置"})){
+  const container=el("label",title), select=el("select");
+  select.name=field;select.required=true;
+  for(const [value,text] of [["","请选择"],["correct","正确"],["incorrect","错误"],["not_applicable","未执行"]]){
+    if(value!=="not_applicable" || field==="response")select.add(new Option(text,value));
+  }
+  container.append(select);document.querySelector(".grades").append(container);
+}
+function adjustForm(){
+  $("publish").disabled=$("publish").hidden=!["confirm","correct"].includes($("choice").value);
+  $("why").hidden=$("why").querySelector("input").disabled=$("choice").value!=="correct";
+}
+$("choice").onchange=adjustForm;
+async function decide(r,decision,title) {
+  const candidate=decision==="feedback";
+  if(candidate){
+    try{
+      const detail=await api("/review/cases/"+encodeURIComponent(r.case_id));
+      if(!credential||dialog.open)return;
+      r={...r,detail};
+    }catch(e){$("message").textContent=e.message;return;}
+  }
   current={r,decision};
   $("review").reset(); $("error").textContent="";
   $("details").replaceChildren(description(r));
+  $("assessment").disabled=$("assessment").hidden=!candidate;
+  $("reason").hidden=$("reason").querySelector("textarea").disabled=candidate;
+  if(candidate){
+    $("details").append(el("b","模型初判"),el("p",r.detail.conclusion),el("b","本案访问证据"));
+    for(const row of r.detail.evidence){
+      $("details").append(el("p",[row.log_id,date(row.timestamp),row.src_ip,row.uri_or_target,row.status_code,
+        row.cited?"已引用":"未引用"].join(" · ")));
+    }
+    adjustForm();
+  }
   $("dialogTitle").textContent=title;
   $("confirm").textContent="确认"+title;
   $("approval").hidden=$("approval").disabled=decision!=="approve";
@@ -83,8 +116,9 @@ function render() {
     const d=el("details"), summary=el("summary");
     d.dataset.id=tab+(r.action_id || r.approval_id || r.case_id);
     d.open=expanded.has(d.dataset.id);
-    const badge=el("b",r.expired ? "已到期" : label(r.state || r.lifecycle || r.status));
-    if(r.expired || tab==="pending" || r.state==="needs_review") badge.className="attention";
+    const badge=el("b",r.feedback ? reviewStates[r.feedback.state] :
+      r.expired ? "已到期" : label(r.state || r.lifecycle || r.status));
+    if(r.expired || tab==="pending" || (r.state==="needs_review" && !r.feedback)) badge.className="attention";
     summary.append(badge,el("code",r.case_id || r.action_id),el("span",label(r.action || r.diagnosis)),el("code",r.target || r.source));
     d.append(summary,description(r));
     const actions=el("div");actions.className="actions";
@@ -95,6 +129,7 @@ function render() {
     };
     if(tab==="pending" && !r.expired){option("reject","拒绝申请");option("approve","批准执行");}
     if(tab==="active" && r.case_id && !r.expired)option("revoke","提前解除");
+    if(tab==="patrol" && r.candidate && !r.feedback)option("feedback","复核案例");
     if(actions.childElementCount) d.append(actions);
     list.append(d);
   }
@@ -124,14 +159,20 @@ $("review").onsubmit=async e=>{
   if(busy || !current)return;
   const {r,decision}=current;
   const body=Object.fromEntries(new FormData($("review")));
-  body.case_id=r.case_id;
-  if(decision==="revoke")body.action_id=r.action_id;
-  else Object.assign(body,{approval_id:r.approval_id,decision});
+  let path="/tools/approve_response";
+  if(decision==="feedback"){
+    path="/review/cases/"+encodeURIComponent(r.case_id);
+    body.snapshot=r.detail.snapshot;
+  }else{
+    body.case_id=r.case_id;
+    if(decision==="revoke"){body.action_id=r.action_id;path="/tools/revoke_response";}
+    else Object.assign(body,{approval_id:r.approval_id,decision});
+  }
   busy=$("confirm").disabled=true;
   try{
-    await api(decision==="revoke"?"/tools/revoke_response":"/tools/approve_response",body);
+    await api(path,body);
     dialog.close(); current=null;
-    tab=decision==="revoke"?"revoked":decision==="approve"?"active":"history";
+    tab=decision==="feedback"?"patrol":decision==="revoke"?"revoked":decision==="approve"?"active":"history";
     $("search").value="";await refresh();
   }catch(e){$(dialog.open?"error":"message").textContent=e.message;}
   finally{busy=$("confirm").disabled=false;}
