@@ -196,6 +196,10 @@ class QueryLogsRequest(BaseModel):
         description="本次调查案例编号。带上后返回的 log_id 只能由同一 case 引用；不带只查询，不登记处置证据",
         examples=["EVAL-CHAIN-001"],
     )
+    capture_log_id: Optional[str] = Field(
+        default=None, pattern=r"^LOG-[0-9]{8}-[0-9]{4}$",
+        description="本次流式调查已查到的网络日志编号。补查同一抓包、资产与通信端点的网络日志。",
+    )
     src_ip: Optional[str] = Field(
         default=None,
         description="源 IP 过滤，IPv4/IPv6 格式。攻击溯源时通常填可疑攻击源 IP",
@@ -256,6 +260,9 @@ class LogItem(BaseModel):
     """单条标准化日志（字段对齐全链路日志统一 Schema）。"""
 
     log_id: str = Field(description="日志唯一编号，Agent 证据引用必须使用此 ID", examples=["LOG-20261027-0001"])
+    capture_id: Optional[str] = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", description="归档 PCAP 的 SHA-256 摘要。补查时传本条 log_id。",
+    )
     trace_id: str = Field(description="全链路追踪 ID", examples=["CHAIN-ATTACK-01"])
     timestamp: str = Field(description="日志时间，ISO8601 UTC", examples=["2026-10-27T14:20:05Z"])
     log_source: str = Field(description="日志来源", examples=["nginx_access"])

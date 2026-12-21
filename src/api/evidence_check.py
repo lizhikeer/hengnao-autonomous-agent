@@ -37,6 +37,7 @@ class EvidenceRecord:
     asset_id: str | None = None
     addresses: tuple[str, ...] = ()
     user: str | None = None
+    capture_id: str | None = None
 
 
 @dataclass
@@ -70,6 +71,7 @@ class EvidenceRegistry:
         case_id: str | None = None,
         query_params: dict[str, Any] | None = None,
         facts: dict[str, tuple[str | None, tuple[str, ...], str | None]] | None = None,
+        captures: dict[str, str] | None = None,
     ) -> int:
         """登记一次查询返回的证据编号，返回新登记条数。"""
         if not case_id or not case_id.strip() or case_id == UNSCOPED_BUCKET:
@@ -98,6 +100,7 @@ class EvidenceRegistry:
                     asset_id=asset_id,
                     addresses=addresses,
                     user=user,
+                    capture_id=(captures or {}).get(log_id),
                 )
                 added += 1
         return added
@@ -151,6 +154,18 @@ class EvidenceRegistry:
 
     def known_log_ids(self, *, case_id: str) -> set[str]:
         return {r.log_id for r in self.snapshot(case_id=case_id)}
+
+    def capture_anchor(self, case_id: str, log_id: str) -> EvidenceRecord | None:
+        """抓包补查只接受本案从 ClickHouse 查到的网络证据，不能由调用者指定文件。"""
+        with self._lock:
+            anchor = self._buckets.get(case_id, {}).get(log_id)
+            if (
+                case_id.startswith("INV-STREAM-") and anchor and anchor.capture_id
+                and anchor.asset_id and len(anchor.addresses) == 2
+                and anchor.query_params.get("data_source") == "clickhouse"
+            ):
+                return anchor
+        return None
 
     def trace_ids(self, case_id: str) -> set[str]:
         """返回本调查查询过的全部日志链，重复查询不会覆盖早先的关联。"""

@@ -81,6 +81,8 @@ class LogQuery:
     start_time: Optional[datetime] = None
     end_time: Optional[datetime] = None
     limit: int = 50
+    capture_id: Optional[str] = None
+    capture_asset: Optional[str] = None
 
     @property
     def scenario_key(self) -> Optional[str]:
@@ -416,8 +418,17 @@ class ClickHouseLogSource:
         where: list[str] = []
         params: dict[str, Any] = {}
         # 流式巡检只允许同一采集通道内的多源补查，避免混入同 IP 的演练、评测或旧监听器日志。
-        if q.case_id and q.case_id.startswith("INV-STREAM-"):
+        stream = bool(q.case_id and q.case_id.startswith("INV-STREAM-"))
+        if stream:
             where.extend(["startsWith(trace_id,'STREAM-')", "startsWith(source_file,'stream/')"])
+        # 只提取归档摘要，避免把采集路径或日志原文交给模型。
+        capture = "extract(source_file, '^stream/[a-f0-9]{64}/pcap/([a-f0-9]{64})$')"
+        network = "log_source IN ('zeek_conn','zeek_http','zeek_dns')"
+        if q.capture_id:
+            if not stream or not q.capture_asset or not q.src_ip or not q.dest_ip:
+                raise ValueError("抓包补查缺少本案资产或端点")
+            where.extend([network, capture + " = {capture:String}", "asset_id = {capture_asset:String}"])
+            params.update(capture=q.capture_id, capture_asset=q.capture_asset)
         if q.trace_id:
             where.append("trace_id = {trace_id:String}")
             params["trace_id"] = q.trace_id
@@ -458,6 +469,8 @@ class ClickHouseLogSource:
         columns = ", ".join(
             "user_name AS user" if f == "user" else f for f in CONTRACT_FIELDS
         )
+        if stream:
+            columns += f", if({network}, {capture}, '') AS capture_id"
         try:
             rows = client.query(
                 f"SELECT {columns} FROM log_ai.full_chain_logs WHERE {where_sql} "
@@ -474,7 +487,13 @@ class ClickHouseLogSource:
                 details={"stage": "query", "dsn": redact_text(self.dsn)},
             ) from exc
 
-        items = [_normalize_record(dict(row)) for row in rows]
+        items = []
+        for raw in rows:
+            row = dict(raw)
+            item = _normalize_record(row)
+            if stream and row.get("capture_id"):
+                item["capture_id"] = row["capture_id"]
+            items.append(item)
         return LogQueryResult(
             items=items,
             total=int(total),

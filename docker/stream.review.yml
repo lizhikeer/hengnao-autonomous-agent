@@ -6,6 +6,8 @@ services:
     volumes:
       - stream_review:/stream:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/datasource.py:/app/src/api/datasource.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/evidence_check.py:/app/src/api/evidence_check.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/mcp_server/server.py:/app/src/mcp_server/server.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/knowledge/search.py:/app/src/knowledge/search.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/scripts/ops/lab_target_post_check.py:/app/scripts/ops/lab_target_post_check.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/scripts/log_cleaners/normalize_logs.py:/app/scripts/log_cleaners/normalize_logs.py:ro

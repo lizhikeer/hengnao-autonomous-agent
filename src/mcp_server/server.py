@@ -85,7 +85,9 @@ def seclog_health() -> dict[str, Any]:
     name="seclog_query_logs",
     description=(
         "查询全链路关联安全日志（认证日志/Web 访问/网络流）。"
-        "至少提供 src_ip、dest_ip、trace_id 或 log_source 之一。"
+        "至少提供 src_ip、dest_ip、trace_id、log_source 或 capture_log_id 之一。"
+        "若记录包含 capture_id，可用本条 log_id 填写 capture_log_id，保留 case_id，默认沿用原时间窗，"
+        "补查同一抓包、资产和通信端点的连接、HTTP 或 DNS 日志。"
         "返回的 log_id 是后续提交处置时可引用的唯一合法证据编号。"
         "用于处置的查询必须带 case_id；省略时只查询、不登记证据。"
         "复核历史场景请用 time_start/time_end（ISO8601 UTC 绝对时间窗，"
@@ -103,9 +105,11 @@ def seclog_query_logs(
     time_start: Optional[str] = None,
     time_end: Optional[str] = None,
     limit: int = 50,
+    capture_log_id: Optional[str] = None,
 ) -> dict[str, Any]:
     req = QueryLogsRequest(
         case_id=case_id,
+        capture_log_id=capture_log_id,
         src_ip=src_ip,
         dest_ip=dest_ip,
         trace_id=trace_id,

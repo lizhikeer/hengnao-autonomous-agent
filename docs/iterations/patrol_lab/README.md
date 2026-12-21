@@ -81,6 +81,8 @@ SQLite 保存审批状态和处理记录，靶机继续读取 JSONL 审计。启
 
 NAS 断网容器采集 3 次普通 HTTP 访问。使用仓库的单包解析器得到 3 条连接和 3 条 HTTP 日志，均能回查原始 PCAP 摘要。连同项目实采样本共 482 条，区分出 203 条辅助审计记录，其余 279 条写入 ClickHouse 内存表，重投后仍为 279 条。实测直接调用解析和入库函数，Filebeat、Kafka、Flink 和原生 Zeek 尚未联跑。[采集与回读结果](capture_result.json)
 
+另用临时表核对抓包关联。REST 查到 3 条 HTTP 记录，MCP 用其中一条的 `log_id` 作为 `capture_log_id`，沿用调查编号与时间窗，补查到同一抓包、资产和通信端点的 3 条连接记录。6 条证据均已登记。换用另一调查编号返回 422，登记数为 0。[抓包关联回执](capture_mcp.json)
+
 另将隔离靶机 5 条真实 HTTP 访问日志写入 ClickHouse。巡检按来源、资产和时间窗自动调用恒脑。初次只传入触发阈值的一条编号，恒脑查到全部 5 条后保留待审。补齐 30 秒内的全部编号与路径统计后，恒脑判断为未授权探测，建议限速。两次均为只读调查。[对照回执](stream_receipts.json)
 
 采集目录 `STREAM_LOG_DIR` 接收 `access.log`、`auth.log` 以及 Zeek JSON 格式的 `conn.log`、`http.log`、`dns.log`。设置 `STREAM_ASSET_ID`、`STREAM_ASSET_IP`、`PATROL_HENGNAO_ENV` 和 `SECLOG_ENV` 后，运行 `bash docker/prepare-runtime.sh` 准备 OPA、Zeek 和流式依赖，运行 `bash docker/stream/start.sh` 启动采集。两者加 `--check` 均只检查配置。

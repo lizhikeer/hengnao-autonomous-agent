@@ -429,20 +429,34 @@ def health() -> HealthResponse:
     description=(
         "用于攻击溯源：给定可疑源 IP 或 trace_id，拉取同一攻击故事链的多阶段日志"
         "（认证爆破 → Web 利用 → 网络外连）。返回的每条 log_id 是 Agent 引用证据的唯一合法来源。"
-        "当前为 Mock 数据，meta.mock=true；零结果返回 200 且 total=0。"
+        "网络证据含抓包摘要时，可传 capture_log_id 关联同一抓包内的记录。零结果返回 200 且 total=0。"
     ),
     tags=["调查工具"],
 )
 def query_logs(req: QueryLogsRequest):
     # 至少一个过滤条件，避免无界全量查询。
     # case_id 若本身就是场景标识（CHAIN-xxx），等价于给了 trace_id。
-    filters = [k for k in ("src_ip", "dest_ip", "trace_id") if getattr(req, k)]
+    filters = [k for k in ("src_ip", "dest_ip", "trace_id", "capture_log_id") if getattr(req, k)]
+    anchor = None
+    if req.capture_log_id:
+        anchor = registry.capture_anchor(req.case_id or "", req.capture_log_id)
+        if not anchor:
+            return _error(HTTP_422, "invalid_params", "请先在本案查询带抓包摘要的网络日志", {})
+        if (req.src_ip and req.src_ip != anchor.addresses[0]) or (req.dest_ip and req.dest_ip != anchor.addresses[1]):
+            return _error(HTTP_422, "invalid_params", "通信端点与本案抓包证据不一致", {})
+        # 历史抓包常早于默认回溯窗口。未重新给定时间时沿用首次取证范围。
+        if not any((req.time_start, req.time_end, req.time_window, req.time_window_minutes)):
+            req = req.model_copy(update={
+                "time_start": anchor.query_params.get("time_start"),
+                "time_end": anchor.query_params.get("time_end"),
+                "time_window_minutes": anchor.query_params.get("window_minutes"),
+            })
     case_as_scenario = bool(req.case_id and req.case_id.upper().startswith("CHAIN-"))
     if not filters and req.log_source == "all" and not case_as_scenario:
         return _error(
             HTTP_422,
             "invalid_params",
-            "至少提供一个过滤条件（src_ip / dest_ip / trace_id / log_source），不接受无条件全量查询",
+            "至少提供一个过滤条件（src_ip / dest_ip / trace_id / log_source / capture_log_id），不接受无条件全量查询",
             {"provided": req.model_dump(exclude_none=True)},
         )
 
@@ -501,12 +515,16 @@ def query_logs(req: QueryLogsRequest):
         return _error(HTTP_422, "invalid_params", str(exc), {})
 
     try:
+        if anchor and source.name != "clickhouse":
+            return _error(HTTP_503, "backend_unavailable", "抓包补查需要 ClickHouse", {})
         result = source.query(
             datasource.LogQuery(
                 case_id=req.case_id,
                 trace_id=req.trace_id,
-                src_ip=req.src_ip,
-                dest_ip=req.dest_ip,
+                src_ip=anchor.addresses[0] if anchor else req.src_ip,
+                dest_ip=anchor.addresses[1] if anchor else req.dest_ip,
+                capture_id=anchor.capture_id if anchor else None,
+                capture_asset=anchor.asset_id if anchor else None,
                 log_source=req.log_source,
                 window=window,
                 start_time=start_time,
@@ -539,6 +557,12 @@ def query_logs(req: QueryLogsRequest):
         ]
         if any(not item.log_id.strip() for item in validated_items):
             raise ValueError("日志编号不能为空白")
+        if anchor and (result.data_source != "clickhouse" or any(
+            item.capture_id != anchor.capture_id or item.asset_id != anchor.asset_id
+            or (item.src_ip, item.dest_ip) != anchor.addresses or not item.log_source.startswith("zeek_")
+            for item in validated_items
+        )):
+            raise ValueError("抓包补查结果超出本案范围")
     except ValueError as exc:
         return _error(HTTP_503, "backend_unavailable", "日志后端返回无效记录", {"reason": str(exc)})
 
@@ -563,6 +587,10 @@ def query_logs(req: QueryLogsRequest):
     registered = registry.register(
         (row.log_id for row in validated_items),
         case_id=req.case_id,
+        captures={
+            row.log_id: row.capture_id for row in validated_items
+            if row.capture_id and row.log_source in {"zeek_conn", "zeek_http", "zeek_dns"}
+        },
         facts={
             row.log_id: (row.asset_id, tuple(ip for ip in (row.src_ip, row.dest_ip) if ip), row.user)
             for row in validated_items
@@ -571,6 +599,7 @@ def query_logs(req: QueryLogsRequest):
             "src_ip": req.src_ip,
             "dest_ip": req.dest_ip,
             "trace_id": req.trace_id,
+            "capture_log_id": req.capture_log_id,
             "log_source": req.log_source,
             "window_minutes": int(window.total_seconds() // 60) if window else None,
             "time_start": req.time_start,
