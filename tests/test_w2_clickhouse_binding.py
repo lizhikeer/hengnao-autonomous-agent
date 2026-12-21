@@ -46,6 +46,17 @@ def _source() -> tuple[datasource.ClickHouseLogSource, _FakeClient]:
     return src, fake
 
 
+def test_stream_rows_and_count_exclude_legacy_channels():
+    src, fake = _source()
+    src.query(datasource.LogQuery(case_id="INV-STREAM-111111111111111111", src_ip="127.0.0.9"))
+    assert fake.calls
+    for sql, _ in fake.calls:
+        assert "startsWith(trace_id,'STREAM-')" in sql and "startsWith(source_file,'stream/')" in sql
+    fake.calls.clear()
+    src.query(datasource.LogQuery(case_id="INV-BENCH", src_ip="127.0.0.9"))
+    assert all("startsWith(trace_id" not in sql for sql, _ in fake.calls)
+
+
 def test_millisecond_bounds_use_dt64param():
     src, fake = _source()
     start = datetime(2026, 10, 27, 14, 0, 0, 123000, tzinfo=timezone.utc)

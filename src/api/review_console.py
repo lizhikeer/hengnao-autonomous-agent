@@ -52,9 +52,9 @@ def _readonly_url(location):
     return url
 
 
-def investigations():
-    location = os.getenv("SECLOG_PATROL_DATABASE")
-    if not location:
+def investigations(*, stream=False):
+    location = os.getenv("SECLOG_STREAM_DATABASE" if stream else "SECLOG_PATROL_DATABASE")
+    if not location or not Path(location).is_file():
         return None
     with closing(sqlite3.connect(_readonly_url(location), uri=True, timeout=2)) as db:
         db.row_factory = sqlite3.Row
@@ -67,13 +67,21 @@ def investigations():
     for row in rows:
         item = dict(row)
         result = json.loads(item.pop("result") or "{}")
-        model = (result.get("hengnao") or {}).get("result") or {}
+        model = (result.get("result") if stream else (result.get("hengnao") or {}).get("result")) or {}
+        disposition = result.get("disposition") or {}
         item.update(
             evidence_log_ids=json.loads(item.pop("evidence")),
             candidate=result.get("candidate"),
             effect=(result.get("post_check") or {}).get("passed"),
             model_effect=(result.get("effect_review") or {}).get("verified"),
             recommendation=model.get("recommended_action"),
+            disposition=disposition.get("status"),
+            approval_id=disposition.get("approval_id"),
+            action=disposition.get("action"),
+            stream_error=result.get("error") if stream else None,
+            asset_id=(result.get("input") or {}).get("asset_id"),
+            registry_verified=result.get("registry_verified"),
+            suggested_cards=[m["card_id"] for m in (result.get("input") or {}).get("memory", [])],
             memory_reused=result.get("model_reused"),
             feedback=feedback.get(item["case_id"]),
         )
@@ -87,6 +95,7 @@ def notifications():
     sources = {
         "response": approval_ledger.database(executor.enforcement_log_path()),
         "patrol": os.getenv("SECLOG_PATROL_DATABASE"),
+        "stream": os.getenv("SECLOG_STREAM_DATABASE"),
     }
     for source, path in sources.items():
         if not path or not Path(path).is_file():
@@ -104,8 +113,8 @@ def notifications():
     return sorted(tasks, key=lambda item: item["created"], reverse=True)[:100]
 
 
-def _patrol_root():
-    path = os.getenv("SECLOG_PATROL_DATABASE")
+def _patrol_root(case_id=""):
+    path = os.getenv("SECLOG_STREAM_DATABASE" if case_id.startswith("INV-") else "SECLOG_PATROL_DATABASE")
     if not path or not case_feedback.location():
         raise HTTPException(503, "未启用巡检案例复核")
     return Path(path).parent
@@ -114,7 +123,7 @@ def _patrol_root():
 @router.get("/review/cases/{case_id}", tags=["处置工作台"])
 def inspect_candidate(case_id: str, _: str = Depends(reviewer)):
     try:
-        data = case_feedback.inspect_case(_patrol_root(), case_id)
+        data = case_feedback.inspect_case(_patrol_root(case_id), case_id)
     except (ValueError, OSError, TypeError, KeyError) as exc:
         raise HTTPException(404, "未找到可核验的候选") from exc
     return JSONResponse(data, headers=HEADERS)
@@ -123,7 +132,7 @@ def inspect_candidate(case_id: str, _: str = Depends(reviewer)):
 @router.post("/review/cases/{case_id}", tags=["处置工作台"])
 def submit_feedback(case_id: str, feedback: case_feedback.Feedback, name: str = Depends(reviewer)):
     try:
-        data = case_feedback.submit(_patrol_root(), case_id, feedback, name)
+        data = case_feedback.submit(_patrol_root(case_id), case_id, feedback, name)
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409, "该案例已提交复核") from exc
     except ValueError as exc:
@@ -148,6 +157,10 @@ def asset(filename: str):
 @router.get("/review/state", tags=["处置工作台"])
 def state(name: str = Depends(reviewer)):
     try:
+        stream = investigations(stream=True)
+    except (sqlite3.Error, OSError, ValueError, KeyError):
+        stream = None
+    try:
         patrol = investigations()
         error = None
     except (sqlite3.Error, OSError, ValueError, KeyError):
@@ -164,7 +177,7 @@ def state(name: str = Depends(reviewer)):
         "history": [item for item in history if item["status"] != executor.PENDING_APPROVAL],
         "active": [a for a in actions if a["lifecycle"] == executor.EXECUTED],
         "revoked": [a for a in reversed(actions) if a["lifecycle"] == executor.REVOKED][:100],
-        "patrol": patrol, "patrol_error": error, "notifications": tasks,
+        "patrol": patrol, "stream": stream, "patrol_error": error, "notifications": tasks,
     }, headers=HEADERS)
 
 
@@ -173,3 +186,47 @@ class Revoke(BaseModel):
     case_id: str = Field(min_length=1, max_length=128)
     action_id: str = Field(min_length=1, max_length=128)
     reason: str = Field(min_length=1, max_length=500)
+
+
+class ReceiptQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    case_id: str = Field(pattern=r"^INV-STREAM-[0-9a-f]{18}$")
+    action_id: str | None = Field(default=None, max_length=128)
+    approval_id: str | None = Field(default=None, max_length=128)
+
+
+@router.post("/tools/response_receipt", tags=["处置工作台"])
+def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+    """流式服务只能取回已知单据的结果，不能通过此接口批准操作或修改台账。"""
+    if response_http.mode() != "enforced" or response_http.auth_mode() != "token":
+        raise HTTPException(503, "未开启授权处置")
+    if response_http.verify_enforced_submit(auth.credentials if auth else ""):
+        raise HTTPException(401, "缺少有效的处置提交凭据")
+    if not req.action_id and not req.approval_id:
+        raise HTTPException(422, "须指定处置单或审批单")
+    action_id = req.action_id
+    if req.approval_id:
+        order = executor.get_pending(req.approval_id)
+        if not order or order["case_id"] != req.case_id:
+            raise HTTPException(404, "未找到本案审批单")
+        if action_id and order.get("action_id") != action_id:
+            raise HTTPException(409, "处置单与审批单不一致")
+        if order["status"] != executor.APPROVED:
+            return {"status": "rejected" if order["status"] == executor.REJECTED else "approval_required"}
+        action_id = order["action_id"]
+    action = next((a for a in executor.list_actions() if a["action_id"] == action_id and a.get("case_id") == req.case_id), None)
+    if not action:
+        raise HTTPException(404, "未找到本案处置单")
+    from scripts.ops.lab_target_post_check import run_target_post_check
+
+    check = run_target_post_check(action_id)
+    observed = bool(check["blocked_retries"] and check["business_impact"].get("normal_successes"))
+    return {
+        "status": "revoked" if action["lifecycle"] == executor.REVOKED else "executed",
+        "action_id": action_id, "action": action["action"], "target": action["target"],
+        "executed_at": action["executed_at"], "expires_at": action["expires_at"],
+        "post_check": {
+            "passed": check["passed"] if observed else None, "blocked": check["blocked_retries"],
+            "control_ok": check["business_impact"].get("normal_successes", 0),
+        },
+    }

@@ -94,8 +94,10 @@ def complete(root, case, result):
         if row["state"] != "investigating":
             return
         db.execute(
-            "UPDATE investigations SET state=?,updated=?,result=? WHERE case_id=? AND state='investigating'",
-            (result["status"], now, json.dumps(result, ensure_ascii=False), case),
+            """UPDATE investigations SET state=?,updated=?,result=?,diagnosis=coalesce(?,diagnosis),
+               action_id=coalesce(?,action_id) WHERE case_id=? AND state='investigating'""",
+            (result["status"], now, json.dumps(result, ensure_ascii=False), result.get("diagnosis"),
+             (result.get("action") or {}).get("action_id"), case),
         )
         _event(db, case, result["status"], now, {
             "case_id": case, "target": row["source"], "attack_type": row["diagnosis"],

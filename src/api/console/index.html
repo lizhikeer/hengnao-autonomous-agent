@@ -43,12 +43,19 @@
               <option value="">请选择</option><option value="confirmed_attack">确认攻击</option><option value="benign">正常行为</option>
             </select></label>
             <div class="grades"></div>
+            <label id="category">调查类别<select name="category" required>
+              <option value="">请选择</option>
+              <option value="Scan">扫描探测</option><option value="Brute_Force">密码爆破</option>
+              <option value="SQL_Injection">SQL 注入</option><option value="XSS">跨站脚本</option>
+              <option value="Path_Traversal_Privilege">遍历与越权</option>
+              <option value="Malicious_Upload">恶意上传</option><option value="C2_Exfiltration">可疑外连</option>
+            </select></label>
             <label>案例标题<input name="title" maxlength="100" required></label>
             <label>适用条件<input name="condition" maxlength="240" required></label>
             <label id="why">错误原因<input name="error_reason" maxlength="300" required></label>
             <label>后续查证或修订步骤<textarea name="next_step" maxlength="300" rows="2" required></textarea></label>
           </fieldset>
-          <p>仅收录至隔离演练库。证据不足时可取消并保留待审。</p>
+          <p id="destination">证据不足时可取消并保留待审。</p>
         </fieldset>
         <fieldset id="approval">
           <label>预期效果<input name="expected_effect" maxlength="500" required></label>

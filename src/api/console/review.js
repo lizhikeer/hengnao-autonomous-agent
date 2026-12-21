@@ -2,13 +2,20 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const dialog = document.querySelector("dialog");
-const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录"};
+const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查"};
 const labels = {
   rate_limit:"限速",block_ip_short_term:"短时封禁",block_ip:"封禁",isolate_account:"账号隔离",
   insufficient_evidence:"证据不足",Scan:"扫描探测",none:"无需处置",investigating:"调查中",
   needs_review:"待复核",verified:"已核验",PENDING_APPROVAL:"待审批",APPROVED:"已批准",
   REJECTED:"已拒批",EXECUTED:"生效中",REVOKED:"已解除",expired:"到期自动解除",SYSTEM_TIMEOUT:"系统",
-  queued:"待投递",sending:"投递中",sent:"已投递",failed:"投递失败",cancelled:"已取消"
+  queued:"待投递",sending:"投递中",sent:"已投递",failed:"投递失败",cancelled:"已取消",
+  no_action:"未申请动作",approval_required:"等待审批",executed:"已登记执行",revoked:"已解除",blocked_by_policy:"策略拒绝",
+  stale:"已超出处置时间窗",masked_source:"仅有脱敏网段",outside_scope:"资产未授权",requires_review:"需人工核对",
+  unconfigured:"未配置处置凭据",invalid_evidence:"本案证据核验失败",scope_mismatch:"证据范围不符",
+  unknown:"待核实",no_direct_evidence:"缺少直接证据",rejected:"申请被拒绝",invalid_target:"目标无效",
+  unregistered:"查询登记核验失败",interrupted:"调查进程中断",platform_rejected:"恒脑未返回有效结果",
+  Brute_Force:"密码爆破",SQL_Injection:"SQL 注入",XSS:"跨站脚本",Path_Traversal_Privilege:"遍历与越权",
+  Malicious_Upload:"恶意上传",C2_Exfiltration:"可疑外连"
 };
 let credential = "", data, tab = "patrol", current, generation = 0, busy = false;
 const label = x => Object.hasOwn(labels,x) ? labels[x] : x;
@@ -44,6 +51,8 @@ function description(r) {
     ["调查编号",r.case_id],["审批单",r.approval_id],["处置单",r.action_id],
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["初查结论",label(r.diagnosis)],["恒脑建议",label(r.recommendation)],["本地核验",check(r.effect)],
+    ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],
+    ["调查异常",label(r.stream_error)],["提供的案例",r.suggested_cards?.join("、")],
     ["恒脑复查",check(r.model_effect)],["候选案例",r.candidate],["记忆复用",r.memory_reused?"已引用历史案例":""],
     ["审核人",r.feedback?.reviewer],["收录编号",r.feedback?.card_id],
     ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
@@ -80,6 +89,8 @@ async function decide(r,decision,title) {
       const detail=await api("/review/cases/"+encodeURIComponent(r.case_id));
       if(!credential||dialog.open)return;
       r={...r,detail};
+      $("category").hidden=$("category").querySelector("select").disabled=!detail.stream;
+      $("destination").textContent=(detail.stream?"收录至实时调查专用库。":"收录至隔离演练库。")+"证据不足时取消并保留待审。";
     }catch(e){$("message").textContent=e.message;return;}
   }
   current={r,decision};
@@ -90,8 +101,8 @@ async function decide(r,decision,title) {
   if(candidate){
     $("details").append(el("b","模型初判"),el("p",r.detail.conclusion),el("b","本案访问证据"));
     for(const row of r.detail.evidence){
-      $("details").append(el("p",[row.log_id,date(row.timestamp),row.src_ip,row.uri_or_target,row.status_code,
-        row.cited?"已引用":"未引用"].join(" · ")));
+      $("details").append(el("p",[row.log_id,date(row.timestamp),row.log_source,row.src_ip,row.action,row.uri_or_target,row.status_code,
+        row.cited?"已引用":"未引用"].filter(x=>x!=null && x!=="").join(" · ")));
     }
     adjustForm();
   }
@@ -114,7 +125,8 @@ function render() {
   $("title").textContent=tabs[tab];
   $("intro").textContent=tab==="patrol"?"隔离靶机最近 60 项调查。待复核案例暂不参与检索。":"展开记录查看证据编号和处理详情。";
   if(tab==="notifications")$("intro").textContent="最近 100 条通知。已投递表示邮件服务器已接收。";
-  if(!data[tab]){$("intro").textContent=tab==="notifications"?"通知记录读取失败":data.patrol_error || "未接入巡检库";return;}
+  if(tab==="stream")$("intro").textContent="最近 60 项流式日志调查。执行记录和业务效果分别核对。";
+  if(!data[tab]){$("intro").textContent=tab==="notifications"?"通知记录读取失败":tab==="stream"?"未接入实时调查库":data.patrol_error || "未接入巡检库";return;}
   const query=$("search").value.trim().toLowerCase();
   for(const r of data[tab]){
     if(query && !JSON.stringify(r).toLowerCase().includes(query)) continue;
@@ -134,7 +146,7 @@ function render() {
     };
     if(tab==="pending" && !r.expired){option("reject","拒绝申请");option("approve","批准执行");}
     if(tab==="active" && r.case_id && !r.expired)option("revoke","提前解除");
-    if(tab==="patrol" && r.candidate && !r.feedback)option("feedback","复核案例");
+    if((tab==="patrol"||tab==="stream") && r.candidate && !r.feedback)option("feedback","复核案例");
     if(actions.childElementCount) d.append(actions);
     list.append(d);
   }
@@ -188,7 +200,7 @@ $("review").onsubmit=async e=>{
   try{
     await api(path,body);
     dialog.close(); current=null;
-    tab=decision==="feedback"?"patrol":decision==="revoke"?"revoked":decision==="approve"?"active":"history";
+    tab=decision==="feedback"?(r.detail.stream?"stream":"patrol"):decision==="revoke"?"revoked":decision==="approve"?"active":"history";
     $("search").value="";await refresh();
   }catch(e){$(dialog.open?"error":"message").textContent=e.message;}
   finally{busy=$("confirm").disabled=false;}

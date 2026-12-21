@@ -1,4 +1,4 @@
-"""演练案例复核。把审核人的决定与本次证据快照绑定，只有巡检进程可以写实验索引。"""
+"""案例复核。审核决定与证据快照绑定，演练和实时调查各自消费审批记录并维护独立索引。"""
 
 from __future__ import annotations
 
@@ -28,6 +28,10 @@ class Feedback(BaseModel):
     conclusion: str = Field(min_length=5, max_length=400)
     next_step: str = Field(default="", max_length=300)
     error_reason: str = Field(default="", max_length=300)
+    category: Literal[
+        "Scan", "Brute_Force", "SQL_Injection", "XSS", "Path_Traversal_Privilege",
+        "Malicious_Upload", "C2_Exfiltration",
+    ] | None = None
 
 
 def location():
@@ -48,8 +52,9 @@ def _db():
 
 
 def inspect_case(root, case):
-    if not re.fullmatch(r"PATROL-[a-f0-9]{12}", case):
+    if not re.fullmatch(r"(?:PATROL-[a-f0-9]{12}|INV-STREAM-[a-f0-9]{18})", case):
         raise ValueError("调查编号无效")
+    stream = case.startswith("INV-")
     folder = Path(root) / case
     result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
     rows = json.loads((folder / "evidence.json").read_text(encoding="utf-8"))
@@ -59,29 +64,50 @@ def inspect_case(root, case):
     card = json.loads((folder / "pending" / (candidate + ".json")).read_text(encoding="utf-8"))
     if card["review_status"] != "pending" or card["origin"]["case_id"] != case or card["card_id"] != candidate:
         raise ValueError("案例来源或审核状态不一致")
-    verdict = result["hengnao"]["result"]
+    verdict = result["result"] if stream else result["hengnao"]["result"]
     cited = set(verdict["evidence_log_ids"])
     if (
         verdict["case_id"] != case or not cited or not cited <= {r["log_id"] for r in rows}
-        or any(r["trace_id"] != case for r in rows)
         or len({r["log_id"] for r in rows}) != len(rows)
     ):
         raise ValueError("证据不属于本次调查")
-    if any(
+    if stream:
+        seed = result["input"]
+        scope = set(card["origin"]["scenario_ids"])
+        start, end = (datetime.fromisoformat(seed[k]) for k in ("time_start", "time_end"))
+        if (
+            result.get("registry_verified") is not True or seed["case_id"] != case
+            or seed["asset_id"] != verdict["victim_asset"] or card["dataset_split"] != "production"
+            or cited != {r["log_id"] for r in rows} or not cited.intersection(seed["evidence_log_ids"])
+            or {ref["source_id"] for ref in card["evidence_refs"]} != cited
+            or any(
+                r["asset_id"] != seed["asset_id"] or not re.fullmatch(r"STREAM-[0-9a-f]{24}", r["trace_id"])
+                or r["trace_id"] not in scope or not start <= datetime.fromisoformat(r["timestamp"]) <= end
+                for r in rows
+            )
+        ):
+            raise ValueError("实时调查与原始证据不一致")
+    elif any(
+        r["trace_id"] != case or
         r["src_ip"] != rows[0]["src_ip"] or r["asset_id"] != "web-prod-01" or r["status_code"] != 404
         or not re.fullmatch(r"/fictional/(page-\d+|same-missing-page)", r["uri_or_target"])
         for r in rows
     ):
         raise ValueError("仅支持同源隔离靶机访问证据")
+    if json.loads((folder / "hengnao.json").read_text(encoding="utf-8")) != verdict:
+        raise ValueError("模型回执发生变化")
     digest = hashlib.sha256(json.dumps([result, card, rows], sort_keys=True).encode()).hexdigest()
     return {
         "case_id": case, "snapshot": digest, "candidate": candidate,
+        "stream": stream, "malicious": verdict["is_malicious"],
+        "disposition": (result.get("disposition") or {}).get("status"),
         "conclusion": verdict["attack_chain_summary"], "diagnosis": verdict["attack_type"],
         "executed": bool(result.get("action")), "effect": (result.get("post_check") or {}).get("passed"),
         "recommended": verdict["recommended_action"],
         "evidence": [
             {**{k: r[k] for k in ("log_id", "timestamp", "src_ip", "uri_or_target", "status_code")},
-             "cited": r["log_id"] in cited}
+             "log_source": r.get("log_source"), "action": r.get("action_or_method"),
+             "trace_id": r["trace_id"], "cited": r["log_id"] in cited}
             for r in rows
         ],
     }
@@ -92,6 +118,8 @@ def validate(snapshot, feedback):
         raise ValueError("证据已经变化，请重新查看后复核")
     if feedback.decision == "reject":
         return
+    if snapshot["stream"] and snapshot["disposition"] in {"approval_required", "unknown"}:
+        raise ValueError("处置结果尚未核实，暂缓收录")
     labels = [feedback.diagnosis, feedback.evidence, feedback.response]
     if not all([*labels, feedback.title, feedback.outcome, feedback.condition, feedback.next_step]):
         raise ValueError("请填写适用条件、查证步骤、结论和三项复核结果")
@@ -104,17 +132,22 @@ def validate(snapshot, feedback):
         raise ValueError("有错误的调查应选择纠错")
     if feedback.diagnosis == "correct" and (
         snapshot["diagnosis"] == "insufficient_evidence"
-        or (feedback.outcome == "confirmed_attack") != (snapshot["diagnosis"] == "Scan")
+        or (feedback.outcome == "confirmed_attack") != snapshot["malicious"]
     ):
         raise ValueError("原诊断未得出该结论，请选择纠错或暂缓审核")
     if feedback.response == "correct" and snapshot["effect"] is not True:
         raise ValueError("缺少支持处置有效的独立回执")
-    if feedback.outcome == "confirmed_attack":
+    if snapshot["stream"]:
+        if not feedback.category:
+            raise ValueError("实时案例须指定调查类别")
+        if feedback.diagnosis == "correct" and snapshot["malicious"] and feedback.category not in snapshot["diagnosis"].split("_After_"):
+            raise ValueError("所选类别与原诊断不一致，请按纠错提交")
+    if feedback.outcome == "confirmed_attack" and not snapshot["stream"]:
         rows = snapshot["evidence"]
         times = [datetime.fromisoformat(r["timestamp"]) for r in rows]
         if len({r["uri_or_target"] for r in rows}) < 5 or (max(times) - min(times)).total_seconds() > 30:
             raise ValueError("该组证据不足以确认靶机目录探测")
-    elif snapshot["executed"] and feedback.response == "correct":
+    elif feedback.outcome == "benign" and snapshot["executed"] and feedback.response == "correct":
         raise ValueError("正常访客被限速应标记为处置错误")
 
 
@@ -138,12 +171,15 @@ def statuses():
         return {row["case_id"]: dict(row) for row in rows}
 
 
-def process_one(root, project, kb):
+def process_one(root, project, kb, *, stream=False):
     """单个巡检进程接续处理，保留原候选与审批原文。已发布卡重试时不重复建索引。"""
     if not location() or not Path(location()).exists():
         return
     with _db() as db:
-        item = db.execute("SELECT * FROM feedback WHERE state='queued' ORDER BY created LIMIT 1").fetchone()
+        item = db.execute(
+            "SELECT * FROM feedback WHERE state='queued' AND case_id GLOB ? ORDER BY created LIMIT 1",
+            ("INV-*" if stream else "PATROL-*",),
+        ).fetchone()
     if item is None:
         return
     try:
@@ -181,7 +217,7 @@ def _publish(root, project, kb, item):
             "case_id": case, "title": feedback.title, "summary": feedback.conclusion,
             "trigger_conditions": [feedback.condition], "rule_condition": feedback.condition,
             "rule_next_step": feedback.next_step, "investigation_steps": [feedback.next_step],
-            "outcome": feedback.outcome, "attack_category": "Scan",
+            "outcome": feedback.outcome, "attack_category": feedback.category if snapshot["stream"] else "Scan",
             "final_judgement": feedback.conclusion, "source_feedback_id": feedback.snapshot,
             "dimension_labels": {k: getattr(feedback, k) for k in ("diagnosis", "evidence", "response")},
             "verification": {
@@ -196,11 +232,19 @@ def _publish(root, project, kb, item):
         }
         if feedback.decision == "correct":
             review.update(error_reason=feedback.error_reason, corrected_steps=[feedback.next_step])
+        stream_options = {}
+        if snapshot["stream"]:
+            review["applicability_limits"] = ["复用前核对资产、来源、授权范围和事件时间。"]
+            review["environment_summary"] = "ClickHouse 流式日志与恒脑实际查询回执。"
+            stream_options = {
+                "dataset_split": "production",
+                "stream_bindings": {r["log_id"]: r["trace_id"] for r in snapshot["evidence"]},
+            }
         path = folder / "human_review.json"
         path.write_text(json.dumps(review, ensure_ascii=False), encoding="utf-8")
         proposal = propose_case_memory(
             folder / "hengnao.json", path, root=project, raw_logs=folder / "evidence.json",
-            card_id=card_id, output_dir=output,
+            card_id=card_id, output_dir=output, **stream_options,
         )
         if not proposal["ready_for_approval"]:
             raise ValueError("复核信息不完整")

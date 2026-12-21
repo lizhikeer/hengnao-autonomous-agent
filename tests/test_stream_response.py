@@ -1,0 +1,138 @@
+"""验证流式调查与授权、回执、待审案例、隔离索引之间的联系。"""
+
+import json
+import os
+import secrets
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from operations import response_executor
+from scripts.ops import patrol_queue as queue
+from scripts.ops import stream_response as response
+from scripts.ops import stream_watch as stream
+from src.knowledge.config import KnowledgeConfig
+from src.knowledge.search import KnowledgeService
+from src.knowledge.tests.conftest import FakeEncoder
+from src.operations import case_feedback
+
+
+@pytest.fixture
+def fixture(tmp_path, monkeypatch):
+    monkeypatch.setattr(stream, "ROOT", tmp_path)
+    monkeypatch.setenv("SECLOG_STREAM_RESPONSE_ASSET", "web-prod-01")
+    monkeypatch.setenv("SECLOG_STATE_DIR", str(tmp_path / "ledger"))
+    monkeypatch.delenv("SECLOG_RESPONSE_DB", raising=False)
+    monkeypatch.setenv("SECLOG_RESPONSE_MODE", "enforced")
+    monkeypatch.setenv("SECLOG_RESPONSE_AUTH_MODE", "token")
+    monkeypatch.setenv("SECLOG_RESPONSE_SUBMIT_TOKEN", secrets.token_hex(24))
+    reviewer = secrets.token_hex(24)
+    monkeypatch.setenv("SECLOG_RESPONSE_APPROVAL_TOKENS_JSON", json.dumps({"test": reviewer}))
+    monkeypatch.setenv("SECLOG_FEEDBACK_DATABASE", str(tmp_path / "reviews.sqlite3"))
+    root = tmp_path / "stream"
+    root.mkdir()
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(root / "investigations.sqlite3"))
+    now = datetime.now(UTC).replace(microsecond=0)
+    records = [{
+        "timestamp": now.isoformat().replace("+00:00", "Z"), "trace_id": f"STREAM-{idx:024x}",
+        "log_id": f"LOG-20261221-300{idx}", "asset_id": "web-prod-01",
+        "src_ip": "127.0.0.4", "dest_ip": "10.0.0.15", "action_or_method": "GET",
+        "status_code": 404, "uri_or_target": f"/fictional/page-{idx}", "log_source": "nginx_access",
+        "attack_stage_hint": "benign",
+    } for idx in range(5)]
+    (seed, _), = stream.cases(records)
+    verdict = {
+        "case_id": seed["case_id"], "is_malicious": True, "attack_type": "Scan", "risk_level": "MEDIUM",
+        "attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"], "evidence_log_ids": seed["evidence_log_ids"],
+        "recommended_action": "rate_limit", "requires_human_approval": False,
+        "attack_chain_summary": "同源连续访问不同页面均返回404。", "unknown_items": "尚未观察到成功读取。",
+    }
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    return root, seed, records, verdict, {"Authorization": "Bearer " + reviewer}
+
+
+def test_response_gates_and_repeat_suppression(fixture, monkeypatch):
+    root, seed, rows, verdict, _ = fixture
+    now = datetime.now(UTC)
+    assert response.proposal(seed, verdict, rows, now=now)[0]["action"] == "rate_limit"
+    for changes in ({"attacker_ip": "127.0.0.8"}, {"requires_human_approval": True},
+                    {"victim_asset": "other"}, {"attack_type": "insufficient_evidence"}):
+        assert response.proposal(seed, {**verdict, **changes}, rows, now=now)[0] is None
+    assert response.proposal(seed, verdict, rows, now=now + timedelta(minutes=6))[1] == "stale"
+    assert response.proposal(seed, verdict, rows[:4], now=now)[0] is None
+    assert response.proposal(seed, {**verdict, "attacker_ip": "8.8.8.0"}, rows, now=now)[1] == "masked_source"
+    calls = []
+    monkeypatch.setattr(response, "call_api", lambda *a, **kw: calls.append(a) or {})
+    for _ in range(2):
+        assert response.submit(root, seed, verdict, rows)["status"] == "unknown"
+    assert len(calls) == 1
+    assert os.environ["SECLOG_RESPONSE_SUBMIT_TOKEN"] not in (root / "disposition.json").read_text()
+
+
+def test_registry_is_mandatory(fixture, monkeypatch):
+    root, seed, rows, _, _ = fixture
+    queue.initialize(root)
+    calls = []
+    monkeypatch.setattr(response, "call_api", lambda tool, body: calls.append(tool) or {"verified": False})
+    result = stream._run(seed, rows, {}, root, None)
+    assert calls == ["verify_results"] and "candidate" not in result
+    assert result["error"] == "unregistered" and not result["registry_verified"]
+    stream.recover(root)
+    assert not queue.active(root)
+
+
+def test_stream_approval_and_case_review(fixture, client, monkeypatch, tmp_path):
+    from api.evidence_check import registry
+
+    root, seed, rows, verdict, reviewer = fixture
+    case = seed["case_id"]
+    registry.register(seed["evidence_log_ids"], case_id=case, query_params={"data_source": "clickhouse"},
+                      facts={r["log_id"]: (r["asset_id"], (r["src_ip"], r["dest_ip"]), None) for r in rows})
+
+    def call(tool, body, *, token=None):
+        headers = {"Authorization": "Bearer " + token} if token else {}
+        return client.post("/tools/" + tool, json=body, headers=headers).json()
+
+    monkeypatch.setattr(response, "call_api", call)
+    verdict.update(recommended_action="block_ip_short_term", requires_human_approval=True)
+    stream.poll(lambda _: "\n".join(map(json.dumps, rows)), {}, root)
+    pending, = response_executor.list_pending()
+    assert pending["case_id"] == case
+    assert client.post("/tools/response_receipt", json={"case_id": case, "approval_id": pending["approval_id"]}).status_code == 401
+    record, = client.get("/review/state", headers=reviewer).json()["stream"]
+    assert record["approval_id"] == pending["approval_id"] and record["registry_verified"]
+    assert record["candidate"] == "MEM-REVIEW-" + case
+    url = "/review/cases/" + case
+    snapshot = client.get(url, headers=reviewer).json()
+    assert snapshot["stream"] and len(snapshot["evidence"]) == 5
+    assert len({r["trace_id"] for r in snapshot["evidence"]}) == 5
+    assert "attack_stage_hint" not in (root / case / "evidence.json").read_text(encoding="utf-8")
+    body = {
+        "snapshot": snapshot["snapshot"], "decision": "correct", "category": "Scan", "outcome": "confirmed_attack",
+        "diagnosis": "correct", "evidence": "incorrect", "response": "not_applicable",
+        "title": "同源多路径访问失败时核对授权范围", "condition": "同一来源短时访问多个不存在的页面。",
+        "conclusion": "已观察到多路径探测，未见读取成功。", "error_reason": "未充分说明响应状态。",
+        "next_step": "结合授权记录和访问结果确认影响。",
+    }
+    assert client.post(url, json=body, headers=reviewer).status_code == 422
+    response_executor.reject(pending["approval_id"], "test")
+    stream.reconcile(root)
+    assert client.post(url, json=body, headers=reviewer).status_code == 422
+    body["snapshot"] = client.get(url, headers=reviewer).json()["snapshot"]
+    assert client.post(url, json=body, headers=reviewer).status_code == 200
+    kb = KnowledgeService(KnowledgeConfig(sqlite_path=str(tmp_path / "cards.db"),
+                                         qdrant_path=str(tmp_path / "index")), encoder=FakeEncoder())
+    try:
+        case_feedback.process_one(root, tmp_path, kb)
+        assert case_feedback.statuses()[case]["state"] == "queued"
+        case_feedback.process_one(root, tmp_path, kb, stream=True)
+        assert case_feedback.statuses()[case]["state"] == "published"
+        same = {**seed, "case_id": "INV-STREAM-" + "a" * 18}
+        stream._context(kb, same, rows)
+        assert "memory" not in same
+        stream._context(kb, same, [{**r, "trace_id": f"STREAM-{n+100:024x}"} for n, r in enumerate(rows)])
+        assert same["memory"][0]["revision"] == body["error_reason"]
+        assert set(same["memory"][0]) == {"card_id", "version", "condition", "steps", "revision"}
+        assert not any(row["log_id"] in json.dumps(same["memory"]) for row in rows)
+    finally:
+        kb.close()

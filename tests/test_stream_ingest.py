@@ -61,6 +61,7 @@ def test_consumer_retry_after_write_timeout():
 
 
 def test_repeated_poll_binds_evidence_and_avoids_duplicate_runs(monkeypatch, tmp_path):
+    monkeypatch.setattr(stream_watch, "ROOT", tmp_path)
     records = [
         {**stream.parse_event(event)["row"], "log_id": f"LOG-20261027-{i:04}"}
         for i, event in enumerate(samples(), 1)
@@ -79,6 +80,7 @@ def test_repeated_poll_binds_evidence_and_avoids_duplicate_runs(monkeypatch, tmp
         }}
 
     monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", submit)
+    monkeypatch.setattr(stream_watch.stream_response, "call_api", lambda *_: {"verified": True})
     for _ in range(2):
         stream_watch.poll(lambda sql: "\n".join(map(json.dumps, records)), {}, tmp_path)
     assert len(calls) == len(set(calls)) > 1

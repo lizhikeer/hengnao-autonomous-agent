@@ -415,6 +415,9 @@ class ClickHouseLogSource:
 
         where: list[str] = []
         params: dict[str, Any] = {}
+        # 流式巡检只允许同一采集通道内的多源补查，避免混入同 IP 的演练、评测或旧监听器日志。
+        if q.case_id and q.case_id.startswith("INV-STREAM-"):
+            where.extend(["startsWith(trace_id,'STREAM-')", "startsWith(source_file,'stream/')"])
         if q.trace_id:
             where.append("trace_id = {trace_id:String}")
             params["trace_id"] = q.trace_id

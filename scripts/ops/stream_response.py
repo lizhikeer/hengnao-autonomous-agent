@@ -1,0 +1,138 @@
+"""流式调查的处置边界。恒脑给出建议，后端独立验证证据、时效、目标和授权。"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import UTC, datetime
+from http.client import HTTPConnection, HTTPException
+from ipaddress import ip_address, ip_network
+
+from scripts.ops.patrol_hengnao import write
+
+SERVICE = "api:8000"
+
+
+def call_api(tool, body, *, token=None):
+    # 限定到内网服务，禁用自动重定向，避免处置凭据被传给其他地址。
+    if tool not in {"verify_results", "request_response", "response_receipt"}:
+        raise ValueError("无效工具")
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    connection = HTTPConnection(SERVICE, timeout=12)
+    try:
+        connection.request("POST", "/tools/" + tool, body=json.dumps(body).encode(), headers=headers)
+        response = connection.getresponse()
+        if response.status != 200:
+            return {}
+        data = json.load(response)
+        return data if isinstance(data, dict) else {}
+    except (HTTPException, OSError, ValueError):
+        return {}
+    finally:
+        connection.close()
+
+
+def proposal(seed, verdict, rows, *, now):
+    """有授权的单一目标才可提交。高危动作只能申请审批，自动限速需核实实时扫描事实。"""
+    target = verdict["attacker_ip"]
+    decision = verdict["recommended_action"]
+    if not verdict["is_malicious"] or verdict["attack_type"] == "insufficient_evidence" or decision == "none":
+        return None, "no_action"
+    if seed["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET"):
+        return None, "outside_scope"
+    try:
+        ip = ip_address(target)
+    except ValueError:
+        return None, "invalid_target"
+    if ip.is_global and ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address == ip:
+        return None, "masked_source"
+    if (
+        target != seed["src_ip"] or verdict["victim_asset"] != seed["asset_id"]
+        or verdict["case_id"] != seed["case_id"]
+        or any(r["asset_id"] != seed["asset_id"] for r in rows)
+    ):
+        return None, "scope_mismatch"
+    direct = [
+        r for r in rows if r["src_ip"] == target and r["log_id"] in seed["evidence_log_ids"]
+        and r["log_id"] in verdict["evidence_log_ids"] and r["dest_ip"] != target
+    ]
+    if not direct:
+        return None, "no_direct_evidence"
+    times = [datetime.fromisoformat(r["timestamp"]) for r in direct]
+    if not 0 <= (now - max(times)).total_seconds() <= 300:
+        return None, "stale"
+    if decision == "rate_limit":
+        misses = {
+            r["uri_or_target"].split("?", 1)[0] for r in direct
+            if r["log_source"] == "nginx_access" and r["status_code"] == 404 and r["uri_or_target"]
+            and (max(times) - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 30
+        }
+        if verdict["requires_human_approval"] or verdict["attack_type"] != "Scan" or len(misses) < 5:
+            return None, "requires_review"
+    elif decision not in {"block_ip", "block_ip_short_term"} or not verdict["requires_human_approval"]:
+        return None, "requires_review"
+    return {
+        "case_id": seed["case_id"], "asset_id": seed["asset_id"], "action": decision,
+        "target_ip": target, "evidence_log_ids": verdict["evidence_log_ids"],
+        "reason": "实时调查建议，引用已核实的本次日志，按资产处置策略处理。",
+    }, None
+
+
+def submit(folder, seed, verdict, rows):
+    body, reason = proposal(seed, verdict, rows, now=datetime.now(UTC))
+    if reason:
+        return {"status": reason}
+    token = os.getenv("SECLOG_RESPONSE_SUBMIT_TOKEN", "")
+    if not token:
+        return {"status": "unconfigured"}
+    # 在网络请求前持久标记。若进程在收到回执前退出，转人工核对，不盲目重发动作。
+    path = folder / "disposition.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        with path.open("x", encoding="utf-8") as handle:
+            json.dump({"status": "unknown"}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except FileExistsError:
+        return {"status": "unknown"}
+    response = call_api("request_response", body, token=token)
+    receipt = {"status": "unknown"}
+    if response.get("status") == "executed" and response.get("executed") is True and response.get("action_id"):
+        receipt = {k: response.get(k) for k in ("status", "action_id", "expires_at")}
+    elif response.get("status") == "approval_required" and response.get("approval_id"):
+        receipt = {"status": "approval_required", "approval_id": response["approval_id"]}
+    elif response.get("status") in {"blocked_by_policy", "rejected"}:
+        receipt = {"status": response["status"]}
+    receipt["action"] = body["action"]
+    write(path, receipt)
+    return receipt
+
+
+def refresh(record):
+    """用后台回执更新审批、执行与解除状态；缺失回执时不推定处置已生效。"""
+    current = record.get("disposition") or {}
+    if current.get("status") not in {"approval_required", "executed"}:
+        return False
+    token = os.getenv("SECLOG_RESPONSE_SUBMIT_TOKEN")
+    if not token:
+        return False
+    body = {"case_id": record["case_id"], "action_id": current.get("action_id"),
+            "approval_id": current.get("approval_id")}
+    latest = call_api("response_receipt", body, token=token)
+    if latest.get("status") == "rejected" and current["status"] == "approval_required":
+        current["status"] = "rejected"
+        return True
+    if (
+        latest.get("status") not in {"executed", "revoked"} or latest.get("action") != current["action"]
+        or not latest.get("action_id") or latest.get("target") != record["input"]["src_ip"]
+        or (body["action_id"] and latest["action_id"] != body["action_id"])
+    ):
+        return False
+    updated = {**current, **latest}
+    if updated == current:
+        return False
+    record.update(action=updated, disposition=updated, post_check=updated.get("post_check"))
+    return True

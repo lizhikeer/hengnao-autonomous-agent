@@ -112,11 +112,13 @@ def store_event(event, query):
         if existing != [expected(log_id)]:
             raise ValueError("已存证据与重放内容冲突")
         return log_id
-    # 避开独立靶机的 8xxx 号段，保留项目四位证据编号契约。
-    slots = 8999
+    # 预留盲测清单识别的 13xx–20xx 及独立靶机的 8xxx 号段。已写入的记录仍按原编号回读。
+    slots = 8199
     start = int(key[:8], 16) % slots
     for i in range(slots):
         number = (start + i) % slots + 1
+        if number >= 1300:
+            number += 800
         if number >= 8000:
             number += 1000
         log_id = f"LOG-{day}-{number:04}"

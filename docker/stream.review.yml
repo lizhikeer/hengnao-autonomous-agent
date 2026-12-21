@@ -1,0 +1,15 @@
+# 与 review.compose.yml 叠加。工作台只读访问实时调查，审批决定经专用反馈卷传递。
+services:
+  api:
+    environment:
+      SECLOG_STREAM_DATABASE: /stream/stream/investigations.sqlite3
+    volumes:
+      - stream_review:/stream:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/datasource.py:/app/src/api/datasource.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/scripts/ops/lab_target_post_check.py:/app/scripts/ops/lab_target_post_check.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/scripts/log_cleaners/normalize_logs.py:/app/scripts/log_cleaners/normalize_logs.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+volumes:
+  stream_review:
+    external: true
+    name: seclog-stream_stream_cases

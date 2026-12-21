@@ -92,10 +92,29 @@ services:
     security_opt: ["no-new-privileges:true"]
     env_file:
       - ${PATROL_HENGNAO_ENV:-../.env.hengnao}
-    environment: *storage
+    mem_limit: 1500m
+    cpus: 2
+    environment:
+      <<: *storage
+      SECLOG_RESPONSE_SUBMIT_TOKEN: ${SECLOG_RESPONSE_SUBMIT_TOKEN:-}
+      SECLOG_STREAM_RESPONSE_ASSET: ${SECLOG_STREAM_RESPONSE_ASSET:-}
+      SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
+      BGE_MODEL_PATH: /model
+      HF_HUB_OFFLINE: "1"
+      OMP_NUM_THREADS: "2"
     volumes:
       - ../scripts:/app/scripts:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
+      - ../src/knowledge/text.py:/app/src/knowledge/text.py:ro
+      - type: bind
+        source: ${BGE_HOST_PATH:-../work/models/bge-small-zh-v1.5}
+        target: /model
+        read_only: true
+        bind:
+          create_host_path: false
+      - case_feedback:/feedback
       - stream_cases:/app/work
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=128m
@@ -109,6 +128,9 @@ networks:
     external: true
     name: ${SECLOG_DOCKER_NETWORK:-docker_default}
 volumes:
+  case_feedback:
+    external: true
+    name: seclog-patrol_case_feedback
   stream_cases:
   stream_kafka:
   stream_cursor:
