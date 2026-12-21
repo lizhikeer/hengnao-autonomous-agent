@@ -1,0 +1,10 @@
+**
+!scripts/
+scripts/*
+!scripts/ops/
+scripts/ops/*
+!scripts/ops/stream_ingest.py
+!scripts/log_cleaners/
+scripts/log_cleaners/*
+!scripts/log_cleaners/normalize_logs.py
+!scripts/ingest_clickhouse.py

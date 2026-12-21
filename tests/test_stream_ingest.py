@@ -1,0 +1,101 @@
+"""检查三类原始日志适配、错误隔离和 ClickHouse 幂等回读。"""
+
+import json
+import re
+from collections import Counter
+
+import pytest
+
+from scripts.ops import stream_ingest as stream
+from scripts.ops import stream_watch
+from scripts.ops.verify_stream import samples
+
+
+def test_samples():
+    rows = [stream.parse_event(event)["row"] for event in samples()]
+    counts = Counter(row["log_source"] for row in rows)
+    assert {"nginx_access", "auth_log", "zeek_conn", "zeek_http"} <= counts.keys()
+    assert all(set(row) == set(stream.logs.FIELD_ORDER) for row in rows)
+    assert len({r["trace_id"] for r in rows}) == len(rows)
+
+
+def test_reject_unrelated_asset_and_mask_credentials():
+    event = next(samples())
+    data = {
+        "time_iso8601": "2026-12-01T09:00:00Z", "remote_addr": "8.8.8.8",
+        "request": "POST /login?token=private HTTP/1.1", "request_body": "password=private",
+        "http_user_agent": "private", "status": 200,
+    }
+    event["message"] = json.dumps(data)
+    parsed = stream.parse_message(json.dumps(event))
+    assert "private" not in parsed and "8.8.8.8" not in parsed
+    event["log"]["file"]["path"] = "/logs/dns.log"
+    event["message"] = json.dumps({
+        "ts": 1793181930, "id.orig_h": "10.0.0.25", "id.resp_h": "10.0.0.30",
+        "query": "example.invalid", "qtype_name": "A",
+    })
+    assert "error" in json.loads(stream.parse_message(json.dumps(event)))
+    event["fields"]["asset_ip"] = "10.0.0.25"
+    assert stream.parse_event(event)["row"]["log_source"] == "zeek_dns"
+    assert "private" not in stream.parse_message("private")
+
+
+def test_consumer_retry_after_write_timeout():
+    rows = []
+
+    def query(sql):
+        if sql.startswith("INSERT"):
+            rows.append(json.loads(sql.split("\n", 1)[1]))
+            raise TimeoutError
+        name, value = re.search(r"WHERE (\w+)='([^']+)'", sql).groups()
+        return "\n".join(json.dumps(r) for r in rows if r[name] == value)
+
+    event = stream.parse_event(next(samples()))
+    with pytest.raises(TimeoutError):
+        stream.store_event(event, query)
+    assert stream.store_event(event, query) == rows[0]["log_id"]
+    assert len(rows) == 1
+    rows[0]["status_code"] = 502
+    with pytest.raises(ValueError, match="冲突"):
+        stream.store_event(event, query)
+
+
+def test_repeated_poll_binds_evidence_and_avoids_duplicate_runs(monkeypatch, tmp_path):
+    records = [
+        {**stream.parse_event(event)["row"], "log_id": f"LOG-20261027-{i:04}"}
+        for i, event in enumerate(samples(), 1)
+    ]
+    calls = []
+
+    def submit(seed, config):
+        assert seed["run_mode"] == "evaluation" and "trace_id" not in seed
+        calls.append(seed["case_id"])
+        return {"status": "sent", "result": {
+            "case_id": seed["case_id"], "is_malicious": False, "attack_type": "insufficient_evidence",
+            "risk_level": "LOW", "attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"],
+            "evidence_log_ids": seed["evidence_log_ids"] if len(calls) > 1 else ["LOG-20261231-9999"],
+            "attack_chain_summary": "待查", "recommended_action": "none",
+            "requires_human_approval": True, "unknown_items": "缺少审计记录",
+        }}
+
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", submit)
+    for _ in range(2):
+        stream_watch.poll(lambda sql: "\n".join(map(json.dumps, records)), {}, tmp_path)
+    assert len(calls) == len(set(calls)) > 1
+    assert json.loads((tmp_path / (calls[0] + ".json")).read_text(encoding="utf-8"))["status"] == "needs_review"
+    saved = json.loads((tmp_path / (calls[1] + ".json")).read_text(encoding="utf-8"))
+    assert saved["status"] == "needs_review" and saved["result"]["attack_type"] == "insufficient_evidence"
+    assert saved["error"] is None
+
+
+def test_scanning_trigger_includes_full_window():
+    event = next(samples())
+    rows = []
+    for n in range(5):
+        event["message"] = (
+            f'127.0.0.6 - - [21/Dec/2026:16:44:16 +0000] "GET /fictional/page-{n} HTTP/1.1" 404 9 "-" "-"'
+        )
+        rows.append({**stream.parse_event(event)["row"], "log_id": f"LOG-20261221-300{n}"})
+    (seed, _), = stream_watch.cases(rows)
+    assert len(seed["evidence_log_ids"]) == 5
+    assert "5个不同路径" in seed["alert_summary"]

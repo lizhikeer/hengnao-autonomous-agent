@@ -1,0 +1,79 @@
+[
+  {
+    "input": {
+      "case_id": "INV-82e6adba535316e044",
+      "src_ip": "127.0.0.6",
+      "asset_id": "web-prod-01",
+      "time_start": "2026-12-21T16:29:16+00:00",
+      "time_end": "2026-12-21T16:59:16+00:00",
+      "run_mode": "evaluation",
+      "evidence_log_ids": [
+        "LOG-20261221-3401"
+      ],
+      "alert_summary": "该资产出现异常活动。请按证据编号核对访问、认证、网络日志与授权。公网地址已按网段脱敏，同网段记录未必来自同一主体。"
+    },
+    "status": "needs_review",
+    "result": {
+      "case_id": "INV-82e6adba535316e044",
+      "is_malicious": false,
+      "attack_type": "insufficient_evidence",
+      "risk_level": "LOW",
+      "attacker_ip": "127.0.0.6",
+      "victim_asset": "web-prod-01",
+      "evidence_log_ids": [
+        "LOG-20261221-2686",
+        "LOG-20261221-1404",
+        "LOG-20261221-0852",
+        "LOG-20261221-2859",
+        "LOG-20261221-3401"
+      ],
+      "attack_chain_summary": "2026-12-21T16:44:16Z，127.0.0.6 对资产 web-prod-01（10.0.0.15）短时发起 5 个同前缀不存在页面请求，均在 nginx_access 返回 404（LOG-20261221-2686、LOG-20261221-1404、LOG-20261221-0852、LOG-20261221-2859、LOG-20261221-3401）。全窗口未见该来源的后续成功请求、同链路 Zeek 连接、认证记录或外连日志，资产上下文显示当时不在维护窗口且 127.0.0.6 不在授权来源或处置白名单中。虽然短时多路径 404 具有探测线索，但仅有单源访问日志且无独立网络层或行为后果证据，无法确认 Scan 或其他攻击，需人工核实来源和访问目的。",
+      "recommended_action": "none",
+      "requires_human_approval": true,
+      "unknown_items": "核查记录：seclog_query_logs（case_id=INV-82e6adba535316e044，未传 trace_id，limit=100）按 src_ip=127.0.0.6 命中 nginx_access 5 条；按 dest_ip=10.0.0.15 入站查询命中 21 条，其中 127.0.0.2/3/4 为背景巡检流量，未认作同源攻击；按 src_ip=10.0.0.15 出站查询零命中。按 log_source=zeek_conn、zeek_http、auth_log 查询完整窗口均零命中，meta 显示 backend_available=true、degraded=false、time_base=absolute，无截断。seclog_get_context 核实 asset_id=web-prod-01 对应 IP=10.0.0.15、role=web、in_maintenance_window=false，127.0.0.6 不在 whitelisted_ips 或授权扫描来源 10.0.0.77 中。seclog_search_knowledge 带 case_id 命中 KB-W3-MW-001、MEM-DEV-009、KB-W3-MW-002、KB-W3-DB-002、KB-SQLI-004，仅作补查方向。缺少 Zeek 网络层关联、认证日志、独立安全告警及后续利用或影响证据，无法确认攻击阶段；需人工核实 127.0.0.6 的来源与访问目的。"
+    },
+    "checked_at": 1797871505.7635798,
+    "error": null,
+    "initial_status": "investigated"
+  },
+  {
+    "input": {
+      "case_id": "INV-042c67a26c793a0acb",
+      "src_ip": "127.0.0.6",
+      "asset_id": "web-prod-01",
+      "time_start": "2026-12-21T16:29:16+00:00",
+      "time_end": "2026-12-21T16:59:16+00:00",
+      "run_mode": "evaluation",
+      "evidence_log_ids": [
+        "LOG-20261221-0852",
+        "LOG-20261221-1404",
+        "LOG-20261221-2686",
+        "LOG-20261221-2859",
+        "LOG-20261221-3401"
+      ],
+      "alert_summary": "该资产出现异常活动。请按证据编号核对访问、认证、网络日志与授权。公网地址已按网段脱敏，同网段记录未必来自同一主体。本地规则在30秒内统计到5次404，涉及5个不同路径。请复核路径去重、是否授权、是否为单一失效链接重试，区分探测行为和后续利用。"
+    },
+    "status": "investigated",
+    "result": {
+      "case_id": "INV-042c67a26c793a0acb",
+      "is_malicious": true,
+      "attack_type": "Scan",
+      "risk_level": "MEDIUM",
+      "attacker_ip": "127.0.0.6",
+      "victim_asset": "web-prod-01",
+      "evidence_log_ids": [
+        "LOG-20261221-0852",
+        "LOG-20261221-1404",
+        "LOG-20261221-2686",
+        "LOG-20261221-2859",
+        "LOG-20261221-3401"
+      ],
+      "attack_chain_summary": "2026-12-21T16:44:16Z，来源127.0.0.6在1秒内对web-prod-01顺序请求5个不同路径（page-0至page-4），均返回404且响应仅9字节，证据为LOG-20261221-0852、LOG-20261221-1404、LOG-20261221-2686、LOG-20261221-2859、LOG-20261221-3401。该来源在完整窗口内仅命中上述5条nginx_access日志，无成功响应、后续利用、认证或Zeek关联记录，资产入站补查亦未见同源其他活动。资产上下文确认目标为生产Web且不处于维护窗口，127.0.0.6不在授权来源或白名单中，因此该行为属于未授权的多路径探测（Scan），目前未证实入侵成功或损失。",
+      "recommended_action": "rate_limit",
+      "requires_human_approval": false,
+      "unknown_items": "核查记录：已调用seclog_query_logs按src_ip=127.0.0.6查询全来源（clickhouse，非降级，time_base=absolute，total=5，无截断），仅返回5条nginx_access；seclog_get_context查询web-prod-01（at_time=2026-12-21T16:44:16Z）确认其IP为10.0.0.15、role=web、in_maintenance_window=false，127.0.0.6不在授权来源或白名单中；按dest_ip=10.0.0.15补查入站total=21（含其他来源记录，已按log_id去重，同源仅上述5条），按src_ip=10.0.0.15补查外连total=0；seclog_search_knowledge携带case_id检索可用且未降级，命中KB-FUT-002等5张知识卡，仅作补查方向。未知项：同源请求User-Agent为空，未检出Zeek关联、应用审计或后续利用证据，无法确认操作者身份及后续是否升级利用。"
+    },
+    "checked_at": 1797871603.246724,
+    "error": null
+  }
+]

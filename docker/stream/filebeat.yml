@@ -1,0 +1,24 @@
+filebeat.inputs:
+  - type: filestream
+    id: seclog-site
+    enabled: true
+    paths:
+      - /logs/access.log
+      - /logs/auth.log
+      - /logs/conn.log
+      - /logs/http.log
+      - /logs/dns.log
+    fields:
+      asset_id: "${STREAM_ASSET_ID}"
+      asset_ip: "${STREAM_ASSET_IP}"
+    exclude_lines: ['^#']
+    prospector.scanner.check_interval: 2s
+
+output.kafka:
+  hosts: ["kafka:9092"]
+  topic: raw_logs
+  required_acks: -1
+  codec.json:
+    pretty: false
+    escape_html: false
+logging.to_files: false

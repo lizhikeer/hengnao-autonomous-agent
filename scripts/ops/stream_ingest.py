@@ -1,0 +1,193 @@
+"""Filebeat 多源事件经 Flink 归一化，单个 Kafka 消费者核对 ClickHouse 回执后提交偏移。"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+
+from scripts import ingest_clickhouse as ch
+from scripts.log_cleaners import normalize_logs as logs
+
+BROKER = "kafka:9092"
+SOURCES = {
+    "access.log": "nginx_access", "auth.log": "auth_log", "conn.log": "zeek_conn",
+    "http.log": "zeek_http", "dns.log": "zeek_dns",
+}
+
+
+def _ip(value):
+    if not value:
+        return None
+    ip = ipaddress.ip_address(value)
+    if not ip.is_global:
+        return str(ip)
+    return str(ipaddress.ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address)
+
+
+def parse_event(event):
+    file = event["log"]["file"]["path"]
+    source = SOURCES[Path(file).name]
+    offset = int(event["log"]["offset"])
+    asset = event["fields"]["asset_id"]
+    host = str(ipaddress.ip_address(event["fields"]["asset_ip"]))
+    if offset < 0 or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", asset):
+        raise ValueError("资产或文件位置无效")
+    message = event["message"]
+    if not isinstance(message, str):
+        raise TypeError("日志内容格式错误")
+    kwargs = {"dest_ip": host}
+    if source == "auth_log":
+        kwargs["year"] = datetime.fromisoformat(event["@timestamp"]).year
+    row = logs.PARSERS[source](message, "", asset, **kwargs)
+    # 会话结束类认证日志可能没有源地址，仍须保留为关联事实，不单独用作处置目标。
+    if not row or not row["action_or_method"] or (not row["src_ip"] and source != "auth_log"):
+        raise ValueError("解析失败")
+    if source.startswith("zeek") and host not in (row["src_ip"], row["dest_ip"]):
+        raise ValueError("网络事件与采集资产无关")
+    # 同一文件位置重投沿用事件标识；同秒的重复访问由字节偏移区分。
+    identity = json.dumps([asset, host, file, offset, message], ensure_ascii=False).encode()
+    key = hashlib.sha256(identity).hexdigest()
+    row.update(src_ip=_ip(row["src_ip"]), dest_ip=_ip(row["dest_ip"]), trace_id="STREAM-" + key[:24])
+    if row["session_id"]:
+        row["session_id"] = hashlib.sha256(row["session_id"].encode()).hexdigest()[:24]
+    # 仅保留请求路径及工具特征，不转发查询参数、请求正文、凭据或完整 User-Agent。
+    if source in {"nginx_access", "zeek_http"}:
+        row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
+        row["payload_summary"] = None
+        agent = re.search(r"(?i)nikto|dirsearch|sqlmap|nuclei|nmap|nessus", row["user_agent"] or "")
+        row["user_agent"] = agent.group().lower() if agent else None
+    elif source == "zeek_conn":
+        row["uri_or_target"] = f"{row['dest_ip']}:{row['dest_port']}"
+    elif source == "auth_log":
+        row["payload_summary"] = None
+        row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
+    row["attack_stage_hint"] = row["attack_stage_hint"] or "unknown"
+    if logs.validate_record(row):
+        raise ValueError("日志字段无效")
+    return {"key": key, "row": row}
+
+
+def parse_message(raw):
+    try:
+        result = parse_event(json.loads(raw))
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
+        # 失败记录只携带摘要，避免敏感原文进入异常日志或重试队列。
+        result = {"error": "invalid_record", "key": hashlib.sha256(raw.encode()).hexdigest()}
+    return json.dumps(result, ensure_ascii=False)
+
+
+def store_event(event, query):
+    """单写入端。编号冲突尝试下一编号，遇到内容变化、重复记录或回读失败停止提交。"""
+    key, row = event["key"], event["row"]
+    if (
+        not re.fullmatch("[0-9a-f]{64}", key) or row["trace_id"] != "STREAM-" + key[:24]
+        or set(row) != set(logs.FIELD_ORDER) or logs.validate_record(row)
+    ):
+        raise ValueError("消息格式异常")
+    day = datetime.fromisoformat(row["timestamp"]).strftime("%Y%m%d")
+    marker = "stream/" + key
+    columns = ",".join(ch.INSERT_COLUMNS)
+
+    def lookup(where):
+        sql = (
+            f"SELECT {columns} FROM log_ai.full_chain_logs WHERE {where} LIMIT 2 "
+            "SETTINGS output_format_json_quote_64bit_integers=0 FORMAT JSONEachRow"
+        )
+        return [json.loads(line) for line in query(sql).splitlines()]
+
+    def expected(log_id):
+        item, error = ch.validate_row({**row, "log_id": log_id}, 1, marker)
+        if error:
+            raise ValueError("日志未通过入库校验")
+        return item
+
+    existing = lookup(f"trace_id='{row['trace_id']}'")
+    if existing:
+        log_id = existing[0]["log_id"]
+        if existing != [expected(log_id)]:
+            raise ValueError("已存证据与重放内容冲突")
+        return log_id
+    # 避开独立靶机的 8xxx 号段，保留项目四位证据编号契约。
+    slots = 8999
+    start = int(key[:8], 16) % slots
+    for i in range(slots):
+        number = (start + i) % slots + 1
+        if number >= 8000:
+            number += 1000
+        log_id = f"LOG-{day}-{number:04}"
+        where = f"log_id='{log_id}'"
+        if lookup(where):
+            continue
+        item = expected(log_id)
+        query(f"INSERT INTO log_ai.full_chain_logs ({columns}) FORMAT JSONEachRow\n" + json.dumps(item))
+        if lookup(where) != [item]:
+            raise ValueError("写入后证据不一致")
+        return log_id
+    raise RuntimeError("当日可用证据编号耗尽")
+
+
+def flink():
+    from pyflink.common import Types
+    from pyflink.common.serialization import SimpleStringSchema
+    from pyflink.common.watermark_strategy import WatermarkStrategy
+    from pyflink.datastream import StreamExecutionEnvironment
+    from pyflink.datastream.connectors.base import DeliveryGuarantee
+    from pyflink.datastream.connectors.kafka import (
+        KafkaOffsetResetStrategy,
+        KafkaOffsetsInitializer,
+        KafkaRecordSerializationSchema,
+        KafkaSink,
+        KafkaSource,
+    )
+
+    env = StreamExecutionEnvironment.get_execution_environment()
+    env.add_jars("file:///opt/kafka.jar")
+    env.set_parallelism(1)
+    env.enable_checkpointing(10000)
+    source = (
+        KafkaSource.builder().set_bootstrap_servers(BROKER).set_topics("raw_logs")
+        .set_group_id("seclog-parser")
+        .set_starting_offsets(KafkaOffsetsInitializer.committed_offsets(KafkaOffsetResetStrategy.EARLIEST))
+        .set_value_only_deserializer(SimpleStringSchema()).build()
+    )
+    sink = (
+        KafkaSink.builder().set_bootstrap_servers(BROKER)
+        .set_record_serializer(KafkaRecordSerializationSchema.builder().set_topic("parsed_logs")
+                               .set_value_serialization_schema(SimpleStringSchema()).build())
+        .set_delivery_guarantee(DeliveryGuarantee.AT_LEAST_ONCE).build()
+    )
+    stream = env.from_source(source, WatermarkStrategy.no_watermarks(), "raw_logs")
+    stream.map(parse_message, output_type=Types.STRING()).sink_to(sink)
+    env.execute("seclog_raw_to_parsed")
+
+
+def consume():
+    from kafka import KafkaConsumer
+
+    env = ch.load_env(Path("/app"))
+    consumer = KafkaConsumer(
+        "parsed_logs", bootstrap_servers=BROKER, group_id="seclog-writer",
+        auto_offset_reset="earliest", enable_auto_commit=False, max_poll_records=1,
+    )
+    for message in consumer:
+        event = json.loads(message.value)
+        if "error" in event:
+            print("invalid_record", message.partition, message.offset, flush=True)
+        else:
+            log_id = store_event(event, lambda sql: ch.ch_query(env, sql))
+            print("verified", log_id, flush=True)
+        consumer.commit()
+
+
+if __name__ == "__main__":
+    if os.environ["STREAM_ROLE"] == "parser":
+        flink()
+    elif os.environ["STREAM_ROLE"] == "writer":
+        consume()
+    else:
+        raise ValueError("未知流处理角色")

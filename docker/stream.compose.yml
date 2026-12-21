@@ -1,0 +1,114 @@
+# 与本项目 ClickHouse 同网。单实例写入，Kafka 与采集组件不发布宿主机端口。
+services:
+  kafka:
+    image: apache/kafka:3.7.0
+    mem_limit: 768m
+    restart: unless-stopped
+    networks: [pipeline]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_HEAP_OPTS: "-Xms192m -Xmx384m"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: LogAppendTime
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - stream_kafka:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+  topics:
+    image: apache/kafka:3.7.0
+    networks: [pipeline]
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for name in raw_logs parsed_logs; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --partitions 1 --replication-factor 1 --topic "$$name"
+        done
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:8.13.4
+    mem_limit: 192m
+    restart: unless-stopped
+    networks: [pipeline]
+    depends_on:
+      topics: {condition: service_completed_successfully}
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    environment:
+      STREAM_ASSET_ID: ${STREAM_ASSET_ID:-web-prod-01}
+      STREAM_ASSET_IP: ${STREAM_ASSET_IP:-10.0.0.15}
+    volumes:
+      - ./stream/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - stream_cursor:/usr/share/filebeat/data
+      - type: bind
+        source: ${STREAM_LOG_DIR:?请指定采集目录}
+        target: /logs
+        read_only: true
+        bind:
+          create_host_path: false
+  parser:
+    build: {context: .., dockerfile: docker/stream/Dockerfile, target: parser}
+    mem_limit: 1664m
+    cpus: 2
+    restart: unless-stopped
+    networks: [pipeline]
+    depends_on:
+      topics: {condition: service_completed_successfully}
+  writer:
+    build: {context: .., dockerfile: docker/stream/Dockerfile, target: writer}
+    mem_limit: 192m
+    restart: unless-stopped
+    networks: [pipeline, backend]
+    environment: &storage
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_HTTP_PORT: 8123
+      CLICKHOUSE_DATABASE: log_ai
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-seclog}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请配置 ClickHouse 凭据}
+    depends_on:
+      topics: {condition: service_completed_successfully}
+  investigate:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    profiles: [hengnao]
+    networks: [backend]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file:
+      - ${PATROL_HENGNAO_ENV:-../.env.hengnao}
+    environment: *storage
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - stream_cases:/app/work
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m
+    healthcheck:
+      disable: true
+    command: ["python", "-u", "-m", "scripts.ops.stream_watch"]
+networks:
+  pipeline:
+    internal: true
+  backend:
+    external: true
+    name: ${SECLOG_DOCKER_NETWORK:-docker_default}
+volumes:
+  stream_cases:
+  stream_kafka:
+  stream_cursor:

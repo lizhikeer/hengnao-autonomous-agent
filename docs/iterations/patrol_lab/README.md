@@ -1,5 +1,15 @@
 # NAS 自主巡检实测
 
+## 多源日志接入
+
+NAS 的 ClickHouse 内存表实测接收 5 条网站访问、5 条认证、5 条 Zeek 连接和 2 条 Zeek HTTP 日志。重复投递后仍为 17 条，巡检生成 3 项调查。实测直接调用解析和入库函数，Filebeat、Kafka、Flink 尚未联跑。
+
+另将隔离靶机 5 条真实 HTTP 访问日志写入 ClickHouse。巡检按来源、资产和时间窗自动调用恒脑。初次只传入触发阈值的一条编号，恒脑查到全部 5 条后保留待审。补齐 30 秒内的全部编号与路径统计后，恒脑判断为未授权探测，建议限速。两次均为只读调查。[对照回执](stream_receipts.json)
+
+采集目录 `STREAM_LOG_DIR` 接收 `access.log`、`auth.log` 以及 Zeek JSON 格式的 `conn.log`、`http.log`、`dns.log`。设置 `STREAM_ASSET_ID`、`STREAM_ASSET_IP`、`PATROL_HENGNAO_ENV` 和 `SECLOG_ENV` 后，运行 `bash docker/stream/start.sh`。添加 `--check` 仅检查配置，`--prepare` 仅拉取和构建镜像。
+
+原始日志在内网 Kafka 保留 24 小时。入库前去除请求正文和查询参数，公网地址按网段脱敏。依赖请求载荷的攻击需另查原始数据。流式写入使用单实例，每日最多分配 8,999 个现有格式的编号，已占编号会跳过。
+
 ## 巡检接续与待审记录
 
 巡检服务把调查和通知写入 `/app/work/patrol/investigations.sqlite3`。下表三轮均执行一次限速、60 秒后解除一次。恒脑复查均引用 9 条本案证据。三组重复刷新同一失效页面的访客均未被限速。[调查与通知记录](queue_audit.json)
