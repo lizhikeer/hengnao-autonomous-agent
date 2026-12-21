@@ -8,6 +8,8 @@ NAS 隔离测试使用 5 条现场 HTTP 日志申请短时封禁。API 重启后
 
 实机处置和模拟审批都要求证据属于当前调查和同一资产，至少一条记录明确包含目标地址或账号。公网脱敏网段仅供查询。NAS 实测中，替换目标访客或资产的请求均被拒绝，原申请经审批后仍可执行和解除。[范围核对](scope.json)
 
+OPA 二次授权使用 [Rego 规则](../../../config/response.rego)。在 x86_64 NAS 运行 `bash docker/prepare-opa.sh` 校验[官方程序](https://github.com/open-policy-agent/opa/releases/tag/v1.23.3)和规则。将 `SECLOG_OPA_HOST_BINARY` 指向校验通过的程序，叠加 `docker/opa.compose.yml`。服务按 [OPA eval](https://www.openpolicyagent.org/docs/cli) 核对自动执行、发起审批与批准执行。启用后 OPA 缺失或超时会拒绝新动作，仍允许解除。当前只完成独立 Rego 测试和 NAS 缺失程序时的拒绝测试，线上继续使用内置授权。
+
 | 访客 | 待审批 | 批准后 | 提前解除后 |
 | --- | ---: | ---: | ---: |
 | 目标来源 | 200 | 403 | 200 |

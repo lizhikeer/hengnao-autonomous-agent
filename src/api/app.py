@@ -231,7 +231,7 @@ def _safe_notify(event: str, payload: dict[str, Any]) -> dict[str, Any]:
         return {"status": "skipped", "reason": f"{type(exc).__name__}: {exc}"}
 
 
-def _request_response_enforced(req: RequestResponseRequest) -> RequestResponseResponse:
+def _request_response_enforced(req: RequestResponseRequest, *, authenticated=False) -> RequestResponseResponse:
     """enforced 模式：证据校验 → ABAC/状态机 → 返回真实生命周期。"""
     if req.action == "none":
         result = response_executor.evaluate_action("none", case_id=req.case_id)
@@ -275,6 +275,7 @@ def _request_response_enforced(req: RequestResponseRequest) -> RequestResponseRe
         target_user=target_user,
         evidence_log_ids=req.evidence_log_ids,
         case_id=req.case_id,
+        authenticated=authenticated,
     )
     state = result.get("status")
     payload = {
@@ -818,7 +819,7 @@ def request_response(req: RequestResponseRequest, *, _auth_verified: bool = Fals
 
     # enforced 模式走真实状态机；默认 legacy 保持 W2 的「只登记」语义不变。
     if _response_mode() == "enforced":
-        return _request_response_enforced(req)
+        return _request_response_enforced(req, authenticated=_auth_verified and response_http.auth_mode() == "token")
 
     # action=none：无需处置，不要求证据
     if req.action == "none":
@@ -1012,7 +1013,7 @@ def approve_response(
                 "rollback_plan": req.rollback_plan,
                 "reason": req.reason,
             }
-            result = response_executor.approve(req.approval_id, order, reviewer)
+            result = response_executor.approve(req.approval_id, order, reviewer, authenticated=bool(bound_reviewer))
         else:
             result = response_executor.reject(
                 req.approval_id, reviewer, reason=req.reason

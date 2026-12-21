@@ -665,6 +665,7 @@ def evaluate_action(
     case_id: str = "",
     timeout_minutes: float = DEFAULT_APPROVAL_TIMEOUT_MINUTES,
     now: Optional[datetime] = None,
+    authenticated: bool = False,
 ) -> Dict[str, Any]:
     """处置决策入口：先过 ABAC 网关，再按风险/自动执行标记流转状态。
 
@@ -709,6 +710,13 @@ def evaluate_action(
     except (PolicyLoadError, KeyError):
         # 网关已放行却取不到规则，说明策略在两次读盘之间变更；以"未知风险"转人工
         rule = {"risk": "unknown", "auto_execute": False}
+
+    if "SECLOG_OPA_BINARY" in os.environ:
+        from .opa_policy import permit
+
+        phase = "execute" if rule["risk"] == _AUTO_EXECUTE_RISK and rule["auto_execute"] else "request"
+        if not rule.get("max_duration_minutes") or not permit(context, rule, phase, authenticated=authenticated):
+            return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:opa_denied"}
 
     if rule["risk"] == _AUTO_EXECUTE_RISK and rule["auto_execute"]:
         moment = now or _now()
@@ -794,6 +802,7 @@ def approve(
     approved_by: str,
     *,
     now: Optional[datetime] = None,
+    authenticated: bool = False,
 ) -> Dict[str, Any]:
     """人工审批放行：校验 6 项必填字段 → 与待审批单比对 → 落盘执行审计。
 
@@ -816,10 +825,10 @@ def approve(
         raise ApprovalError(f"审批单缺少必填字段：{', '.join(missing)}")
 
     with _resolving(approval_id, now) as (db, pending, moment):
-        return _execute_approved(db, pending, order, submitted_action, approved_by, moment)
+        return _execute_approved(db, pending, order, submitted_action, approved_by, moment, authenticated)
 
 
-def _execute_approved(db, record_order, order, submitted_action, approved_by, moment):
+def _execute_approved(db, record_order, order, submitted_action, approved_by, moment, authenticated):
     if str(order["case_id"]).strip() != record_order["case_id"]:
         raise ApprovalError("审批单与原调查编号不一致")
     if _normalize_evidence_ids(order["evidence_log_ids"]) != record_order["evidence_log_ids"]:
@@ -853,6 +862,13 @@ def _execute_approved(db, record_order, order, submitted_action, approved_by, mo
     duration = _max_duration_minutes(record_order["action"])
     if duration <= 0:
         raise ApprovalError("审批动作缺少有效的解除期限")
+    if "SECLOG_OPA_BINARY" in os.environ:
+        from .opa_policy import permit
+
+        policy = _load_cached()["actions"][submitted_action]
+        if not permit(record_order, policy, "approve", authenticated=authenticated,
+                      approval_bound=bool(record_order["approval_id"])):
+            raise ApprovalError("OPA 未授权本次审批执行")
     action_id = _new_action_id(moment)
     expires_at = _iso(moment + timedelta(minutes=duration)) if duration > 0 else ""
     record = _build_record(
