@@ -15,7 +15,7 @@ from pathlib import Path
 from scripts import ingest_clickhouse as ch
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
-from scripts.ops import stream_investigation, stream_response
+from scripts.ops import stream_investigation, stream_patrol, stream_response
 from scripts.ops.patrol_hengnao import write
 from scripts.ops.propose_case_memory import propose_case_memory
 from src.ai_engine.verify import verify_triage
@@ -202,13 +202,17 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
         }
     result = response.get("result", {})
     start, end = (datetime.fromisoformat(seed[key]) for key in ("time_start", "time_end"))
-    relevant = [r for r in records if start <= datetime.fromisoformat(r["timestamp"]) <= end]
+    relevant = [
+        r for r in records if start <= datetime.fromisoformat(r["timestamp"]) <= end
+        and (not seed.get("patrol") or r["src_ip"] == seed["src_ip"])
+    ]
     known = [r["log_id"] for r in relevant]
     check = verify_triage(result, evidence_log_ids=known, case_id=case)
     in_scope = (
         response.get("status") == "sent" and check.ok and result["victim_asset"] == seed["asset_id"]
         and len(set(known)) == len(known)
         and bool(set(result["evidence_log_ids"]) & set(seed["evidence_log_ids"]))
+        and (not seed.get("patrol") or result["attacker_ip"] == seed["src_ip"])
     )
     verified = in_scope and stream_response.call_api(
         "verify_results", {"case_id": case, "results": result}
@@ -231,7 +235,15 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
             {k: v for k, v in r.items() if k not in {"attack_stage_hint", "raw_log", "source_file"}}
             for r in relevant if r["log_id"] in result["evidence_log_ids"]
         ]
-        disposition = stream_response.submit(folder, seed, result, evidence)
+        clear = (
+            seed.get("patrol") and result["is_malicious"] is False and result["attack_type"] == "none"
+            and result["recommended_action"] == "none" and not result["requires_human_approval"]
+        )
+        if clear:
+            record["status"] = "patrol_clear"
+            disposition = {"status": "no_action"}
+        else:
+            disposition = stream_response.submit(folder, seed, result, evidence)
         record.update(diagnosis=result["attack_type"], disposition=disposition)
         if disposition["status"] == "executed":
             record["action"] = disposition
@@ -354,7 +366,9 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         print("history_unavailable", type(exc).__name__, flush=True)
         history = []
+    alerted = set()
     for seed, records in cases(rows, history=history):
+        alerted.add((seed["asset_id"], seed["src_ip"]))
         path = directory / (seed["case_id"] + ".json")
         if path.exists() or (directory / path.name.replace("INV-STREAM-", "INV-", 1)).exists():
             continue
@@ -366,6 +380,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         else:
             _finish(directory, seed["case_id"], _run(seed, records, config, directory, kb))
     if scheduler:
+        stream_patrol.schedule(directory, rows, alerted)
         scheduler.dispatch(directory, rows, config, kb)
 
 

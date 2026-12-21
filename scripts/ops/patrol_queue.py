@@ -29,6 +29,7 @@ def initialize(root):
                 state TEXT NOT NULL, evidence TEXT NOT NULL, result TEXT
             );
             CREATE INDEX IF NOT EXISTS active_cases ON investigations(state, started);
+            CREATE INDEX IF NOT EXISTS recent_cases ON investigations(started);
             CREATE TABLE IF NOT EXISTS notifications (
                 case_id TEXT NOT NULL REFERENCES investigations(case_id),
                 event TEXT NOT NULL, created REAL NOT NULL, payload TEXT NOT NULL,
@@ -75,13 +76,16 @@ def register(root, report, rows, *, job=None):
     action = report.get("action", {})
     ids = [row["log_id"] for row in rows]
     with connect(root) as db:
-        db.execute(
+        inserted = db.execute(
             """INSERT OR IGNORE INTO investigations
                (case_id,started,updated,source,diagnosis,action_id,state,evidence,result)
                VALUES(?,?,?,?,?,?,'investigating',?,?)""",
             (case, now, now, report["source"], report["diagnosis"], action.get("action_id"), json.dumps(ids),
              json.dumps(job, ensure_ascii=False) if job is not None else None),
         )
+        # 工作线程接手已有任务时不重复发告警。定时抽查本身也不是安全事件。
+        if not inserted.rowcount or (job or {}).get("input", {}).get("patrol"):
+            return
         payload = {
             "case_id": case, "attack_type": report["diagnosis"], "target": report["source"],
             "asset_id": rows[0]["asset_id"], "evidence_log_ids": ids,
@@ -121,6 +125,8 @@ def complete(root, case, result):
             (result["status"], now, json.dumps(result, ensure_ascii=False), result.get("diagnosis"),
              (result.get("action") or {}).get("action_id"), case),
         )
+        if result["status"] == "patrol_clear":
+            return
         _event(db, case, result["status"], now, {
             "case_id": case, "target": row["source"], "attack_type": result.get("diagnosis") or row["diagnosis"],
             "action_id": (result.get("action") or {}).get("action_id") or row["action_id"],

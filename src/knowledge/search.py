@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Iterator
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -378,9 +380,40 @@ class KnowledgeService:
             self._vectors.close()
 
 
+_model_lock = Lock()
+
+
+class _QueryEncoder(BGEEncoder):
+    """仅供并发查询共享，避免分词器在不同请求间同时修改截断和填充设置。"""
+
+    def encode_query(self, text: str) -> list[float]:
+        with _model_lock:
+            return super().encode_query(text)
+
+
+@lru_cache(maxsize=1)
+def _query_encoder(model_path: str, files: tuple) -> _QueryEncoder:
+    # 缓存键包含权重与分词文件的版本。重新加载时仍由 BGEEncoder 校验文件内容和向量维度。
+    return _QueryEncoder(model_path)
+
+
+def _shared_encoder(model_path: str) -> _QueryEncoder:
+    directory = Path(model_path)
+    files = []
+    for path in sorted(directory.rglob("*")):
+        if path.suffix in {".json", ".txt", ".safetensors", ".bin"} and path.is_file():
+            stat = path.stat()
+            files.append((path, stat.st_size, stat.st_mtime_ns, stat.st_ino))
+    # lru_cache 允许并发首次调用重复进入构造函数。锁必须覆盖缓存查找和整个权重加载。
+    with _model_lock:
+        return _query_encoder(model_path, tuple(files))
+
+
 def hybrid_search(query: str, *, top_k: int = 5, filters: dict | None = None) -> list[dict]:
     """保留基础设施约定的函数签名，供接口负责人封装到 FastAPI/MCP。"""
-    service = KnowledgeService(KnowledgeConfig.from_env())
+    config = KnowledgeConfig.from_env()
+    # 各请求仍独立持有 SQLite、Qdrant 客户端和租户过滤条件。
+    service = KnowledgeService(config, encoder=_shared_encoder(config.model_path))
     try:
         return service.search(query, top_k=top_k, filters=filters)
     finally:

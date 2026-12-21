@@ -1,0 +1,109 @@
+"""验证独立于告警的定时抽查、查询证据核对、任务去重和告警隔离。"""
+
+import json
+from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from scripts.ops import patrol_queue as queue
+from scripts.ops import stream_patrol as patrol
+from scripts.ops import stream_response, stream_watch
+
+ASSET = "web-prod-01"
+
+
+def row(i, source="127.0.0.7", **fields):
+    return {
+        "asset_id": ASSET, "src_ip": source, "log_id": f"LOG-20261221-{i:04}",
+        "timestamp": (datetime.now(UTC) - timedelta(seconds=15)).isoformat(),
+        "trace_id": f"STREAM-{i:024x}", "log_source": "nginx_access",
+        "uri_or_target": "/", "action_or_method": "GET", "status_code": 200, **fields,
+    }
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    queue.initialize(tmp_path)
+    monkeypatch.setenv("SECLOG_STREAM_PATROL_ASSET", ASSET)
+    monkeypatch.setattr(stream_watch, "ROOT", tmp_path)
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("普通抽查不得提交动作"))
+
+
+def test_requires_explicit_asset_new_data_and_idle_queue(tmp_path, monkeypatch):
+    rows = [row(1)]
+    monkeypatch.delenv("SECLOG_STREAM_PATROL_ASSET")
+    patrol.schedule(tmp_path, rows, set())
+    monkeypatch.setenv("SECLOG_STREAM_PATROL_ASSET", ASSET)
+    for batch in ([], [row(1, asset_id="other")], [row(2, source=None)],
+                  [row(3, timestamp=(datetime.now(UTC) + timedelta(minutes=1)).isoformat())],
+                  [row(4, timestamp=(datetime.now(UTC) - timedelta(hours=1)).isoformat())]):
+        patrol.schedule(tmp_path, batch, set())
+    patrol.schedule(tmp_path, rows, {(ASSET, rows[0]["src_ip"])})
+    assert not queue.active(tmp_path)
+    queue.register(tmp_path, {"case_id": "other", "source": "unknown", "diagnosis": "Scan"}, rows)
+    patrol.schedule(tmp_path, rows, set())
+    active, = queue.active(tmp_path)
+    assert active["case_id"] == "other"
+
+
+def test_selects_multiple_log_sources_without_exporting_raw_values(tmp_path):
+    rows = [row(i, raw_log="sensitive", user="account", attack_stage_hint="truth") for i in range(1, 19)]
+    rows += [row(19, log_source="zeek_http"), row(20, "127.0.0.6", status_code=404)]
+    patrol.schedule(tmp_path, rows, set())
+    job, = queue.active(tmp_path)
+    seed = json.loads(job["result"])["input"]
+    assert seed["patrol"] and seed["run_mode"] == "evaluation"
+    assert len(seed["evidence_log_ids"]) == 12 and rows[-2]["log_id"] in seed["evidence_log_ids"]
+    assert rows[-1]["log_id"] not in seed["evidence_log_ids"]
+    assert not any(value in job["result"] for value in ("sensitive", "truth", "account"))
+
+
+@pytest.mark.parametrize("result", ["clear", "unregistered", "foreign", "malicious"])
+def test_poll_without_alert_checks_queries_and_persists_budget(tmp_path, monkeypatch, result):
+    rows = [row(1), row(2, "127.0.0.6")]
+    seeds = []
+    calls = []
+
+    def invoke(seed, config):
+        seeds.append(seed)
+        ids = [r["log_id"] for r in rows] if result == "foreign" else seed["evidence_log_ids"]
+        return {"status": "sent", "result": {
+            "case_id": seed["case_id"], "is_malicious": result == "malicious",
+            "attack_type": "Scan" if result == "malicious" else "none", "risk_level": "LOW",
+            "attacker_ip": seed["src_ip"], "victim_asset": ASSET,
+            "recommended_action": "rate_limit" if result == "malicious" else "none",
+            "requires_human_approval": False, "evidence_log_ids": ids,
+            "attack_chain_summary": "按来源核对访问记录。", "unknown_items": "无。",
+        }}
+
+    def verify(tool, args):
+        assert tool == "verify_results"
+        calls.append(args["case_id"])
+        return {"verified": result != "unregistered"}
+
+    if result == "malicious":
+        monkeypatch.setattr(stream_response, "submit", lambda *_: {"status": "requires_review"})
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *_a, **_kw: [])
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", invoke)
+    monkeypatch.setattr(stream_response, "call_api", verify)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        scheduler = stream_watch.Scheduler(pool)
+        stream_watch.poll(lambda _: "\n".join(map(json.dumps, rows)), {}, tmp_path, scheduler=scheduler)
+        wait(list(scheduler.running.values()))
+        scheduler.collect(tmp_path)
+    seed, = seeds
+    assert len(calls) == int(result != "foreign")
+    record = json.loads((tmp_path / (seed["case_id"] + ".json")).read_text(encoding="utf-8"))
+    assert record["registry_verified"] == (result in {"clear", "malicious"})
+    assert record["status"] == ("patrol_clear" if result == "clear" else "needs_review")
+    with queue.connect(tmp_path) as db:
+        events = [r[0] for r in db.execute("SELECT event FROM notifications")]
+    assert events == ([] if result == "clear" else ["needs_review"])
+    stream_watch.recover(tmp_path)
+    now = datetime.now(UTC)
+    patrol.schedule(tmp_path, rows, set(), now=now + timedelta(seconds=580))
+    assert not queue.active(tmp_path)
+    patrol.schedule(tmp_path, rows, set(), now=now + timedelta(seconds=620))
+    next_job, = queue.active(tmp_path)
+    assert next_job["source"] != seed["src_ip"]

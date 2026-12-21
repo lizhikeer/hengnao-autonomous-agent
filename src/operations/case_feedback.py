@@ -59,7 +59,10 @@ def inspect_case(root, case):
     result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
     rows = json.loads((folder / "evidence.json").read_text(encoding="utf-8"))
     candidate = "MEM-REVIEW-" + case
-    if result["case_id"] != case or result["status"] != "needs_review" or result.get("candidate") != candidate:
+    eligible = result["status"] == "needs_review" or (
+        stream and result["status"] == "patrol_clear" and result.get("input", {}).get("patrol")
+    )
+    if result["case_id"] != case or not eligible or result.get("candidate") != candidate:
         raise ValueError("该调查没有可复核的候选案例")
     card = json.loads((folder / "pending" / (candidate + ".json")).read_text(encoding="utf-8"))
     if card["review_status"] != "pending" or card["origin"]["case_id"] != case or card["card_id"] != candidate:
