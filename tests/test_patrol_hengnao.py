@@ -151,9 +151,11 @@ def test_score_preserves_failures_and_rechecks_citations(tmp_path):
         bridge.write(tmp_path / f"{trace}.json", {
             "seed": {"case_id": result["case_id"], "trace_id": trace, "run_mode": "evaluation"},
             "checked_at": "2026-12-21T00:00:00Z", "seconds": 10, "receipt": receipt, "ids_in_trace": True,
+            "verified_by_registry": trace != TRACES[2],
         })
     scores = score(tmp_path)
     assert len(scores) == len(TRACES)
     assert scores[0]["status"] == "invalid"
     assert scores[1]["status"] == "failed"
+    assert scores[2]["status"] == "invalid"
     assert scores[6]["label"] == "TP" and scores[6]["action_match"]

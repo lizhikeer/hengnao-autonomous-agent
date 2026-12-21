@@ -431,24 +431,72 @@ def _read_investigation_result(payload: dict[str, Any], case_id: str) -> dict[st
     return result.model_dump()
 
 
+def _stream_results(response):
+    """只拼接结束节点的输出。忽略中间节点和心跳，拒绝跨消息拼接或截断结果。"""
+    chunks = []
+    message_id = None
+    finished = False
+    size = 0
+    for line in response:
+        text = line.decode("utf-8").strip()
+        if not text.startswith("data:"):
+            continue
+        value = text[5:].strip()
+        if not value:
+            continue
+        if value == "[DONE]":
+            finished = True
+            break
+        event = json.loads(value)
+        if not isinstance(event, dict):
+            raise TypeError("流式回执格式错误")
+        if str(event.get("code")) not in {"0", "200"}:
+            return {"code": event.get("code")}
+        data = event.get("data")
+        if not isinstance(data, dict) or data.get("from") != "execute_result":
+            continue
+        current_id = data.get("message_id")
+        if not current_id or (message_id and message_id != current_id):
+            raise ValueError("结束消息编号不一致")
+        message_id = current_id
+        content = data.get("content")
+        if content is None:
+            finished = True
+            continue
+        if not isinstance(content, str) or finished:
+            raise ValueError("无效的结束节点片段")
+        size += len(content)
+        if size > 128_000:
+            raise ValueError("结束节点输出超长")
+        chunks.append(content)
+    if not finished or not chunks:
+        raise ValueError("流式回执不完整")
+    return {"code": 0, "data": {"results": json.loads("".join(chunks))}}
+
+
 def post_to_hengnao(
     alert: dict[str, Any],
     config: dict[str, str],
     *,
     opener: Callable[..., Any] = urllib.request.urlopen,
+    stream: bool = False,
 ) -> dict[str, Any]:
+    if stream and alert.get("run_mode") != "evaluation":
+        raise ValueError("流式复查仅允许只读模式")
     timestamp = str(int(time.time() * 1000))
     headers = {
         "appKey": config["app_key"],
         "sign": _hengnao_sign(config["app_key"], config["app_secret"], timestamp),
         "Content-Type": "application/json",
     }
+    if stream:
+        headers["Accept"] = "text/event-stream"
     body = json.dumps(
         {
             "sid": str(uuid.uuid4()),
             "id": config["agent_id"],
             "inputs": {"input": json.dumps(alert, ensure_ascii=False)},
-            "stream": False,
+            "stream": stream,
         },
         ensure_ascii=False,
     ).encode("utf-8")
@@ -461,11 +509,13 @@ def post_to_hengnao(
     try:
         # 画布多轮查证可超过一分钟，等待完整结果后再判断是否转待办。
         with opener(request, timeout=OPENAPI_TIMEOUT_SECONDS) as response:
-            raw = response.read().decode("utf-8", "replace")
-        payload = json.loads(raw)
+            if stream and "text/event-stream" in response.headers.get("Content-Type", ""):
+                payload = _stream_results(response)
+            else:
+                payload = json.loads(response.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as exc:
         return {"status": "failed", "error": "http_error", "http_status": exc.code}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         return {"status": "failed", "error": type(exc).__name__}
     code = payload.get("code") if isinstance(payload, dict) else None
     if str(code) not in {"0", "200"}:

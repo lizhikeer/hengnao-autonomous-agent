@@ -546,7 +546,12 @@ def query_logs(req: QueryLogsRequest):
 
     # 整批校验成功后才登记，失败响应不能留下可引用证据。
     try:
-        validated_items = [LogItem(**row) for row in result.items]
+        # 阶段标注仅留给评分端。REST 与 MCP 共用此出口，不能把标注传给被测模型。
+        # Mock 固定样例保留旧展示格式，正式查询保留字段并将值置空。
+        validated_items = [
+            LogItem(**(row if result.data_source == "mock" else {**row, "attack_stage_hint": None}))
+            for row in result.items
+        ]
         if any(not item.log_id.strip() for item in validated_items):
             raise ValueError("日志编号不能为空白")
     except ValueError as exc:

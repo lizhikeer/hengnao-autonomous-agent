@@ -34,7 +34,8 @@ def score(folder: Path):
             continue
         ids = logs[trace.lower()]
         check = verify_triage(result, case_id=seed["case_id"], evidence_log_ids=sorted(ids))
-        if not check.ok or not item["ids_in_trace"]:
+        detail["verified_by_registry"] = item.get("verified_by_registry")
+        if not check.ok or not item["ids_in_trace"] or item.get("verified_by_registry") is not True:
             detail["status"] = "invalid"
             continue
         path = evaluation.DEFAULT_TRUTH_DIR / f"chain_case_{trace[-2:]}_truth.json"

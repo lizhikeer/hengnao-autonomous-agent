@@ -193,15 +193,17 @@ def test_window_not_evaluated_without_time_is_not_normal():
 
 
 def test_missing_stage_tags_are_not_treated_as_benign():
-    """去掉 attack_stage_hint 后应视为"未知"，而不是"正常"。"""
+    """缺少授权证据时不能直接判正常。授权已核实时，去掉标注不得改变结论。"""
     log = _log("L-1")
     log.pop("attack_stage_hint", None)
+    assert _session([log], profile=None, asset=None).run().attack_type == "insufficient_evidence"
     session = _session([log], profile=_profile(), asset=_asset())
-    final = session.run()
-
-    assert final.attack_type == "insufficient_evidence", "无标签不能直接判正常"
-    # 语义变化：现在统一表述为"未解释的行为"，并点出阶段标注值
-    assert "未解释的行为" in final.unknown_items and "unknown" in final.unknown_items
+    result = session.run()
+    assert result.attack_type == "none" and "授权" in result.attack_chain_summary
+    for tag in ("benign", "c2_callback", "brute_force", "exploitation"):
+        other = _session([{**log, "attack_stage_hint": tag}], profile=_profile(), asset=_asset())
+        assert other.run() == result
+        assert other.calls == session.calls and other.results == session.results
 
 
 def test_stage_label_alone_does_not_confirm_attack():
@@ -597,7 +599,7 @@ def test_summary_stages_trace_back_to_logs():
 
 
 def test_label_change_does_not_change_fact_based_conclusion():
-    """同一批日志只改标签，事实结论不变；标签疑点单独记录。"""
+    """同一批日志只改标签，事实结论不变。"""
     base = _log(
         "L1",
         attack_stage_hint="benign",

@@ -203,10 +203,8 @@ class InvestigationSession:
                 "上一轮零结果，把时间窗放宽到 24h 再查一次：零结果既可能是没有攻击，也可能是线索时间窗不对",
             )
 
-        stages = self._stage_counts()
-
         # 3) 有日志但还没有账号/资产上下文：判断"广域扫描"还是"定向打点"必须靠基线
-        if not self.seen["get_context"] and (stages.get("brute_force") or self._first_user() or self._first_asset()):
+        if not self.seen["get_context"] and (self.seed_asset_id or self._first_user() or self._first_asset()):
             args: dict[str, Any] = {}
             if self._first_user():
                 args["user"] = self._first_user()
@@ -257,7 +255,7 @@ class InvestigationSession:
     def _suspicion(self) -> bool:
         """是否已有"值得查知识"的迹象。
 
-        只看日志事实（强特征、认证失败、对外连接、异常状态码、非 benign 标注），
+        只看日志事实（强特征、认证失败、对外连接、异常状态码），
         不看结论——此时还没到下结论的时候。
         """
         facts = self._behavior_facts()
@@ -267,11 +265,7 @@ class InvestigationSession:
             return True
         if any(group.signals.get("connections", 0) >= 2 for group in facts["outbound"]):
             return True
-        return any(
-            (log.get("attack_stage_hint") or "unknown") != "benign"
-            or int(log.get("status_code") or 0) >= 400
-            for log in self.logs
-        )
+        return any(int(log.get("status_code") or 0) >= 400 for log in self.logs)
 
     def _leading_kind(self) -> Optional[str]:
         """当前最值得检索的攻击类别（用于收窄知识卡范围）。"""
@@ -286,13 +280,12 @@ class InvestigationSession:
             return "C2_Exfiltration"
         if facts.get("authorized_scans"):
             return "Scan"
-        # 行为事实还没成形时，退一步用人工阶段标注决定"先查哪类知识"。
-        # 这里只影响**检索方向**（收窄卡片范围），标注值不会进入结论或 attack_type；
-        # 且只对语义无歧义的阶段生效（exploitation 可能是任意一类，不做收窄）。
-        stages = self._stage_counts()
-        if stages.get("c2_callback"):
-            return "C2_Exfiltration"
-        if stages.get("brute_force"):
+        # 只有登录入口请求时，查认证知识核实失败与成功次数；这是查询方向，不作为爆破证据。
+        if any(
+            row.get("action_or_method") == "POST"
+            and "login" in str(row.get("uri_or_target") or "").lower().split("?", 1)[0].split("/")[-1]
+            for row in self.logs
+        ):
             return "Brute_Force"
         return None
 
@@ -356,6 +349,12 @@ class InvestigationSession:
 
     def observe(self, call: ToolCall, result: dict[str, Any]) -> None:
         """记录一次工具返回并更新会话状态。"""
+        if call.tool == "query_logs" and result.get("items"):
+            # 直接从文件回放时也先隔离评分标签，原始记录仍可单独用于评分。
+            result = {**result, "items": [
+                {key: value for key, value in item.items() if key != "attack_stage_hint"}
+                for item in result["items"]
+            ]}
         self.round += 1
         self.calls.append(call)
         self.results.append(result)
@@ -600,7 +599,6 @@ class InvestigationSession:
                 for k in ("uri_or_target", "payload_summary", "user_agent")
             )
             signals = attack_types.classify_signals(text)
-            stage = self._stage_of(log)
             status = log.get("status_code") or 0
             c2 = self._c2_signal(log)
 
@@ -654,14 +652,10 @@ class InvestigationSession:
             elif log_id in retry_ids:
                 # 已被"低频输错→成功登录→正常业务"模式解释，不再作为待解释行为
                 leads.append(log)
-            elif signals["weak"]:
-                # 弱特征：只是线索。只有当日志本身还带可疑标记（非 benign 阶段 / 5xx）才需解释
-                if stage != "benign" or status >= 500:
-                    unexplained.append(log)
-                else:
-                    leads.append(log)
-            elif stage != "benign" or status >= 500:
+            elif status >= 500 or (status >= 400 and not log.get("user") and self._is_external(log.get("src_ip"))):
                 unexplained.append(log)
+            elif signals["weak"]:
+                leads.append(log)
 
         # 攻击源在利用后批量导出数据：只对该来源生效，避免把正常报表算成外泄
         attackers = {
@@ -1153,12 +1147,10 @@ class InvestigationSession:
         return hits
 
     def _focus_time(self) -> Optional[str]:
-        """被调查行为的代表时间：最后一条非 benign 日志，否则最后一条日志。"""
-        suspicious = [
-            row for row in self.logs if self._stage_of(row) != "benign" and row.get("timestamp")
-        ]
-        pool = suspicious or [row for row in self.logs if row.get("timestamp")]
-        return pool[-1]["timestamp"] if pool else None
+        """优先取初始来源的最近事件时间，避免其他来源改变维护窗口判断。"""
+        timed = [row for row in self.logs if row.get("timestamp")]
+        focus = [row for row in timed if self.seed_src_ip and row.get("src_ip") == self.seed_src_ip]
+        return max(focus or timed, key=self._event_time)["timestamp"] if timed else None
 
     def _build_non_attack(
         self, *, attacker_ip: Optional[str], victim_asset: str, facts: dict[str, Any]
@@ -1244,11 +1236,11 @@ class InvestigationSession:
         for log_id, reason in self.findings.get("request_target_errors", {}).items():
             missing.append(f"{log_id}：{reason}，保留待查")
         if unresolved:
-            stages = sorted({self._stage_of(log) for log in unresolved})
             missing.append(
-                f"{len(unresolved)} 条日志存在未解释的行为（阶段标注 {', '.join(stages)}，"
-                "但无攻击载荷特征），不能据此确认攻击成立，也不能判为正常"
+                f"{len(unresolved)} 条日志存在未解释的行为，无攻击载荷特征，需核实请求身份和服务异常"
             )
+        elif not auth["authorized"]:
+            missing.append("无攻击载荷特征，现有证据也未能确认业务授权")
         if self.round >= self.max_rounds:
             missing.append("调查达到轮次上限，尚不能确认不存在攻击")
         if not missing:
@@ -1601,23 +1593,6 @@ class InvestigationSession:
     # 内部辅助
     # ------------------------------------------------------------------
 
-    def _stage_counts(self) -> dict[str, int]:
-        """按阶段计数。**缺失标签归为 unknown，而不是 benign**。
-
-        ``attack_stage_hint`` 是队友做日志清洗时的人工标注，属于线索而非判据：
-        缺失时必须保留"未知"，否则去掉标签后所有日志都会被当成正常流量，
-        等于把"没标注"读成"没问题"。
-        """
-        counts: dict[str, int] = {}
-        for log in self.logs:
-            stage = log.get("attack_stage_hint") or "unknown"
-            counts[stage] = counts.get(stage, 0) + 1
-        return counts
-
-    @staticmethod
-    def _stage_of(log: dict[str, Any]) -> str:
-        return log.get("attack_stage_hint") or "unknown"
-
     def _first_user(self) -> Optional[str]:
         return next((log.get("user") for log in self.logs if log.get("user")), None)
 
@@ -1858,17 +1833,8 @@ class InvestigationSession:
                 missing.append("仅生成限速建议；本调查器未调用处置工具")
             else:
                 missing.append("处置建议尚未经过人工审批，未提交处置申请")
-        # 标签带来的、但没有行为证据支撑的疑点，单独列出而不是计入结论
-        unbacked = [
-            stage
-            for stage in ("recon", "brute_force", "exploitation", "c2_callback")
-            if self._stage_counts().get(stage)
-        ]
         if facts["unexplained"]:
-            missing.append(
-                "存在标注为 " + "、".join(unbacked) + " 的日志，但缺少对应行为证据，"
-                "仅作待查线索，未计入结论"
-            )
+            missing.append("另有未解释的访问或服务异常，需核对身份与响应记录。")
         if not self.findings.get("context") or not (self.findings["context"].get("total") or 0):
             missing.append("未取得账号行为基线与资产重要性上下文")
         retrieval = self.findings.get("knowledge_status")
