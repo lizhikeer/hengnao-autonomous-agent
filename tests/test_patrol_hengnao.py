@@ -78,7 +78,7 @@ def test_prior_approved_steps_only(tmp_path, monkeypatch):
         "analysis_rules": [{"condition": "同一来源访问多个页面。", "next_step": "核实是否有成功响应。"}],
         "case_details": {
             "verification": {"method": "controlled_experiment"},
-            "investigation_summary": ["按 Web 访问日志中的来源和时间分组。"],
+            "investigation_summary": ["按 Web 访问日志中的来源和时间分组。", "核实授权。", "核对到期恢复。"],
             "final_judgement": "do-not-send",
         },
     }
@@ -87,7 +87,10 @@ def test_prior_approved_steps_only(tmp_path, monkeypatch):
     assert bridge.select_memory([card], previous) is None
     memory = bridge.select_memory([card], case)
     with pytest.raises(ValueError):
-        bridge.add_memory({}, {**memory, "steps": ["LOG-20261221-8199"]})
+        bridge.add_memory({}, {**memory, "steps": ["LOG-20261221-8199", "核查。", "复核。"]})
+    seed = {"alert_summary": ""}
+    bridge.add_memory(seed, memory, followup=True)
+    assert "核对到期恢复" in seed["alert_summary"] and "按 Web" not in seed["alert_summary"]
     path = tmp_path / (case + ".request")
     rows = sample_rows(case)
     bridge.write(path, {"rows": rows, "memory": memory})
@@ -96,6 +99,7 @@ def test_prior_approved_steps_only(tmp_path, monkeypatch):
 
     def respond(seed, config):
         assert ref in seed["alert_summary"] and "按 Web" in seed["alert_summary"]
+        assert "核对到期恢复" not in seed["alert_summary"] and "核实是否有成功响应" not in seed["alert_summary"]
         assert "do-not-send" not in json.dumps(seed) and previous not in json.dumps(seed)
         return {"status": "sent", "result": {
             "case_id": seed["case_id"], "victim_asset": seed["asset_id"],
@@ -104,10 +108,10 @@ def test_prior_approved_steps_only(tmp_path, monkeypatch):
         }}
 
     monkeypatch.setattr(bridge.realtime_watch_trigger, "post_to_hengnao", respond)
-    for note in ("", ref):
+    for note in ("", "未命中" + ref, "未参考" + ref, "参考 " + ref):
         bridge.process(path, {"note": note})
         result = json.loads(path.with_suffix(".response").read_text(encoding="utf-8"))
-        assert result["memory_cited"] == bool(note)
+        assert result["memory_cited"] == note.startswith("参考")
 
 
 def test_insert_requires_full_readback(monkeypatch):

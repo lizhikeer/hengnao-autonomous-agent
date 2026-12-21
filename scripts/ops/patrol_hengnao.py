@@ -39,15 +39,15 @@ def select_memory(cards, case):
     return None
 
 
-def add_memory(seed, memory):
-    """只允许交换调查步骤，用卡号与版本核对模型是否实际引用。"""
+def add_memory(seed, memory, *, followup=False):
+    """初查与后置复核分别提供相应步骤，避免把未来处置回执当作当前缺失证据。"""
     if not memory:
         return None
     if (
         set(memory) != {"card_id", "version", "condition", "next_step", "steps"}
         or memory["card_id"] not in LAB_CARDS
         or type(memory["version"]) is not int or memory["version"] < 1
-        or not isinstance(memory["steps"], list) or not 1 <= len(memory["steps"]) <= 5
+        or not isinstance(memory["steps"], list) or len(memory["steps"]) != 3
     ):
         raise ValueError("案例上下文格式非法")
     values = [memory["condition"], memory["next_step"], *memory["steps"]]
@@ -57,10 +57,11 @@ def add_memory(seed, memory):
     ):
         raise ValueError("仅接受脱敏演练步骤")
     ref = f"{memory['card_id']}@v{memory['version']}"
+    # 两张已审核的靶机卡前两步均为查证，最后一步和 next_step 为效果核验。
+    steps = memory["steps"][-1] + memory["next_step"] if followup else "".join(memory["steps"][:2])
     seed["alert_summary"] += (
-        f" 已审核历史案例 {ref} 仅供选择查证步骤。适用条件为{memory['condition']}"
-        + "".join(memory["steps"]) + memory["next_step"]
-        + " 若参考了该卡，在 unknown_items 核查记录中原样写明卡号和版本，并说明本次符合或不符合的依据。"
+        f" 随本次输入提供已审核历史案例 {ref} 的查证步骤。适用条件为{memory['condition']}{steps}"
+        f" 若采用该步骤，在 unknown_items 写明“参考 {ref}”及适用性判断，并分别记录工具实际检索的卡号。"
         "历史结论和处置结果不得作为本次证据。"
     )
     return ref
@@ -118,7 +119,11 @@ def prepare(case, rows, followup=None):
         "time_start": (min(times) - timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "time_end": (max(times) + timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_mode": "evaluation",
-        "alert_summary": "隔离靶机短时间内多次返回404。请按路径去重，对照来源、访问时间和授权，核实是否存在目录探测及实际影响。",
+        "alert_summary": (
+            "隔离靶机初查，仅提供处置前日志。请按路径去重，对照来源、访问时间和授权，核实目录探测及实际影响。"
+            "本次只评估初始响应需求，处置效果由后续会话单独检查。隔离靶机策略允许对已证实且非保护名单的"
+            "单一来源自动限速一分钟，封禁需审批。若证据不足，保留人工复核。"
+        ),
     }
     if followup:
         start, end = (datetime.fromisoformat(followup[key]) for key in ("executed_at", "expires_at"))
@@ -174,7 +179,7 @@ def process(path, config):
     request = json.loads(path.read_text(encoding="utf-8"))
     rows = request if isinstance(request, list) else request["rows"]
     logs, seed = prepare(case, rows, request if followup else None)
-    ref = add_memory(seed, request.get("memory") if isinstance(request, dict) else None)
+    ref = add_memory(seed, request.get("memory") if isinstance(request, dict) else None, followup=followup)
     ensure_logs(logs)
     started = time.monotonic()
     print(case, "submitted", flush=True)
@@ -196,7 +201,10 @@ def process(path, config):
     write(output, {
         "status": "completed", "result": result, "elapsed_seconds": round(time.monotonic() - started, 2),
         "checked_at": datetime.now(UTC).isoformat(),
-        "memory_ref": ref, "memory_cited": bool(ref and ref in result.get("unknown_items", "")),
+        "memory_ref": ref,
+        "memory_cited": bool(ref and re.search(
+            rf"(?<!未)(?<!不)参考\s*{re.escape(ref)}(?![0-9])", result.get("unknown_items", "")
+        )),
     })
     print(case, "completed", result["attack_type"], len(citations), flush=True)
 

@@ -1,5 +1,26 @@
 # 独立运行。只挂载演练程序、只读模型及专用实验卷，不共享正式库和执行台账。
 services:
+  notify:
+    profiles: ["smtp"]
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    environment:
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      ALERT_RECEIVER_EMAIL: ${ALERT_RECEIVER_EMAIL:-}
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - patrol_data:/app/work
+    command: ["python", "-u", "-m", "scripts.ops.patrol_notify"]
   patrol:
     image: seclog-api:0.5.0-rc1
     pull_policy: never
