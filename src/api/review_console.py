@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from operations import case_feedback
+from operations import approval_ledger, case_feedback, mail_queue
 from operations import response_executor as executor
 
 from . import response_http
@@ -43,16 +43,20 @@ def reviewer(auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer
     return name
 
 
-def investigations():
-    location = os.getenv("SECLOG_PATROL_DATABASE")
-    if not location:
-        return None
+def _readonly_url(location):
     path = Path(location).resolve()
     url = path.as_uri() + "?mode=ro"
     # 只读挂载不能重建 WAL 的共享内存文件。无未合并日志时按只读快照打开，每次刷新重连。
     if not path.with_name(path.name + "-wal").exists():
         url += "&immutable=1"
-    with closing(sqlite3.connect(url, uri=True, timeout=2)) as db:
+    return url
+
+
+def investigations():
+    location = os.getenv("SECLOG_PATROL_DATABASE")
+    if not location:
+        return None
+    with closing(sqlite3.connect(_readonly_url(location), uri=True, timeout=2)) as db:
         db.row_factory = sqlite3.Row
         rows = db.execute(
             """SELECT case_id,source,diagnosis,state,started,updated,action_id,evidence,result
@@ -75,6 +79,29 @@ def investigations():
         )
         recent.append(item)
     return recent
+
+
+def notifications():
+    """只对已登录的审批人返回投递结果，排除收件人、凭据和邮件正文。"""
+    tasks = []
+    sources = {
+        "response": approval_ledger.database(executor.enforcement_log_path()),
+        "patrol": os.getenv("SECLOG_PATROL_DATABASE"),
+    }
+    for source, path in sources.items():
+        if not path or not Path(path).is_file():
+            continue
+        with closing(sqlite3.connect(_readonly_url(path), uri=True, timeout=2)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notifications'").fetchone():
+                continue
+            db.row_factory = sqlite3.Row
+            for row in db.execute(
+                """SELECT rowid,case_id,event,created,status,attempts,due,sent,last_error
+                   FROM notifications ORDER BY created DESC LIMIT 100"""
+            ):
+                tasks.append({**row, "source_kind": source, "event_title": mail_queue.EVENTS.get(
+                    row["event"], ("通知", ""))[0]})
+    return sorted(tasks, key=lambda item: item["created"], reverse=True)[:100]
 
 
 def _patrol_root():
@@ -127,13 +154,17 @@ def state(name: str = Depends(reviewer)):
         patrol, error = None, "巡检库读取失败"
     actions = executor.list_actions()
     history = executor.approval_history()
+    try:
+        tasks = notifications()
+    except (sqlite3.Error, OSError):
+        tasks = None
     return JSONResponse({
         "reviewer": name, "updated": datetime.now(UTC).isoformat(),
         "pending": executor.list_pending(),
         "history": [item for item in history if item["status"] != executor.PENDING_APPROVAL],
         "active": [a for a in actions if a["lifecycle"] == executor.EXECUTED],
         "revoked": [a for a in reversed(actions) if a["lifecycle"] == executor.REVOKED][:100],
-        "patrol": patrol, "patrol_error": error,
+        "patrol": patrol, "patrol_error": error, "notifications": tasks,
     }, headers=HEADERS)
 
 

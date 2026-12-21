@@ -29,8 +29,11 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       ALERT_RECEIVER_EMAIL: ${ALERT_RECEIVER_EMAIL:-}
+      SECLOG_CONSOLE_URL: ${SECLOG_CONSOLE_URL:-https://seclog.91666.icu:18443/console}
     volumes:
       - ../scripts:/app/scripts:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - patrol_data:/app/work
     command: ["python", "-u", "-m", "scripts.ops.patrol_notify"]
   patrol:
@@ -68,6 +71,8 @@ services:
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
       - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
       - case_feedback:/feedback
       - patrol_data:/app/work

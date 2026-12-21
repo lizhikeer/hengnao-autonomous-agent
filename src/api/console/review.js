@@ -2,12 +2,13 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const dialog = document.querySelector("dialog");
-const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录"};
+const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录"};
 const labels = {
   rate_limit:"限速",block_ip_short_term:"短时封禁",block_ip:"封禁",isolate_account:"账号隔离",
   insufficient_evidence:"证据不足",Scan:"扫描探测",none:"无需处置",investigating:"调查中",
   needs_review:"待复核",verified:"已核验",PENDING_APPROVAL:"待审批",APPROVED:"已批准",
-  REJECTED:"已拒批",EXECUTED:"生效中",REVOKED:"已解除",expired:"到期自动解除",SYSTEM_TIMEOUT:"系统"
+  REJECTED:"已拒批",EXECUTED:"生效中",REVOKED:"已解除",expired:"到期自动解除",SYSTEM_TIMEOUT:"系统",
+  queued:"待投递",sending:"投递中",sent:"已投递",failed:"投递失败",cancelled:"已取消"
 };
 let credential = "", data, tab = "patrol", current, generation = 0, busy = false;
 const label = x => Object.hasOwn(labels,x) ? labels[x] : x;
@@ -48,6 +49,9 @@ function description(r) {
     ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
     ["到期时间",date(r.expires_at)],["解除时间",date(r.revoked_at)],["解除人",label(r.revoked_by)],
     ["解除原因",label(r.revoke_reason)],["审批人",label(r.approved_by || r.rejected_by)],
+    ["通知类型",r.event_title],["入队时间",date(r.created)],["投递时间",date(r.sent)],
+    ["尝试次数",r.attempts===undefined?"":String(r.attempts)],["最近错误",r.last_error],
+    ["重试时间",r.status==="queued" && r.attempts ? date(r.due) : ""],
     ["审批时间",date(r.resolved_at)],["处理原因",r.reason || r.reject_reason],
     ["预期效果",r.expected_effect],["回滚方案",r.rollback_plan]
   ];
@@ -109,17 +113,18 @@ function render() {
   }
   $("title").textContent=tabs[tab];
   $("intro").textContent=tab==="patrol"?"隔离靶机最近 60 项调查。待复核案例暂不参与检索。":"展开记录查看证据编号和处理详情。";
-  if(!data[tab]){$("intro").textContent=data.patrol_error || "未接入巡检库";return;}
+  if(tab==="notifications")$("intro").textContent="最近 100 条通知。已投递表示邮件服务器已接收。";
+  if(!data[tab]){$("intro").textContent=tab==="notifications"?"通知记录读取失败":data.patrol_error || "未接入巡检库";return;}
   const query=$("search").value.trim().toLowerCase();
   for(const r of data[tab]){
     if(query && !JSON.stringify(r).toLowerCase().includes(query)) continue;
     const d=el("details"), summary=el("summary");
-    d.dataset.id=tab+(r.action_id || r.approval_id || r.case_id);
+    d.dataset.id=tab+(r.source_kind ? r.source_kind+r.rowid : r.action_id || r.approval_id || r.case_id);
     d.open=expanded.has(d.dataset.id);
     const badge=el("b",r.feedback ? reviewStates[r.feedback.state] :
       r.expired ? "已到期" : label(r.state || r.lifecycle || r.status));
-    if(r.expired || tab==="pending" || (r.state==="needs_review" && !r.feedback)) badge.className="attention";
-    summary.append(badge,el("code",r.case_id || r.action_id),el("span",label(r.action || r.diagnosis)),el("code",r.target || r.source));
+    if(r.expired || r.status==="failed" || tab==="pending" || (r.state==="needs_review" && !r.feedback)) badge.className="attention";
+    summary.append(badge,el("code",r.case_id || r.action_id),el("span",r.event_title || label(r.action || r.diagnosis)),el("code",r.created ? date(r.created) : r.target || r.source));
     d.append(summary,description(r));
     const actions=el("div");actions.className="actions";
     const option=(id,title)=>{
@@ -141,11 +146,22 @@ async function refresh(first=false){
     const result=await api("/review/state");
     if(ticket!==generation)return;
     data=result;
-    if(first)tab=data.pending.length?"pending":data.patrol?"patrol":"active";
+    if(first){
+      tab=data.pending.length?"pending":data.patrol?"patrol":"active";
+      const [section,ref]=location.hash.slice(1).split("/");
+      if(ref && Object.hasOwn(tabs,section)){
+        let id;
+        try{id=decodeURIComponent(ref);}catch{id="";}
+        const match=r=>[r.case_id,r.approval_id,r.action_id].includes(id);
+        const destination=[section,"history","revoked","active","notifications"].find(k=>data[k]?.some(match));
+        if(id && destination){tab=destination;$("search").value=id;}
+      }
+    }
     $("login").hidden=true;$("logout").hidden=$("board").hidden=false;
     $("identity").textContent=data.reviewer;
     $("updated").textContent=date(data.updated);
     $("message").textContent="";render();
+    if(first && $("search").value && $("records").querySelector("details")) $("records").querySelector("details").open=true;
   }catch(e){
     if(first)credential="";
     if(ticket===generation || !credential)$("message").textContent=e.message;

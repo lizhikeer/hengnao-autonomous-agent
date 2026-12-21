@@ -79,11 +79,12 @@ def test_missing_receiver_keeps_job_until_smtp_configured(tmp_path, monkeypatch)
     monkeypatch.delenv("ALERT_RECEIVER_EMAIL", raising=False)
     messages = []
 
-    def deliver(data):
+    def deliver(data, *, max_retries):
+        assert max_retries == 0
         messages.append(data)
         return {"status": "sent"}
 
-    monkeypatch.setattr(patrol_notify.email_notifier, "send_security_notification", deliver)
+    monkeypatch.setattr(patrol_notify.mail_queue.email_notifier, "send_security_notification", deliver)
     assert patrol_notify.dispatch(tmp_path) == "unconfigured"
     assert not messages
     monkeypatch.setenv("ALERT_RECEIVER_EMAIL", "test@example.invalid")

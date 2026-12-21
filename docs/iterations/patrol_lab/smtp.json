@@ -1,0 +1,15 @@
+{
+  "time": "2026-12-21T17:21:51.859626+00:00",
+  "transport": "SMTP_SSL",
+  "loopback": true,
+  "first_reply": 451,
+  "retry_seconds": 30.13,
+  "accepted": 4,
+  "verified_links": [
+    "pending",
+    "active",
+    "revoked",
+    "patrol"
+  ],
+  "duplicates": 0
+}

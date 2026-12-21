@@ -8,6 +8,8 @@ from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from . import mail_queue
+
 
 def database(audit: Path) -> Path:
     return audit.with_name(audit.name + ".sqlite3")
@@ -21,6 +23,7 @@ def save(db, order):
     )
     if order["status"] == "PENDING_APPROVAL":
         db.execute("INSERT INTO approvals VALUES(?,?,?,?)", values)
+        mail_queue.enqueue(db, "approval_required", order)
     else:
         changed = db.execute(
             "UPDATE approvals SET status=?,payload=? WHERE id=? AND status='PENDING_APPROVAL'",
@@ -28,6 +31,9 @@ def save(db, order):
         ).rowcount
         if changed != 1:
             raise RuntimeError("审批单已被结算或不存在")
+        if order["status"] == "REJECTED":
+            event = "expired" if order["rejected_by"] == "SYSTEM_TIMEOUT" else "rejected"
+            mail_queue.enqueue(db, event, order)
 
 
 def orders(db, approval_id=None, *, history=False):
@@ -47,11 +53,13 @@ def orders(db, approval_id=None, *, history=False):
     ]
 
 
-def track(db, record):
-    db.execute(
+def track(db, record, *, notify=True):
+    added = db.execute(
         "INSERT OR IGNORE INTO action_events VALUES(?,?,?)",
         (record["action_id"], record["event"], json.dumps(record, ensure_ascii=False)),
-    )
+    ).rowcount
+    if added and notify:
+        mail_queue.enqueue(db, record["event"], record)
 
 
 def _reconcile(db, audit):
@@ -70,7 +78,8 @@ def _reconcile(db, audit):
             record = json.loads(line)
             if not record.get("action_id") or record.get("event") not in {"executed", "revoked"}:
                 continue
-            track(db, record)
+            # 首次接入已有审计时不向收件人补发历史动作。
+            track(db, record, notify=pos is not None)
             if record["event"] != "executed" or not record.get("approval_id"):
                 continue
             for order in orders(db, record["approval_id"]):
@@ -99,5 +108,8 @@ def transaction(audit: Path):
         db.execute("""CREATE TABLE IF NOT EXISTS action_events(
             action_id TEXT, event TEXT, payload TEXT NOT NULL, PRIMARY KEY(action_id,event))""")
         db.execute("CREATE TABLE IF NOT EXISTS audit_cursor(id INTEGER PRIMARY KEY, pos INTEGER NOT NULL)")
+        if mail_queue.enabled():
+            mail_queue.initialize(db)
         _reconcile(db, audit)
+        db.execute("INSERT OR IGNORE INTO audit_cursor VALUES(1,0)")
         yield db

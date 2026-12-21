@@ -5,6 +5,7 @@ import os
 from contextlib import asynccontextmanager
 
 from api.app import _response_mode, app as rest_app, response_executor, settle_expired
+from operations import approval_ledger, mail_queue
 from starlette.applications import Starlette
 from starlette.routing import Mount
 from mcp_server.server import (mcp, seclog_health, seclog_query_logs,
@@ -61,6 +62,23 @@ async def _sweep_loop(stop: asyncio.Event, interval: int) -> None:
             continue
 
 
+async def _notification_loop(stop):
+    database = approval_ledger.database(response_executor.enforcement_log_path())
+    while not stop.is_set():
+        delay = 10
+        try:
+            if database.exists():
+                result = await asyncio.to_thread(mail_queue.dispatch, database)
+                if result in {"sent", "queued", "failed"}:
+                    delay = 1
+        except Exception as exc:
+            logging.getLogger(__name__).warning("通知投递异常 %s", type(exc).__name__)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=delay)
+        except asyncio.TimeoutError:
+            continue
+
+
 @asynccontextmanager
 async def lifespan(app):
     async with mcp.session_manager.run():
@@ -71,12 +89,17 @@ async def lifespan(app):
             )
             stop = asyncio.Event()
             task = asyncio.create_task(_sweep_loop(stop, interval)) if interval else None
+            delivery = None
+            if mail_queue.enabled() and os.getenv("SECLOG_SMTP_ENABLED") == "1":
+                delivery = asyncio.create_task(_notification_loop(stop))
             try:
                 yield
             finally:
                 stop.set()
                 if task:
                     await task
+                if delivery:
+                    await delivery
 
 
 app = Starlette(lifespan=lifespan, routes=[

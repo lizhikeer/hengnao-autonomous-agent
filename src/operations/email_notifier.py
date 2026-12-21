@@ -336,6 +336,31 @@ def _render_info_rows(rows: List[Tuple[str, str]]) -> str:
     return "".join(rows_html_parts)
 
 
+def _event_bodies(data):
+    """状态通知只说明真实动作及证据，工作台链接只定位记录，不携带凭据或执行决定。"""
+    title = data["event_title"]
+    fields = [
+        ("调查编号", data["case_id"]), ("来源或目标", data.get("attacker_ip")),
+        ("资产", data.get("victim_asset")), ("状态", data["attack_chain_summary"]),
+        ("证据编号", "、".join(_normalize_log_ids(data.get("evidence_log_ids")))),
+    ]
+    action = data.get("recommended_action")
+    if action and action != "none":
+        fields.append(("关联动作", _ACTION_LABELS.get(action, action)))
+    rows = _render_info_rows([(label, _escape(value)) for label, value in fields if value])
+    plain = [title, *(f"{label}  {value}" for label, value in fields if value)]
+    link = data.get("console_url") or ""
+    button = ""
+    if link.startswith("https://") and not any(c.isspace() for c in link):
+        button = f'<p><a href="{html.escape(link, quote=True)}">在工作台查看</a></p>'
+        plain.append(link)
+    body = (
+        f'<tr><td style="padding:24px"><h2>{_escape(title)}</h2>'
+        f'<table width="100%">{rows}</table>{button}</td></tr>'
+    )
+    return _render_html_page(title, body), "\n".join(plain)
+
+
 def render_approval_request_html(approval_data: dict) -> str:
     """把高危处置审批单渲染为待人工审批的 HTML 邮件正文。"""
     data = approval_data or {}
@@ -777,7 +802,11 @@ def send_security_notification(alert_data: dict, to_email: str = None,
         - {"status": "sent", "attempts": n, ...}  发送成功
         - {"status": "failed", "attempts": n, "error": "...", ...}  重试后仍失败
     """
-    html_body = render_alert_html(alert_data)
+    if alert_data and alert_data.get("event_title"):
+        html_body, plain_text = _event_bodies(alert_data)
+    else:
+        html_body = render_alert_html(alert_data)
+        plain_text = _render_plain_text(alert_data)
     subject = _build_subject(alert_data)
 
     # dry_run 分支：完全不触碰网络与凭证，保证无 SMTP 环境也能验收
@@ -795,8 +824,7 @@ def send_security_notification(alert_data: dict, to_email: str = None,
     if not recipient:
         raise SmtpConfigError("未指定收件人：请传入 to_email 或设置环境变量 ALERT_RECEIVER_EMAIL。")
 
-    plain_text = _render_plain_text(alert_data)
-    attempts_allowed = max(1, max_retries) + 1
+    attempts_allowed = max(0, max_retries) + 1
     last_error = ""
 
     # 逐次尝试 + 指数退避：应对 SMTP 侧限流或瞬时网络抖动
@@ -804,7 +832,7 @@ def send_security_notification(alert_data: dict, to_email: str = None,
         try:
             delivered = _deliver(config, recipient, subject, html_body, plain_text)
             return {
-                "status": "sent",
+                "status": "partial" if delivered["refused_recipients"] else "sent",
                 "attempts": attempt,
                 "subject": subject,
                 "html": html_body,

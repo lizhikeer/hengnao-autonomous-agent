@@ -44,6 +44,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from operations import approval_ledger, mail_queue
+
 from . import asset_context, datasource, knowledge_adapter, response_http, review_console
 from .config import (
     HIGH_RISK_ACTIONS,
@@ -242,6 +244,12 @@ def _resolve_target_type(req: RequestResponseRequest) -> str:
 def _safe_notify(event: str, payload: dict[str, Any]) -> dict[str, Any]:
     """通知是旁路：任何异常都吞掉并记进返回值，绝不影响处置结论。"""
     try:
+        if mail_queue.enabled():
+            # 审批、执行、解除与超时已在状态机的同一事务写入。策略拒绝没有执行记录。
+            if event == "blocked":
+                with approval_ledger.transaction(response_executor.enforcement_log_path()) as db:
+                    mail_queue.enqueue(db, event, payload)
+            return {"status": "queued", "event": event}
         return notify_bridge.notify_response_event(event, payload)
     except Exception as exc:  # pragma: no cover - 兜底，正常路径已在通知桥内部处理
         return {"status": "skipped", "reason": f"{type(exc).__name__}: {exc}"}

@@ -7,7 +7,8 @@ import sqlite3
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
-from uuid import uuid4
+
+from src.operations import mail_queue
 
 
 @contextmanager
@@ -104,31 +105,4 @@ def complete(root, case, result):
 
 
 def deliver_one(root, send, *, now=None):
-    """短事务领取任务，投递期间不持有数据库锁。进程退出后租约可自动回收。"""
-    now = time.time() if now is None else now
-    lease = uuid4().hex
-    with connect(root) as db:
-        row = db.execute(
-            """UPDATE notifications SET status='sending',attempts=attempts+1,lease=?,due=?
-               WHERE rowid=(SELECT rowid FROM notifications WHERE status IN ('queued','sending')
-                   AND due<=? ORDER BY due,rowid LIMIT 1) RETURNING *""",
-            (lease, now + 300, now),
-        ).fetchone()
-    if not row:
-        return None
-    error = None
-    try:
-        response = send(row["event"], json.loads(row["payload"]))
-        if response["status"] != "sent":
-            error = "not_sent"
-    except Exception as exc:  # noqa: BLE001 - 投递失败仅记录类型，避免保存凭据与收件人
-        error = type(exc).__name__
-    attempts = row["attempts"]
-    status = "sent" if not error else ("failed" if attempts >= 5 else "queued")
-    with connect(root) as db:
-        db.execute(
-            """UPDATE notifications SET status=?,sent=?,due=?,last_error=?,lease=NULL
-               WHERE lease=?""",
-            (status, None if error else now, now + 30 * 2 ** min(attempts - 1, 5), error, lease),
-        )
-    return status
+    return mail_queue.deliver_one(root / "investigations.sqlite3", send, now=now)
