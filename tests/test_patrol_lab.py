@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from scripts.ops import patrol_lab as lab
+from scripts.ops.patrol_hengnao import prepare
 from src.knowledge.text import expand_query
 
 
@@ -92,3 +93,41 @@ def test_failed_experiments_are_not_published(change):
     }
     assert lab.audit_closure(report, visits, check)
     assert not lab.audit_closure(report, {**visits, **change}, check)
+
+
+@pytest.mark.parametrize("fault", ["none", "control", "missing", "other", "adjust", "timeout", "approval"])
+def test_followup_rechecks_all_observations(tmp_path, fault):
+    """用真实实验归档核对四组访问、同案绑定及模型复核，不能靠模型自报通过。"""
+    archive = lab.read(lab.ROOT / "docs/iterations/patrol_lab/effect.json")
+    scan = archive["scan"]
+    case = scan["case_id"]
+    report = {"case_id": case, "source": scan["action"]["target"], "action": {"record": scan["action"]}}
+    lab.save(tmp_path / "decision.json", report)
+    data = archive["inputs"]
+    if fault == "control":
+        data["observations"][1]["status_code"] = 429
+    lab.save(tmp_path / "evidence.json", data["rows"])
+    state = {"observations": data["observations"]}
+    assert lab.review_effect(tmp_path, tmp_path, state) is None
+    path = tmp_path / (case + ".check")
+    assert lab.read(path) == data
+    logs, seed = prepare(case, data["rows"], data)
+    assert len(logs) == 9 and seed["trace_id"] == case and seed["run_mode"] == "evaluation"
+    assert seed["case_id"] != case
+    if fault == "timeout":
+        import os
+
+        os.utime(path, (1, 1))
+        assert lab.review_effect(tmp_path, tmp_path, state) == {"status": "timeout", "verified": False}
+        return
+    result = scan["effect_review"]["result"]
+    if fault == "missing":
+        result["evidence_log_ids"].pop()
+    if fault == "other":
+        result["case_id"] = case
+    if fault == "adjust":
+        result["unknown_items"] = "EFFECT_ADJUST"
+    if fault == "approval":
+        result["requires_human_approval"] = True
+    lab.save(path.with_suffix(".checked"), scan["effect_review"])
+    assert lab.review_effect(tmp_path, tmp_path, state)["verified"] == (fault == "none")

@@ -5,6 +5,8 @@ import json
 import pytest
 
 from scripts.ops import patrol_hengnao as bridge
+from scripts.ops.patrol_replay import make_seed
+from scripts.ops.score_patrol_replay import TRACES, evaluation, score
 
 
 def sample_rows(case):
@@ -66,3 +68,88 @@ def test_model_evidence_scope(tmp_path, monkeypatch, foreign):
     bridge.handle(path, {})
     result = json.loads(path.with_suffix(".response").read_text(encoding="utf-8"))
     assert result["status"] == ("review" if foreign else "completed")
+
+
+def test_prior_approved_steps_only(tmp_path, monkeypatch):
+    case, previous = "PATROL-111111111111", "PATROL-222222222222"
+    card = {
+        "card_id": "MEM-LAB-HENGNAO-404", "version": 1, "card_type": "verified_correct_case",
+        "origin": {"case_id": previous, "trace_id": previous, "scenario_ids": [previous]},
+        "analysis_rules": [{"condition": "同一来源访问多个页面。", "next_step": "核实是否有成功响应。"}],
+        "case_details": {
+            "verification": {"method": "controlled_experiment"},
+            "investigation_summary": ["按 Web 访问日志中的来源和时间分组。"],
+            "final_judgement": "do-not-send",
+        },
+    }
+    assert bridge.select_memory([card], case) is None
+    card["review_status"] = "approved"
+    assert bridge.select_memory([card], previous) is None
+    memory = bridge.select_memory([card], case)
+    with pytest.raises(ValueError):
+        bridge.add_memory({}, {**memory, "steps": ["LOG-20261221-8199"]})
+    path = tmp_path / (case + ".request")
+    rows = sample_rows(case)
+    bridge.write(path, {"rows": rows, "memory": memory})
+    monkeypatch.setattr(bridge, "ensure_logs", lambda records: None)
+    ref = "MEM-LAB-HENGNAO-404@v1"
+
+    def respond(seed, config):
+        assert ref in seed["alert_summary"] and "按 Web" in seed["alert_summary"]
+        assert "do-not-send" not in json.dumps(seed) and previous not in json.dumps(seed)
+        return {"status": "sent", "result": {
+            "case_id": seed["case_id"], "victim_asset": seed["asset_id"],
+            "attacker_ip": seed["src_ip"], "attack_type": "Scan", "is_malicious": True,
+            "evidence_log_ids": [row["log_id"] for row in rows], "unknown_items": config["note"],
+        }}
+
+    monkeypatch.setattr(bridge.realtime_watch_trigger, "post_to_hengnao", respond)
+    for note in ("", ref):
+        bridge.process(path, {"note": note})
+        result = json.loads(path.with_suffix(".response").read_text(encoding="utf-8"))
+        assert result["memory_cited"] == bool(note)
+
+
+def test_insert_requires_full_readback(monkeypatch):
+    case = "PATROL-abcdef012345"
+    logs, _ = bridge.prepare(case, sample_rows(case))
+    for changed in ({"status_code": 200}, {"asset_id": "other"}, {"timestamp": "other"}):
+        monkeypatch.setattr(bridge.ch, "ch_query", lambda env, sql, diff=changed: json.dumps({**logs[0], **diff}))
+        with pytest.raises(ValueError, match="冲突"):
+            bridge.ensure_logs(logs)
+    monkeypatch.setattr(bridge.ch, "ch_query", lambda env, sql: "")
+    with pytest.raises(ValueError, match="不完整"):
+        bridge.ensure_logs(logs)
+
+
+def test_replay_uses_only_log_index_and_rejects_holdout():
+    trace = "CHAIN-CASE-01"
+    rows = [{**r, "ts": r["timestamp"], "attack_stage_hint": "secret"} for r in sample_rows(trace)]
+    rows[0]["src_ip"] = "192.0.2.4"
+    seed = make_seed(trace, rows)
+    assert seed["src_ip"] == rows[1]["src_ip"] and seed["run_mode"] == "evaluation"
+    assert seed["case_id"] != trace and seed["trace_id"] == trace
+    assert "secret" not in json.dumps(seed)
+    with pytest.raises(ValueError):
+        make_seed("CHAIN-CASE-13", [{**rows[0], "trace_id": "CHAIN-CASE-13"}])
+
+
+def test_score_preserves_failures_and_rechecks_citations(tmp_path):
+    for trace in TRACES:
+        path = evaluation.DEFAULT_TRUTH_DIR / f"chain_case_{trace[-2:]}_truth.json"
+        result = json.loads(path.read_text(encoding="utf-8"))
+        result.update(case_id="INV-" + trace, attack_type="Scan")
+        if trace == TRACES[0]:
+            result["evidence_log_ids"] = ["LOG-20260101-1234"]
+        receipt = {"status": "sent", "result": result}
+        if trace == TRACES[1]:
+            receipt = {"status": "failed", "error": "timeout"}
+        bridge.write(tmp_path / f"{trace}.json", {
+            "seed": {"case_id": result["case_id"], "trace_id": trace, "run_mode": "evaluation"},
+            "checked_at": "2026-12-21T00:00:00Z", "seconds": 10, "receipt": receipt, "ids_in_trace": True,
+        })
+    scores = score(tmp_path)
+    assert len(scores) == len(TRACES)
+    assert scores[0]["status"] == "invalid"
+    assert scores[1]["status"] == "failed"
+    assert scores[6]["label"] == "TP" and scores[6]["action_match"]

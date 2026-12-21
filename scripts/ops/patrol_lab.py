@@ -6,6 +6,7 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -20,17 +21,18 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from ai_engine.investigation import InvestigationSession  # noqa: E402
-from api.asset_context import get_asset_context  # noqa: E402
-from operations import lab_target, response_executor as executor  # noqa: E402
-
-from scripts.ops import realtime_watch_trigger as watch  # noqa: E402
-from scripts.ops.lab_target_post_check import run_target_post_check  # noqa: E402
-from scripts.ops.lab_target_server import make_server  # noqa: E402
-from scripts.ops.propose_case_memory import propose_case_memory  # noqa: E402
-from src.knowledge.config import KnowledgeConfig  # noqa: E402
-from src.knowledge.loader import SourceManifest  # noqa: E402
-from src.knowledge.search import KnowledgeService  # noqa: E402
+from ai_engine.investigation import InvestigationSession
+from api.asset_context import get_asset_context
+from operations import lab_target
+from operations import response_executor as executor
+from scripts.ops import realtime_watch_trigger as watch
+from scripts.ops.lab_target_post_check import run_target_post_check
+from scripts.ops.lab_target_server import make_server
+from scripts.ops.patrol_hengnao import select_memory
+from scripts.ops.propose_case_memory import propose_case_memory
+from src.knowledge.config import KnowledgeConfig
+from src.knowledge.loader import SourceManifest
+from src.knowledge.search import KnowledgeService
 
 DATA = ROOT / "work/patrol"
 ASSET = "web-prod-01"
@@ -152,6 +154,7 @@ def investigate(kb, rows: list[dict], case: str) -> tuple[dict, dict]:
         "retrieval": agent.retrieval_state,
         "asset_role": (agent.findings["context"].get("asset_context") or {}).get("role"),
         "cards": [card["card_id"] for card in agent.findings.get("knowledge", [])],
+        "memory": select_memory(agent.findings.get("knowledge", []), case),
     }
     return result, record
 
@@ -189,6 +192,13 @@ def patrol(kb, state: dict, access: Path) -> None:
             if int(seq) > 999:
                 raise ValueError("当日隔离实验编号已用完")
             row["log_id"] = f"{prefix}-{8000 + int(seq)}"
+        # 处置期与到期后的对照请求需要跨越线索的 30 秒窗口，沿用首次分配的证据编号。
+        cutoff = datetime.now(UTC) - timedelta(minutes=3)
+        state["observations"] = [
+            r for r in state.get("observations", []) + rows
+            if r["uri_or_target"] == "/" and r["src_ip"] in (*SUBJECTS, CONTROL)
+            and datetime.fromisoformat(r["timestamp"]) >= cutoff
+        ][-200:]
     cutoff = (datetime.now(UTC) - timedelta(seconds=30)).isoformat(timespec="seconds")
     recent = [r for r in state.get("recent", []) + rows if r["timestamp"] >= cutoff]
     # 所有回环来源接受相同判断，控制组没有特别豁免。
@@ -218,7 +228,7 @@ def patrol(kb, state: dict, access: Path) -> None:
         recent = [r for r in recent if r["src_ip"] != source]
         save(folder / "decision.json", report)
         if exchange and source in (*SUBJECTS, CONTROL):
-            save(Path(exchange) / f"{case}.request", group)
+            save(Path(exchange) / f"{case}.request", {"rows": group, "memory": report["memory"]})
         save(DATA / f"{source}.json", report)
         print(f"{case} {report['diagnosis']} {report.get('action', {}).get('status', 'review')}", flush=True)
     state.update(offset=offset, recent=recent[-500:])
@@ -243,7 +253,59 @@ def audit_closure(report: dict, visits: dict, check: dict) -> bool:
     )
 
 
-def finalize(kb, folder: Path, access: Path, model=None) -> None:
+def review_effect(folder, exchange, state):
+    """独立会话查询动作前后的真实日志。复核队列与到期解除相互独立。"""
+    report = read(folder / "decision.json")
+    action = report["action"]["record"]
+    case = report["case_id"]
+    path = exchange / f"{case}.check"
+    receipt = path.with_suffix(".checked")
+    start = datetime.fromisoformat(action["executed_at"])
+    end = datetime.fromisoformat(action["expires_at"])
+    if not path.exists():
+        observations = [
+            {**r, "trace_id": case} for r in state.get("observations", [])
+            if r["src_ip"] in {report["source"], CONTROL}
+            and start < datetime.fromisoformat(r["timestamp"]) <= end + timedelta(seconds=15)
+        ]
+        if len(observations) < 4 and datetime.now(UTC) < end + timedelta(seconds=15):
+            return None
+        request = {
+            "rows": read(folder / "evidence.json"), "observations": observations,
+            "executed_at": action["executed_at"], "expires_at": action["expires_at"],
+        }
+        save(folder / "effect_input.json", request)
+        save(path, request)
+        return None
+    if not receipt.exists():
+        if time.time() - path.stat().st_mtime > 600:
+            return {"verified": False, "status": "timeout"}
+        return None
+    model = read(receipt)
+    request = read(folder / "effect_input.json")
+    verdict = model.get("result", {})
+    refs = set(verdict.get("evidence_log_ids", []))
+    expected = {
+        (report["source"], "during", 429), (CONTROL, "during", 200),
+        (report["source"], "after", 200), (CONTROL, "after", 200),
+    }
+    observed = {
+        (r["src_ip"], "during" if datetime.fromisoformat(r["timestamp"]) < end else "after", r["status_code"])
+        for r in request["observations"] if r["log_id"] in refs
+    }
+    labels = set(re.findall(r"\bEFFECT_(?:OK|ADJUST|UNKNOWN)\b", verdict.get("unknown_items", ""), re.ASCII))
+    model["verified"] = (
+        model.get("status") == "completed" and verdict.get("case_id") == "CHECK-" + case.removeprefix("PATROL-")
+        and verdict.get("victim_asset") == ASSET and verdict.get("attacker_ip") == report["source"]
+        and verdict.get("is_malicious") is True and verdict.get("attack_type") == "Scan"
+        and labels == {"EFFECT_OK"} and observed == expected
+        and verdict.get("requires_human_approval") is False and verdict.get("recommended_action") == "none"
+        and refs == {r["log_id"] for r in request["rows"] + request["observations"]}
+    )
+    return model
+
+
+def finalize(kb, folder: Path, access: Path, model=None, effect=None) -> None:
     """实验回执仅能发布到本地演练索引，正式库没有写入入口。"""
     report = read(folder / "decision.json")
     visits = read(folder / "visits.json")
@@ -271,13 +333,15 @@ def finalize(kb, folder: Path, access: Path, model=None) -> None:
     trace_path = folder / "trace.json"
     if model is not None:
         summary["hengnao"] = model
+        summary["effect_review"] = effect
         verdict = model.get("result", {})
         if verdict:
             trace_path = folder / "hengnao.json"
             save(trace_path, verdict)
         # 模型可建议人工复核，只有同案证据、判断、建议和实测结果全部吻合时才发布经验。
         if (
-            model.get("status") != "completed" or verdict.get("case_id") != case
+            not effect or not effect["verified"]
+            or model.get("status") != "completed" or verdict.get("case_id") != case
             or verdict.get("attacker_ip") != report["source"]
             or not eligible(verdict, read(folder / "evidence.json"))
         ):
@@ -293,6 +357,13 @@ def finalize(kb, folder: Path, access: Path, model=None) -> None:
         card_id = "MEM-LAB-HENGNAO-404"
     if kb.store.get("default", card_id, 1):
         summary.update(reused=card_id in report["cards"], top3=ranked())
+        if model is not None:
+            memory = report.get("memory") or {}
+            summary["model_reused"] = (
+                memory.get("card_id") == card_id
+                and model.get("memory_ref") == f"{card_id}@v{memory.get('version')}"
+                and model.get("memory_cited") is True
+            )
         save(folder / "result.json", summary)
         return
 
@@ -419,7 +490,7 @@ def exercise(source: str) -> None:
         time.sleep(0.5)
     result = read(folder / "result.json")
     print(json.dumps(result, ensure_ascii=False), flush=True)
-    if result["status"] != "verified" or not result.get("reused", True):
+    if result["status"] != "verified" or not result.get("reused", True) or not result.get("model_reused", True):
         raise RuntimeError("独立核验或历史案例复用未通过")
 
 
@@ -436,14 +507,18 @@ def serve() -> None:
             while True:
                 patrol(kb, state, access)
                 for request in DATA.glob("PATROL-*/review.request"):
-                    model = None
+                    model = effect = None
                     exchange = os.getenv("PATROL_EXCHANGE")
                     if exchange:
                         response = Path(exchange) / (request.parent.name + ".response")
                         if not response.exists():
                             continue
                         model = read(response)
-                    finalize(kb, request.parent, access, model)
+                        if model.get("status") == "completed":
+                            effect = review_effect(request.parent, Path(exchange), state)
+                            if effect is None:
+                                continue
+                    finalize(kb, request.parent, access, model, effect)
                     request.rename(request.with_suffix(".done"))
                 time.sleep(1)
         finally:
