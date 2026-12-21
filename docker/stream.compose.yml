@@ -81,6 +81,29 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请配置 ClickHouse 凭据}
     depends_on:
       topics: {condition: service_completed_successfully}
+  stream-notify:
+    profiles: [stream-smtp]
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    environment:
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      ALERT_RECEIVER_EMAIL: ${ALERT_RECEIVER_EMAIL:-}
+      SECLOG_CONSOLE_URL: ${SECLOG_CONSOLE_URL:-https://seclog.91666.icu:18443/console}
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
+      - stream_cases:/app/work
+    command: ["python", "-u", "-m", "scripts.ops.patrol_notify", "--root", "/app/work/stream"]
   investigate:
     image: seclog-api:0.5.0-rc1
     pull_policy: never
@@ -98,6 +121,7 @@ services:
       <<: *storage
       SECLOG_RESPONSE_SUBMIT_TOKEN: ${SECLOG_RESPONSE_SUBMIT_TOKEN:-}
       SECLOG_STREAM_RESPONSE_ASSET: ${SECLOG_STREAM_RESPONSE_ASSET:-}
+      SECLOG_SHARED_SOURCES: ${SECLOG_SHARED_SOURCES:-172.17.0.1}
       SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
       BGE_MODEL_PATH: /model
       HF_HUB_OFFLINE: "1"
@@ -108,6 +132,9 @@ services:
       - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
       - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
       - ../src/knowledge/text.py:/app/src/knowledge/text.py:ro
+      - ../src/web_signals.py:/app/src/web_signals.py:ro
+      - ../src/detection/full_chain_rules.py:/app/src/detection/full_chain_rules.py:ro
+      - ../src/detection/from_full_chain.py:/app/src/detection/from_full_chain.py:ro
       - type: bind
         source: ${BGE_HOST_PATH:-../work/models/bge-small-zh-v1.5}
         target: /model

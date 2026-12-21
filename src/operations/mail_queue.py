@@ -91,7 +91,9 @@ def message(event, payload, *, patrol=False):
     ref = case if patrol else payload.get("action_id") or payload.get("approval_id") or case
     if event == "blocked":
         tab = "notifications"
-    description = [("隔离靶机" if patrol else "") + title]
+    if patrol:
+        tab = "stream" if case.startswith("INV-STREAM-") else "patrol"
+    description = [("隔离靶机" if patrol and tab == "patrol" else "") + title]
     for name, key in (("审批单", "approval_id"), ("处置单", "action_id"),
                       ("审批截止", "deadline"), ("到期时间", "expires_at")):
         if payload.get(key):
@@ -106,7 +108,7 @@ def message(event, payload, *, patrol=False):
         "recommended_action": payload.get("action") or "none",
         "attack_chain_summary": "。".join(description) + "。",
         "requires_human_approval": event == "approval_required",
-        "console_url": console_url("patrol" if patrol else tab, ref),
+        "console_url": console_url(tab, ref),
     }
 
 

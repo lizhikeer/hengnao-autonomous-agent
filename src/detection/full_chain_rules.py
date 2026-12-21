@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
@@ -28,37 +29,24 @@ from urllib.parse import unquote
 
 from src.detection.anomaly_builder import AnomalyEventBuilder
 from src.schemas import AnomalyEvent, NormalizedLog
+from src.web_signals import (
+    IDOR_URI_PATTERN,
+    PHP_OR_JSP_PAYLOAD,
+    SQLI_PATTERN,
+    TRAVERSAL_PATTERN,
+    XSS_PATTERN,
+)
+from src.web_signals import read as read_web_signals
 
 # --- 特征（大小写不敏感，%XX 已解码前的原文也要覆盖）---------------------------
 
-SQLI_PATTERN = re.compile(
-    r"(union\s+select|or\s+1\s*=\s*1|'\s*or\s*'|sleep\s*\(|benchmark\s*\("
-    r"|information_schema|into\s+outfile|load_file\s*\(|;\s*drop\s+table)",
-    re.IGNORECASE,
-)
-
-XSS_PATTERN = re.compile(
-    r"(<script|onerror\s*=|onload\s*=|javascript:|alert\s*\(|document\.cookie)",
-    re.IGNORECASE,
-)
-
-TRAVERSAL_PATTERN = re.compile(
-    r"(\.\./|\.\.\\|%2e%2e|%252e|/etc/passwd|/etc/shadow|win\.ini|boot\.ini)",
-    re.IGNORECASE,
-)
-
 WEBSHELL_NS = re.compile(r"(shell|cmd|backdoor|webshell|behinder|godzilla)", re.IGNORECASE)
 UPLOAD_EXT = re.compile(r"\.(php\d?|jspx?|asp|aspx|exe|sh|py)$", re.IGNORECASE)
-PHP_OR_JSP_PAYLOAD = re.compile(r"(<\?php|<%|eval\s*\(|base64_decode\s*\()", re.IGNORECASE)
 
 # 常见 C2 / 反弹 shell 端口，命中即提高可疑度
 C2_PORTS = {4444, 4445, 1337, 31337, 6667, 6666, 8888, 9001, 12345}
 
 # 连续枚举业务对象 ID（IDOR）特征：/api/<resource>?...&id=123
-IDOR_URI_PATTERN = re.compile(
-    r"^(/api/[a-z0-9_/-]+)\?(?:.*&)?(id|user_id|order_id|coupon_id|account_id)=(\d+)\b",
-    re.IGNORECASE,
-)
 IDOR_DISTINCT_THRESHOLD = 5
 
 PRIVATE_PREFIX = ("10.", "192.168.", "127.")
@@ -147,7 +135,7 @@ def _outbound_signals(logs: list[NormalizedLog]) -> dict[str, tuple[str, dict[st
         times = sorted(log.event_time for log in items)
         gaps = [
             (later - earlier).total_seconds()
-            for earlier, later in zip(times, times[1:])
+            for earlier, later in itertools.pairwise(times)
         ]
         gaps = [gap for gap in gaps if gap > 0]
         if len(gaps) < BEACON_MIN_BEATS - 1:
@@ -193,12 +181,13 @@ def detect_supplementary(
     # 扫描探测的滑动窗口：src_ip -> 最近 N 分钟的 404/403 时间戳
     error_window: dict[str, deque[datetime]] = defaultdict(deque)
     # 业务对象 ID 连续遍历窗口：(src_ip, api_path, param) -> [(event_time, obj_id), ...]
-    idor_window: dict[tuple[str, str, str], deque[tuple[datetime, str]]] = defaultdict(deque)
+    idor_window: dict[tuple[str, str, str], deque[tuple[datetime, str, str]]] = defaultdict(deque)
     idor_alerted: set[tuple[str, str, str]] = set()
     window = timedelta(minutes=scan_window_minutes)
 
     for log in logs:
         uri, payload = _text_of(log)
+        signals, obj = read_web_signals(log.trace_id, payload)
         haystack = f"{uri} {payload}"
         status = getattr(log, "status_code", None)
         try:
@@ -230,19 +219,23 @@ def detect_supplementary(
         # ---- 1b. 业务逻辑枚举（IDOR）：同源 IP 短时连续遍历 200 接口的不同数字 ID ----
         raw_uri = str(getattr(log, "resource", "") or "")
         idor_match = IDOR_URI_PATTERN.match(raw_uri) if (log.src_ip and status_int == 200) else None
-        if idor_match:
-            api_path, param_name, obj_id = idor_match.group(1).lower(), idor_match.group(2).lower(), idor_match.group(3)
+        if idor_match or (obj and log.src_ip and status_int == 200):
+            if idor_match:
+                api_path, param_name, obj_id = idor_match.group(1).lower(), idor_match.group(2).lower(), idor_match.group(3)
+            else:
+                api_path, (param_name, obj_id) = raw_uri.lower(), obj
             key = (log.src_ip, api_path, param_name)
             iq = idor_window[key]
-            iq.append((log.event_time, obj_id))
+            iq.append((log.event_time, obj_id, log.event_id))
             while iq and log.event_time - iq[0][0] > window:
                 iq.popleft()
-            distinct_ids = {oid for _, oid in iq}
+            distinct_ids = {oid for _, oid, _ in iq}
             if len(distinct_ids) >= IDOR_DISTINCT_THRESHOLD and key not in idor_alerted:
                 idor_alerted.add(key)
                 events.append(builder.build(
                     log=log,
                     rule_hits=["同源IP短时间连续遍历业务对象ID"],
+                    related_event_ids=[event_id for _, _, event_id in iq],
                     reason_codes=["idor_enumeration"],
                     evidence={
                         "src_ip": log.src_ip,
@@ -257,7 +250,8 @@ def detect_supplementary(
                 ))
 
         # ---- 2. SQL 注入 ----
-        if SQLI_PATTERN.search(haystack):
+        sql = SQLI_PATTERN.search(haystack)
+        if sql or "SQL 语句结构" in signals:
             events.append(builder.build(
                 log=log,
                 rule_hits=["URI/载荷包含SQL注入特征"],
@@ -266,7 +260,7 @@ def detect_supplementary(
                     "src_ip": log.src_ip,
                     "uri": uri,
                     "payload": payload[:200],
-                    "matched": SQLI_PATTERN.search(haystack).group(0),
+                    "matched": sql.group(0) if sql else "SQL 语句结构",
                     "status_code": status_int,
                 },
                 attack_type="SQL_Injection",
@@ -274,7 +268,8 @@ def detect_supplementary(
             ))
 
         # ---- 3. XSS ----
-        if XSS_PATTERN.search(haystack):
+        script = XSS_PATTERN.search(haystack)
+        if script or "浏览器脚本或事件属性" in signals:
             events.append(builder.build(
                 log=log,
                 rule_hits=["URI/载荷包含XSS特征"],
@@ -283,14 +278,15 @@ def detect_supplementary(
                     "src_ip": log.src_ip,
                     "uri": uri,
                     "payload": payload[:200],
-                    "matched": XSS_PATTERN.search(haystack).group(0),
+                    "matched": script.group(0) if script else "浏览器脚本或事件属性",
                 },
                 attack_type="XSS",
                 risk_component_overrides={"rule_strength": 30, "behavior_sensitivity": 15},
             ))
 
         # ---- 4. 路径遍历 ----
-        if TRAVERSAL_PATTERN.search(haystack):
+        traversal = TRAVERSAL_PATTERN.search(haystack)
+        if traversal or "上级目录或系统文件引用" in signals:
             events.append(builder.build(
                 log=log,
                 rule_hits=["URI包含路径遍历特征"],
@@ -298,7 +294,7 @@ def detect_supplementary(
                 evidence={
                     "src_ip": log.src_ip,
                     "uri": uri,
-                    "matched": TRAVERSAL_PATTERN.search(haystack).group(0),
+                    "matched": traversal.group(0) if traversal else "上级目录或系统文件引用",
                 },
                 attack_type="Path_Traversal",
                 risk_component_overrides={"rule_strength": 30, "behavior_sensitivity": 20},
@@ -306,7 +302,7 @@ def detect_supplementary(
 
         # ---- 5. 恶意文件上传 / webshell ----
         upload_hit = False
-        if PHP_OR_JSP_PAYLOAD.search(payload) and (log.action or "").lower() in {"upload", "api_call", "post"}:
+        if (PHP_OR_JSP_PAYLOAD.search(payload) or "服务端脚本结构" in signals) and (log.action or "").lower() in {"upload", "api_call", "post"}:
             upload_hit = True
         if UPLOAD_EXT.search(uri) and (log.action or "").lower() in {"upload", "post"}:
             upload_hit = True

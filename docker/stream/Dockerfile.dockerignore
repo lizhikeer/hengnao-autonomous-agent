@@ -8,3 +8,9 @@ scripts/ops/*
 scripts/log_cleaners/*
 !scripts/log_cleaners/normalize_logs.py
 !scripts/ingest_clickhouse.py
+!src/
+src/*
+!src/web_signals.py
+!config/
+config/*
+!config/assets.yaml

@@ -600,7 +600,9 @@ def serve() -> None:
     configure()
     kb = indexed_library()
     access = DATA / "access.log"
-    target = lab_target.TargetApp(access_log=access, missing_prefix="/fictional/")
+    target = lab_target.TargetApp(
+        access_log=access, missing_prefix="/fictional/", on_block=lambda receipt: queue.record_block(DATA, receipt),
+    )
     state = read(DATA / "cursor.json") if (DATA / "cursor.json").exists() else {}
     with make_server("127.0.0.1", PORT, app=target, proxy_protocol=False) as httpd:
         threading.Thread(target=httpd.serve_forever, daemon=True).start()

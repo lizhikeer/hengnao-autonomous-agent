@@ -201,6 +201,7 @@ def _snapshot_summary(row: dict[str, Any]) -> str:
         "dest_port",
         "action_or_method",
         "user",
+        "capture_id",
         "uri_or_target",
         "payload_summary",
         "status_code",

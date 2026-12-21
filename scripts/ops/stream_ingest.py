@@ -8,10 +8,12 @@ import json
 import os
 import re
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from scripts import ingest_clickhouse as ch
 from scripts.log_cleaners import normalize_logs as logs
+from src.web_signals import summarize
 
 BROKER = "kafka:9092"
 SOURCES = {
@@ -29,6 +31,28 @@ def _ip(value):
     return str(ipaddress.ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address)
 
 
+@lru_cache(maxsize=1)
+def asset_registry():
+    import yaml
+
+    path = Path(__file__).resolve().parents[2] / "config/assets.yaml"
+    assets = yaml.safe_load(path.read_text(encoding="utf-8"))["assets"]
+    return {entry["asset_id"]: entry["ip"] for entry in assets if entry.get("ip")}
+
+
+def _web_summary(message, row):
+    if message.lstrip().startswith("{"):
+        doc = json.loads(message)
+        request = doc.get("request", "")
+        parts = str(request).split(" ")
+        uri = parts[1] if len(parts) >= 2 else str(doc.get("request_uri") or doc.get("uri") or "")
+    else:
+        parts = message.split('"', 2)[1].split(" ")
+        uri = parts[1] if len(parts) >= 2 else ""
+    body = row.get("payload_summary") if row["log_source"] == "nginx_access" else None
+    return summarize(row["asset_id"], row["uri_or_target"] or "", uri.partition("?")[2], body or "")
+
+
 def parse_event(event):
     file = event["log"]["file"]["path"]
     source = SOURCES[Path(file).name]
@@ -37,6 +61,8 @@ def parse_event(event):
     host = str(ipaddress.ip_address(event["fields"]["asset_ip"]))
     if offset < 0 or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", asset):
         raise ValueError("资产或文件位置无效")
+    if asset_registry().get(asset) != host:
+        asset = "unknown"
     message = event["message"]
     if not isinstance(message, str):
         raise TypeError("日志内容格式错误")
@@ -58,7 +84,7 @@ def parse_event(event):
     # 仅保留请求路径及工具特征，不转发查询参数、请求正文、凭据或完整 User-Agent。
     if source in {"nginx_access", "zeek_http"}:
         row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
-        row["payload_summary"] = None
+        row["payload_summary"] = _web_summary(message, row)
         agent = re.search(r"(?i)nikto|dirsearch|sqlmap|nuclei|nmap|nessus", row["user_agent"] or "")
         row["user_agent"] = agent.group().lower() if agent else None
     elif source == "zeek_conn":
@@ -69,12 +95,27 @@ def parse_event(event):
     row["attack_stage_hint"] = row["attack_stage_hint"] or "unknown"
     if logs.validate_record(row):
         raise ValueError("日志字段无效")
-    return {"key": key, "row": row}
+    parsed = {"key": key, "row": row}
+    if source.startswith("zeek") and Path(file).parent.parent.name == "pcap":
+        digest = Path(file).parent.name
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("原始抓包引用格式错误")
+        parsed["capture_id"] = digest
+    return parsed
 
 
 def parse_message(raw):
     try:
-        result = parse_event(json.loads(raw))
+        event = json.loads(raw)
+        line = event.get("message") if isinstance(event, dict) else None
+        if (
+            isinstance(line, str) and Path(event["log"]["file"]["path"]).name == "auth.log"
+            and re.search(r"\bsshd\[\d+\]: (?:sshd_pam_ipblocker\(sshd:session\)|"
+                          r"pam_env\(sshd:session\): deprecated |TRIMEVENT:.*?Sshd(?:LoginSucc|Logonout))", line)
+        ):
+            result = {"ignored": "auth_session_auxiliary", "key": hashlib.sha256(raw.encode()).hexdigest()}
+        else:
+            result = parse_event(event)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
         # 失败记录只携带摘要，避免敏感原文进入异常日志或重试队列。
         result = {"error": "invalid_record", "key": hashlib.sha256(raw.encode()).hexdigest()}
@@ -91,6 +132,10 @@ def store_event(event, query):
         raise ValueError("消息格式异常")
     day = datetime.fromisoformat(row["timestamp"]).strftime("%Y%m%d")
     marker = "stream/" + key
+    if "capture_id" in event:
+        if not row["log_source"].startswith("zeek") or not re.fullmatch(r"[0-9a-f]{64}", event["capture_id"]):
+            raise ValueError("不合法的抓包引用")
+        marker += "/pcap/" + event["capture_id"]
     columns = ",".join(ch.INSERT_COLUMNS)
 
     def lookup(where):
@@ -178,7 +223,9 @@ def consume():
     )
     for message in consumer:
         event = json.loads(message.value)
-        if "error" in event:
+        if "ignored" in event:
+            print("auxiliary_record", message.partition, message.offset, flush=True)
+        elif "error" in event:
             print("invalid_record", message.partition, message.offset, flush=True)
         else:
             log_id = store_event(event, lambda sql: ch.ch_query(env, sql))

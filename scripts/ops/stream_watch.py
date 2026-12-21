@@ -28,6 +28,7 @@ def recent(query):
     # 按入库时刻筛选，保留离线采集时间用于模型调查。排除回放和独立靶机数据。
     rows = query(
         "SELECT * EXCEPT(ingest_time,source_file,raw_log,user_name,timestamp),user_name AS user,"
+        "extract(source_file,'/pcap/([a-f0-9]{64})$') AS capture_id,"
         "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
         "FROM log_ai.full_chain_logs WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
         "AND ingest_time >= now() - INTERVAL 30 MINUTE ORDER BY timestamp,log_id "
@@ -39,6 +40,8 @@ def recent(query):
 def cases(rows):
     assets = defaultdict(list)
     for row in rows:
+        if not row.get("asset_id") or row["asset_id"] == "unknown":
+            continue
         assets[row["asset_id"]].append(row)
     for asset, records in assets.items():
         groups = defaultdict(list)
@@ -59,6 +62,16 @@ def cases(rows):
             # 聚合规则有时只给触发阈值的最后一条日志。补齐该时刻前 30 秒的同源失败请求，
             # 让模型自行核对路径数量、授权与影响，不把历史结论或预设答案放进调查。
             context = ""
+            if any(str(clue.get("attack_type", "")).lower() in {"brute_force", "credential_stuffing"} for clue in clues):
+                end = max(datetime.fromisoformat(r["timestamp"]) for r in related if r["log_id"] in ids)
+                attempts = [
+                    r for r in related if r["log_source"] == "auth_log"
+                    and r["action_or_method"] in {"login_failure", "login_success"}
+                    and 0 <= (end - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 300
+                ]
+                if attempts:
+                    ids = sorted(set(ids) | {r["log_id"] for r in attempts})
+                    context = "请按账号、来源和事件时间核对认证失败、后续成功及会话活动，排除正常重试。"
             if any(clue["attack_type"] == "Scanning_Probe" for clue in clues):
                 end = max(datetime.fromisoformat(r["timestamp"]) for r in related if r["log_id"] in ids)
                 misses = [
@@ -69,7 +82,7 @@ def cases(rows):
                 if misses:
                     ids = sorted(set(ids) | {r["log_id"] for r in misses})
                     paths = {r["uri_or_target"] for r in misses}
-                    context = (
+                    context += (
                         f"本地规则在30秒内统计到{len(misses)}次404，涉及{len(paths)}个不同路径。"
                         "请复核路径去重、是否授权、是否为单一失效链接重试，区分探测行为和后续利用。"
                     )
@@ -109,12 +122,13 @@ def _context(kb, seed, rows):
             continue
         notes.append({
             "card_id": card["card_id"], "version": card["version"],
+            "reference": card["case_details"]["verification"]["reference"],
             "condition": card["trigger_conditions"][0], "steps": card["investigation_steps"][:1],
             "revision": card.get("error_revision_note", ""),
         })
     if notes:
         seed["memory"] = notes
-        seed["alert_summary"] += " memory 是已审查证经验，仅供选择工具和核对适用条件，本次结论须引用本次查询日志。"
+        seed["alert_summary"] += " memory 中的历史案例已经审核，仅供选择查证步骤。请核对适用条件，结论须引用本次查询日志。"
 
 
 def _run(seed, records, config, directory, kb):

@@ -8,6 +8,9 @@ filebeat.inputs:
       - /logs/conn.log
       - /logs/http.log
       - /logs/dns.log
+      - /logs/pcap/*/conn.log
+      - /logs/pcap/*/http.log
+      - /logs/pcap/*/dns.log
     fields:
       asset_id: "${STREAM_ASSET_ID}"
       asset_ip: "${STREAM_ASSET_IP}"

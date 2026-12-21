@@ -9,6 +9,8 @@ from http.client import HTTPConnection, HTTPException
 from ipaddress import ip_address, ip_network
 
 from scripts.ops.patrol_hengnao import write
+from src.ai_engine.behavior_rules import assess_authentication
+from src.config import settings
 
 SERVICE = "api:8000"
 
@@ -40,8 +42,11 @@ def proposal(seed, verdict, rows, *, now):
     decision = verdict["recommended_action"]
     if not verdict["is_malicious"] or verdict["attack_type"] == "insufficient_evidence" or decision == "none":
         return None, "no_action"
-    if seed["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET"):
+    if seed["asset_id"] == "unknown" or seed["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET"):
         return None, "outside_scope"
+    shared = os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1")
+    if target in {s.strip() for s in shared.split(",")}:
+        return None, "shared_source"
     try:
         ip = ip_address(target)
     except ValueError:
@@ -64,12 +69,28 @@ def proposal(seed, verdict, rows, *, now):
     if not 0 <= (now - max(times)).total_seconds() <= 300:
         return None, "stale"
     if decision == "rate_limit":
+        if verdict["requires_human_approval"]:
+            return None, "requires_review"
         misses = {
             r["uri_or_target"].split("?", 1)[0] for r in direct
             if r["log_source"] == "nginx_access" and r["status_code"] == 404 and r["uri_or_target"]
             and (max(times) - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 30
         }
-        if verdict["requires_human_approval"] or verdict["attack_type"] != "Scan" or len(misses) < 5:
+        if verdict["attack_type"] == "Brute_Force":
+            # 响应限于同一来源近期认证失败，Web 侧重试不重复计数。来源不明时不得自动处置。
+            attempts = [
+                r for r in direct if r["log_source"] == "auth_log"
+                and r["action_or_method"] == "login_failure"
+                and 0 <= (now - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 300
+            ]
+            auth = assess_authentication(attempts)
+            if (
+                not auth.brute_force or target not in auth.brute_sources
+                or (auth.attempts < settings.threshold_ip_fail_5m
+                    and auth.distinct_users < settings.threshold_multi_user_fail_ip_5m)
+            ):
+                return None, "requires_review"
+        elif verdict["attack_type"] != "Scan" or len(misses) < 5:
             return None, "requires_review"
     elif decision not in {"block_ip", "block_ip_short_term"} or not verdict["requires_human_approval"]:
         return None, "requires_review"

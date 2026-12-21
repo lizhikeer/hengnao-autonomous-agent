@@ -36,7 +36,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from src.schemas import NormalizedLog
@@ -66,10 +66,10 @@ _ACTION_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
 
 def _parse_ts(raw: Any) -> datetime:
     if isinstance(raw, datetime):
-        return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+        return raw if raw.tzinfo else raw.replace(tzinfo=UTC)
     text = str(raw).replace("Z", "+00:00")
     dt = datetime.fromisoformat(text)
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def _infer_result(status_code: Any) -> LogResult:
@@ -119,7 +119,11 @@ def to_normalized(row: dict[str, Any]) -> NormalizedLog:
 
     user = row.get("user_name") if row.get("user_name") not in (None, "") else row.get("user")
     action = _infer_action(log_source, uri, method)
-    result = _infer_result(row.get("status_code"))
+    # sshd 与应用认证日志没有 HTTP 状态码。优先采用认证事件自身的结果。
+    if log_source == "auth_log" and method in {"login_failure", "login_success"}:
+        result = "fail" if method == "login_failure" else "success"
+    else:
+        result = _infer_result(row.get("status_code"))
 
     return NormalizedLog(
         event_id=str(row.get("log_id") or row.get("event_id") or ""),

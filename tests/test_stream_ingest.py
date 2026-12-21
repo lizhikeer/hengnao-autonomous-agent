@@ -8,7 +8,7 @@ import pytest
 
 from scripts.ops import stream_ingest as stream
 from scripts.ops import stream_watch
-from scripts.ops.verify_stream import samples
+from scripts.ops.verify_stream import recorded, samples
 
 
 def test_samples():
@@ -17,6 +17,27 @@ def test_samples():
     assert {"nginx_access", "auth_log", "zeek_conn", "zeek_http"} <= counts.keys()
     assert all(set(row) == set(stream.logs.FIELD_ORDER) for row in rows)
     assert len({r["trace_id"] for r in rows}) == len(rows)
+
+
+def test_recorded_auth_audit():
+    parsed = [json.loads(stream.parse_message(json.dumps(event))) for event in recorded()]
+    assert not any("error" in item for item in parsed)
+    useful = [r["row"] for r in parsed if "row" in r]
+    auth = [r for r in useful if r["log_source"] == "auth_log"]
+    assert sum(r["action_or_method"] == "login_success" for r in auth) == 41
+    assert not any(r["action_or_method"] == "login_failure" for r in auth)
+    assert len(auth) + sum(r.get("ignored") == "auth_session_auxiliary" for r in parsed) == 400
+    assert {r["asset_id"] for r in useful if r["log_source"].startswith("zeek")} == {"unknown"}
+    assert all(r["asset_id"] == "nas-host-01" for r in auth)
+    assert not list(stream_watch.cases([r for r in useful if r["asset_id"] == "unknown"]))
+
+
+def test_asset_id_must_match_registry():
+    sample = next(samples())
+    sample["fields"]["asset_id"] = "unregistered"
+    assert stream.parse_event(sample)["row"]["asset_id"] == "unknown"
+    sample["fields"]["asset_id"] = "nas-host-01"
+    assert stream.parse_event(sample)["row"]["asset_id"] == "unknown"
 
 
 def test_reject_unrelated_asset_and_mask_credentials():

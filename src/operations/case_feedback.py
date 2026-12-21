@@ -107,7 +107,7 @@ def inspect_case(root, case):
         "evidence": [
             {**{k: r[k] for k in ("log_id", "timestamp", "src_ip", "uri_or_target", "status_code")},
              "log_source": r.get("log_source"), "action": r.get("action_or_method"),
-             "trace_id": r["trace_id"], "cited": r["log_id"] in cited}
+             "trace_id": r["trace_id"], "capture_id": r.get("capture_id"), "cited": r["log_id"] in cited}
             for r in rows
         ],
     }

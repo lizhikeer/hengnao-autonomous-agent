@@ -61,6 +61,7 @@ def test_response_gates_and_repeat_suppression(fixture, monkeypatch):
     assert response.proposal(seed, verdict, rows, now=now + timedelta(minutes=6))[1] == "stale"
     assert response.proposal(seed, verdict, rows[:4], now=now)[0] is None
     assert response.proposal(seed, {**verdict, "attacker_ip": "8.8.8.0"}, rows, now=now)[1] == "masked_source"
+    assert response.proposal(seed, {**verdict, "attacker_ip": "172.17.0.1"}, rows, now=now)[1] == "shared_source"
     calls = []
     monkeypatch.setattr(response, "call_api", lambda *a, **kw: calls.append(a) or {})
     for _ in range(2):
@@ -79,6 +80,29 @@ def test_registry_is_mandatory(fixture, monkeypatch):
     assert result["error"] == "unregistered" and not result["registry_verified"]
     stream.recover(root)
     assert not queue.active(root)
+
+
+def test_auth_failure_without_http_status_requires_consistent_recent_evidence(fixture):
+    from src.detection.from_full_chain import to_normalized
+
+    _, _, records, verdict, _ = fixture
+    now = datetime.now(UTC).replace(microsecond=0)
+    rows = [
+        {**records[0], "timestamp": (now - timedelta(seconds=3 * i)).isoformat().replace("+00:00", "Z"),
+         "src_ip": "192.0.2.24", "log_id": f"LOG-20261221-70{i:02}", "trace_id": f"STREAM-{i:024x}",
+         "log_source": "auth_log", "action_or_method": "login_failure", "user": "test-user",
+         "status_code": None, "uri_or_target": "sshd"}
+        for i in reversed(range(response.settings.threshold_ip_fail_5m))
+    ]
+    assert to_normalized(rows[0]).result == "fail"
+    assert to_normalized({**rows[0], "action_or_method": "login_success"}).result == "success"
+    (seed, _), = stream.cases(rows)
+    assert len(seed["evidence_log_ids"]) == len(rows)
+    verdict.update(attack_type="Brute_Force", evidence_log_ids=seed["evidence_log_ids"],
+                   case_id=seed["case_id"], attacker_ip=seed["src_ip"])
+    assert response.proposal(seed, verdict, rows, now=now)[0]["action"] == "rate_limit"
+    assert response.proposal(seed, verdict, rows[1:], now=now)[1] == "requires_review"
+    assert response.proposal(seed, verdict, rows, now=now + timedelta(minutes=10))[1] == "stale"
 
 
 def test_stream_approval_and_case_review(fixture, client, monkeypatch, tmp_path):
@@ -132,7 +156,8 @@ def test_stream_approval_and_case_review(fixture, client, monkeypatch, tmp_path)
         assert "memory" not in same
         stream._context(kb, same, [{**r, "trace_id": f"STREAM-{n+100:024x}"} for n, r in enumerate(rows)])
         assert same["memory"][0]["revision"] == body["error_reason"]
-        assert set(same["memory"][0]) == {"card_id", "version", "condition", "steps", "revision"}
+        assert set(same["memory"][0]) == {"card_id", "version", "reference", "condition", "steps", "revision"}
+        assert same["memory"][0]["reference"] == "urn:seclog:feedback:" + body["snapshot"]
         assert not any(row["log_id"] in json.dumps(same["memory"]) for row in rows)
     finally:
         kb.close()

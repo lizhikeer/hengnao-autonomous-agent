@@ -49,6 +49,13 @@ def test_queue_and_approval_rollback_together(database, monkeypatch):
     assert not rx.list_pending() and not tasks(database)
 
 
+def test_stream_mail_links_to_stream_record():
+    case = "INV-STREAM-123456789012345678"
+    message = mail_queue.message("needs_review", {"case_id": case}, patrol=True)
+    assert message["console_url"].endswith("#stream/" + case)
+    assert "隔离靶机" not in message["attack_chain_summary"]
+
+
 def test_late_delivery_suppressed_and_actions_are_distinct(database):
     one = submit()["approval_id"]
     two = submit()["approval_id"]

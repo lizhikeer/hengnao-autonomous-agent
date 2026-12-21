@@ -74,14 +74,17 @@ def main() -> int:
         while time.time() < deadline:
             try:
                 frame, _addr = sock.recvfrom(args.snap)
-            except socket.timeout:
+            except TimeoutError:
+                continue
+            # Linux 回环同时可见发送和接收副本，只计一次请求和响应。
+            if args.iface == "lo" and _addr[2] == socket.PACKET_OUTGOING:
                 continue
             ports = _tcp_ports(frame)
             if ports is None or args.port not in ports:
                 continue
-            ts = time.time()
+            seconds, micros = divmod(time.time_ns() // 1000, 1_000_000)
             fp.write(
-                struct.pack("<IIII", int(ts), int(round((ts % 1) * 1_000_000)), len(frame), len(frame))
+                struct.pack("<IIII", seconds, micros, len(frame), len(frame))
             )
             fp.write(frame)
             written += 1

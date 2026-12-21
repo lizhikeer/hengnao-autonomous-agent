@@ -125,8 +125,21 @@ class LabTargetHandler(BaseHTTPRequestHandler):
     server_version = "SecLogLabTarget/1.0"
 
     def _serve(self) -> None:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.send_error(400)
+            return
+        if length < 0 or len(self.headers.get_all("Content-Length", [])) > 1 or self.headers.get("Transfer-Encoding"):
+            self.send_error(400)
+            return
+        if length > 1024 * 1024:
+            self.send_error(413)
+            return
         body = self.rfile.read(length) if length > 0 else b""
+        if len(body) != length:
+            self.send_error(400)
+            return
         headers = {key: value for key, value in self.headers.items()}
         status, response_headers, payload = self.server.app.handle(  # type: ignore[attr-defined]
             self.command, self.path, self.client_address[0], headers, body

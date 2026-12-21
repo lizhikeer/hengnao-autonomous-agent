@@ -11,6 +11,9 @@ const labels = {
   queued:"待投递",sending:"投递中",sent:"已投递",failed:"投递失败",cancelled:"已取消",
   no_action:"未申请动作",approval_required:"等待审批",executed:"已登记执行",revoked:"已解除",blocked_by_policy:"策略拒绝",
   stale:"已超出处置时间窗",masked_source:"仅有脱敏网段",outside_scope:"资产未授权",requires_review:"需人工核对",
+  shared_source:"共享入口，仅供调查",
+  request_blocked:"已拒绝该请求",query:"SQL 语句结构",script:"浏览器脚本特征",path:"文件路径不合规",
+  upload:"上传格式不合规",format:"请求格式错误",size:"请求超长",
   unconfigured:"未配置处置凭据",invalid_evidence:"本案证据核验失败",scope_mismatch:"证据范围不符",
   unknown:"待核实",no_direct_evidence:"缺少直接证据",rejected:"申请被拒绝",invalid_target:"目标无效",
   unregistered:"查询登记核验失败",interrupted:"调查进程中断",platform_rejected:"恒脑未返回有效结果",
@@ -52,6 +55,7 @@ function description(r) {
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["初查结论",label(r.diagnosis)],["恒脑建议",label(r.recommendation)],["本地核验",check(r.effect)],
     ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],
+    ["请求方法",r.guard_method],["响应状态",r.guard_status],
     ["调查异常",label(r.stream_error)],["提供的案例",r.suggested_cards?.join("、")],
     ["恒脑复查",check(r.model_effect)],["候选案例",r.candidate],["记忆复用",r.memory_reused?"已引用历史案例":""],
     ["审核人",r.feedback?.reviewer],["收录编号",r.feedback?.card_id],
@@ -103,6 +107,7 @@ async function decide(r,decision,title) {
     for(const row of r.detail.evidence){
       $("details").append(el("p",[row.log_id,date(row.timestamp),row.log_source,row.src_ip,row.action,row.uri_or_target,row.status_code,
         row.cited?"已引用":"未引用"].filter(x=>x!=null && x!=="").join(" · ")));
+      if(row.capture_id)$("details").append(el("code","PCAP · "+row.capture_id));
     }
     adjustForm();
   }

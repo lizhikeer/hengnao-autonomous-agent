@@ -48,6 +48,27 @@ def _event(db, case, event, now, payload):
     )
 
 
+def record_block(root, receipt):
+    """记录只拒绝当前请求的入口动作。响应、审计与通知共用请求编号，不新建 IP 封禁。"""
+    now = time.time()
+    case = receipt["request_id"]
+    result = {
+        "case_id": case, "input": {"asset_id": receipt["asset_id"]},
+        "disposition": {"status": "request_blocked"}, "guard": receipt,
+    }
+    with connect(root) as db:
+        db.execute(
+            """INSERT INTO investigations
+               (case_id,started,updated,source,diagnosis,state,evidence,result)
+               VALUES(?,?,?,?,?,'request_blocked',?,?)""",
+            (case, now, now, receipt["source"], receipt["rule"], json.dumps([case]), json.dumps(result)),
+        )
+        _event(db, case, "alert", now, {
+            "case_id": case, "attack_type": receipt["rule"], "target": receipt["source"],
+            "asset_id": receipt["asset_id"], "evidence_log_ids": [case],
+        })
+
+
 def register(root, report, rows):
     now = time.time()
     case = report["case_id"]
