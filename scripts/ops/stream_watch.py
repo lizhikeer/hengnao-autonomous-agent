@@ -373,14 +373,16 @@ def reconcile(directory):
     """即使没有新日志，也继续追踪已有处置结果，凭据不写入调查记录。"""
     with queue.connect(directory) as db:
         cases = db.execute(
-            """SELECT case_id FROM investigations WHERE json_extract(result,'$.disposition.status')
-               IN ('approval_required','executed')"""
+            """SELECT case_id,result FROM investigations WHERE json_extract(result,'$.disposition.status')
+               IN ('approval_required','executed') OR (json_extract(result,'$.disposition.status')='revoked'
+               AND coalesce(json_extract(result,'$.post_check.recovery.state'),'waiting')='waiting')"""
         ).fetchall()
     for item in cases:
         case = item["case_id"]
         folder = directory / case
         record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-        if not stream_response.refresh(record):
+        # 文件先于台账落盘。进程在两次写入之间退出时，继续同步已经落盘的终态。
+        if not stream_response.refresh(record) and record == json.loads(item["result"]):
             continue
         write(folder / "result.json", record)
         with queue.connect(directory) as db:

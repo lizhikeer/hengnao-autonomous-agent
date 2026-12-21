@@ -139,7 +139,12 @@ def submit(folder, seed, verdict, rows):
 def refresh(record):
     """用后台回执更新审批、执行与解除状态；缺失回执时不推定处置已生效。"""
     current = record.get("disposition") or {}
-    if current.get("status") not in {"approval_required", "executed"}:
+    revoked = current.get("status") == "revoked"
+    if revoked:
+        recovery = (record.get("post_check") or {}).get("recovery") or {}
+        if recovery.get("state") not in {None, "waiting"}:
+            return False
+    elif current.get("status") not in {"approval_required", "executed"}:
         return False
     token = os.getenv("SECLOG_RESPONSE_SUBMIT_TOKEN")
     if not token:
@@ -152,6 +157,7 @@ def refresh(record):
         return True
     if (
         latest.get("status") not in {"executed", "revoked"} or latest.get("action") != current["action"]
+        or (revoked and latest["status"] != "revoked")
         or not latest.get("action_id") or latest.get("target") != record["input"]["src_ip"]
         or (body["action_id"] and latest["action_id"] != body["action_id"])
     ):

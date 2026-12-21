@@ -1,0 +1,23 @@
+{
+  "time": "2026-12-21T19:30:31.566385+00:00",
+  "source": "review_console",
+  "case_id": "INV-STREAM-0368e125634db51844",
+  "action_id": "ACT-20261221182148-05c457d072824a78",
+  "candidate": "MEM-REVIEW-INV-STREAM-0368e125634db51844",
+  "review": "pending",
+  "disposition": "revoked",
+  "effect": true,
+  "recovery": {
+    "ended_at": "2026-12-21T18:51:48+00:00",
+    "deadline": "2026-12-21T18:56:48+00:00",
+    "target": {
+      "status": 200,
+      "at": "2026-12-21T18:51:51+00:00"
+    },
+    "control": {
+      "status": 200,
+      "at": "2026-12-21T18:51:51+00:00"
+    },
+    "state": "restored"
+  }
+}

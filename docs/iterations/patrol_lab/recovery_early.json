@@ -1,0 +1,36 @@
+{
+  "time": "2026-12-21T19:21:40.067228+00:00",
+  "model": "fixed_verdict",
+  "reviewer": "isolated_fixture",
+  "http_evidence": 5,
+  "actual_queries_verified": true,
+  "polls": 2,
+  "actions": 1,
+  "during": [
+    429,
+    200
+  ],
+  "after": [
+    200,
+    200
+  ],
+  "disposition": "revoked",
+  "post_check": true,
+  "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+  "before_revisit": "waiting",
+  "recovery": {
+    "ended_at": "2026-12-21T19:21:31+00:00",
+    "deadline": "2026-12-21T19:26:31+00:00",
+    "target": {
+      "status": 200,
+      "at": "2026-12-21T19:21:32+00:00"
+    },
+    "control": {
+      "status": 200,
+      "at": "2026-12-21T19:21:32+00:00"
+    },
+    "state": "restored"
+  },
+  "same_evidence_excluded": true,
+  "new_investigation_recall": true
+}

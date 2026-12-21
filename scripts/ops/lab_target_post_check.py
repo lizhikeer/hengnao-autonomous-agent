@@ -18,28 +18,28 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 for _path in (str(ROOT), str(ROOT / "src")):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from operations import lab_target, response_executor  # noqa: E402
-from scripts.log_cleaners import normalize_logs  # noqa: E402
+from operations import lab_target, response_executor
+from scripts.log_cleaners import normalize_logs
 
 
-def _parse_ts(value: Any) -> Optional[datetime]:
+def _parse_ts(value: Any) -> datetime | None:
     text = str(value or "").strip()
     if not text:
         return None
     try:
-        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        moment = datetime.fromisoformat(text)
     except ValueError:
         return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def load_target_logs(
@@ -62,16 +62,50 @@ def load_target_logs(
     return records
 
 
+def _recovery(records, blocked, controls, target, end, now, controlled):
+    """解除后的首组同路径对照。靶机日志精度为秒，跳过解除当秒，最多等五分钟。"""
+    deadline = end + timedelta(minutes=5)
+    result = {"ended_at": end.isoformat(), "deadline": deadline.isoformat()}
+    if now < end:
+        return {**result, "state": "active"}
+
+    def key(row):
+        return row["src_ip"], row.get("action_or_method"), row.get("uri_or_target")
+
+    # 目标重访曾被拦截的接口，对照访客重访曾成功的接口。其他页面的成功响应不能证明恢复。
+    probes = {key(r) for r in blocked}
+    probes.update(key(r) for r in controls if r.get("status_code") == 200)
+    revisits = []
+    for row in records:
+        stamp = _parse_ts(row["timestamp"])
+        if not stamp or not end < stamp <= min(now, deadline) or key(row) not in probes:
+            continue
+        if controlled(row["src_ip"], stamp):
+            continue
+        revisits.append((stamp, row))
+    for stamp, row in sorted(revisits, key=lambda pair: pair[0]):
+        role = "target" if row["src_ip"] == target else "control"
+        status = row.get("status_code")
+        if status in (403, 429) or (status is not None and status >= 500):
+            result[role] = {"status": status, "at": stamp.isoformat()}
+            return {**result, "state": "denied" if role == "target" and status in (403, 429) else "impact"}
+        if status == 200:
+            result.setdefault(role, {"status": status, "at": stamp.isoformat()})
+        if "control" in result and "target" in result:
+            return {**result, "state": "restored"}
+    return {**result, "state": "waiting" if now < deadline else "insufficient"}
+
+
 def run_target_post_check(
     action_id: str,
     *,
-    log_path: Optional[Path] = None,
+    log_path: Path | None = None,
     asset_id: str = "web-prod-01",
     dest_ip: str = "10.0.0.15",
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """读取靶机日志，按动作执行时刻切片后调用 ``run_post_check``。"""
-    moment = now or datetime.now(timezone.utc)
+    moment = now or datetime.now(UTC)
     actions = response_executor.list_actions(now=moment)
     record = next(
         (item for item in actions if str(item.get("action_id") or "") == str(action_id)),
@@ -155,19 +189,18 @@ def run_target_post_check(
         for item in actions
         if item.get("target") and item.get("action") in {*lab_target.BLOCK_ACTIONS, lab_target.RATE_LIMIT_ACTION}
     ]
-    controls = []
-    for row in recent:
-        src = row.get("src_ip")
-        if not src or src == target:
-            continue
-        stamp = _parse_ts(row["timestamp"])
-        if any(
+    def controlled(src, stamp):
+        return any(
             ip == src and start and start <= stamp
             and (not revoked or stamp < revoked) and (not expiry or stamp < expiry)
             for ip, start, revoked, expiry in controlled_windows
-        ):
-            continue
-        controls.append(row.get("status_code"))
+        )
+
+    normal = [
+        row for row in recent if row.get("src_ip") and row["src_ip"] != target
+        and not controlled(row["src_ip"], _parse_ts(row["timestamp"]))
+    ]
+    controls = [row.get("status_code") for row in normal]
     business["normal_successes"] = controls.count(200)
     if 403 in controls or 429 in controls:
         business.update(passed=False, detail="未受控来源出现 403 或 429，需排查误拦")
@@ -179,6 +212,7 @@ def run_target_post_check(
         "effect_verification": effect,
         "business_impact": business,
         "blocked_retries": len(blocked_retries),
+        "recovery": _recovery(records, blocked_retries, normal, target, end, moment, controlled),
         "observed_logs": len(recent),
         "summary": (
             f"目标请求返回 {expected}，对照访客访问成功"
@@ -189,7 +223,7 @@ def run_target_post_check(
     }
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="靶机处置后置核验（run_post_check）")
     parser.add_argument("--action-id", required=True)
     parser.add_argument("--log-file", default=None, help="靶机访问日志路径，默认状态目录 lab_target_access.log")

@@ -74,6 +74,7 @@ def investigations(*, stream=False):
             evidence_log_ids=json.loads(item.pop("evidence")),
             candidate=result.get("candidate"),
             effect=(result.get("post_check") or {}).get("passed"),
+            recovery=(result.get("post_check") or {}).get("recovery"),
             model_effect=(result.get("effect_review") or {}).get("verified"),
             recommendation=model.get("recommended_action"),
             disposition=disposition.get("status"),
@@ -238,5 +239,6 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
         "post_check": {
             "passed": check["passed"] if observed else None, "blocked": check["blocked_retries"],
             "control_ok": check["business_impact"].get("normal_successes", 0),
+            "recovery": check["recovery"],
         },
     }

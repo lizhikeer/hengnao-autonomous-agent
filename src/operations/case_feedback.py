@@ -103,6 +103,7 @@ def inspect_case(root, case):
         "disposition": (result.get("disposition") or {}).get("status"),
         "conclusion": verdict["attack_chain_summary"], "diagnosis": verdict["attack_type"],
         "executed": bool(result.get("action")), "effect": (result.get("post_check") or {}).get("passed"),
+        "recovery": ((result.get("post_check") or {}).get("recovery") or {}).get("state"),
         "recommended": verdict["recommended_action"],
         "evidence": [
             {**{k: r[k] for k in ("log_id", "timestamp", "src_ip", "uri_or_target", "status_code")},
@@ -118,8 +119,13 @@ def validate(snapshot, feedback):
         raise ValueError("证据已经变化，请重新查看后复核")
     if feedback.decision == "reject":
         return
-    if snapshot["stream"] and snapshot["disposition"] in {"approval_required", "unknown"}:
+    if snapshot["stream"] and snapshot["disposition"] in {"approval_required", "unknown", "executed"}:
         raise ValueError("处置结果尚未核实，暂缓收录")
+    if snapshot["stream"] and snapshot["executed"]:
+        if snapshot["disposition"] != "revoked" or snapshot["recovery"] in {None, "waiting", "active"}:
+            raise ValueError("等待解除后的访问核验，暂缓收录")
+        if feedback.response == "correct" and snapshot["recovery"] != "restored":
+            raise ValueError("缺少目标与对照访客恢复访问的证据，无法确认处置正确")
     labels = [feedback.diagnosis, feedback.evidence, feedback.response]
     if not all([*labels, feedback.title, feedback.outcome, feedback.condition, feedback.next_step]):
         raise ValueError("请填写适用条件、查证步骤、结论和三项复核结果")

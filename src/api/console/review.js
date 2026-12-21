@@ -28,6 +28,11 @@ let credential = "", data, tab = "patrol", current, generation = 0, busy = false
 const label = x => Object.hasOwn(labels,x) ? labels[x] : x;
 const date = x => x ? new Date(typeof x === "number" ? x*1000 : x).toLocaleString("zh-CN",{hour12:false}) : "";
 const check = x => x === true ? "通过" : x === false ? "未通过" : "";
+const recoveryStates = {
+  active:"处置生效中",waiting:"等待目标与对照访客重访",restored:"目标与对照访客均访问成功",
+  denied:"目标仍被拒绝，需复核",impact:"访问异常，需复核",insufficient:"五分钟内缺少对照证据"
+};
+const observation = item => item ? "HTTP "+item.status+" · "+date(item.at) : "";
 function el(tag,text) {
   const node=document.createElement(tag);
   node.textContent=text ?? "";
@@ -59,6 +64,8 @@ function description(r) {
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["初查结论",label(r.diagnosis)],["恒脑建议",label(r.recommendation)],["本地核验",check(r.effect)],
     ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],
+    ["解除后核验",recoveryStates[r.recovery?.state]],["限制结束",date(r.recovery?.ended_at)],
+    ["目标重访",observation(r.recovery?.target)],["对照重访",observation(r.recovery?.control)],
     ["请求方法",r.guard_method],["响应状态",r.guard_status],
     ["调查异常",label(r.stream_error)],["提供的案例",r.suggested_cards?.join("、")],
     ["行为偏离",r.profile_deviations?.map(label).join("、")],

@@ -87,11 +87,17 @@ def verify(directory, rows, reviewer):
     lab.api("/tools/revoke_response", reviewer, {
         "case_id": case, "action_id": entry["action_id"], "reason": "隔离测试完成",
     })
+    stream_watch.reconcile(directory)
+    pending, = lab.api("/review/state", reviewer)["stream"]
+    if pending["recovery"]["state"] != "waiting":
+        raise RuntimeError("没有重访证据时不应判定已恢复")
+    time.sleep(1.1)
     after = [lab.visit(ip)[0] for ip in (lab.SOURCE, lab.CONTROL)]
     stream_watch.reconcile(directory)
     state = lab.api("/review/state", reviewer)
     final, = state["stream"]
-    if final["effect"] is not True or final["disposition"] != "revoked" or after != [200, 200]:
+    if (final["effect"] is not True or final["disposition"] != "revoked" or after != [200, 200]
+            or final["recovery"]["state"] != "restored"):
         raise RuntimeError(f"处置结果未核实 {final['effect']} {final['disposition']} {after}")
     url = "/review/cases/" + case
     snapshot = lab.api(url, reviewer)
@@ -123,6 +129,7 @@ def verify(directory, rows, reviewer):
             "http_evidence": len(snapshot["evidence"]), "actual_queries_verified": entry["registry_verified"],
             "polls": 2, "actions": len(state["revoked"]), "during": [r[0] for r in current], "after": after,
             "disposition": final["disposition"], "post_check": final["effect"], "index": kb.encoder.profile,
+            "before_revisit": pending["recovery"]["state"], "recovery": final["recovery"],
             "same_evidence_excluded": True, "new_investigation_recall": True,
         }
     finally:
