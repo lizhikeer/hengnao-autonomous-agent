@@ -1,5 +1,18 @@
 # NAS 自主巡检实测
 
+## 恒脑实时调查与处置
+
+2026 年 12 月 21 日，隔离客户端访问 5 个不同的虚构页面，均返回 404。日志经流式解析函数写入 ClickHouse。恒脑判定目录探测，建议限速。后台核对 5 条查询记录和授权范围后执行，首条处置记录距最后一次访问 **53 秒**。本轮采用靶机 30 分钟限速策略。[原始编号、访问结果与处置单](stream_live.json)
+
+| 时间（UTC） | 目标来源 | 对照访客 |
+| --- | ---: | ---: |
+| 18:20:54，限速前 | 200 | 200 |
+| 18:21:59，限速期间 | 429 | 200 |
+| 18:51:43，到期前 5 秒 | 429 | 200 |
+| 18:51:51，到期后 3 秒 | 200 | 200 |
+
+处置于 18:51:48 到期，后台在 18:55:21 写入解除记录。工作台已同步结果，候选案例待人工复核。此前一次调查未通过证据核验，未执行动作。复测前将恒脑补查和巡检都限定在流式日志通道，避免混入旧监听器记录。
+
 ## 入口拦截
 
 隔离靶机对搜索、评论、下载和上传四个入口启用请求校验。以无执行效果的测试文本、文件名和媒体类型验证，4 条不合规请求均返回 403。同一来源后续的正常请求和另一来源的对照请求均返回 200。每次只拒绝当前请求，可在「巡检调查」中核对编号。[HTTP 回执](request_guard.json)
@@ -40,7 +53,7 @@ NAS 断网容器采集 3 次普通 HTTP 访问。使用仓库的单包解析器�
 
 另将隔离靶机 5 条真实 HTTP 访问日志写入 ClickHouse。巡检按来源、资产和时间窗自动调用恒脑。初次只传入触发阈值的一条编号，恒脑查到全部 5 条后保留待审。补齐 30 秒内的全部编号与路径统计后，恒脑判断为未授权探测，建议限速。两次均为只读调查。[对照回执](stream_receipts.json)
 
-采集目录 `STREAM_LOG_DIR` 接收 `access.log`、`auth.log` 以及 Zeek JSON 格式的 `conn.log`、`http.log`、`dns.log`。设置 `STREAM_ASSET_ID`、`STREAM_ASSET_IP`、`PATROL_HENGNAO_ENV` 和 `SECLOG_ENV` 后，运行 `bash docker/stream/start.sh`。添加 `--check` 仅检查配置，`--prepare` 仅拉取和构建镜像。
+采集目录 `STREAM_LOG_DIR` 接收 `access.log`、`auth.log` 以及 Zeek JSON 格式的 `conn.log`、`http.log`、`dns.log`。设置 `STREAM_ASSET_ID`、`STREAM_ASSET_IP`、`PATROL_HENGNAO_ENV` 和 `SECLOG_ENV` 后，运行 `bash docker/prepare-runtime.sh` 准备 OPA、Zeek 和流式依赖，运行 `bash docker/stream/start.sh` 启动采集。两者加 `--check` 均只检查配置。
 
 使用 [Zeek JSON 输出](https://docs.zeek.org/en/current/quickstart.html) 时，运行 `python -m scripts.ops.import_capture <抓包文件> --archive <原件目录> --log-dir <采集目录>`。原件目录须位于采集目录之外。使用本机已有 Zeek 镜像时加 `--container`。
 
