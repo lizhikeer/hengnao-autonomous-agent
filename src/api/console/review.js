@@ -1,0 +1,142 @@
+// 只在本页内存保留审批凭据。展示文本统一使用 textContent，日志内容不能变成页面脚本。
+"use strict";
+const $ = id => document.getElementById(id);
+const dialog = document.querySelector("dialog");
+const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录"};
+const labels = {
+  rate_limit:"限速",block_ip_short_term:"短时封禁",block_ip:"封禁",isolate_account:"账号隔离",
+  insufficient_evidence:"证据不足",Scan:"扫描探测",none:"无需处置",investigating:"调查中",
+  needs_review:"待复核",verified:"已核验",PENDING_APPROVAL:"待审批",APPROVED:"已批准",
+  REJECTED:"已拒批",EXECUTED:"生效中",REVOKED:"已解除",expired:"到期自动解除",SYSTEM_TIMEOUT:"系统"
+};
+let credential = "", data, tab = "patrol", current, generation = 0, busy = false;
+const label = x => Object.hasOwn(labels,x) ? labels[x] : x;
+const date = x => x ? new Date(typeof x === "number" ? x*1000 : x).toLocaleString("zh-CN",{hour12:false}) : "";
+const check = x => x === true ? "通过" : x === false ? "未通过" : "";
+function el(tag,text) {
+  const node=document.createElement(tag);
+  node.textContent=text ?? "";
+  return node;
+}
+function exit() {
+  generation++;
+  credential=""; data=null; current=null;
+  dialog.close();
+  $("review").reset(); $("login").reset(); $("search").value="";
+  for(const key of ["records","details","identity","message","updated","error"]) $(key).replaceChildren();
+  document.querySelector("nav").replaceChildren();
+  $("board").hidden=$("logout").hidden=true; $("login").hidden=false;
+}
+async function api(url,body) {
+  const auth=credential;
+  const response=await fetch(url,{method:body?"POST":"GET",cache:"no-store",redirect:"error",
+    headers:{Authorization:"Bearer "+auth,"Content-Type":"application/json"},
+    body:body ? JSON.stringify(body) : undefined});
+  if(auth!==credential) throw Error("会话已结束");
+  const json=await response.json();
+  if(response.status===401) exit();
+  if(!response.ok) throw Error(json.message || (typeof json.detail==="string" && json.detail) || "请核对提交内容与服务状态");
+  return json;
+}
+function description(r) {
+  const fields=[
+    ["调查编号",r.case_id],["审批单",r.approval_id],["处置单",r.action_id],
+    ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
+    ["初查结论",label(r.diagnosis)],["恒脑建议",label(r.recommendation)],["本地核验",check(r.effect)],
+    ["恒脑复查",check(r.model_effect)],["候选案例",r.candidate],["记忆复用",r.memory_reused?"已引用历史案例":""],
+    ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
+    ["到期时间",date(r.expires_at)],["解除时间",date(r.revoked_at)],["解除人",label(r.revoked_by)],
+    ["解除原因",label(r.revoke_reason)],["审批人",label(r.approved_by || r.rejected_by)],
+    ["审批时间",date(r.resolved_at)],["处理原因",r.reason || r.reject_reason],
+    ["预期效果",r.expected_effect],["回滚方案",r.rollback_plan]
+  ];
+  const dl=el("dl");
+  for(const [name,value] of fields) if(value) dl.append(el("dt",name),el("dd",value));
+  return dl;
+}
+function decide(r,decision,title) {
+  current={r,decision};
+  $("review").reset(); $("error").textContent="";
+  $("details").replaceChildren(description(r));
+  $("dialogTitle").textContent=title;
+  $("confirm").textContent="确认"+title;
+  $("approval").hidden=$("approval").disabled=decision!=="approve";
+  dialog.showModal();
+}
+function render() {
+  if(!data) return;
+  const nav=document.querySelector("nav"), list=$("records");
+  const expanded=new Set([...list.querySelectorAll("details[open]")].map(d=>d.dataset.id));
+  list.replaceChildren(); nav.replaceChildren();
+  for(const [id,title] of Object.entries(tabs)){
+    const button=el("button",title+"  "+(data[id]?.length ?? "—"));
+    button.setAttribute("aria-pressed",String(tab===id));
+    button.onclick=()=>{tab=id; $("search").value="";render();};
+    nav.append(button);
+  }
+  $("title").textContent=tabs[tab];
+  $("intro").textContent=tab==="patrol"?"隔离靶机最近 60 项调查。待复核案例暂不参与检索。":"展开记录查看证据编号和处理详情。";
+  if(!data[tab]){$("intro").textContent=data.patrol_error || "未接入巡检库";return;}
+  const query=$("search").value.trim().toLowerCase();
+  for(const r of data[tab]){
+    if(query && !JSON.stringify(r).toLowerCase().includes(query)) continue;
+    const d=el("details"), summary=el("summary");
+    d.dataset.id=tab+(r.action_id || r.approval_id || r.case_id);
+    d.open=expanded.has(d.dataset.id);
+    const badge=el("b",r.expired ? "已到期" : label(r.state || r.lifecycle || r.status));
+    if(r.expired || tab==="pending" || r.state==="needs_review") badge.className="attention";
+    summary.append(badge,el("code",r.case_id || r.action_id),el("span",label(r.action || r.diagnosis)),el("code",r.target || r.source));
+    d.append(summary,description(r));
+    const actions=el("div");actions.className="actions";
+    const option=(id,title)=>{
+      const b=el("button",title);
+      if(id==="approve") b.className="primary";
+      b.onclick=()=>decide(r,id,title);actions.append(b);
+    };
+    if(tab==="pending" && !r.expired){option("reject","拒绝申请");option("approve","批准执行");}
+    if(tab==="active" && r.case_id && !r.expired)option("revoke","提前解除");
+    if(actions.childElementCount) d.append(actions);
+    list.append(d);
+  }
+  if(!list.childElementCount)list.append(el("p",query?"没有符合条件的记录":"暂无记录"));
+}
+async function refresh(first=false){
+  const ticket=++generation;
+  try {
+    const result=await api("/review/state");
+    if(ticket!==generation)return;
+    data=result;
+    if(first)tab=data.pending.length?"pending":data.patrol?"patrol":"active";
+    $("login").hidden=true;$("logout").hidden=$("board").hidden=false;
+    $("identity").textContent=data.reviewer;
+    $("updated").textContent=date(data.updated);
+    $("message").textContent="";render();
+  }catch(e){
+    if(first)credential="";
+    if(ticket===generation || !credential)$("message").textContent=e.message;
+  }
+}
+$("login").onsubmit=e=>{
+  e.preventDefault();credential=$("token").value.trim();$("token").value="";refresh(true);
+};
+$("review").onsubmit=async e=>{
+  e.preventDefault();
+  if(busy || !current)return;
+  const {r,decision}=current;
+  const body=Object.fromEntries(new FormData($("review")));
+  body.case_id=r.case_id;
+  if(decision==="revoke")body.action_id=r.action_id;
+  else Object.assign(body,{approval_id:r.approval_id,decision});
+  busy=$("confirm").disabled=true;
+  try{
+    await api(decision==="revoke"?"/tools/revoke_response":"/tools/approve_response",body);
+    dialog.close(); current=null;
+    tab=decision==="revoke"?"revoked":decision==="approve"?"active":"history";
+    $("search").value="";await refresh();
+  }catch(e){$(dialog.open?"error":"message").textContent=e.message;}
+  finally{busy=$("confirm").disabled=false;}
+};
+$("cancel").onclick=()=>dialog.close();
+$("logout").onclick=exit;$("search").oninput=render;$("refresh").onclick=()=>refresh();
+window.addEventListener("pagehide",exit);
+setInterval(()=>{if(data && !document.hidden && !dialog.open && !busy)refresh();},15000);

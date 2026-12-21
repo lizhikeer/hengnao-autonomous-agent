@@ -10,7 +10,7 @@
 
 状态机跑真实 ``config/response-policy.yaml``（唯一权威枚举，config/README.md 硬规则 1），
 只把审计目录经 ``SECLOG_STATE_DIR`` 指向 tmp_path，避免污染 ``data/state/``。
-审批单是进程内状态，用例之间用 ``reset_pending()`` 隔离。
+每个用例使用独立目录保存 SQLite 审批和执行台账。
 """
 
 from __future__ import annotations

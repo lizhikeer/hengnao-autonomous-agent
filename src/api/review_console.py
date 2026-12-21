@@ -1,0 +1,112 @@
+"""审批工作台。审批身份仅来自服务端验证的凭据，巡检任务只读展示。"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field
+
+from operations import response_executor as executor
+
+from . import response_http
+
+router = APIRouter()
+bearer = HTTPBearer(auto_error=False)
+STATIC = Path(__file__).with_name("console")
+HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+    ),
+}
+
+
+def reviewer(auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+    if response_http.mode() != "enforced" or response_http.auth_mode() != "token":
+        raise HTTPException(503, "审批工作台需要启用审批人身份验证")
+    name, error = response_http.verify_enforced_approve(auth.credentials if auth else "")
+    if error or not name:
+        raise HTTPException(error[0] if error else 401, "审批凭据无效")
+    return name
+
+
+def investigations():
+    location = os.getenv("SECLOG_PATROL_DATABASE")
+    if not location:
+        return None
+    path = Path(location).resolve()
+    url = path.as_uri() + "?mode=ro"
+    # 只读挂载不能重建 WAL 的共享内存文件。无未合并日志时按只读快照打开，每次刷新重连。
+    if not path.with_name(path.name + "-wal").exists():
+        url += "&immutable=1"
+    with closing(sqlite3.connect(url, uri=True, timeout=2)) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute(
+            """SELECT case_id,source,diagnosis,state,started,updated,action_id,evidence,result
+               FROM investigations ORDER BY updated DESC LIMIT 60"""
+        ).fetchall()
+    recent = []
+    for row in rows:
+        item = dict(row)
+        result = json.loads(item.pop("result") or "{}")
+        model = (result.get("hengnao") or {}).get("result") or {}
+        item.update(
+            evidence_log_ids=json.loads(item.pop("evidence")),
+            candidate=result.get("candidate"),
+            effect=(result.get("post_check") or {}).get("passed"),
+            model_effect=(result.get("effect_review") or {}).get("verified"),
+            recommendation=model.get("recommended_action"),
+            memory_reused=result.get("model_reused"),
+        )
+        recent.append(item)
+    return recent
+
+
+@router.get("/console", include_in_schema=False)
+def console():
+    return FileResponse(STATIC / "index.html", headers=HEADERS)
+
+
+@router.get("/console/{filename}", include_in_schema=False)
+def asset(filename: str):
+    if filename not in {"review.js", "review.css"}:
+        raise HTTPException(404)
+    return FileResponse(STATIC / filename, headers=HEADERS)
+
+
+@router.get("/review/state", tags=["处置工作台"])
+def state(name: str = Depends(reviewer)):
+    try:
+        patrol = investigations()
+        error = None
+    except (sqlite3.Error, OSError, ValueError, KeyError):
+        patrol, error = None, "巡检库读取失败"
+    actions = executor.list_actions()
+    history = executor.approval_history()
+    return JSONResponse({
+        "reviewer": name, "updated": datetime.now(UTC).isoformat(),
+        "pending": executor.list_pending(),
+        "history": [item for item in history if item["status"] != executor.PENDING_APPROVAL],
+        "active": [a for a in actions if a["lifecycle"] == executor.EXECUTED],
+        "revoked": [a for a in reversed(actions) if a["lifecycle"] == executor.REVOKED][:100],
+        "patrol": patrol, "patrol_error": error,
+    }, headers=HEADERS)
+
+
+class Revoke(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    case_id: str = Field(min_length=1, max_length=128)
+    action_id: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=1, max_length=500)

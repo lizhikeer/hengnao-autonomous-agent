@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SecLog · 安全调查与处置</title>
+  <link rel="stylesheet" href="/console/review.css">
+  <script src="/console/review.js" defer></script>
+</head>
+<body>
+  <header><strong>SecLog</strong><span>安全运营工作台</span><span id="identity"></span>
+    <button hidden id="logout">退出</button></header>
+  <main>
+    <form id="login" class="panel">
+      <small>SECLOG / REVIEW</small>
+      <h1>安全调查与处置</h1>
+      <label>审批凭据<input id="token" type="password" required autocomplete="off"></label>
+      <button class="primary">进入工作台</button>
+      <p>凭据只在当前页面使用，刷新或退出后清除。</p>
+    </form>
+    <p id="message" role="status"></p>
+    <section hidden id="board">
+      <div class="heading"><h1>调查与处置</h1><span id="updated"></span><button id="refresh">刷新</button></div>
+      <nav aria-label="记录筛选"></nav>
+      <div class="panel">
+        <div class="filters"><h2 id="title"></h2><input id="search" type="search" placeholder="搜索编号、来源或证据" aria-label="搜索记录"></div>
+        <p id="intro"></p>
+        <div id="records"></div>
+      </div>
+    </section>
+    <dialog aria-labelledby="dialogTitle">
+      <form id="review">
+        <h2 id="dialogTitle"></h2>
+        <div id="details"></div>
+        <fieldset id="approval">
+          <label>预期效果<input name="expected_effect" maxlength="500" required></label>
+          <label>回滚方案<input name="rollback_plan" maxlength="500" required></label>
+        </fieldset>
+        <label>处理原因<textarea name="reason" maxlength="500" rows="3" required></textarea></label>
+        <p id="error" role="alert"></p>
+        <div class="actions"><button type="button" id="cancel">取消</button><button class="primary" id="confirm">确认</button></div>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

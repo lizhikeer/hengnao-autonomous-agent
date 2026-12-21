@@ -1,0 +1,17 @@
+# 在既有 API 上提供 /console。审批继续使用原有身份和状态目录，巡检库仅供查询。
+services:
+  api:
+    environment:
+      SECLOG_PATROL_DATABASE: /patrol/patrol/investigations.sqlite3
+    volumes:
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/app.py:/app/src/api/app.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/service.py:/app/src/api/service.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/review_console.py:/app/src/api/review_console.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/console:/app/src/api/console:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - review_patrol:/patrol:ro
+volumes:
+  review_patrol:
+    external: true
+    name: seclog-patrol_patrol_data

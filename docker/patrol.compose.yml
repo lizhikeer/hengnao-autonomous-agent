@@ -52,6 +52,7 @@ services:
       - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
       - patrol_data:/app/work
     command: ["python", "-u", "scripts/ops/patrol_lab.py", "serve"]
     healthcheck:

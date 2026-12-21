@@ -44,7 +44,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from . import asset_context, datasource, knowledge_adapter, response_http
+from . import asset_context, datasource, knowledge_adapter, response_http, review_console
 from .config import (
     HIGH_RISK_ACTIONS,
     TIME_WINDOW_MIN_MINUTES,
@@ -754,6 +754,21 @@ def search_knowledge(req: SearchKnowledgeRequest):
 
 
 _response_bearer = HTTPBearer(auto_error=False)
+app.include_router(review_console.router)
+
+
+@app.post("/tools/revoke_response", tags=["处置工具"])
+def revoke_response(req: review_console.Revoke, reviewer: str = Depends(review_console.reviewer)):
+    """审批人发现误伤时，仅提前解除本案的指定动作。"""
+    try:
+        record = response_executor.revoke_action(
+            req.action_id, case_id=req.case_id, reviewer=reviewer, reason=req.reason,
+        )
+    except response_executor.ApprovalError as exc:
+        return _error(409, "approval_rejected", str(exc), {"action_id": req.action_id})
+    _audit("revoke_response", {"action_id": req.action_id, "case_id": req.case_id, "reviewer": reviewer})
+    _safe_notify("revoked", {**record, "detail": f"{reviewer} 提前解除处置，原因为{req.reason}"})
+    return {"action_id": req.action_id, "status": "revoked", "revoked_at": record["revoked_at"]}
 
 
 def _extract_bearer(auth: Any) -> str:
@@ -978,6 +993,8 @@ def approve_response(
         reviewer = provided_reviewer
 
     pending = response_executor.get_pending(req.approval_id)
+    if pending and req.case_id and req.case_id.strip() != pending["case_id"]:
+        return _error(HTTP_422, "invalid_params", "调查编号与审批单不一致", {"field": "case_id"})
     if pending is None:
         return _error(
             HTTP_404,
@@ -996,6 +1013,7 @@ def approve_response(
                 "evidence_log_ids": pending.get("evidence_log_ids") or [],
                 "expected_effect": req.expected_effect,
                 "rollback_plan": req.rollback_plan,
+                "reason": req.reason,
             }
             result = response_executor.approve(req.approval_id, order, reviewer)
         else:

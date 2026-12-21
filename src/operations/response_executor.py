@@ -43,9 +43,13 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from uuid import uuid4
+
+from . import approval_ledger
 
 __all__ = [
     "PolicyLoadError",
@@ -486,9 +490,7 @@ def enforcement_log_path() -> Path:
        指到显式位置（容器里通常指向持久化卷）；
     2. ``SECLOG_STATE_DIR`` + ``executed_enforcements.jsonl``：默认布局。
 
-    本项目用 **append-only JSONL** 而不是 SQLite 承载状态机：事件流天然可审计、
-    可 diff、可手工核对，且不需要额外的事务与迁移。``SECLOG_RESPONSE_DB``
-    只是路径覆盖，不会把内容变成数据库文件。
+    靶机沿用 JSONL 执行记录。审批和处置事件保存在同目录的同名 .sqlite3 台账。
     """
     override = os.getenv("SECLOG_RESPONSE_DB", "").strip()
     if override:
@@ -532,6 +534,8 @@ def append_enforcement_record(record: Dict[str, Any]) -> Dict[str, Any]:
     line = json.dumps(record, ensure_ascii=False, sort_keys=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
     return record
 
 
@@ -588,29 +592,17 @@ def _build_record(
 #: 审批单有效期（分钟）：统一 30 分钟，不写死其他值；到期按 ``approval.on_timeout`` 处理
 DEFAULT_APPROVAL_TIMEOUT_MINUTES = 30
 
-#: 进程内待审批表 {approval_id: 审批单}。审批单本身是运行时状态，不落 jsonl；
-#: 审计只记最终结果（执行记录含 approval_id / approved_by），避免出现两份真相。
-_pending: Dict[str, Dict[str, Any]] = {}
-_approval_seq = {"n": 0}
-_action_seq = {"n": 0}
-
-
 def reset_pending() -> None:
-    """清空待审批表（测试隔离用；生产进程内不应调用）。"""
-    _pending.clear()
-    _approval_seq["n"] = 0
-    _action_seq["n"] = 0
+    """兼容旧测试入口。状态按审计路径隔离，重启或清理进程缓存不能抹掉审批单。"""
 
 
 def _new_approval_id(now: datetime) -> str:
-    _approval_seq["n"] += 1
-    return f"APR-{now.strftime('%Y%m%d%H%M%S')}-{_approval_seq['n']:04d}"
+    return f"APR-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:16]}"
 
 
 def _new_action_id(now: datetime) -> str:
     """生效动作编号：sweep 与后置核验都靠它定位一条具体处置。"""
-    _action_seq["n"] += 1
-    return f"ACT-{now.strftime('%Y%m%d%H%M%S')}-{_action_seq['n']:04d}"
+    return f"ACT-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:16]}"
 
 
 def _max_duration_minutes(action: str) -> int:
@@ -736,7 +728,9 @@ def evaluate_action(
             expires_at=expires_at,
             max_duration_minutes=duration,
         )
-        append_enforcement_record(record)
+        with approval_ledger.transaction(enforcement_log_path()) as db:
+            append_enforcement_record(record)
+            approval_ledger.track(db, record)
         return {
             "status": EXECUTED,
             **context,
@@ -748,7 +742,7 @@ def evaluate_action(
     moment = now or _now()
     approval_id = _new_approval_id(moment)
     deadline = moment + timedelta(minutes=float(timeout_minutes))
-    _pending[approval_id] = {
+    pending = {
         "approval_id": approval_id,
         "status": PENDING_APPROVAL,
         "action": canonical,
@@ -765,24 +759,33 @@ def evaluate_action(
         "deadline_at": deadline,
         "required_fields": _required_fields(canonical),
     }
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        approval_ledger.save(db, pending)
     return {
         "status": PENDING_APPROVAL,
         **context,
         "approval_id": approval_id,
-        "deadline": _pending[approval_id]["deadline"],
+        "deadline": pending["deadline"],
     }
 
 
-def _pending_or_raise(approval_id: str, now: Optional[datetime]) -> Dict[str, Any]:
-    """取出待审批单；已超时则先按 ``on_timeout`` 结算，再拒绝本次审批操作。"""
-    order = _pending.get(str(approval_id or "").strip())
-    if order is None:
-        raise ApprovalError(f"审批单不存在：{approval_id}")
-    if order["status"] == PENDING_APPROVAL and (now or _now()) >= order["deadline_at"]:
-        expire_pending(now=now)  # 先按 on_timeout=reject 结算，再拒绝本次审批操作
-    if order["status"] != PENDING_APPROVAL:
-        raise ApprovalError(f"审批单状态为 {order['status']}，不能重复审批：{order['approval_id']}")
-    return order
+@contextmanager
+def _resolving(approval_id: str, now: Optional[datetime]):
+    """在同一写事务内检查、执行和结算。超时拒绝须先提交，再向调用方报错。"""
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        items = approval_ledger.orders(db, str(approval_id or "").strip())
+        if not items:
+            raise ApprovalError(f"审批单不存在：{approval_id}")
+        pending = items[0]
+        moment = now or _now()
+        if pending["status"] == PENDING_APPROVAL:
+            if moment < pending["deadline_at"]:
+                yield db, pending, moment
+                approval_ledger.save(db, pending)
+                return
+            _timeout(pending, moment)
+            approval_ledger.save(db, pending)
+    raise ApprovalError(f"审批单状态为 {pending['status']}，不能重复审批：{approval_id}")
 
 
 def approve(
@@ -812,7 +815,15 @@ def approve(
     if missing:
         raise ApprovalError(f"审批单缺少必填字段：{', '.join(missing)}")
 
-    record_order = _pending_or_raise(approval_id, now)
+    with _resolving(approval_id, now) as (db, pending, moment):
+        return _execute_approved(db, pending, order, submitted_action, approved_by, moment)
+
+
+def _execute_approved(db, record_order, order, submitted_action, approved_by, moment):
+    if str(order["case_id"]).strip() != record_order["case_id"]:
+        raise ApprovalError("审批单与原调查编号不一致")
+    if _normalize_evidence_ids(order["evidence_log_ids"]) != record_order["evidence_log_ids"]:
+        raise ApprovalError("审批单与原调查证据不一致")
 
     if submitted_action != record_order["action"]:
         raise ApprovalError(
@@ -833,8 +844,15 @@ def approve(
                 f"{record_order['target_ip'] or '<空>'} 不一致"
             )
 
-    moment = now or _now()
+    allowed, reason = check_action(
+        submitted_action, record_order["target_type"], record_order["target_ip"],
+        record_order["target_user"], record_order["evidence_log_ids"],
+    )
+    if not allowed:
+        raise ApprovalError(f"审批时策略已禁止该动作：{reason}")
     duration = _max_duration_minutes(record_order["action"])
+    if duration <= 0:
+        raise ApprovalError("审批动作缺少有效的解除期限")
     action_id = _new_action_id(moment)
     expires_at = _iso(moment + timedelta(minutes=duration)) if duration > 0 else ""
     record = _build_record(
@@ -844,7 +862,7 @@ def approve(
         evidence_log_ids=record_order["evidence_log_ids"],
         policy_reason=record_order["policy_reason"],
         approved_by=str(approved_by).strip(),
-        case_id=str(order.get("case_id") or record_order.get("case_id") or ""),
+        case_id=record_order["case_id"],
         approval_id=record_order["approval_id"],
         ts=_iso(moment),
         action_id=action_id,
@@ -852,7 +870,11 @@ def approve(
         expires_at=expires_at,
         max_duration_minutes=duration,
     )
+    details = {field: str(order.get(field) or "").strip() for field in ("expected_effect", "rollback_plan", "reason")}
+    record.update(details)
     append_enforcement_record(record)
+    approval_ledger.track(db, record)
+    record_order.update(details, action_id=action_id)
 
     record_order.update(
         {"status": APPROVED, "approved_by": record["approved_by"], "resolved_at": record["ts"]}
@@ -876,16 +898,10 @@ def reject(
     """人工拒批：审批单转 ``REJECTED``，不执行、不写执行审计（拒绝本身不是处置动作）。"""
     if _is_blank(rejected_by):
         raise ApprovalError("reject 必须提供 rejected_by（审批人）")
-    order = _pending_or_raise(approval_id, now)
-    moment = _iso(now or _now())
-    order.update(
-        {
-            "status": REJECTED,
-            "rejected_by": str(rejected_by).strip(),
-            "reject_reason": str(reason or "").strip(),
-            "resolved_at": moment,
-        }
-    )
+    with _resolving(approval_id, now) as (_, order, resolved):
+        moment = _iso(resolved)
+        order.update(status=REJECTED, rejected_by=str(rejected_by).strip(),
+                     reject_reason=str(reason or "").strip(), resolved_at=moment)
     return {
         "status": REJECTED,
         "approval_id": order["approval_id"],
@@ -897,6 +913,11 @@ def reject(
     }
 
 
+def _timeout(order, moment):
+    order.update(status=REJECTED, rejected_by="SYSTEM_TIMEOUT", resolved_at=_iso(moment),
+                 reject_reason="timeout: 审批超时，按 approval.on_timeout=reject 自动拒绝")
+
+
 def expire_pending(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """结算所有到期审批单，按 ``approval.on_timeout`` 处理，返回本次结算的单据。
 
@@ -906,18 +927,12 @@ def expire_pending(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """
     moment = now or _now()
     settled: List[Dict[str, Any]] = []
-    for order in list(_pending.values()):
-        if order["status"] != PENDING_APPROVAL or moment < order["deadline_at"]:
-            continue
-        order.update(
-            {
-                "status": REJECTED,
-                "rejected_by": "SYSTEM_TIMEOUT",
-                "reject_reason": "timeout: 审批超时，按 approval.on_timeout=reject 自动拒绝",
-                "resolved_at": _iso(moment),
-            }
-        )
-        settled.append(order)
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        for order in approval_ledger.orders(db):
+            if moment >= order["deadline_at"]:
+                _timeout(order, moment)
+                approval_ledger.save(db, order)
+                settled.append(order)
     return settled
 
 
@@ -966,6 +981,7 @@ def _fold_lifecycle(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
                         "lifecycle": REVOKED,
                         "revoked_at": record.get("ts"),
                         "revoke_reason": record.get("revoke_reason", ""),
+                        "revoked_by": record.get("revoked_by", "SYSTEM_TIMEOUT"),
                     }
                 )
             continue
@@ -1014,13 +1030,30 @@ def sweep_expired_actions(now: Optional[datetime] = None) -> List[Dict[str, Any]
     解除动作本身也写一条 ``event=revoked`` 的审计，保持 append-only：
     历史上"曾经封过"和"何时解除"都可追溯。
     """
-    moment = now or _now()
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        return _revoke(db, now or _now())
+
+
+def revoke_action(action_id: str, *, case_id: str, reviewer: str, reason: str) -> dict:
+    """仅解除指定调查的单一处置，其他同源处置仍按各自授权生效。"""
+    if not all(s.strip() for s in (action_id, case_id, reviewer, reason)):
+        raise ApprovalError("解除处置须指定调查、处置单、审批人和原因")
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        items = _revoke(db, _now(), action_id, case_id, reviewer, reason)
+        if not items:
+            raise ApprovalError("处置已解除或处置单与调查不匹配")
+        return items[0]
+
+
+def _revoke(db, moment, requested="", case_id="", reviewer="SYSTEM_TIMEOUT", reason="expired"):
     swept: List[Dict[str, Any]] = []
     for action_id, record in _fold_lifecycle(read_enforcement_records()).items():
         if record["lifecycle"] != EXECUTED:
             continue
+        if requested and (requested != action_id or case_id != record.get("case_id")):
+            continue
         expires_at = _parse_iso(record.get("expires_at"))
-        if expires_at is None or moment < expires_at:
+        if not requested and (expires_at is None or moment < expires_at):
             continue
         event = {
             "event": EVENT_REVOKED,
@@ -1029,21 +1062,24 @@ def sweep_expired_actions(now: Optional[datetime] = None) -> List[Dict[str, Any]
             "action": record.get("action", ""),
             "target": record.get("target", ""),
             "target_type": record.get("target_type", ""),
-            "policy_reason": "AUTO_REVOKE: 到达 expires_at 自动解除",
-            "revoke_reason": "expired",
+            "policy_reason": "MANUAL_REVOKE" if requested else "AUTO_REVOKE: 到达 expires_at 自动解除",
+            "revoke_reason": reason,
+            "revoked_by": reviewer,
             "expires_at": record.get("expires_at", ""),
         }
         for key in ("case_id", "approval_id"):
             if record.get(key):
                 event[key] = record[key]
         append_enforcement_record(event)
+        approval_ledger.track(db, event)
         swept.append(
             {
                 **record,
                 "action_id": action_id,
                 "lifecycle": REVOKED,
                 "revoked_at": event["ts"],
-                "revoke_reason": "expired",
+                "revoke_reason": reason,
+                "revoked_by": reviewer,
             }
         )
     return swept
@@ -1141,10 +1177,20 @@ def get_pending(approval_id: str) -> Optional[Dict[str, Any]]:
 
     返回副本而不是引用：调用方拼审批单时不应意外改到状态机内部记录。
     """
-    order = _pending.get(str(approval_id or "").strip())
-    if order is None:
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        items = approval_ledger.orders(db, str(approval_id or "").strip())
+    if not items:
         return None
-    return {key: value for key, value in order.items() if key != "deadline_at"}
+    return {key: value for key, value in items[0].items() if key != "deadline_at"}
+
+
+def approval_history():
+    """保留拒批、超时和通过的审批依据，仅由已验证的审批人查询。"""
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        return [
+            {key: value for key, value in order.items() if key != "deadline_at"}
+            for order in approval_ledger.orders(db, history=True)
+        ]
 
 
 def list_pending(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
@@ -1155,7 +1201,9 @@ def list_pending(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """
     moment = now or _now()
     items: List[Dict[str, Any]] = []
-    for order in _pending.values():
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        pending = approval_ledger.orders(db)
+    for order in pending:
         if order["status"] != PENDING_APPROVAL:
             continue
         items.append(
