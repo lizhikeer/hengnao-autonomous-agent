@@ -181,6 +181,14 @@ def patrol(kb, state: dict, access: Path) -> None:
     rows, skipped = watch.normalize_lines(lines, state=state, trace_id="LAB-PATROL", asset_id=ASSET)
     if skipped:
         raise ValueError("靶机日志未能完整解析")
+    exchange = os.getenv("PATROL_EXCHANGE")
+    if exchange:
+        # 远端实验使用独立编号区间。写入端还会检查已有编号，禁止覆盖其他来源。
+        for row in rows:
+            prefix, seq = row["log_id"].rsplit("-", 1)
+            if int(seq) > 999:
+                raise ValueError("当日隔离实验编号已用完")
+            row["log_id"] = f"{prefix}-{8000 + int(seq)}"
     cutoff = (datetime.now(UTC) - timedelta(seconds=30)).isoformat(timespec="seconds")
     recent = [r for r in state.get("recent", []) + rows if r["timestamp"] >= cutoff]
     # 所有回环来源接受相同判断，控制组没有特别豁免。
@@ -209,6 +217,8 @@ def patrol(kb, state: dict, access: Path) -> None:
             report["action"] = action
         recent = [r for r in recent if r["src_ip"] != source]
         save(folder / "decision.json", report)
+        if exchange and source in (*SUBJECTS, CONTROL):
+            save(Path(exchange) / f"{case}.request", group)
         save(DATA / f"{source}.json", report)
         print(f"{case} {report['diagnosis']} {report.get('action', {}).get('status', 'review')}", flush=True)
     state.update(offset=offset, recent=recent[-500:])
@@ -233,7 +243,7 @@ def audit_closure(report: dict, visits: dict, check: dict) -> bool:
     )
 
 
-def finalize(kb, folder: Path, access: Path) -> None:
+def finalize(kb, folder: Path, access: Path, model=None) -> None:
     """实验回执仅能发布到本地演练索引，正式库没有写入入口。"""
     report = read(folder / "decision.json")
     visits = read(folder / "visits.json")
@@ -258,6 +268,29 @@ def finalize(kb, folder: Path, access: Path) -> None:
         "action": report["action"]["record"], "observed": visits, "post_check": check,
         "base": read(DATA / "base.json"),
     }
+    trace_path = folder / "trace.json"
+    if model is not None:
+        summary["hengnao"] = model
+        verdict = model.get("result", {})
+        if verdict:
+            trace_path = folder / "hengnao.json"
+            save(trace_path, verdict)
+        # 模型可建议人工复核，只有同案证据、判断、建议和实测结果全部吻合时才发布经验。
+        if (
+            model.get("status") != "completed" or verdict.get("case_id") != case
+            or verdict.get("attacker_ip") != report["source"]
+            or not eligible(verdict, read(folder / "evidence.json"))
+        ):
+            summary["status"] = "needs_review"
+            if verdict.get("evidence_log_ids"):
+                draft = propose_case_memory(
+                    trace_path, root=ROOT, raw_logs=folder / "evidence.json",
+                    card_id="MEM-REVIEW-" + case, output_dir=folder / "pending",
+                )
+                summary["candidate"] = draft["card_id"]
+            save(folder / "result.json", summary)
+            return
+        card_id = "MEM-LAB-HENGNAO-404"
     if kb.store.get("default", card_id, 1):
         summary.update(reused=card_id in report["cards"], top3=ranked())
         save(folder / "result.json", summary)
@@ -306,9 +339,15 @@ def finalize(kb, folder: Path, access: Path) -> None:
             "accessed_at": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         }],
     }
+    if model is not None:
+        review.update(
+            title="目录枚举还是单个失效页面重试？核对不同路径数和限速响应",
+            environment_summary="隔离靶机、恒脑工作流及执行台账联合核验。",
+            disposition_receipt={"case_id": case, "action_id": check["action_id"], "executed": True},
+        )
     save(folder / "review.json", review)
     proposal = propose_case_memory(
-        folder / "trace.json", folder / "review.json", root=ROOT,
+        trace_path, folder / "review.json", root=ROOT,
         raw_logs=folder / "evidence.json", card_id=card_id, output_dir=folder / "pending",
     )
     manifest = SourceManifest(Path(proposal["manifest_path"]), ROOT)
@@ -373,7 +412,7 @@ def exercise(source: str) -> None:
         "recovered_at": datetime.now(UTC).isoformat(timespec="seconds"),
     })
     (folder / "review.request").touch()
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + (700 if os.getenv("PATROL_EXCHANGE") else 30)
     while not (folder / "result.json").exists():
         if time.monotonic() > deadline:
             raise TimeoutError("未收到处置核验与案例入库结果")
@@ -397,7 +436,14 @@ def serve() -> None:
             while True:
                 patrol(kb, state, access)
                 for request in DATA.glob("PATROL-*/review.request"):
-                    finalize(kb, request.parent, access)
+                    model = None
+                    exchange = os.getenv("PATROL_EXCHANGE")
+                    if exchange:
+                        response = Path(exchange) / (request.parent.name + ".response")
+                        if not response.exists():
+                            continue
+                        model = read(response)
+                    finalize(kb, request.parent, access, model)
                     request.rename(request.with_suffix(".done"))
                 time.sleep(1)
         finally:
