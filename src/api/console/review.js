@@ -12,6 +12,10 @@ const labels = {
   no_action:"未申请动作",approval_required:"等待审批",executed:"已登记执行",revoked:"已解除",blocked_by_policy:"策略拒绝",
   stale:"已超出处置时间窗",masked_source:"仅有脱敏网段",outside_scope:"资产未授权",requires_review:"需人工核对",
   shared_source:"共享入口，仅供调查",
+  profile_only:"仅有画像偏离，待核查",new_source_ip:"新来源",outside_active_hours:"非常用时段",
+  manual_only:"仅供复核",ready:"排队中",running:"恒脑调查中",cooldown:"等待重新提交",
+  window_elapsed:"线索已超出查询窗口",TimeoutError:"请求超时",http_error:"平台接口异常",
+  query_logs:"日志查询",get_context:"上下文核对",search_knowledge:"知识检索",
   request_blocked:"已拒绝该请求",query:"SQL 语句结构",script:"浏览器脚本特征",path:"文件路径不合规",
   upload:"上传格式不合规",format:"请求格式错误",size:"请求超长",
   unconfigured:"未配置处置凭据",invalid_evidence:"本案证据核验失败",scope_mismatch:"证据范围不符",
@@ -57,6 +61,11 @@ function description(r) {
     ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],
     ["请求方法",r.guard_method],["响应状态",r.guard_status],
     ["调查异常",label(r.stream_error)],["提供的案例",r.suggested_cards?.join("、")],
+    ["行为偏离",r.profile_deviations?.map(label).join("、")],
+    ["恒脑调用次数",r.model_attempts],["平台返回码",r.platform_code],["计划重试",date(r.retry_at)],
+    ["本地研判",label(r.local_diagnosis)],["本地证据核验",check(r.local_verified)],
+    ["本地取证步骤",r.local_tools?.map(label).join("、")],["本地引用日志",r.local_evidence?.join("、")],
+    ["本地参考卡片",r.local_cards?.join("、")],
     ["恒脑复查",check(r.model_effect)],["候选案例",r.candidate],["记忆复用",r.memory_reused?"已引用历史案例":""],
     ["审核人",r.feedback?.reviewer],["收录编号",r.feedback?.card_id],
     ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
@@ -139,7 +148,7 @@ function render() {
     d.dataset.id=tab+(r.source_kind ? r.source_kind+r.rowid : r.action_id || r.approval_id || r.case_id);
     d.open=expanded.has(d.dataset.id);
     const badge=el("b",r.feedback ? reviewStates[r.feedback.state] :
-      r.expired ? "已到期" : label(r.state || r.lifecycle || r.status));
+      r.expired ? "已到期" : label(r.phase || r.state || r.lifecycle || r.status));
     if(r.expired || r.status==="failed" || tab==="pending" || (r.state==="needs_review" && !r.feedback)) badge.className="attention";
     summary.append(badge,el("code",r.case_id || r.action_id),el("span",r.event_title || label(r.action || r.diagnosis)),el("code",r.created ? date(r.created) : r.target || r.source));
     d.append(summary,description(r));

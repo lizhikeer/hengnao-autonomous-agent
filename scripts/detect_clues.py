@@ -316,6 +316,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=5000)
     ap.add_argument("--output", default=None)
     ap.add_argument("--project-root", default=str(Path(__file__).resolve().parents[1]))
+    ap.add_argument("--history-file", type=Path, help="实时巡检独立提供的历史登录样本，不能包含本批日志")
     ap.add_argument(
         "--from-files",
         default=None,
@@ -377,7 +378,16 @@ def main() -> int:
     # UEBA 基线：ClickHouse 场景用持久化基线（本脚本此前未接入），
     # 离线场景没有 ClickHouse，用本批日志的会话统计构造内存基线。
     provider = None
-    if args.from_files and not args.no_ueba:
+    if args.history_file:
+        if not args.from_files or args.no_ueba or args.history_file.resolve().is_relative_to(Path(args.from_files).resolve()):
+            raise ValueError("历史样本必须与当前调查输入隔离")
+        previous = [to_normalized(row) for row in _rows_of(args.history_file)]
+        current_ids = {item.event_id for item in logs}
+        if any(item.event_id in current_ids or item.event_time >= logs[0].event_time for item in previous):
+            raise ValueError("基线混入当前或未来的记录")
+        if previous:
+            provider = UEBABaselineProvider(previous)
+    elif args.from_files and not args.no_ueba:
         provider = UEBABaselineProvider(logs)
         print(f"UEBA 基线: {provider.user_count} 个用户（同批会话统计）")
 

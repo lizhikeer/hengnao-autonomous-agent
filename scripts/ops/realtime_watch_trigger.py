@@ -264,12 +264,20 @@ def _run_clickhouse_ingest(records: list[dict[str, Any]], project_root: Path) ->
             pass
 
 
-def run_detection(records: list[dict[str, Any]], project_root: Path) -> list[dict[str, Any]]:
+def run_detection(records: list[dict[str, Any]], project_root: Path, *, history=None) -> list[dict[str, Any]]:
     if not records:
         return []
     script = project_root / "scripts" / "detect_clues.py"
     with tempfile.TemporaryDirectory(prefix="lab_target_detect_") as temp_dir:
-        batch = Path(temp_dir) / "batch.jsonl"
+        current_dir = Path(temp_dir) / "current"
+        current_dir.mkdir()
+        batch = current_dir / "batch.jsonl"
+        history_args = []
+        if history is not None:
+            # 不让历史日志和本轮告警混在同一个递归读取目录中。
+            previous = Path(temp_dir) / "previous.json"
+            previous.write_text(json.dumps(history, ensure_ascii=False), encoding="utf-8")
+            history_args = ["--history-file", str(previous)]
         output = Path(temp_dir) / "clues.json"
         batch.write_text(
             "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
@@ -280,7 +288,8 @@ def run_detection(records: list[dict[str, Any]], project_root: Path) -> list[dic
                 sys.executable,
                 str(script),
                 "--from-files",
-                temp_dir,
+                str(current_dir),
+                *history_args,
                 "--output",
                 str(output),
             ],

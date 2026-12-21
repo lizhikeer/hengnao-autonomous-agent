@@ -69,6 +69,7 @@ def investigations(*, stream=False):
         result = json.loads(item.pop("result") or "{}")
         model = (result.get("result") if stream else (result.get("hengnao") or {}).get("result")) or {}
         disposition = result.get("disposition") or {}
+        local = result.get("local_review") or {}
         item.update(
             evidence_log_ids=json.loads(item.pop("evidence")),
             candidate=result.get("candidate"),
@@ -79,7 +80,14 @@ def investigations(*, stream=False):
             approval_id=disposition.get("approval_id"),
             action=disposition.get("action"),
             stream_error=result.get("error") if stream else None,
+            phase=result.get("phase"), platform_code=result.get("platform_code"),
+            model_attempts=result.get("attempts"), retry_at=result.get("retry_at"),
+            local_verified=local.get("verified"), local_diagnosis=local.get("diagnosis"),
+            local_evidence=local.get("evidence_log_ids", []),
+            local_cards=[item["card_id"] for item in local.get("cards", [])],
+            local_tools=local.get("tools", []),
             asset_id=(result.get("input") or {}).get("asset_id"),
+            profile_deviations=(result.get("input") or {}).get("profile_deviations", []),
             registry_verified=result.get("registry_verified"),
             guard_status=(result.get("guard") or {}).get("status_code"),
             guard_method=(result.get("guard") or {}).get("method"),

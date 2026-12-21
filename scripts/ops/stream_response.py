@@ -17,8 +17,10 @@ SERVICE = "api:8000"
 
 def call_api(tool, body, *, token=None):
     # 限定到内网服务，禁用自动重定向，避免处置凭据被传给其他地址。
-    if tool not in {"verify_results", "request_response", "response_receipt"}:
+    if tool not in {"verify_results", "request_response", "response_receipt", "query_logs", "get_context", "search_knowledge"}:
         raise ValueError("无效工具")
+    if token and tool not in {"request_response", "response_receipt"}:
+        raise ValueError("只读查询不传处置凭据")
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -40,6 +42,8 @@ def proposal(seed, verdict, rows, *, now):
     """有授权的单一目标才可提交。高危动作只能申请审批，自动限速需核实实时扫描事实。"""
     target = verdict["attacker_ip"]
     decision = verdict["recommended_action"]
+    if seed.get("profile_only"):
+        return None, "profile_only"
     if not verdict["is_malicious"] or verdict["attack_type"] == "insufficient_evidence" or decision == "none":
         return None, "no_action"
     if seed["asset_id"] == "unknown" or seed["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET"):

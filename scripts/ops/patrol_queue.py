@@ -69,7 +69,7 @@ def record_block(root, receipt):
         })
 
 
-def register(root, report, rows):
+def register(root, report, rows, *, job=None):
     now = time.time()
     case = report["case_id"]
     action = report.get("action", {})
@@ -77,9 +77,10 @@ def register(root, report, rows):
     with connect(root) as db:
         db.execute(
             """INSERT OR IGNORE INTO investigations
-               (case_id,started,updated,source,diagnosis,action_id,state,evidence)
-               VALUES(?,?,?,?,?,?,'investigating',?)""",
-            (case, now, now, report["source"], report["diagnosis"], action.get("action_id"), json.dumps(ids)),
+               (case_id,started,updated,source,diagnosis,action_id,state,evidence,result)
+               VALUES(?,?,?,?,?,?,'investigating',?,?)""",
+            (case, now, now, report["source"], report["diagnosis"], action.get("action_id"), json.dumps(ids),
+             json.dumps(job, ensure_ascii=False) if job is not None else None),
         )
         payload = {
             "case_id": case, "attack_type": report["diagnosis"], "target": report["source"],
@@ -121,8 +122,9 @@ def complete(root, case, result):
              (result.get("action") or {}).get("action_id"), case),
         )
         _event(db, case, result["status"], now, {
-            "case_id": case, "target": row["source"], "attack_type": row["diagnosis"],
-            "action_id": row["action_id"], "evidence_log_ids": json.loads(row["evidence"]),
+            "case_id": case, "target": row["source"], "attack_type": result.get("diagnosis") or row["diagnosis"],
+            "action_id": (result.get("action") or {}).get("action_id") or row["action_id"],
+            "asset_id": (result.get("input") or {}).get("asset_id"), "evidence_log_ids": json.loads(row["evidence"]),
             "detail": result["status"],
         })
 

@@ -8,13 +8,14 @@ import os
 import sqlite3
 import time
 from collections import defaultdict
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from scripts import ingest_clickhouse as ch
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
-from scripts.ops import stream_response
+from scripts.ops import stream_investigation, stream_response
 from scripts.ops.patrol_hengnao import write
 from scripts.ops.propose_case_memory import propose_case_memory
 from src.ai_engine.verify import verify_triage
@@ -37,7 +38,43 @@ def recent(query):
     return [json.loads(line) for line in rows.splitlines()]
 
 
-def cases(rows):
+def login_history(query, current):
+    """只读前 30 个完整 UTC 日的成功认证。当前和回放数据不能污染用户历史。"""
+    if not any(row.get("log_source") == "auth_log" and row.get("user") for row in current):
+        return []
+    end = min(datetime.fromisoformat(row["timestamp"]) for row in current).astimezone(UTC).date()
+    start = end - timedelta(days=30)
+    sql = (
+        "SELECT log_id,trace_id,asset_id,src_ip,user_name AS user,action_or_method,log_source,"
+        "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
+        "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
+        "AND log_source='auth_log' AND action_or_method='login_success' AND user_name!='' AND src_ip!='' "
+        # 限定表名，防止 ClickHouse 把条件中的时间列替换成输出的 ISO 字符串别名。
+        f"AND facts.timestamp >= toDateTime('{start}', 'UTC') AND facts.timestamp < toDateTime('{end}', 'UTC') "
+        "AND ingest_time < now() - INTERVAL 30 MINUTE ORDER BY facts.timestamp DESC LIMIT 50001 FORMAT JSONEachRow"
+    )
+    rows = [json.loads(line) for line in query(sql).splitlines()]
+    if len(rows) > 50000:
+        # 截断会把见过的来源误认为新来源，保留常规检测但不生成偏离结论。
+        return []
+    users = {(r["asset_id"], r.get("user")) for r in current}
+    return [
+        r for r in rows if (r.get("asset_id"), r.get("user")) in users and r.get("src_ip")
+        and r.get("action_or_method") == "login_success" and r.get("log_source") == "auth_log"
+        and r.get("trace_id", "").startswith("STREAM-")
+        and start <= datetime.fromisoformat(r["timestamp"]).astimezone(UTC).date() < end
+    ]
+
+
+def _profile_signal(clue):
+    deviations = {
+        d["deviation_type"] for d in clue.get("baseline_deviations", [])
+        if d.get("sample_days", 0) >= 3 and d.get("confidence", 0) >= 0.6
+    }
+    return {"new_source_ip", "outside_active_hours"} <= deviations
+
+
+def cases(rows, *, history=()):
     assets = defaultdict(list)
     for row in rows:
         if not row.get("asset_id") or row["asset_id"] == "unknown":
@@ -45,9 +82,10 @@ def cases(rows):
         assets[row["asset_id"]].append(row)
     for asset, records in assets.items():
         groups = defaultdict(list)
-        for clue in watch.run_detection(records, watch.ROOT):
+        prior = [r for r in history if r["asset_id"] == asset]
+        for clue in watch.run_detection(records, watch.ROOT, history=prior):
             source = clue.get("src_ip") or (clue.get("evidence") or {}).get("src_ip")
-            if source and watch.is_high_suspicion(clue):
+            if source and (watch.is_high_suspicion(clue) or _profile_signal(clue)):
                 groups[source].append(clue)
         for source, clues in groups.items():
             related = [r for r in records if r["src_ip"] == source]
@@ -61,7 +99,13 @@ def cases(rows):
                 continue
             # 聚合规则有时只给触发阈值的最后一条日志。补齐该时刻前 30 秒的同源失败请求，
             # 让模型自行核对路径数量、授权与影响，不把历史结论或预设答案放进调查。
+            profile = any(_profile_signal(clue) for clue in clues)
             context = ""
+            if profile:
+                context = (
+                    "相对于本资产此前30个完整自然日的成功认证记录，账号从新来源在非常用时段活动。"
+                    "请核查账号授权、维护安排和关联操作，不能仅据画像偏离认定恶意。"
+                )
             if any(str(clue.get("attack_type", "")).lower() in {"brute_force", "credential_stuffing"} for clue in clues):
                 end = max(datetime.fromisoformat(r["timestamp"]) for r in related if r["log_id"] in ids)
                 attempts = [
@@ -71,7 +115,7 @@ def cases(rows):
                 ]
                 if attempts:
                     ids = sorted(set(ids) | {r["log_id"] for r in attempts})
-                    context = "请按账号、来源和事件时间核对认证失败、后续成功及会话活动，排除正常重试。"
+                    context += "请按账号、来源和事件时间核对认证失败、后续成功及会话活动，排除正常重试。"
             if any(clue["attack_type"] == "Scanning_Probe" for clue in clues):
                 end = max(datetime.fromisoformat(r["timestamp"]) for r in related if r["log_id"] in ids)
                 misses = [
@@ -89,6 +133,9 @@ def cases(rows):
             fingerprint = json.dumps([asset, source, ids]).encode()
             alert.update(case_id="INV-STREAM-" + hashlib.sha256(fingerprint).hexdigest()[:18], evidence_log_ids=ids)
             seed = watch.investigation_input(alert, related)
+            if profile:
+                seed["profile_deviations"] = ["new_source_ip", "outside_active_hours"]
+                seed["profile_only"] = not any(watch.is_high_suspicion(clue) and not _profile_signal(clue) for clue in clues)
             seed["alert_summary"] = (
                 "该资产出现异常活动。请按证据编号核对访问、认证、网络日志与授权。"
                 "公网地址已按网段脱敏，同网段记录未必来自同一主体。" + context
@@ -131,7 +178,7 @@ def _context(kb, seed, rows):
         seed["alert_summary"] += " memory 中的历史案例已经审核，仅供选择查证步骤。请核对适用条件，结论须引用本次查询日志。"
 
 
-def _run(seed, records, config, directory, kb):
+def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
     case = seed["case_id"]
     folder = directory / case
     folder.mkdir(exist_ok=True)
@@ -143,6 +190,16 @@ def _run(seed, records, config, directory, kb):
         _context(kb, seed, records)
     write(folder / "seed.json", seed)
     response = watch.post_to_hengnao(seed, config)
+    # 平台明确未受理才重试。服务超时、结论不确定和证据冲突不重复请求或自动处置。
+    code = response.get("code")
+    if (
+        can_defer and attempt < 3 and response.get("status") == "failed" and "result" not in response
+        and response.get("error") == "platform_rejected" and code in {-301, -303}
+    ):
+        return {
+            "phase": "cooldown", "input": seed, "attempts": attempt, "platform_code": code,
+            "retry_at": time.time() + 30 * 2 ** (attempt - 1),
+        }
     result = response.get("result", {})
     start, end = (datetime.fromisoformat(seed[key]) for key in ("time_start", "time_end"))
     relevant = [r for r in records if start <= datetime.fromisoformat(r["timestamp"]) <= end]
@@ -158,10 +215,17 @@ def _run(seed, records, config, directory, kb):
     ).get("verified") is True
     record = {
         "input": seed, "case_id": case, "status": "needs_review", "checked_at": time.time(),
+        "attempts": attempt, "platform_code": code,
         "result": result if verified else None, "registry_verified": verified,
         "error": None if verified else response.get("error", "unregistered" if in_scope else "invalid_evidence"),
         "out_of_scope_count": len(set(result.get("evidence_log_ids", [])) - set(known)),
     }
+    if response.get("status") == "failed":
+        record["disposition"] = {"status": "manual_only"}
+        try:
+            record["local_review"] = stream_investigation.examine(seed, relevant)
+        except (OSError, RuntimeError, TypeError, KeyError, ValueError):
+            record["local_review"] = {"verified": False, "failures": ["local_investigation"]}
     if verified:
         evidence = [
             {k: v for k, v in r.items() if k not in {"attack_stage_hint", "raw_log", "source_file"}}
@@ -186,33 +250,123 @@ def recover(directory):
     queue.initialize(directory)
     for job in queue.active(directory):
         case = job["case_id"]
+        progress = json.loads(job["result"] or "{}")
+        if progress.get("phase") in {"ready", "cooldown"}:
+            continue
         folder = directory / case
         result_file = folder / "result.json"
         if result_file.is_file():
             record = json.loads(result_file.read_text(encoding="utf-8"))
         else:
-            record = {"case_id": case, "status": "needs_review", "error": "interrupted"}
+            record = {**progress, "case_id": case, "status": "needs_review", "error": "interrupted"}
+            record.pop("phase", None)
+            folder.mkdir(exist_ok=True)
             receipt = folder / "disposition.json"
             if receipt.is_file():
-                record["disposition"] = json.loads(receipt.read_text(encoding="utf-8"))
-                record["input"] = json.loads((folder / "seed.json").read_text(encoding="utf-8"))
+                try:
+                    record["disposition"] = json.loads(receipt.read_text(encoding="utf-8"))
+                    record["input"] = json.loads((folder / "seed.json").read_text(encoding="utf-8"))
+                except (ValueError, OSError):
+                    record["disposition"] = {"status": "unknown"}
             write(result_file, record)
         queue.complete(directory, case, record)
         write(directory / (case + ".json"), record)
 
 
-def poll(query, config, directory, kb=None):
+def _finish(directory, case, record):
+    if record.get("phase") == "cooldown":
+        with queue.connect(directory) as db:
+            db.execute(
+                "UPDATE investigations SET result=?,updated=? WHERE case_id=? AND state='investigating'",
+                (json.dumps(record, ensure_ascii=False), time.time(), case),
+            )
+        return
+    queue.complete(directory, case, record)
+    write(directory / (case + ".json"), record)
+    print(case, record["status"], record.get("error"), flush=True)
+
+
+class Scheduler:
+    """并行度固定为两个工作线程。主循环负责轮询、索引与回执，不在模型请求上等待。"""
+
+    def __init__(self, workers):
+        self.workers = workers
+        self.running = {}
+
+    def collect(self, directory):
+        for case, future in list(self.running.items()):
+            if not future.done():
+                continue
+            try:
+                result = future.result()
+            except Exception as exc:  # noqa: BLE001 - 单件任务失败不能使其他调查丢失
+                result = {"case_id": case, "status": "needs_review", "error": type(exc).__name__}
+                folder = directory / case
+                receipt = folder / "disposition.json"
+                if receipt.exists():
+                    result["disposition"] = {"status": "unknown"}
+                print(case, "worker_error", type(exc).__name__, flush=True)
+            _finish(directory, case, result)
+            del self.running[case]
+
+    def dispatch(self, directory, rows, config, kb):
+        for job in queue.active(directory):
+            if len(self.running) >= 2:
+                break
+            case = job["case_id"]
+            state = json.loads(job["result"] or "{}")
+            if case in self.running or state.get("phase") not in {"ready", "cooldown"}:
+                continue
+            if state.get("retry_at", 0) > time.time():
+                continue
+            seed = state["input"]
+            records = [row for row in rows if row["asset_id"] == seed["asset_id"]]
+            if not set(seed["evidence_log_ids"]) <= {row["log_id"] for row in records}:
+                _finish(directory, case, {
+                    "case_id": case, "input": seed, "status": "needs_review", "error": "window_elapsed",
+                })
+                continue
+            # Qdrant Local 和 SQLite 检索连接只在主线程访问。补交沿用首次输入。
+            if kb is not None and state["phase"] == "ready":
+                _context(kb, seed, records)
+            attempt = state["attempts"] + 1
+            progress = {"phase": "running", "input": seed, "attempts": attempt}
+            with queue.connect(directory) as db:
+                claimed = db.execute(
+                    """UPDATE investigations SET result=?,updated=?
+                       WHERE case_id=? AND state='investigating' AND result=?""",
+                    (json.dumps(progress, ensure_ascii=False), time.time(), case, job["result"]),
+                ).rowcount
+            if claimed:
+                self.running[case] = self.workers.submit(
+                    _run, seed, records, config, directory, None, attempt=attempt, can_defer=True,
+                )
+
+
+def poll(query, config, directory, kb=None, *, scheduler=None):
     queue.initialize(directory)
+    if scheduler:
+        scheduler.collect(directory)
     reconcile(directory)
     rows = recent(query)
-    for seed, records in cases(rows):
+    try:
+        history = login_history(query, rows)
+    except (OSError, RuntimeError, ValueError, KeyError) as exc:
+        print("history_unavailable", type(exc).__name__, flush=True)
+        history = []
+    for seed, records in cases(rows, history=history):
         path = directory / (seed["case_id"] + ".json")
         if path.exists() or (directory / path.name.replace("INV-STREAM-", "INV-", 1)).exists():
             continue
-        record = _run(seed, records, config, directory, kb)
-        queue.complete(directory, seed["case_id"], record)
-        write(path, record)
-        print(seed["case_id"], record["status"], record["error"], flush=True)
+        if scheduler:
+            triggers = [r for r in records if r["log_id"] in seed["evidence_log_ids"]]
+            queue.register(directory, {"case_id": seed["case_id"], "source": seed["src_ip"],
+                                       "diagnosis": "unknown"}, triggers,
+                           job={"phase": "ready", "input": seed, "attempts": 0})
+        else:
+            _finish(directory, seed["case_id"], _run(seed, records, config, directory, kb))
+    if scheduler:
+        scheduler.dispatch(directory, rows, config, kb)
 
 
 def reconcile(directory):
@@ -253,6 +407,7 @@ if __name__ == "__main__":
     env = ch.load_env(ROOT)
     kb = None
     recover(STATE)
+    scheduler = Scheduler(ThreadPoolExecutor(max_workers=2))
     print("READY", flush=True)
     while True:
         try:
@@ -264,7 +419,7 @@ if __name__ == "__main__":
                 kb = memory()
             if kb is not None:
                 case_feedback.process_one(STATE, ROOT, kb, stream=True)
-            poll(lambda sql: ch.ch_query(env, sql), config, STATE, kb)
+            poll(lambda sql: ch.ch_query(env, sql), config, STATE, kb, scheduler=scheduler)
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             print("watch_error", type(exc).__name__, flush=True)
         time.sleep(10)
