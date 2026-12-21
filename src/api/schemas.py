@@ -455,7 +455,7 @@ class RequestResponseRequest(BaseModel):
         description=(
             "受影响的资产编号（如 web-prod-01）。enforced/simulation 模式下用于判定 target_types 与证据绑定："
             "block_ip 只允许作用在 web 资产上，对 host/database 会被策略拦截。"
-            "不填时在 enforced 模式下按 target_ip 反查资产台账。"
+            "enforced 和 simulation 模式下提交处置须指定资产，避免影响其他业务。"
         ),
         examples=["web-prod-01"],
     )

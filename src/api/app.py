@@ -217,30 +217,6 @@ def _response_mode() -> str:
     return os.getenv("SECLOG_RESPONSE_MODE", "legacy").strip().lower()
 
 
-def _resolve_target_type(req: RequestResponseRequest) -> str:
-    """确定本次处置作用的资产类型，供 ABAC 的 target_types 约束使用。
-
-    优先级：显式 ``asset_id`` > 用 ``target_ip`` 反查台账 > 空。
-    查不到就返回空串——空类型不会命中任何 ``target_types`` 白名单，
-    于是高危动作会被网关拒绝而不是被放行，符合 fail-closed。
-    """
-    for key in (
-        (req.asset_id or "").strip(),
-        (req.target_ip or "").strip(),
-        (req.target_user or "").strip(),
-    ):
-        if not key:
-            continue
-        try:
-            asset = asset_context.get_asset_context(key)
-        except asset_context.AssetContextUnavailable:
-            return ""
-        if asset:
-            # 资产台账里类型字段叫 ``role``（web/database/host），``type`` 是旧写法，保留兜底
-            return str(asset.get("role") or asset.get("type") or "")
-    return ""
-
-
 def _safe_notify(event: str, payload: dict[str, Any]) -> dict[str, Any]:
     """通知是旁路：任何异常都吞掉并记进返回值，绝不影响处置结论。"""
     try:
@@ -283,12 +259,20 @@ def _request_response_enforced(req: RequestResponseRequest) -> RequestResponseRe
             rejected_evidence_ids=rejected,
         )
 
-    target_type = _resolve_target_type(req)
+    binding = response_http.bound_target(req)
+    if not binding:
+        _audit("request_response:scope_rejected", {"case_id": req.case_id, "action": req.action})
+        return RequestResponseResponse(
+            status="blocked_by_policy", policy_reason="unverified_asset_or_target",
+            detail="请提供同一资产的本案证据，至少一条须包含完整目标地址或账号。脱敏网段不能作为单一目标。",
+        )
+    asset, target_ip, target_user = binding
+    target_type = asset.get("role") or asset.get("type") or ""
     result = response_executor.evaluate_action(
         req.action,
         target_type=target_type,
-        target_ip=req.target_ip or "",
-        target_user=req.target_user or "",
+        target_ip=target_ip,
+        target_user=target_user,
         evidence_log_ids=req.evidence_log_ids,
         case_id=req.case_id,
     )

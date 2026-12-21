@@ -93,10 +93,17 @@ def run(folder):
                 ids = [r["log_id"] for r in evidence["items"]]
                 if set(ids) != {r["log_id"] for r in rows}:
                     raise ValueError("调查未查回原始证据")
-                request = api("/tools/request_response", submit, {
+                payload = {
                     "case_id": CASE, "action": "block_ip_short_term", "target_ip": SOURCE,
                     "asset_id": "web-prod-01", "evidence_log_ids": ids, "reason": "隔离靶机审批和撤销验证",
+                }
+                wrong_target = api("/tools/request_response", submit, {
+                    **payload, "target_ip": CONTROL, "action": "rate_limit",
                 })
+                wrong_asset = api("/tools/request_response", submit, {**payload, "asset_id": "nas-host-01"})
+                if not all(item["status"] == "blocked_by_policy" for item in (wrong_asset, wrong_target)):
+                    raise RuntimeError("目标与资产核对失败")
+                request = api("/tools/request_response", submit, payload)
                 if request["status"] != "approval_required":
                     raise RuntimeError("高危动作未进入审批")
                 pending = request["approval_id"]
@@ -130,6 +137,7 @@ def run(folder):
                     "time": datetime.now(UTC).isoformat(), "case_id": CASE, "evidence": ids,
                     "approval_id": pending, "action_id": action["action_id"], "api_processes": [first, second],
                     "submitter_approval": 401, "duplicate_approval": 422, "duplicate_revoke": 409,
+                    "wrong_target": wrong_target["status"], "wrong_asset": wrong_asset["status"],
                     "before": before, "during": [r[0] for r in during], "after": after,
                     "audit": [e["event"] for e in events],
                     "patrol_rows": len(state["patrol"]) if state["patrol"] is not None else None,

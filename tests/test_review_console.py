@@ -151,3 +151,41 @@ def test_patrol_projection(client, isolated, monkeypatch, tmp_path):
     response = client.get("/review/state", headers=isolated)
     assert "must-stay-private" not in response.text
     assert response.json()["patrol"][0]["model_effect"] is True
+
+
+@pytest.mark.parametrize("change", [
+    {"asset_id": "nas-host-01"}, {"asset_id": None}, {"target_ip": "192.0.2.55"},
+    {"target_ip": "10.0.0.15"}, {"target_ip": "invalid"}, {"target_ip": "8.8.8.0"},
+    {"evidence_log_ids": ["A", "B"]}, {"evidence_log_ids": ["MOCK"]},
+    {"target_ip": None, "target_user": "someone-else", "action": "isolate_account"},
+])
+def test_target_and_asset_binding_before_action(client, change):
+    from api.evidence_check import registry
+
+    registry.register(["A", "B"], case_id=ORDER["case_id"], query_params={"data_source": "clickhouse"}, facts={
+        "A": ("web-prod-01", (ORDER["target_ip"], "10.0.0.15", "8.8.8.0"), "person"),
+        "B": ("nas-host-01", ("192.0.2.55",), "someone-else"),
+    })
+    registry.register(["MOCK"], case_id=ORDER["case_id"], query_params={"data_source": "mock"},
+                      facts={"MOCK": ("web-prod-01", (ORDER["target_ip"],), "person")})
+    request = {
+        "case_id": ORDER["case_id"], "asset_id": "web-prod-01", "target_ip": ORDER["target_ip"],
+        "evidence_log_ids": ["A"], "action": "rate_limit", "reason": "隔离测试审批证据范围", **change,
+    }
+    token = os.environ["SECLOG_RESPONSE_SUBMIT_TOKEN"]
+    response = client.post("/tools/request_response", json=request, headers={"Authorization": "Bearer " + token})
+    assert response.json()["status"] == "blocked_by_policy"
+    assert not rx.list_actions() and not rx.list_pending()
+
+
+def test_bound_evidence_from_real_query(client, replay_backend):
+    case = "INV-EXACT-ADDRESS"
+    query = client.post("/tools/query_logs", json={"case_id": case, "trace_id": "CHAIN-CASE-01"}).json()
+    row = next(r for r in query["items"] if r["src_ip"] == "198.51.100.23")
+    request = {
+        "case_id": case, "asset_id": row["asset_id"], "target_ip": row["src_ip"],
+        "evidence_log_ids": [row["log_id"]], "action": "rate_limit", "reason": "演练来源与资产核对",
+    }
+    token = os.environ["SECLOG_RESPONSE_SUBMIT_TOKEN"]
+    response = client.post("/tools/request_response", json=request, headers={"Authorization": "Bearer " + token})
+    assert response.json()["status"] == "executed" and len(rx.list_actions()) == 1

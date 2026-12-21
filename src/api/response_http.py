@@ -5,7 +5,7 @@ import json
 import os
 import threading
 from dataclasses import replace
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from typing import Any, Optional
 
 from fastapi import HTTPException
@@ -160,6 +160,56 @@ def _expire_pending() -> None:
         _orders.pop(receipt.approval_id, None)
 
 
+def bound_target(req: RequestResponseRequest):
+    """核对请求与本次查回的事实，排除猜测的主机、脱敏网段、受保护资产自身及跨资产引用。"""
+    records = {r.log_id: r for r in registry.snapshot(case_id=req.case_id)}
+    if not req.asset_id or not req.evidence_log_ids:
+        return None
+    try:
+        asset = asset_context.get_asset_context(req.asset_id.strip())
+    except asset_context.AssetContextUnavailable:
+        return None
+    if not asset:
+        return None
+    target_ip = ""
+    target_user = (req.target_user or "").strip()
+    if req.target_ip:
+        try:
+            address = ip_address(req.target_ip.strip())
+        except ValueError:
+            return None
+        if address.is_unspecified or address.is_multicast or getattr(address, "scope_id", None):
+            return None
+        target_ip = str(address)
+        if target_ip == asset.get("ip"):
+            return None
+        network = ip_network((address, 24 if address.version == 4 else 64), strict=False)
+        if address.is_global and network.network_address == address:
+            return None
+    elif not target_user:
+        return None
+    matched = False
+    for log_id in req.evidence_log_ids:
+        record = records.get(log_id)
+        if (
+            not record or record.query_params.get("data_source") not in {"clickhouse", "dataset_replay"}
+            or record.asset_id != asset["asset_id"]
+        ):
+            return None
+        if target_ip:
+            for ip in record.addresses:
+                try:
+                    if ip_address(ip) == address:
+                        matched = True
+                except ValueError:
+                    continue
+        elif record.user == target_user:
+            matched = True
+    if not matched:
+        return None
+    return asset, target_ip, target_user
+
+
 def submit(req: RequestResponseRequest, bearer: str) -> RequestResponseResponse:
     submit_token, _ = _configured_tokens()
     if not _matches(bearer, submit_token):
@@ -173,19 +223,11 @@ def submit(req: RequestResponseRequest, bearer: str) -> RequestResponseResponse:
     if rejected:
         return _receipt("BLOCKED_BY_POLICY", "证据不属于当前调查或来自 Mock",
                         policy_reason="unverified_evidence", rejected_evidence_ids=rejected)
-    try:
-        target_ip = str(ip_address(req.target_ip.strip())) if req.target_ip else ""
-    except ValueError:
-        return _receipt("BLOCKED_BY_POLICY", "处置目标 IP 无效", policy_reason="invalid_target")
-    target_user = (req.target_user or "").strip()
-    asset = asset_context.get_asset_context(req.asset_id) if req.asset_id else None
-    if not asset or not any(
-        record.asset_id == asset["asset_id"]
-        and (target_ip in record.addresses if target_ip else target_user == record.user)
-        for record in (records[log_id] for log_id in req.evidence_log_ids)
-    ):
+    binding = bound_target(req)
+    if not binding:
         return _receipt("BLOCKED_BY_POLICY", "目标与资产未同时出现在本案证据中",
                         policy_reason="unverified_asset_or_target")
+    asset, target_ip, target_user = binding
     order = response_step.DispositionRequest(
         case_id=req.case_id, action=req.action, target_ip=target_ip, target_user=target_user,
         target_type=asset["role"] or "", evidence_log_ids=list(dict.fromkeys(req.evidence_log_ids)),

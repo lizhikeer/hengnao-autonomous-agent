@@ -9,6 +9,8 @@ services:
       SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
     volumes:
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/app.py:/app/src/api/app.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/response_http.py:/app/src/api/response_http.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/schemas.py:/app/src/api/schemas.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/service.py:/app/src/api/service.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/review_console.py:/app/src/api/review_console.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/console:/app/src/api/console:ro

@@ -129,7 +129,9 @@ def cmd_prepare(args, env: dict[str, str]) -> int:
         print(json.dumps({"error": "query_logs_failed", "status": status, "body": query}, ensure_ascii=False))
         return 1
     items = query.get("items") or []
-    evidence = select_evidence(items, args.target_ip)
+    # 探索时可以按网段找线索。提交处置只能引用同时命中具体来源和本资产的日志。
+    exact = [r for r in items if r.get("asset_id") == args.asset_id and r.get("src_ip") == args.target_ip]
+    evidence = select_evidence(exact, args.target_ip)
     print(f"[query_logs] total={query.get('meta', {}).get('total')} matched_evidence={evidence}")
     if not evidence:
         print(json.dumps({"error": "no_evidence_for_target", "target_ip": args.target_ip}, ensure_ascii=False))

@@ -101,7 +101,8 @@ def test_isolate_account_approval_uses_target_user_without_target_ip():
 
 def test_isolate_account_enforced_http_end_to_end(monkeypatch):
     monkeypatch.setenv("SECLOG_RESPONSE_MODE", "enforced")
-    registry.register(EVIDENCE, case_id=CASE_ID, query_params={"data_source": "dataset_replay"})
+    registry.register(EVIDENCE, case_id=CASE_ID, query_params={"data_source": "dataset_replay"},
+                      facts={k: ("web-prod-01", (ATTACKER_IP, "10.0.0.15"), "compromised_bob") for k in EVIDENCE})
 
     with TestClient(api_app.app) as client:
         submit_resp = client.post(
@@ -258,7 +259,8 @@ def test_enforced_token_auth_separates_submit_approve_sweep_and_keeps_status_ope
     monkeypatch.setenv("SECLOG_RESPONSE_SUBMIT_TOKEN", SUBMIT_TOKEN)
     monkeypatch.setenv("SECLOG_RESPONSE_APPROVAL_TOKENS_JSON", json.dumps({"ops_zhang": REVIEW_TOKEN}))
     monkeypatch.setenv("SECLOG_RESPONSE_ADMIN_TOKEN", ADMIN_TOKEN)
-    registry.register(EVIDENCE, case_id=CASE_ID, query_params={"data_source": "dataset_replay"})
+    registry.register(EVIDENCE, case_id=CASE_ID, query_params={"data_source": "dataset_replay"},
+                      facts={k: ("web-prod-01", (ATTACKER_IP, "10.0.0.15"), None) for k in EVIDENCE})
 
     submit_payload = {
         "case_id": CASE_ID,

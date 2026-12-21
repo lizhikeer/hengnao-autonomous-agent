@@ -356,7 +356,8 @@ def enforced_api(monkeypatch):
     from api.evidence_check import registry
 
     monkeypatch.setenv("SECLOG_RESPONSE_MODE", "enforced")
-    registry.register(EVIDENCE, case_id=CASE, query_params={"data_source": "dataset_replay"})
+    registry.register(EVIDENCE, case_id=CASE, query_params={"data_source": "dataset_replay"},
+                      facts={k: ("web-prod-01", (ATTACKER, "10.0.0.15"), None) for k in EVIDENCE})
     yield
     monkeypatch.setenv("SECLOG_RESPONSE_MODE", "legacy")
 
