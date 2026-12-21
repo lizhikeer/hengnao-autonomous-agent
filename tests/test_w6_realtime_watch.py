@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
@@ -340,6 +341,7 @@ def test_openapi_dispatch_sends_signed_workflow_request(tmp_path, capsys):
     assert sign != headers["appkey"]
     body = opener.last_body
     assert body["id"] == "agent-42"
+    assert uuid.UUID(body["sid"]).version == 4
     assert body["stream"] is False
     assert json.loads(body["inputs"]["input"])["case_id"] == "LAB-TARGET-20261217100040"
     assert not (tmp_path / "state" / "pending_tickets.jsonl").exists()

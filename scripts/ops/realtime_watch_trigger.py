@@ -445,6 +445,7 @@ def post_to_hengnao(
     }
     body = json.dumps(
         {
+            "sid": str(uuid.uuid4()),
             "id": config["agent_id"],
             "inputs": {"input": json.dumps(alert, ensure_ascii=False)},
             "stream": False,
