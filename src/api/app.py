@@ -598,7 +598,8 @@ def query_logs(req: QueryLogsRequest):
             and row.uri_or_target and row.trace_id.startswith("STREAM-")
         },
         facts={
-            row.log_id: (row.asset_id, tuple(ip for ip in (row.src_ip, row.dest_ip) if ip), row.user)
+            row.log_id: (row.asset_id, () if row.log_source == "nginx_error" else
+                         tuple(ip for ip in (row.src_ip, row.dest_ip) if ip), row.user)
             for row in validated_items
         },
         query_params={

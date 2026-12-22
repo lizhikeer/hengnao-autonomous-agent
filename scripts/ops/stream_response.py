@@ -65,6 +65,7 @@ def proposal(seed, verdict, rows, *, now):
         return None, "scope_mismatch"
     direct = [
         r for r in rows if r["src_ip"] == target and r["log_id"] in seed["evidence_log_ids"]
+        and r["log_source"] != "nginx_error"
         and r["log_id"] in verdict["evidence_log_ids"] and r["dest_ip"] != target
     ]
     if not direct:

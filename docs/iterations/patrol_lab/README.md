@@ -127,7 +127,13 @@ NAS 隔离副本模拟审核时，将限速后的 1 条 429 重访从探测证�
 
 另将隔离靶机 5 条真实 HTTP 访问日志写入 ClickHouse。巡检按来源、资产和时间窗自动调用恒脑。初次只传入触发阈值的一条编号，恒脑查到全部 5 条后保留待审。补齐 30 秒内的全部编号与路径统计后，恒脑判断为未授权探测，建议限速。两次均为只读调查。[对照回执](stream_receipts.json)
 
-采集目录 `STREAM_LOG_DIR` 接收 `access.log`、`auth.log` 以及 Zeek JSON 格式的 `conn.log`、`http.log`、`dns.log`。设置 `STREAM_ASSET_ID`、`STREAM_ASSET_IP`、`PATROL_HENGNAO_ENV` 和 `SECLOG_ENV` 后，运行 `bash docker/prepare-runtime.sh` 准备 OPA、Zeek 和流式依赖，运行 `bash docker/stream/start.sh` 启动采集。两者加 `--check` 均只检查配置。
+采集目录 `STREAM_LOG_DIR` 接收 `access.log`、`error.log`、`auth.log` 以及 Zeek JSON 格式的 `conn.log`、`http.log`、`dns.log`。设置 `STREAM_ASSET_ID`、`STREAM_ASSET_IP`、`PATROL_HENGNAO_ENV` 和 `SECLOG_ENV` 后，运行 `bash docker/prepare-runtime.sh` 准备 OPA、Zeek 和流式依赖，运行 `bash docker/stream/start.sh` 启动采集。两者加 `--check` 均只检查配置。
+
+Nginx 错误日志通过 [Filebeat 脚本处理器](https://www.elastic.co/guide/en/beats/filebeat/8.13/processor-script.html) 提取时间、级别、错误类型、客户端地址和请求方法。按 Nginx 时区设置 `STREAM_ERROR_OFFSET`，默认 `+00:00`。调查时用 `nginx_error` 核对服务故障，再查 `nginx_access` 获取响应码。错误记录不能单独作为处置目标的依据。
+
+两轮断网 Nginx 实测分别生成 404（文件缺失）和 502（上游连接失败）。首轮 2 条错误日志因时区缺少正号被拒，修复后重投。REST 与 MCP 回读的 4 条访问和 4 条错误记录一致，两个 Kafka 主题均未发现测试用的内部路径或参数标记。[错误日志回执](nginx_errors.json)
+
+首轮自动巡检在第 30.505 秒取得本地证据，恒脑在第 55.451 秒返回。第二轮只读复查时，恒脑将 4 条记录归为 2 次请求，分别判断为资源不存在和上游连接失败。4 条引用均通过本案核验，未申请处置。
 
 常驻靶机通过 `STREAM_LIVE_ACCESS_LOG` 只读接入。首启可将 `STREAM_LIVE_START_OFFSET` 设为接入前的文件字节数，确认新记录入库后清除此配置，由 [Filebeat 游标](https://www.elastic.co/guide/en/beats/filebeat/8.13/filebeat-input-filestream.html) 接续读取。设置 `SECLOG_STREAM_CONTROL_IP` 指定演练对照访客，供解除后只读复查。已有镜像时可使用 `bash docker/stream/start.sh --offline`。
 

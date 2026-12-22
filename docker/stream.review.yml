@@ -9,6 +9,7 @@ services:
       SECLOG_SHARED_SOURCES: ${SECLOG_SHARED_SOURCES:-172.17.0.1}
     volumes:
       - stream_review:/stream:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/config.py:/app/src/api/config.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/datasource.py:/app/src/api/datasource.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/evidence_check.py:/app/src/api/evidence_check.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/mcp_server/server.py:/app/src/mcp_server/server.py:ro

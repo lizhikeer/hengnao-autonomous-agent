@@ -19,6 +19,7 @@ BROKER = "kafka:9092"
 SOURCES = {
     "access.log": "nginx_access", "auth.log": "auth_log", "conn.log": "zeek_conn",
     "http.log": "zeek_http", "dns.log": "zeek_dns",
+    "error.log": "nginx_error",
 }
 
 
@@ -69,9 +70,11 @@ def parse_event(event):
     kwargs = {"dest_ip": host}
     if source == "auth_log":
         kwargs["year"] = datetime.fromisoformat(event["@timestamp"]).year
+    if source == "nginx_error":
+        kwargs["offset"] = event["fields"].get("error_offset", "+00:00")
     row = logs.PARSERS[source](message, "", asset, **kwargs)
     # 会话结束类认证日志可能没有源地址，仍须保留为关联事实，不单独用作处置目标。
-    if not row or not row["action_or_method"] or (not row["src_ip"] and source != "auth_log"):
+    if not row or not row["action_or_method"] or (not row["src_ip"] and source not in {"auth_log", "nginx_error"}):
         raise ValueError("解析失败")
     if source.startswith("zeek") and host not in (row["src_ip"], row["dest_ip"]):
         raise ValueError("网络事件与采集资产无关")

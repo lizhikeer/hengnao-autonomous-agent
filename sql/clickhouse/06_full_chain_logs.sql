@@ -60,7 +60,7 @@ TTL toDateTime(timestamp) + INTERVAL 180 DAY DELETE
 SETTINGS index_granularity = 8192;
 
 COMMENT ON TABLE  log_ai.full_chain_logs IS 'SecLog-Agent 全链路日志统一事实表（W1 冻结）';
-COMMENT ON COLUMN log_ai.full_chain_logs.log_source IS 'nginx_access | auth_log | zeek_conn | zeek_http | zeek_dns';
+COMMENT ON COLUMN log_ai.full_chain_logs.log_source IS 'nginx_access | nginx_error | auth_log | zeek_conn | zeek_http | zeek_dns';
 COMMENT ON COLUMN log_ai.full_chain_logs.attack_stage_hint IS 'recon | brute_force | exploitation | c2_callback | lateral_movement | benign | unknown';
 COMMENT ON COLUMN log_ai.full_chain_logs.trace_id IS '攻击故事链/调查链标识，CHAIN-<场景>-<序号>，同一条链上所有日志共享';
 COMMENT ON COLUMN log_ai.full_chain_logs.asset_id IS '被访问资产标识，与资产台账对齐，如 web-prod-01';

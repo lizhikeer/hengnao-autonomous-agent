@@ -51,6 +51,7 @@ services:
     environment:
       STREAM_ASSET_ID: ${STREAM_ASSET_ID:-web-prod-01}
       STREAM_ASSET_IP: ${STREAM_ASSET_IP:-10.0.0.15}
+      STREAM_ERROR_OFFSET: ${STREAM_ERROR_OFFSET:-+00:00}
     volumes:
       - ./stream/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
       - stream_cursor:/usr/share/filebeat/data

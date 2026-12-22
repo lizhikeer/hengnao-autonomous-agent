@@ -48,6 +48,7 @@ from src.schemas.models import LogResult, SourceType
 #   zeek_*       → security_device（网络侧设备日志）
 LOG_SOURCE_MAP: dict[str, SourceType] = {
     "nginx_access": "oa",
+    "nginx_error": "oa",
     "auth_log": "vpn",
     "zeek_conn": "security_device",
     "zeek_http": "security_device",
@@ -122,6 +123,8 @@ def to_normalized(row: dict[str, Any]) -> NormalizedLog:
     # sshd 与应用认证日志没有 HTTP 状态码。优先采用认证事件自身的结果。
     if log_source == "auth_log" and method in {"login_failure", "login_success"}:
         result = "fail" if method == "login_failure" else "success"
+    elif log_source == "nginx_error":
+        result = "error"
     else:
         result = _infer_result(row.get("status_code"))
 

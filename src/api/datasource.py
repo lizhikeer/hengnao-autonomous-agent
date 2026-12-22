@@ -53,7 +53,7 @@ CONTRACT_FIELDS = (
 )
 
 #: 允许的日志来源；``all`` 表示不过滤
-LOG_SOURCES = ("nginx_access", "auth_log", "zeek_conn", "zeek_http", "zeek_dns", "all")
+LOG_SOURCES = ("nginx_access", "nginx_error", "auth_log", "zeek_conn", "zeek_http", "zeek_dns", "all")
 
 
 class BackendUnavailable(RuntimeError):

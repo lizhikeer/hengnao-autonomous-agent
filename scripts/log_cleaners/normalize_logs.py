@@ -55,6 +55,7 @@ __all__ = [
     "STAGE_HINTS",
     "new_record",
     "parse_nginx_line",
+    "parse_nginx_error",
     "parse_auth_line",
     "parse_zeek_conn_line",
     "parse_zeek_http_line",
@@ -70,7 +71,7 @@ FIELD_ORDER = (
     "attack_stage_hint",
 )
 
-LOG_SOURCES = ("nginx_access", "auth_log", "zeek_conn", "zeek_http", "zeek_dns")
+LOG_SOURCES = ("nginx_access", "nginx_error", "auth_log", "zeek_conn", "zeek_http", "zeek_dns")
 STAGE_HINTS = ("recon", "brute_force", "exploitation", "c2_callback",
                "lateral_movement", "benign", "unknown")
 
@@ -321,6 +322,50 @@ def parse_nginx_line(line, trace_id, asset_id, dest_ip=None, dest_port=None):
         user_agent=user_agent,
         attack_stage_hint=infer_stage_hint(
             "nginx_access", method, uri, payload, user_agent, src_ip, dest_ip, status_code),
+    )
+
+
+def parse_nginx_error(line, trace_id, asset_id, dest_ip=None, dest_port=None, *, offset="+00:00"):
+    """解析标准 Nginx 错误和 Filebeat 已过滤的错误。禁止将错误正文或请求路径写入证据摘要。"""
+    from ipaddress import ip_address
+
+    stamp = r"(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})"
+    levels = r"(warn|error|crit|alert|emerg)"
+    methods = r"(GET|HEAD|POST|OPTIONS|PUT|PATCH|DELETE)"
+    reasons = {
+        "upstream timed out": "upstream_timeout", "connect() failed": "connect_failed",
+        "Permission denied": "permission_denied", "No such file or directory": "file_missing",
+        "upstream prematurely closed": "upstream_closed",
+    }
+    head = re.match(stamp + r" \[" + levels + r"\] \d+#\d+: ", line)
+    if head:
+        timestamp, level = head.groups()
+        client = re.search(r", client: ([a-fA-F0-9:.]+)(?:,|$)", line)
+        request = re.search(r', request: "' + methods + " ", line)
+        address = client.group(1) if client else "-"
+        method = request.group(1) if request else "-"
+        reason = next((key for text, key in reasons.items() if text in line), "other")
+    else:
+        fields = line.split("|")
+        if len(fields) != 5:
+            return None
+        timestamp, level, reason, address, method = fields
+        if not re.fullmatch(levels, level) or reason not in {*reasons.values(), "other"}:
+            return None
+        if method != "-" and not re.fullmatch(methods, method):
+            return None
+    if not re.fullmatch(r"[+-]\d\d:\d\d", offset):
+        return None
+    try:
+        moment = datetime.strptime(timestamp + offset, "%Y/%m/%d %H:%M:%S%z")
+        source = str(ip_address(address)) if address != "-" and "%" not in address else None
+    except ValueError:
+        return None
+    return new_record(
+        timestamp=_to_utc_iso(moment), trace_id=trace_id, log_source="nginx_error", asset_id=asset_id,
+        src_ip=source, dest_ip=dest_ip, dest_port=dest_port,
+        action_or_method=method if method != "-" else "service_error",
+        payload_summary=f"severity={level};reason={reason}", attack_stage_hint="unknown",
     )
 
 
@@ -618,6 +663,7 @@ def parse_zeek_dns_line(line, trace_id, asset_id, fields=None, dest_ip=None, des
 
 PARSERS = {
     "nginx_access": parse_nginx_line,
+    "nginx_error": parse_nginx_error,
     "auth_log": parse_auth_line,
     "zeek_conn": parse_zeek_conn_line,
     "zeek_http": parse_zeek_http_line,
@@ -687,6 +733,8 @@ def guess_source(path, lines):
         return "zeek_dns"
     if "auth" in name or "secure" in name:
         return "auth_log"
+    if name == "error.log" or "nginx_error" in name:
+        return "nginx_error"
     if "nginx" in name or "access" in name:
         return "nginx_access"
     sample = "\n".join(lines[:40])

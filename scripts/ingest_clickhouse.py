@@ -60,7 +60,7 @@ OPTIONAL_FIELDS = (
     "src_port", "dest_port", "user", "session_id", "uri_or_target",
     "payload_summary", "status_code", "bytes_out", "user_agent",
 )
-ALLOWED_LOG_SOURCES = {"nginx_access", "auth_log", "zeek_conn", "zeek_http", "zeek_dns"}
+ALLOWED_LOG_SOURCES = {"nginx_access", "nginx_error", "auth_log", "zeek_conn", "zeek_http", "zeek_dns"}
 ALLOWED_STAGES = {
     "recon", "brute_force", "exploitation", "c2_callback",
     "lateral_movement", "benign", "unknown",

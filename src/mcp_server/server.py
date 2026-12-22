@@ -85,6 +85,7 @@ def seclog_health() -> dict[str, Any]:
     name="seclog_query_logs",
     description=(
         "查询全链路关联安全日志（认证日志/Web 访问/网络流）。"
+        "nginx_error 可核对网站错误类型，实际 HTTP 响应码请从 nginx_access 或 zeek_http 查询。"
         "至少提供 src_ip、dest_ip、trace_id、log_source 或 capture_log_id 之一。"
         "若记录包含 capture_id，可用本条 log_id 填写 capture_log_id，保留 case_id，默认沿用原时间窗，"
         "补查同一抓包、资产和通信端点的连接、HTTP 或 DNS 日志。"
