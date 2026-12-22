@@ -1,0 +1,69 @@
+# 只读调查与离线评分分开。回执使用独立卷，不挂载巡检状态、审批库或案例索引。
+services:
+  collect:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    read_only: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
+    env_file:
+      - ${PATROL_HENGNAO_ENV:?请指定恒脑配置}
+    environment:
+      SECLOG_RESPONSE_SUBMIT_TOKEN: ""
+      SECLOG_RESPONSE_ADMIN_TOKEN: ""
+      SECLOG_RESPONSE_APPROVAL_TOKENS_JSON: ""
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_HTTP_PORT: 8123
+      CLICKHOUSE_DATABASE: log_ai
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-seclog}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请指定数据库配置}
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - results:/app/work
+    healthcheck:
+      disable: true
+    command: ["python", "-u", "-m", "scripts.ops.holdout_regression", "--paired"]
+  score:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    network_mode: none
+    read_only: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - results:/app/work:ro
+    healthcheck:
+      disable: true
+    entrypoint: ["python", "-m", "scripts.ops.holdout_regression"]
+  release:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    network_mode: none
+    read_only: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - results:/receipts:ro
+      - prompt_state:/app/work
+    healthcheck:
+      disable: true
+    entrypoint: ["python", "-m", "scripts.ops.prompt_release"]
+    command: ["--status"]
+volumes:
+  prompt_state:
+    name: seclog_prompt_state
+  results:
+    name: seclog_holdout_runs
+networks:
+  backend:
+    external: true
+    name: ${SECLOG_DOCKER_NETWORK:-docker_default}

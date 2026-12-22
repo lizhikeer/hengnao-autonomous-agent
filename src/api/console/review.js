@@ -15,6 +15,7 @@ const labels = {
   profile_only:"仅有画像偏离，待核查",new_source_ip:"新来源",outside_active_hours:"非常用时段",
   manual_only:"仅供复核",ready:"排队中",running:"恒脑调查中",cooldown:"等待重新提交",
   patrol_clear:"抽查未见异常",
+  baseline:"原版",timeline:"时间线核查版",
   effective:"处置有效",EFFECT_OK:"已恢复",EFFECT_ADJUST:"建议调整",EFFECT_UNKNOWN:"证据不足",
   window_elapsed:"线索已超出查询窗口",TimeoutError:"请求超时",http_error:"平台接口异常",
   query_logs:"日志查询",get_context:"上下文核对",search_knowledge:"知识检索",
@@ -64,6 +65,7 @@ function description(r) {
   const fields=[
     ["调查编号",r.case_id],["审批单",r.approval_id],["处置单",r.action_id],
     ["调查来源",r.scheduled_patrol?"定时抽查":""],["恒脑引用日志",r.cited_log_ids?.join("、")],
+    ["调查提示词",label(r.request_prompt)],
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["初查结论",label(r.diagnosis)],["恒脑建议",label(r.recommendation)],["本地核验",check(r.effect)],
     ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],

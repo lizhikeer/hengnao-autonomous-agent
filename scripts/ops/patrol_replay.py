@@ -16,6 +16,16 @@ from scripts.ops import realtime_watch_trigger as watch
 from scripts.ops.patrol_hengnao import EXCHANGE, write
 
 TRACES = tuple(f"CHAIN-CASE-{i:02}" for i in range(1, 11))
+BASE_REQUEST = "该资产出现连续活动。请跨日志源核查来源、授权和实际影响，区分入站请求与出站连接。"
+REQUEST_SUFFIXES = {
+    "baseline": "",
+    "timeline": (
+        "先按资产、方向、会话和时间还原行为。同一请求的多份日志只计一次，"
+        "分开判断初始行为、访问结果与处置后的重访。核实授权依据，列明支持和反对假设的事实。"
+        "只引用本次工具查询返回的编号，区分已证实影响与未知事项。"
+        "无干预依据时建议 none，证据不足转人工。证据充分时停止补查。"
+    ),
+}
 
 
 def make_seed(trace, rows):
@@ -25,7 +35,7 @@ def make_seed(trace, rows):
     return {**free_seed(rows), "trace_id": trace}
 
 
-def free_seed(rows):
+def free_seed(rows, *, prompt="baseline"):
     """仅根据日志时间及实体确定起点，不把场景编号、阶段标注或答案交给模型。"""
     if len({row["log_id"] for row in rows}) != len(rows):
         raise ValueError("编号冲突")
@@ -39,7 +49,7 @@ def free_seed(rows):
         "time_start": (min(times) - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "time_end": (max(times) + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_mode": "evaluation",
-        "alert_summary": "该资产出现连续活动。请跨日志源核查来源、授权和实际影响，区分入站请求与出站连接。",
+        "alert_summary": BASE_REQUEST + REQUEST_SUFFIXES[prompt],
     }
 
 

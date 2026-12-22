@@ -15,13 +15,14 @@ from pathlib import Path
 
 from scripts import ingest_clickhouse as ch
 from scripts.ops import patrol_queue as queue
-from scripts.ops import realtime_watch_trigger as watch
 from scripts.ops import (
+    prompt_release,
     stream_effect,
     stream_investigation,
     stream_patrol,
     stream_response,
 )
+from scripts.ops import realtime_watch_trigger as watch
 from scripts.ops.patrol_hengnao import write
 from scripts.ops.propose_case_memory import propose_case_memory
 from src.ai_engine.verify import verify_triage
@@ -306,6 +307,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         return json.loads((folder / "result.json").read_text(encoding="utf-8"))
     if kb is not None:
         _context(kb, seed, records)
+    prompt_release.bind(seed, config)
     write(folder / "seed.json", seed)
     local, early = _early_check(seed, records, folder, attempt)
     if early:
@@ -316,7 +318,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                    WHERE case_id=? AND state='investigating'""",
                 (early.get("action_id"), time.time(), json.dumps(early), json.dumps(local), case),
             )
-    response = watch.post_to_hengnao(seed, config)
+    # 版本名保存在本地，模型只接收实际提示内容，保持与只读评测的输入方式一致。
+    response = watch.post_to_hengnao({k: v for k, v in seed.items() if k != "request_prompt"}, config)
     # 平台明确未受理才重试。服务超时、结论不确定和证据冲突不重复请求或自动处置。
     code = response.get("code")
     if (

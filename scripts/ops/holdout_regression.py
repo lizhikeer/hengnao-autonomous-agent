@@ -61,14 +61,37 @@ def index_rows(entry):
     return sorted(index, key=lambda row: (row["ts"], row["log_id"]))
 
 
-def run_metadata(config):
-    return {
+def run_metadata(config, prompt=None):
+    versions = {
         "manifest": digest(MANIFEST), "policy": digest(ROOT / "config/response-policy.yaml"),
         "knowledge": digest(ROOT / "data/knowledge_cards/manifest.json"),
         "cases": digest(ROOT / "data/case_memories/manifest.json"),
         "agent": hashlib.sha256(config["agent_id"].encode()).hexdigest(),
         "protocol": "free-window-registry-v1",
     }
+    if prompt is not None:
+        versions["prompt"] = prompt
+        versions["prompt_sha256"] = prompt_digest(prompt)
+        versions["evaluator"] = digest(Path(__file__))
+        versions["replay"] = digest(Path(replay.__file__))
+        versions["scoring"] = digest(ROOT / "scripts/eval_runner.py")
+        versions["assets"] = digest(ROOT / "config/assets.yaml")
+        versions["windows"] = digest(ROOT / "config/maintenance-windows.yaml")
+    return versions
+
+
+def prompt_digest(prompt):
+    if prompt not in replay.REQUEST_SUFFIXES:
+        raise ValueError("未登记的调查提示词版本")
+    return hashlib.sha256((replay.BASE_REQUEST + replay.REQUEST_SUFFIXES[prompt]).encode()).hexdigest()
+
+
+def _prompt(folder, config):
+    versions = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    name = versions.get("prompt")
+    if versions != run_metadata(config, name):
+        raise ValueError("评测版本已变化，不能续跑")
+    return name or "baseline"
 
 
 def rejected(item):
@@ -97,8 +120,7 @@ def _first(folder, trace):
 
 def supplement(folder, cases, config):
     """远端过程异常没有返回候选答案时只补测一次，不替换原始评分。"""
-    if json.loads((folder / "run.json").read_text(encoding="utf-8")) != run_metadata(config):
-        raise ValueError("评测版本已变化，不能补测")
+    prompt = _prompt(folder, config)
     directory = folder / "supplement"
     directory.mkdir(mode=0o700, exist_ok=True)
     for trace, rows in cases:
@@ -107,15 +129,14 @@ def supplement(folder, cases, config):
         if not rpc_error(item) or path.exists():
             continue
         seed = item["seed"]
-        if seed != {**replay.free_seed(rows), "case_id": seed["case_id"]}:
+        if seed != {**replay.free_seed(rows, prompt=prompt), "case_id": seed["case_id"]}:
             raise ValueError("补测输入与日志窗口不一致")
         replay.investigate(seed, rows, config, path)
 
 
 def retry_rejected(folder, cases, config):
     """只补交平台拒绝受理的请求。保留原始回执和首个有效结果，不择优挑选模型答案。"""
-    if json.loads((folder / "run.json").read_text(encoding="utf-8")) != run_metadata(config):
-        raise ValueError("评测版本已变化，不能续跑")
+    prompt = _prompt(folder, config)
     retry_dir = folder / "retry"
     retry_dir.mkdir(mode=0o700, exist_ok=True)
 
@@ -126,7 +147,7 @@ def retry_rejected(folder, cases, config):
         if not rejected(first) or (retry_dir / name).exists():
             return
         seed = first["seed"]
-        if seed != {**replay.free_seed(rows), "case_id": seed["case_id"]}:
+        if seed != {**replay.free_seed(rows, prompt=prompt), "case_id": seed["case_id"]}:
             raise ValueError("续跑输入与日志窗口不一致")
         for attempt in range(4):
             path = retry_dir / f"{trace}-{attempt}.json"
@@ -146,8 +167,7 @@ def retry_rejected(folder, cases, config):
 
 def diagnose_transport(folder, cases, config):
     """仅对两次远程过程异常的任务诊断传输问题。独立会话，原始分数不读取本目录。"""
-    if json.loads((folder / "run.json").read_text(encoding="utf-8")) != run_metadata(config):
-        raise ValueError("评测版本已变化，不能诊断")
+    prompt = _prompt(folder, config)
     directory = folder / "transport"
     directory.mkdir(mode=0o700, exist_ok=True)
     for trace, rows in cases:
@@ -158,10 +178,25 @@ def diagnose_transport(folder, cases, config):
             continue
         if not rpc_error(json.loads(extra.read_text(encoding="utf-8"))):
             continue
-        replay.investigate(replay.free_seed(rows), rows, config, path, stream=True)
+        replay.investigate(replay.free_seed(rows, prompt=prompt), rows, config, path, stream=True)
 
 
-def collect(resume=None, supplementary=None, diagnostic=None):
+def collect_pairs(folder, cases, config):
+    """同一场景的两版相邻运行，每组交换先后顺序。单并发避免争抢恒脑调查额度。"""
+    versions = ("baseline", "timeline")
+    for name in versions:
+        (folder / name).mkdir(mode=0o700)
+        replay.write(folder / name / "run.json", run_metadata(config, name))
+    for index, (trace, rows) in enumerate(cases):
+        for name in (versions if index % 2 == 0 else reversed(versions)):
+            seed = replay.free_seed(rows, prompt=name)
+            print(name, index + 1, "started", flush=True)
+            item = replay.investigate(seed, rows, config, folder / name / (trace + ".json"))
+            if rejected(item):
+                retry_rejected(folder / name, [(trace, rows)], config)
+
+
+def collect(resume=None, supplementary=None, diagnostic=None, *, paired=False):
     config = replay.watch.openapi_config()
     if not config or config["base_url"] != "https://www.das-ai.com":
         raise ValueError("需配置恒脑开放服务")
@@ -187,9 +222,11 @@ def collect(resume=None, supplementary=None, diagnostic=None):
     if resume:
         retry_rejected(resume, cases, config)
         return
-    folder = replay.EXCHANGE / ("holdout-" + uuid4().hex[:12])
+    folder = (ROOT / "work" if paired else replay.EXCHANGE) / ("holdout-" + uuid4().hex[:12])
     folder.mkdir(mode=0o700)
     print(folder, flush=True)
+    if paired:
+        return collect_pairs(folder, cases, config)
     replay.write(folder / "run.json", run_metadata(config))
 
     def run(pair):
@@ -200,9 +237,9 @@ def collect(resume=None, supplementary=None, diagnostic=None):
         list(workers.map(run, cases))
 
 
-def _valid(item, rows):
+def _valid(item, rows, *, prompt="baseline"):
     seed = item["seed"]
-    expected = replay.free_seed(rows)
+    expected = replay.free_seed(rows, prompt=prompt)
     expected["case_id"] = seed["case_id"]
     if seed != expected or not re.fullmatch("INV-[a-f0-9]{16}", seed["case_id"]):
         return False
@@ -218,6 +255,9 @@ def _valid(item, rows):
 
 def score(folder, *, include_supplement=False):
     versions = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    prompt = versions.get("prompt", "baseline")
+    if "prompt" in versions and versions.get("prompt_sha256") != prompt_digest(prompt):
+        raise ValueError("调查提示词版本与回执不一致")
     if (versions["manifest"] != digest(MANIFEST) or versions["policy"] != digest(ROOT / "config/response-policy.yaml")
             or versions["protocol"] != "free-window-registry-v1"):
         raise ValueError("评测版本、授权策略或分集不一致")
@@ -254,7 +294,7 @@ def score(folder, *, include_supplement=False):
                     raise ValueError("补测输入不一致")
                 item = replacement
                 summary["supplemented"] += 1
-        if not _valid(item, rows) or item["seed"]["case_id"] in seen:
+        if not _valid(item, rows, prompt=prompt) or item["seed"]["case_id"] in seen:
             summary["invalid"] += 1
             continue
         seen.add(item["seed"]["case_id"])
@@ -285,6 +325,17 @@ def score(folder, *, include_supplement=False):
     return {"versions": versions, "summary": summary}
 
 
+def _compatible(left, right):
+    keys = {"protocol", "manifest", "policy"}
+    if "prompt" in left or "prompt" in right:
+        keys.update(("agent", "evaluator", "replay", "scoring", "assets", "windows"))
+        if left.get("prompt") != right.get("prompt"):
+            keys.update(("knowledge", "cases"))
+        if "prompt" not in left or "prompt" not in right:
+            return False
+    return all(left.get(key) and left[key] == right.get(key) for key in keys)
+
+
 def compare(candidate, previous=None):
     """缺少可比基线、证据失效、策略冲突或关键指标退化时保留旧配置。"""
     new = candidate["summary"]
@@ -293,7 +344,7 @@ def compare(candidate, previous=None):
         reasons.append("no_baseline")
     elif previous["versions"] == candidate["versions"]:
         reasons.append("no_independent_comparison")
-    elif any(previous["versions"][k] != candidate["versions"][k] for k in ("protocol", "manifest", "policy")):
+    elif not _compatible(previous["versions"], candidate["versions"]):
         reasons.append("incompatible_baseline")
     else:
         old = previous["summary"]
@@ -310,13 +361,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--score", type=Path)
+    mode.add_argument("--paired", action="store_true", help="原提示词和时间线提示词逐案只读对照")
     mode.add_argument("--resume-rejected", type=Path)
     mode.add_argument("--supplement", type=Path)
     mode.add_argument("--diagnose-transport", type=Path)
     parser.add_argument("--previous", type=Path)
     args = parser.parse_args()
     if not args.score:
-        collect(args.resume_rejected, args.supplement, args.diagnose_transport)
+        collect(args.resume_rejected, args.supplement, args.diagnose_transport, paired=args.paired)
     else:
         report = score(args.score)
         old = score(args.previous) if args.previous else None

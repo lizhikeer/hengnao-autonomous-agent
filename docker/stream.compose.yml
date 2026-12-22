@@ -134,6 +134,7 @@ services:
       SECLOG_STREAM_PATROL_ASSET: ${SECLOG_STREAM_PATROL_ASSET:-}
       SECLOG_STREAM_CONTROL_IP: ${SECLOG_STREAM_CONTROL_IP:-}
       SECLOG_EARLY_RATE_LIMIT: ${SECLOG_EARLY_RATE_LIMIT:-0}
+      SECLOG_PROMPT_STORE: /instructions/prompt_versions.sqlite3
       SECLOG_SHARED_SOURCES: ${SECLOG_SHARED_SOURCES:-172.17.0.1}
       SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
       BGE_MODEL_PATH: /model
@@ -157,6 +158,7 @@ services:
           create_host_path: false
       - case_feedback:/feedback
       - stream_cases:/app/work
+      - prompt_state:/instructions:ro
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=128m
     healthcheck:
@@ -169,6 +171,9 @@ networks:
     external: true
     name: ${SECLOG_DOCKER_NETWORK:-docker_default}
 volumes:
+  prompt_state:
+    name: seclog_prompt_state
+    external: true
   case_feedback:
     external: true
     name: seclog-patrol_case_feedback

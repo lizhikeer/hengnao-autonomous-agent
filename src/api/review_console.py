@@ -99,6 +99,7 @@ def investigations(*, stream=False):
             local_tools=local.get("tools", []),
             asset_id=(result.get("input") or {}).get("asset_id"),
             scheduled_patrol=bool((result.get("input") or {}).get("patrol")),
+            request_prompt=(result.get("input") or {}).get("request_prompt"),
             cited_log_ids=model.get("evidence_log_ids", []) if stream else [],
             profile_deviations=(result.get("input") or {}).get("profile_deviations", []),
             registry_verified=result.get("registry_verified"),

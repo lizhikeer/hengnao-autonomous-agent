@@ -25,6 +25,9 @@ if [ "${1:-}" = "--prepare" ]; then
     compose build parser writer
     exit 0
 fi
+# 首次启动创建独立版本卷。评分端不连接任何网络，巡检端只读该卷。
+docker compose --env-file "${SECLOG_ENV:-$HOME/seclog/.env}" -p seclog-holdout \
+    -f "$root/docker/holdout.compose.yml" run --rm --no-deps -T --pull never release --status
 if [ "${1:-}" = "--offline" ]; then
     compose up -d --no-build --pull never
 else
