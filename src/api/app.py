@@ -679,9 +679,12 @@ def query_logs(req: QueryLogsRequest):
             row.log_id: (row.timestamp, row.uri_or_target.partition("?")[0])
             for row in validated_items if row.log_source == "nginx_access" and row.status_code == 404
             and row.uri_or_target and row.trace_id.startswith("STREAM-")
+            and not (row.payload_summary or "").startswith('{"object_audit_v1":')
         },
         facts={
-            row.log_id: (row.asset_id, () if row.log_source == "nginx_error" else
+            # 应用事务能证明权限与执行结果，不能证明封禁某个网络地址合适。
+            row.log_id: (row.asset_id, () if row.log_source == "nginx_error"
+                         or (row.payload_summary or "").startswith('{"object_audit_v1":') else
                          tuple(ip for ip in (row.src_ip, row.dest_ip) if ip), row.user)
             for row in validated_items
         },

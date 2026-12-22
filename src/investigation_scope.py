@@ -27,6 +27,9 @@ class Scope:
 
     def contains(self, item, host):
         stamp = datetime.fromisoformat(item.timestamp)
+        # 同一网站可能同时处理多个账号的事务。其他来源的授权记录不得进入当前会话。
+        if (getattr(item, "payload_summary", None) or "").startswith('{"object_audit_v1":') and item.src_ip != self.source:
+            return False
         return (item.asset_id == self.asset and self.start <= stamp < self.end
                 and (item.src_ip in (self.source, host) or item.dest_ip == host))
 

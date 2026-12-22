@@ -1,0 +1,17 @@
+# 应用与采集端各自持有同一份密钥。模型、调查器、日志写入端均不挂载此文件。
+services:
+  filebeat:
+    environment:
+      STREAM_OBJECT_AUDIT: "true"
+  parser:
+    environment:
+      SECLOG_OBJECT_KEY: /run/secrets/object_audit
+    volumes:
+      - ../scripts/ops/object_audit.py:/app/scripts/ops/object_audit.py:ro
+      - ../scripts/ops/stream_ingest.py:/app/scripts/ops/stream_ingest.py:ro
+      - type: bind
+        source: ${SECLOG_OBJECT_KEY_FILE:?请指定对象审计密钥文件}
+        target: /run/secrets/object_audit
+        read_only: true
+        bind:
+          create_host_path: false

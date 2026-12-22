@@ -476,8 +476,10 @@ class ClickHouseLogSource:
             where.extend([
                 "asset_id = {scope_asset:String}",
                 "(src_ip = {scope_source:String} OR src_ip = {scope_host:String} OR dest_ip = {scope_host:String})",
+                "(src_ip = {scope_source:String} OR NOT startsWith(ifNull(payload_summary, ''), {audit_prefix:String}))",
                 "timestamp < {scope_end:DateTime64(3)}",
             ])
+            params["audit_prefix"] = '{"object_audit_v1":'
             params.update(scope_asset=q.scope_asset, scope_source=q.scope_source, scope_host=q.scope_host)
         # 只提取归档摘要，避免把采集路径或日志原文交给模型。
         capture = "extract(source_file, '^stream/[a-f0-9]{64}/pcap/([a-f0-9]{64})$')"

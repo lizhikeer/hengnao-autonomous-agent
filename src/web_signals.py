@@ -303,6 +303,30 @@ def script_before_view(records, batch):
     return None
 
 
+def audit_fact(row):
+    """解析采集端验签后生成的访问事实。核对请求号与事件标识，拒绝跨资产和普通请求正文。"""
+    payload = row.get("payload_summary") or ""
+    if row.get("log_source") != "nginx_access" or not payload.startswith('{"object_audit_v1":'):
+        return None
+    try:
+        data = json.loads(payload)["object_audit_v1"]
+        if (not isinstance(data, dict) or data["permission"] not in {"allow", "deny", "unknown"}
+                or data["ownership"] not in {"self", "other", "unknown"}
+                or data["outcome"] not in {"completed", "blocked", "failed"}
+                or not all(re.fullmatch("[a-f0-9]{32}", data[k]) for k in ("actor", "object", "request"))):
+            return None
+        ref = json.dumps(["object-audit-v1", row["asset_id"], data["request"]], separators=(",", ":"))
+        if row["trace_id"] != "STREAM-" + hashlib.sha256(ref.encode()).hexdigest()[:24]:
+            return None
+        if data["outcome"] == "completed" and 200 <= row["status_code"] < 300:
+            return {"allow": "allowed_completed", "deny": "denied_completed"}.get(data["permission"], "audit_uncertain")
+        if data["permission"] == "deny" and data["outcome"] == "blocked" and row["status_code"] in {401, 403}:
+            return "denied_blocked"
+        return "audit_uncertain"
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
 def confirmed_types(row: dict) -> set[str]:
     """返回可支持攻击尝试的脱敏特征，不据此推断利用结果。"""
     if row.get("log_source") not in {"nginx_access", "zeek_http"}:

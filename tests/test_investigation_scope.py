@@ -126,6 +126,14 @@ def test_replay_does_not_read_live_scope_database(source, monkeypatch, tmp_path)
     assert scope.lookup(other["case_id"]) is None
 
 
+def test_foreign_audit_in_same_asset_is_rejected(client, source):
+    source[0].append({**ROW, "log_source": "nginx_access", "log_id": "LOG-20261222-1103",
+                      "src_ip": "192.0.2.77", "payload_summary": '{"object_audit_v1":{}}'})
+    result = client.post("/tools/query_logs", json={"case_id": SEED["case_id"], "dest_ip": ROW["dest_ip"]})
+    assert result.status_code == 503
+    assert not app.registry.known_log_ids(case_id=SEED["case_id"])
+
+
 def test_scope_sql_is_bound_before_limit(source, monkeypatch):
     backend = datasource.ClickHouseLogSource()
     db = Mock()
@@ -140,5 +148,7 @@ def test_scope_sql_is_bound_before_limit(source, monkeypatch):
         statement = call.args[0]
         assert "asset_id = {scope_asset:String}" in statement and "timestamp < {scope_end:" in statement
         assert "src_ip = {scope_source:String}" in statement and "dest_ip = {scope_host:String}" in statement
+        assert "{audit_prefix:String}" in statement
+        assert call.kwargs["parameters"]["audit_prefix"] == '{"object_audit_v1":'
         assert s.source not in statement and s.asset not in statement
         assert call.kwargs["parameters"]["scope_source"] == s.source

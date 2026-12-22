@@ -2,6 +2,7 @@ FROM python:3.11-slim-bookworm AS common
 ENV PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY scripts/ops/stream_ingest.py /app/scripts/ops/
+COPY scripts/ops/object_audit.py /app/scripts/ops/
 COPY scripts/log_cleaners/normalize_logs.py /app/scripts/log_cleaners/
 COPY scripts/ingest_clickhouse.py /app/scripts/
 COPY src/web_signals.py /app/src/

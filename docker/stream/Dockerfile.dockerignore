@@ -4,6 +4,7 @@ scripts/*
 !scripts/ops/
 scripts/ops/*
 !scripts/ops/stream_ingest.py
+!scripts/ops/object_audit.py
 !scripts/log_cleaners/
 scripts/log_cleaners/*
 !scripts/log_cleaners/normalize_logs.py

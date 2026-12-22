@@ -12,6 +12,7 @@ from scripts.ops.patrol_hengnao import write
 from src.ai_engine.behavior_rules import assess_authentication
 from src.config import settings
 from src.operations import response_executor
+from src.web_signals import audit_fact
 
 SERVICE = "api:8000"
 
@@ -93,6 +94,7 @@ def proposal(seed, verdict, rows, *, now):
         return None, "scope_mismatch"
     direct = [
         r for r in rows if r["src_ip"] == target and r["log_id"] in seed["evidence_log_ids"]
+        and not audit_fact(r)
         and r["log_source"] not in {"nginx_error", "zeek_dns"}
         and r["log_id"] in verdict["evidence_log_ids"] and r["dest_ip"] != target
     ]

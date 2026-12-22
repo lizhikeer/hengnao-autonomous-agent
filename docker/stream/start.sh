@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在已经运行 SecLog 后端的 NAS 上启动多源日志处理。密钥仅由调查服务读取。
+# 启动多源日志处理。恒脑凭据与应用审计密钥分别挂载到调查和解析服务。
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 export PATROL_HENGNAO_ENV="${PATROL_HENGNAO_ENV:-$PWD/.env.hengnao}"
@@ -11,6 +11,10 @@ compose() {
     if [ -n "${STREAM_LIVE_ACCESS_LOG:-}" ]; then
         test -f "$STREAM_LIVE_ACCESS_LOG" || { echo "靶机访问日志不存在"; return 1; }
         extra=(-f "$root/docker/stream.lab.yml")
+    fi
+    if [ -n "${SECLOG_OBJECT_KEY_FILE:-}" ]; then
+        test -f "$SECLOG_OBJECT_KEY_FILE" || { echo "对象审计密钥文件不存在"; return 1; }
+        extra+=(-f "$root/docker/stream.audit.yml")
     fi
     docker compose --env-file "${SECLOG_ENV:-$HOME/seclog/.env}" -p seclog-stream \
         -f "$root/docker/stream.compose.yml" "${extra[@]}" --profile hengnao "$@"

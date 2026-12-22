@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from collections import OrderedDict, defaultdict
@@ -21,12 +22,25 @@ from src.ai_engine.behavior_rules import (
 from src.web_signals import (
     SIGNAL_TYPES,
     STRUCTURES,
+    audit_fact,
     confirmed_types,
     probe_windows,
     upload_pairs,
 )
 
 WEB_TYPES = {"SQL_Injection", "XSS", "Path_Traversal_Privilege", "Malicious_Upload"}
+
+
+AUDIT_PROMPT = (
+    "核对本案 nginx_access 的 object_audit_v1 应用审计。permission 是授权决定，outcome 是执行结果，"
+    "ownership 是对象归属。授权拒绝却执行完成时按 Path_Traversal_Privilege 调查，"
+    "明确允许访问他人对象可属授权委托。已拦截与已执行分开判断。"
+    "按请求号追查事务与账号，单凭应用审计不封禁来源地址。"
+)
+
+
+def is_audit_exercise(row):
+    return bool(audit_fact(row) and json.loads(row["payload_summary"])["object_audit_v1"].get("exercise"))
 
 
 def bind_scope(seed, rows):
@@ -272,6 +286,8 @@ def stage_review(verdict, rows):
                        "first": records[ordered[0]]["timestamp"], "last": records[ordered[-1]]["timestamp"]})
 
     add("Scan", _scan_refs(direct), "distinct_probes")
+    audits = {r["log_id"]: fact for r in direct if (fact := audit_fact(r))}
+    add("Path_Traversal_Privilege", [k for k, v in audits.items() if v == "denied_completed"], "denied_completed")
     auth = assess_authentication(direct)
     if auth.brute_force:
         add("Brute_Force", auth.evidence_ids + [r["log_id"] for r in auth.success_logs],
@@ -309,6 +325,7 @@ def stage_review(verdict, rows):
     return {
         "stages": stages, "unsupported": missing,
         "object_access": batches,
+        "object_audits": audits,
         "omitted": sorted(observed - set(claimed)),
         "order_conflict": any(a >= b for a, b in pairwise(times)),
     }
@@ -318,7 +335,7 @@ def review(verdict, rows, *, patrol=False):
     """线上与离线采用相同的证据检查。检测到矛盾时保留原判供复核。"""
     reason = conflict(verdict, rows)
     timeline = stage_review(verdict, rows)
-    if patrol and verdict["attack_type"] == "none" and (timeline["omitted"] or timeline["object_access"]):
+    if not reason and patrol and verdict["attack_type"] == "none" and (timeline["omitted"] or timeline["object_access"]):
         reason = "unexplained_activity"
     if not reason and verdict.get("is_malicious") and (timeline["unsupported"] or timeline["order_conflict"]):
         reason = "unverified_chain"
@@ -331,13 +348,20 @@ def review(verdict, rows, *, patrol=False):
 
 def conflict(verdict, rows):
     """检查模型引用本身是否支持干预。原始判断仍保留，存疑时交由人工重新核对。"""
-    if not verdict.get("is_malicious"):
-        return None
     ids = set(verdict["evidence_log_ids"])
     source = verdict["attacker_ip"]
     cited = [r for r in rows if r["log_id"] in ids and r.get("asset_id") == verdict["victim_asset"]]
     direct = [r for r in cited if r.get("src_ip") == source]
     final = verdict["attack_type"].split("_After_")[0]
+    if not verdict.get("is_malicious"):
+        if any(audit_fact(r) == "denied_completed" for r in cited):
+            return "audit_missed"
+        return None
+    facts = [audit_fact(r) for r in direct]
+    if facts and all(facts):
+        if "denied_completed" not in facts or final != "Path_Traversal_Privilege":
+            return "audit_mismatch"
+        return None if verdict.get("recommended_action") == "none" else "audit_ip_action"
     if final == "Scan" and not _scan_refs(direct):
         return "unconfirmed_scan"
     if final in WEB_TYPES:
@@ -346,6 +370,8 @@ def conflict(verdict, rows):
             return "missing_web_evidence"
         # 其他路径的成功响应不能证明本次利用成功。仅见服务端错误和拒绝时保留请求证据，转人工补查。
         supported = [r for r in web if _supports_request(r, final)]
+        if final == "Path_Traversal_Privilege" and "denied_completed" in facts and not supported:
+            return None if verdict.get("recommended_action") == "none" else "audit_ip_action"
         if final == "Malicious_Upload" and not supported:
             supported = [visit for _, visit in upload_pairs(web)]
         statuses = [r["status_code"] for r in (supported or web) if r.get("status_code") is not None]

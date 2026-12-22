@@ -80,7 +80,6 @@ def _web_summary(message, row, file=None):
 
 def parse_event(event):
     file = event["log"]["file"]["path"]
-    source = SOURCES[Path(file).name]
     offset = int(event["log"]["offset"])
     asset = event["fields"]["asset_id"]
     host = str(ipaddress.ip_address(event["fields"]["asset_ip"]))
@@ -91,6 +90,17 @@ def parse_event(event):
     message = event["message"]
     if not isinstance(message, str):
         raise TypeError("日志内容格式错误")
+    if file == "/logs/object-audit.log":
+        from scripts.ops.object_audit import decode_access
+
+        if asset == "unknown" or event["fields"].get("object_audit") is not True:
+            raise ValueError("对象审计缺少有效的采集资产")
+        key, fields = decode_access(Path(os.environ["SECLOG_OBJECT_KEY"]).read_bytes(), message, asset)
+        row = logs.new_record(**fields, dest_ip=host)
+        if logs.validate_record(row):
+            raise ValueError("对象审计字段无效")
+        return {"key": key, "row": row}
+    source = SOURCES[Path(file).name]
     kwargs = {"dest_ip": host}
     if source == "auth_log":
         kwargs["year"] = datetime.fromisoformat(event["@timestamp"]).year

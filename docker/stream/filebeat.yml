@@ -1,5 +1,17 @@
 filebeat.inputs:
   - type: filestream
+    id: seclog-object-audit
+    enabled: ${STREAM_OBJECT_AUDIT:false}
+    paths: ["/logs/object-audit.log"]
+    fields:
+      asset_id: "${STREAM_ASSET_ID}"
+      asset_ip: "${STREAM_ASSET_IP}"
+      object_audit: true
+    prospector.scanner.check_interval: 2s
+    backoff.max: 2s
+    include_lines: ['^\{"access":\{.*\},"mac":"[a-f0-9]{64}"\}$']
+
+  - type: filestream
     id: seclog-nginx-errors
     enabled: true
     paths: ["/logs/error.log"]

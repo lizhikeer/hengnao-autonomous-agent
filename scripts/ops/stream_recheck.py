@@ -49,10 +49,30 @@ def prepare(original, rows):
         ),
     }
     targets = {r.get("dest_ip") for r in scope}
+    if any(stream_evidence.audit_fact(r) for r in scope):
+        request["alert_summary"] += stream_evidence.AUDIT_PROMPT
     if len(targets) == 1 and None not in targets:
         target = targets.pop()
         request["dest_ip"] = target if target == seed["asset_id"] else str(ip_address(target))
     return request, scope
+
+
+def focus_audit(seed, rows):
+    """纯审计调查首轮只查已观察到的事件时段，混有其他日志时保留完整上下文。"""
+    if seed.get("related_asset_count") or seed.get("profile_deviations"):
+        return
+    sources = [r for r in rows if r.get("asset_id") == seed["asset_id"] and r.get("src_ip") == seed["src_ip"]]
+    if not sources or not all(stream_evidence.audit_fact(r) for r in sources):
+        return
+    prepared = prepare({"case_id": seed["case_id"], "input": seed}, sources)
+    if not prepared:
+        return
+    request, selected = prepared
+    if len(selected) != len(sources) or not request.get("dest_ip"):
+        return
+    # 沿用原任务编号、抽查标记和证据清单。额外复查仍须独立编号。
+    for key in ("time_start", "time_end", "dest_ip", "alert_summary"):
+        seed[key] = request[key]
 
 
 def review(request, scope, config):

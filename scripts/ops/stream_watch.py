@@ -158,6 +158,13 @@ def cases(rows, *, history=(), failures=(), uploads=()):
         prior = [r for r in history if r["asset_id"] == asset]
         previous = [r for r in failures if r["asset_id"] == asset]
         submitted = [r for r in uploads if r["asset_id"] == asset]
+        for row in records:
+            if stream_evidence.audit_fact(row) == "denied_completed":
+                groups[row["src_ip"]].append({
+                    "attack_type": "Path_Traversal_Privilege", "src_ip": row["src_ip"],
+                    "related_event_ids": [row["log_id"]], "rule_hits": ["应用拒绝授权后实际执行"],
+                    "reason_codes": ["denied_completed"], "risk_level": "high",
+                })
         for upload, visit in upload_pairs(submitted + records):
             groups[visit["src_ip"]].append({
                 "attack_type": "Upload_Access", "src_ip": visit["src_ip"],
@@ -243,6 +250,8 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 context += "查询认证日志后，使用本案 case_id 和登录记录的 login_log_id 调用 get_context 核对历史行为。"
             if upload_ids:
                 context += "同一来源提交文件后访问了上传目录内的同名脚本，请核对文件处理、访问授权和执行证据。"
+            if any("denied_completed" in (c.get("reason_codes") or []) for c in clues):
+                context += stream_evidence.AUDIT_PROMPT
             if any("idor_enumeration" in (clue.get("reason_codes") or []) for clue in clues):
                 if any(c.get("attack_type") == "Object_Access" for c in clues):
                     context += "同一账号的会话近期变更了来源，请核实会话归属和正常网络切换。"
@@ -271,6 +280,7 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 "公网地址已按网段脱敏，同网段记录未必来自同一主体。" + context
             )
             stream_evidence.bind_scope(seed, rows + extra)
+            stream_recheck.focus_audit(seed, rows + extra)
             yield seed, records + extra
 
 
@@ -451,7 +461,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         _context(kb, seed, records)
     prompt_release.bind(seed, config)
     write(folder / "seed.json", seed)
-    local, early = _early_check(seed, records, folder, attempt)
+    exercise = any(stream_evidence.is_audit_exercise(r) for r in triggers)
+    local, early = (None, None) if exercise else _early_check(seed, records, folder, attempt)
     local = local or previous_review
     if early:
         with queue.connect(directory) as db:
@@ -516,6 +527,16 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         "error": None if verified else response.get("error", "unregistered" if in_scope else "invalid_evidence"),
         "out_of_scope_count": len(set(result.get("evidence_log_ids", [])) - set(known)),
     }
+    # 仅依赖服务端已验签且属于本次触发范围的事务。即使模型超时或未引用，也保留独立告警。
+    trigger_ids = set(seed["evidence_log_ids"])
+    breaches = {r["log_id"] for r in relevant if r["log_id"] in trigger_ids
+                and r["asset_id"] == seed["asset_id"] and r["src_ip"] == seed["src_ip"]
+                and stream_evidence.audit_fact(r) == "denied_completed"}
+    if exercise:
+        record["audit_exercise"] = True
+    if breaches:
+        record["audit_violation_ids"] = sorted(breaches)
+        record["diagnosis"] = "Path_Traversal_Privilege"
     if not verified and not early and not local and pending is not None:
         local = pending.result()
     if local:
@@ -545,6 +566,13 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
         conflict, record["stage_review"] = stream_evidence.review(result, evidence, patrol=clear)
+        exercise = exercise or any(stream_evidence.is_audit_exercise(r) for r in evidence)
+        if exercise:
+            record["audit_exercise"] = True
+        if breaches and (not breaches.issubset(result["evidence_log_ids"])
+                         or result["attacker_ip"] != seed["src_ip"] or not result["is_malicious"]
+                         or "Path_Traversal_Privilege" not in result["attack_type"].split("_After_")):
+            conflict = "audit_missed"
         restriction = stream_response.restriction(result)
         if restriction:
             record["policy_restriction"] = restriction
@@ -552,13 +580,15 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
+            if breaches:
+                record["diagnosis"] = "Path_Traversal_Privilege"
             if (conflict == "dns_peer_only" and local and local.get("verified")
                     and local.get("diagnosis") == "C2_Exfiltration" and local.get("recommendation") == "none"):
                 # 本地也核实了可疑通信时保留风险提示，解析器地址仍不作为封禁目标。
                 record["diagnosis"] = "C2_Exfiltration"
             record["disposition"] = early or {"status": "manual_only"}
             digest = case_feedback.correction_digest(record, evidence)
-            if digest:
+            if digest and not exercise:
                 record["correction_digest"] = digest
             write(folder / "evidence.json", evidence)
             write(folder / "hengnao.json", result)
@@ -573,6 +603,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         elif clear:
             record["status"] = "patrol_clear"
             disposition = {"status": "no_action"}
+        elif exercise:
+            disposition = {"status": "manual_only", "action": "none"}
         else:
             disposition = stream_response.submit(folder, seed, result, evidence)
         record.update(diagnosis=result["attack_type"], disposition=disposition)
@@ -581,7 +613,11 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         if disposition["status"] == "approval_required":
             record["approval_id"] = disposition["approval_id"]
         try:
-            record["candidate"] = _candidate(folder, result, evidence)
+            if exercise:
+                write(folder / "evidence.json", evidence)
+                write(folder / "hengnao.json", result)
+            else:
+                record["candidate"] = _candidate(folder, result, evidence)
         except (ValueError, OSError) as exc:
             record["error"] = type(exc).__name__
     write(folder / "result.json", record)

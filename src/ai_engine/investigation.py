@@ -36,7 +36,7 @@ from ai_engine.redaction import redact_text  # noqa: E402
 from ai_engine import attack_types  # noqa: E402
 from ai_engine import behavior_rules  # noqa: E402
 from ai_engine.results_schema import AgentResults, build_insufficient_evidence  # noqa: E402
-from web_signals import confirmed_types, probe_windows, upload_pairs
+from web_signals import audit_fact, confirmed_types, probe_windows, upload_pairs
 
 #: 内部/保留地址段，不当作攻击源
 _PRIVATE_PREFIXES = ("10.", "127.", "192.168.", "169.254.")
@@ -603,9 +603,22 @@ class InvestigationSession:
         #: 每条日志各自命中的类别，供分类/摘要/证据回溯
         log_kinds: dict[str, list[str]] = {}
         impact_ids: set[str] = set()
+        audits = {}
 
         for log in self.logs:
             log_id = str(log.get("log_id") or "")
+            if fact := audit_fact(log):
+                audits[log_id] = fact
+                if fact == "denied_completed":
+                    attack.append(log)
+                    kinds.append("Path_Traversal_Privilege")
+                    log_kinds[log_id] = ["Path_Traversal_Privilege"]
+                    responded.append(log)
+                elif fact == "allowed_completed":
+                    leads.append(log)
+                else:
+                    unexplained.append(log)
+                continue
             text = " ".join(
                 str(log.get(k) or "")
                 for k in ("uri_or_target", "payload_summary", "user_agent")
@@ -709,6 +722,7 @@ class InvestigationSession:
             "dns_channels": dns,
             "sessions": sessions,
             "enumerations": enumerations,
+            "object_audits": audits,
             "benign_pattern": benign_pattern,
         }
 
@@ -1189,6 +1203,16 @@ class InvestigationSession:
         unresolved = facts["unexplained"]
         pattern = facts.get("benign_pattern") or {}
 
+        audits = facts.get("object_audits") or {}
+        if audits and len(audits) == len(self.logs) and set(audits.values()) == {"allowed_completed"}:
+            summary = "本次对象访问均有应用授权和完成回执，未发现越权。"
+            self._record_conclusion_basis(facts, attack_type="none", risk="LOW", summary=summary, attacker_ip=attacker_ip)
+            return AgentResults(
+                case_id=self.case_id, is_malicious=False, attack_type="none", risk_level="LOW",
+                attacker_ip=attacker_ip or self.logs[0]["src_ip"], victim_asset=victim_asset,
+                evidence_log_ids=list(audits), attack_chain_summary=summary, recommended_action="none",
+                requires_human_approval=False, unknown_items="仅核实本次所列的访问记录。",
+            )
         if pattern.get("established") and not unresolved:
             basis = "；".join(pattern.get("reasons") or []) or "低频失败后同源登录成功"
             summary = (
@@ -1247,6 +1271,10 @@ class InvestigationSession:
             )
 
         missing: list[str] = []
+        if "denied_blocked" in audits.values():
+            missing.append("应用已拒绝操作，需核对来源和访问意图")
+        if "audit_uncertain" in audits.values():
+            missing.append("应用授权或执行结果缺失或不一致，需补查原始事务")
         if facts.get("enumerations"):
             missing.append("同一接口返回多个对象的成功响应，需核对账号授权、对象归属和应用审计")
         if not auth["available"]:
@@ -1522,9 +1550,15 @@ class InvestigationSession:
         dns_only = bool(facts.get("dns_channels")) and set(facts["kinds"]) == {"C2_Exfiltration"} and not any(
             group.corroborated and group.dest_port != 53 for group in facts["outbound"]
         )
-        action = "none" if dns_only else self._recommended_action(risk=risk, scan_only=scan_only, attacker_ip=attacker_ip)
+        # 越权执行需要按请求号追查事务和账号。来源可能是共享出口，不能据此封禁整个地址。
+        audit_only = all(row.get("log_id") in facts["object_audits"] for row in facts["attack"])
+        action = "none" if dns_only or audit_only else self._recommended_action(
+            risk=risk, scan_only=scan_only, attacker_ip=attacker_ip
+        )
         attack_type = self._attack_type(facts)
         summary = self._chain_summary(facts, attacker_ip, victim_asset)
+        if audit_only:
+            summary = "应用授权结果为拒绝，事务却已完成且返回成功。按请求编号核对影响对象、撤销未授权变更。"
         self._record_conclusion_basis(
             facts,
             attack_type=attack_type,
@@ -1647,6 +1681,8 @@ class InvestigationSession:
         """
         facts = facts if facts is not None else self._behavior_facts()
         pool = facts["attack"] or facts["unexplained"] or facts["impact"]
+        if pool and all(row.get("log_id") in facts.get("object_audits", {}) for row in pool):
+            return pool[0].get("src_ip")
         counter: dict[str, int] = {}
         for log in pool:
             ip = log.get("src_ip")
