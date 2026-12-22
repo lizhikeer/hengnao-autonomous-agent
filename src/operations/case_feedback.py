@@ -28,6 +28,7 @@ class Feedback(BaseModel):
     conclusion: str = Field(min_length=5, max_length=400)
     next_step: str = Field(default="", max_length=300)
     error_reason: str = Field(default="", max_length=300)
+    retained_evidence: list[str] | None = Field(default=None, min_length=1, max_length=200)
     category: Literal[
         "Scan", "Brute_Force", "SQL_Injection", "XSS", "Path_Traversal_Privilege",
         "Malicious_Upload", "C2_Exfiltration",
@@ -122,6 +123,14 @@ def validate(snapshot, feedback):
         raise ValueError("证据已经变化，请重新查看后复核")
     if feedback.decision == "reject":
         return
+    if feedback.retained_evidence is not None:
+        if feedback.decision != "correct" or feedback.evidence != "incorrect":
+            raise ValueError("只有纠正证据时才可重新选择日志")
+        selected = set(feedback.retained_evidence)
+        if len(selected) != len(feedback.retained_evidence) or not selected <= {
+            r["log_id"] for r in snapshot["evidence"]
+        }:
+            raise ValueError("只能选择本次复核快照中的日志，编号不能重复")
     if snapshot["stream"] and snapshot["disposition"] in {"approval_required", "unknown", "executed"}:
         raise ValueError("处置结果尚未核实，暂缓收录")
     if snapshot["stream"] and snapshot["executed"]:
@@ -153,6 +162,8 @@ def validate(snapshot, feedback):
             raise ValueError("所选类别与原诊断不一致，请按纠错提交")
     if feedback.outcome == "confirmed_attack" and not snapshot["stream"]:
         rows = snapshot["evidence"]
+        if feedback.retained_evidence:
+            rows = [row for row in rows if row["log_id"] in feedback.retained_evidence]
         times = [datetime.fromisoformat(r["timestamp"]) for r in rows]
         if len({r["uri_or_target"] for r in rows}) < 5 or (max(times) - min(times)).total_seconds() > 30:
             raise ValueError("该组证据不足以确认靶机目录探测")
@@ -221,6 +232,9 @@ def _publish(root, project, kb, item):
         return card_id
     output = folder / "reviewed"
     manifest = output / "manifest.json"
+    # 纠错卡只引用复核人保留的日志。原始调查和全量证据不可改写，仍参与排除同案检索。
+    retained = set(feedback.retained_evidence or [r["log_id"] for r in snapshot["evidence"]])
+    selected = [r for r in snapshot["evidence"] if r["log_id"] in retained]
     if not manifest.exists():
         review = {
             "case_id": case, "title": feedback.title, "summary": feedback.conclusion,
@@ -237,17 +251,18 @@ def _publish(root, project, kb, item):
                 ("effective" if snapshot["effect"] is True and feedback.response == "correct" else "unknown"),
             "response_summary": "未执行处置" if not snapshot["executed"] else "处置回执见本案 result.json",
             "applicability_limits": ["仅在隔离靶机中复核。使用前须核对本站授权范围和流量基线。"],
-            "evidence_log_ids": [r["log_id"] for r in snapshot["evidence"]],
+            "evidence_log_ids": [r["log_id"] for r in selected],
         }
         if feedback.decision == "correct":
             review.update(error_reason=feedback.error_reason, corrected_steps=[feedback.next_step])
         stream_options = {}
         if snapshot["stream"]:
+            review["origin"] = {"scenario_ids": [r["trace_id"] for r in snapshot["evidence"]]}
             review["applicability_limits"] = ["复用前核对资产、来源、授权范围和事件时间。"]
             review["environment_summary"] = "ClickHouse 流式日志与恒脑实际查询回执。"
             stream_options = {
                 "dataset_split": "production",
-                "stream_bindings": {r["log_id"]: r["trace_id"] for r in snapshot["evidence"]},
+                "stream_bindings": {r["log_id"]: r["trace_id"] for r in selected},
             }
         path = folder / "human_review.json"
         path.write_text(json.dumps(review, ensure_ascii=False), encoding="utf-8")
@@ -261,6 +276,8 @@ def _publish(root, project, kb, item):
     raw = json.loads(card.read_text(encoding="utf-8"))
     if raw["origin"]["source_feedback_id"] != feedback.snapshot or raw["origin"]["case_id"] != case:
         raise ValueError("案例与复核不一致")
+    if {ref["source_id"] for ref in raw["evidence_refs"]} != retained:
+        raise ValueError("案例引用与复核保留的证据不一致")
     published = kb.ingest_files([card], manifest=SourceManifest(manifest, project), reviewed_by=item["reviewer"])[0]
     if published["status"] != "published":
         raise ValueError("索引未发布")

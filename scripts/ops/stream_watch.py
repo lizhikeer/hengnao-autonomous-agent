@@ -29,6 +29,10 @@ from src.operations import case_feedback
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
+MEMORY_INSTRUCTION = (
+    " memory 仅供参考。逐条核对适用条件，采用时请在 unknown_items 写明"
+    "“已采用[卡号@v版本号]”及本案核对依据。未采用时不加标记。结论只引用本次实际查到的日志。"
+)
 
 
 def recent(query, *, references=None):
@@ -171,27 +175,62 @@ def _candidate(folder, verdict, evidence):
     return receipt["card_id"]
 
 
-def _context(kb, seed, rows):
-    """仅附加经人工批准的查证方法，去除同调查、同日志链、证据原文和既往结论。"""
-    refs = {r["trace_id"] for r in rows if r["log_id"] in seed["evidence_log_ids"]}
-    cards = kb.search(seed["alert_summary"], top_k=3, filters={
-        "exclude_investigation_id": seed["case_id"], "exclude_scenario_ids": sorted(refs),
-    })
+def _attach_memory(seed, cards):
+    """以完整条目分配上下文。纠错经验要同时给出错误原因和修订步骤。"""
     notes = []
     for card in cards:
-        if card["review_status"] != "approved" or card["dataset_split"] != "production":
+        if card["review_status"] != "approved" or card["card_type"] not in {
+            "verified_correct_case", "verified_error_revision",
+        }:
             continue
-        if card["case_details"]["verification"]["method"] != "human_evidence_review":
+        details = card["case_details"]
+        correction = card["card_type"] == "verified_error_revision"
+        steps = details["corrected_steps"] if correction else card["investigation_steps"][:1]
+        reason = card.get("error_revision_note") or ""
+        if not steps or (correction and not reason):
             continue
-        notes.append({
+        note = {
             "card_id": card["card_id"], "version": card["version"],
-            "reference": card["case_details"]["verification"]["reference"],
-            "condition": card["trigger_conditions"][0], "steps": card["investigation_steps"][:1],
-            "revision": card.get("error_revision_note", ""),
-        })
+            "reference": details["verification"]["reference"],
+            "condition": card["trigger_conditions"][0], "steps": steps, "revision": reason,
+        }
+        if len(json.dumps([*notes, note], ensure_ascii=False)) <= 1800:
+            notes.append(note)
+        if len(notes) == 3:
+            break
     if notes:
         seed["memory"] = notes
-        seed["alert_summary"] += " memory 中的历史案例已经审核，仅供选择查证步骤。请核对适用条件，结论须引用本次查询日志。"
+        seed["alert_summary"] += MEMORY_INSTRUCTION
+
+
+def _context(kb, seed, rows):
+    """实时调查只接收人工核准的正式经验，排除同案以及同来源、同窗口的关联日志。"""
+    selected = [r for r in rows if r["log_id"] in seed["evidence_log_ids"]]
+    if not selected:
+        return
+    refs = {r["trace_id"] for r in selected}
+    if seed.get("time_start") and seed.get("time_end"):
+        start, end = (datetime.fromisoformat(seed[k]) for k in ("time_start", "time_end"))
+        refs.update(r["trace_id"] for r in rows if r["src_ip"] == seed.get("src_ip")
+                    and r["asset_id"] == seed.get("asset_id") and start <= datetime.fromisoformat(r["timestamp"]) <= end)
+    sources = sorted({r["log_source"] for r in selected})
+    cards = kb.search(seed["alert_summary"], top_k=8, filters={
+        "exclude_investigation_id": seed["case_id"], "exclude_scenario_ids": sorted(refs), "log_sources": sources,
+    })
+    _attach_memory(seed, (
+        card for card in cards if card["dataset_split"] == "production"
+        and (card.get("case_details") or {}).get("verification", {}).get("method") == "human_evidence_review"
+    ))
+
+
+def _cited_memory(seed, verdict):
+    """只记录本次实际提供且被明确引用的具体版本；卡号不能代替本案日志证据。"""
+    stated = set(re.findall(
+        r"(?:^|[\s。；，,;])已采用\[(MEM-[a-zA-Z0-9_-]+@v[1-9][0-9]*)\]",
+        verdict.get("unknown_items") or "",
+    ))
+    return [ref for item in seed.get("memory", [])
+            if (ref := f"{item['card_id']}@v{item['version']}") in stated]
 
 
 def _early_check(seed, records, folder, attempt):
@@ -335,6 +374,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             except (OSError, RuntimeError, TypeError, KeyError, ValueError):
                 record["local_review"] = {"verified": False, "failures": ["local_investigation"]}
     if verified:
+        record["memory_citations"] = _cited_memory(seed, result)
+        record["model_reused"] = bool(record["memory_citations"])
         evidence = [
             {k: v for k, v in r.items() if k not in {"attack_stage_hint", "raw_log", "source_file"}}
             for r in relevant if r["log_id"] in result["evidence_log_ids"]

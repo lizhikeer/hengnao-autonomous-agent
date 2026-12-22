@@ -80,7 +80,8 @@ function description(r) {
     ["补查引用",r.supplemental_ids?.join("、")],
     ["本地取证步骤",r.local_tools?.map(label).join("、")],["本地引用日志",r.local_evidence?.join("、")],
     ["本地参考卡片",r.local_cards?.join("、")],
-    ["恒脑复查",check(r.model_effect)],["候选案例",r.candidate],["记忆复用",r.memory_reused?"已引用历史案例":""],
+    ["恒脑复查",check(r.model_effect)],["候选案例",r.candidate],
+    ["恒脑明确引用",r.memory_citations?.join("、") || (r.memory_reused?"已引用历史案例":"")],
     ["审核人",r.feedback?.reviewer],["收录编号",r.feedback?.card_id],
     ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
     ["到期时间",date(r.expires_at)],["解除时间",date(r.revoked_at)],["解除人",label(r.revoked_by)],
@@ -107,8 +108,21 @@ for(const [field,title] of Object.entries({diagnosis:"诊断",evidence:"证据",
 function adjustForm(){
   $("publish").disabled=$("publish").hidden=!["confirm","correct"].includes($("choice").value);
   $("why").hidden=$("why").querySelector("input").disabled=$("choice").value!=="correct";
+  const edit=$("choice").value==="correct" && $("review").elements.evidence.value==="incorrect";
+  for(const tick of $("details").querySelectorAll(".keep-log"))tick.hidden=tick.disabled=!edit;
+  $("editEvidence").hidden=!edit;
+  if(edit){
+    const count=$("details").querySelectorAll(".keep-log:checked").length;
+    $("editEvidence").textContent="选择保留的证据（"+count+" / "+current.r.detail.evidence.length+"）";
+  }
+  if($("keepHint"))$("keepHint").hidden=!edit;
 }
+$("editEvidence").onclick=()=>{
+  $("keepHint").scrollIntoView({block:"start"});
+  $("details").querySelector(".keep-log").focus({preventScroll:true});
+};
 $("choice").onchange=adjustForm;
+$("review").elements.evidence.onchange=adjustForm;
 async function decide(r,decision,title) {
   const candidate=decision==="feedback";
   if(candidate){
@@ -127,9 +141,16 @@ async function decide(r,decision,title) {
   $("reason").hidden=$("reason").querySelector("textarea").disabled=candidate;
   if(candidate){
     $("details").append(el("b","模型初判"),el("p",r.detail.conclusion),el("b","本案访问证据"));
+    const hint=el("p","勾选纠错卡要保留的证据，至少保留一条。原调查记录不变。");
+    hint.id="keepHint";$("details").append(hint);
     for(const row of r.detail.evidence){
-      $("details").append(el("p",[row.log_id,date(row.timestamp),row.log_source,row.src_ip,row.action,row.uri_or_target,row.status_code,
+      const line=el("label");line.className="log-line";
+      const tick=el("input");tick.type="checkbox";tick.className="keep-log";tick.value=row.log_id;tick.checked=true;
+      tick.onchange=adjustForm;
+      tick.setAttribute("aria-label","保留 "+row.log_id);
+      line.append(tick,el("span",[row.log_id,date(row.timestamp),row.log_source,row.src_ip,row.action,row.uri_or_target,row.status_code,
         row.cited?"已引用":"未引用"].filter(x=>x!=null && x!=="").join(" · ")));
+      $("details").append(line);
       if(row.capture_id)$("details").append(el("code","PCAP · "+row.capture_id));
     }
     adjustForm();
@@ -219,6 +240,10 @@ $("review").onsubmit=async e=>{
   if(decision==="feedback"){
     path="/review/cases/"+encodeURIComponent(r.case_id);
     body.snapshot=r.detail.snapshot;
+    if(body.decision==="correct" && body.evidence==="incorrect"){
+      body.retained_evidence=Array.from($("details").querySelectorAll(".keep-log:checked"),item=>item.value);
+      if(!body.retained_evidence.length){$("error").textContent="请至少保留一条证据。";return;}
+    }
   }else{
     body.case_id=r.case_id;
     if(decision==="revoke"){body.action_id=r.action_id;path="/tools/revoke_response";}

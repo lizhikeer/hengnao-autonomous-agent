@@ -143,6 +143,9 @@ def test_stream_approval_and_case_review(fixture, client, monkeypatch, tmp_path)
     stream.reconcile(root)
     assert client.post(url, json=body, headers=reviewer).status_code == 422
     body["snapshot"] = client.get(url, headers=reviewer).json()["snapshot"]
+    for retained in ([], ["LOG-20261221-9999"], [rows[0]["log_id"]] * 2):
+        assert client.post(url, json={**body, "retained_evidence": retained}, headers=reviewer).status_code == 422
+    body["retained_evidence"] = [r["log_id"] for r in rows[1:]]
     assert client.post(url, json=body, headers=reviewer).status_code == 200
     kb = KnowledgeService(KnowledgeConfig(sqlite_path=str(tmp_path / "cards.db"),
                                          qdrant_path=str(tmp_path / "index")), encoder=FakeEncoder())
@@ -151,6 +154,11 @@ def test_stream_approval_and_case_review(fixture, client, monkeypatch, tmp_path)
         assert case_feedback.statuses()[case]["state"] == "queued"
         case_feedback.process_one(root, tmp_path, kb, stream=True)
         assert case_feedback.statuses()[case]["state"] == "published"
+        card = kb.store.get("default", case_feedback.statuses()[case]["card_id"], 1)
+        assert {ref["source_id"] for ref in card["evidence_refs"]} == set(body["retained_evidence"])
+        assert rows[0]["trace_id"] in card["origin"]["scenario_ids"]
+        assert len(case_feedback.inspect_case(root, case)["evidence"]) == 5
+        assert not kb.search(seed["alert_summary"], filters={"exclude_scenario_ids": [rows[0]["trace_id"]]})
         same = {**seed, "case_id": "INV-STREAM-" + "a" * 18}
         stream._context(kb, same, rows)
         assert "memory" not in same

@@ -105,7 +105,7 @@ def investigations(*, stream=False):
             guard_status=(result.get("guard") or {}).get("status_code"),
             guard_method=(result.get("guard") or {}).get("method"),
             suggested_cards=[m["card_id"] for m in (result.get("input") or {}).get("memory", [])],
-            memory_reused=result.get("model_reused"),
+            memory_reused=result.get("model_reused"), memory_citations=result.get("memory_citations", []),
             feedback=feedback.get(item["case_id"]),
         )
         recent.append(item)

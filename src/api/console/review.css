@@ -25,6 +25,9 @@ small{letter-spacing:2px;color:var(--teal);font-weight:700}
 #login p{font-size:13px}
 label{display:block;font-size:14px;font-weight:600;margin-top:14px}
 label input,textarea{display:block;width:100%;margin-top:6px;font-weight:400}
+.log-line{display:flex;align-items:flex-start;gap:8px;line-height:1.6;font-weight:400;overflow-wrap:anywhere}
+.log-line .keep-log{width:17px;height:17px;flex:none;margin:3px 0;accent-color:#17635c}
+#editEvidence{margin-top:10px;color:var(--teal);font-size:14px}
 #message:not(:empty),#error:not(:empty){margin:14px auto;color:#923415;background:#fff1dd;padding:10px 16px;border-radius:8px}
 nav{margin:22px 0;flex-wrap:wrap;gap:10px}
 nav button{background:transparent;border-color:transparent;color:var(--muted)}
