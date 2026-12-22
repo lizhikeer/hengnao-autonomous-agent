@@ -15,8 +15,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from scripts import ingest_clickhouse as ch
-from scripts.ops import patrol_queue as queue
 from scripts.ops import (
+    investigation_order,
     prompt_release,
     stream_effect,
     stream_evidence,
@@ -26,6 +26,7 @@ from scripts.ops import (
     stream_recheck,
     stream_response,
 )
+from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
 from scripts.ops.patrol_hengnao import write
 from scripts.ops.propose_case_memory import propose_case_memory
@@ -420,7 +421,7 @@ def _review_while_waiting(done, started, directory, seed, records, attempt, *, q
 
 
 def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, query=None,
-         queued_review=None, previous_review=None):
+         queued_review=None, previous_review=None, lead=None):
     case = seed["case_id"]
     folder = directory / case
     folder.mkdir(exist_ok=True)
@@ -462,7 +463,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         and response.get("error") == "platform_rejected" and code in {-301, -303}
     ):
         return {
-            "phase": "cooldown", "input": seed, "attempts": attempt, "platform_code": code,
+            "phase": "cooldown", "input": seed, "attempts": attempt, "platform_code": code, "lead": lead,
             "retry_at": time.time() + 30 * 2 ** (attempt - 1),
             "early": early, "local_review": local,
             "model_wait_seconds": elapsed,
@@ -487,7 +488,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         "verify_results", {"case_id": case, "results": result}
     ).get("verified") is True
     record = {
-        "input": seed, "case_id": case, "status": "needs_review", "checked_at": time.time(),
+        "input": seed, "case_id": case, "status": "needs_review", "checked_at": time.time(), "lead": lead,
         "link_signals": stream_evidence.link_signals(seed, triggers, stream_ingest.asset_registry()),
         "attempts": attempt, "platform_code": code,
         "platform_category": response.get("category"), "http_status": response.get("http_status"),
@@ -526,6 +527,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
         conflict, record["stage_review"] = stream_evidence.review(result, evidence, patrol=clear)
+        restriction = stream_response.restriction(result)
+        if restriction:
+            record["policy_restriction"] = restriction
         if conflict:
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
@@ -542,6 +546,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         if early:
             # 恒脑结果只用于复核，不能重复申请、延长时限或把本地动作升级为封禁。
             disposition = early
+        elif restriction:
+            # 诊断可以成立而动作越权。保留原判并单独记录拒绝原因，不改换对象或扩大权限。
+            disposition = {"status": "blocked_by_policy", "action": "none"}
         elif clear:
             record["status"] = "patrol_clear"
             disposition = {"status": "no_action"}
@@ -626,7 +633,7 @@ class Scheduler:
             del self.running[case]
 
     def dispatch(self, directory, rows, config, kb, *, query=None):
-        jobs = queue.active(directory)
+        jobs = sorted(queue.active(directory), key=investigation_order.queue_order)
         active = {job["case_id"] for job in jobs}
         for case in self.queued_reviews.keys() - active:
             self.queued_reviews.pop(case).cancel()
@@ -659,7 +666,7 @@ class Scheduler:
             if kb is not None and state["phase"] == "ready":
                 _context(kb, seed, records)
             attempt = state["attempts"] + 1
-            progress = {"phase": "running", "input": seed, "attempts": attempt,
+            progress = {"phase": "running", "input": seed, "attempts": attempt, "lead": state.get("lead"),
                         "early": state.get("early"), "local_review": state.get("local_review")}
             with queue.connect(directory) as db:
                 claimed = db.execute(
@@ -671,6 +678,7 @@ class Scheduler:
                 self.running[case] = self.workers.submit(
                     _run, seed, records, config, directory, None, attempt=attempt, can_defer=True, query=query,
                     queued_review=self.queued_reviews.pop(case, None), previous_review=state.get("local_review"),
+                    lead=state.get("lead"),
                 )
 
 
@@ -741,7 +749,8 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         print("history_unavailable", type(exc).__name__, flush=True)
         history = []
     alerted = set()
-    for seed, records in cases(rows, history=history, failures=failures, uploads=uploads):
+    jobs = cases(rows, history=history, failures=failures, uploads=uploads)
+    for seed, records, reason in investigation_order.rank(jobs, stream_ingest.asset_registry()):
         alerted.add((seed["asset_id"], seed["src_ip"]))
         path = directory / (seed["case_id"] + ".json")
         if path.exists() or (directory / path.name.replace("INV-STREAM-", "INV-", 1)).exists():
@@ -752,9 +761,9 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
             triggers = [r for r in records if r["log_id"] in seed["evidence_log_ids"]]
             queue.register(directory, {"case_id": seed["case_id"], "source": seed["src_ip"],
                                        "diagnosis": "unknown"}, triggers,
-                           job={"phase": "ready", "input": seed, "attempts": 0})
+                           job={"phase": "ready", "input": seed, "attempts": 0, "lead": reason})
         else:
-            _finish(directory, seed["case_id"], _run(seed, records, config, directory, kb))
+            _finish(directory, seed["case_id"], _run(seed, records, config, directory, kb, lead=reason))
     if scheduler:
         stream_patrol.schedule(directory, rows, alerted)
         scheduler.dispatch(directory, rows + failures + uploads, config, kb, query=query)

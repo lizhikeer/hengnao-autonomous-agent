@@ -71,7 +71,12 @@ def _link_investigations(recent, signals):
                     (scan, login, "login_failure", second), (login, scan, "probe", first),
                 ):
                     links = current.setdefault("related_cases", {})
-                    links[other["case_id"]] = {"asset": other["asset_id"], "stage": stage, "time": stamp}
+                    # 关联摘要只显示对方核验状态及条数。原始引用和审批范围始终留在各自案件。
+                    links[other["case_id"]] = {
+                        "asset": other["asset_id"], "stage": stage, "time": stamp,
+                        "diagnosis": other.get("diagnosis"),
+                        "verified_count": len(set(other.get("cited_log_ids", []))) if other.get("registry_verified") else None,
+                    }
                     count = failure.get("accounts_in_five_minutes", 0)
                     if count >= 3 and probe.get("completed") and (
                         datetime.fromisoformat(probe["completed"]) < datetime.fromisoformat(second)
@@ -148,6 +153,8 @@ def investigations(*, stream=False):
             related_asset_count=(result.get("input") or {}).get("related_asset_count"),
             scope_destination=(result.get("input") or {}).get("dest_ip"),
             scheduled_patrol=bool((result.get("input") or {}).get("patrol")),
+            lead=result.get("lead") if stream else None,
+            policy_restriction=result.get("policy_restriction") if stream else None,
             request_prompt=(result.get("input") or {}).get("request_prompt"),
             cited_log_ids=model.get("evidence_log_ids", []) if stream else [],
             profile_deviations=(result.get("input") or {}).get("profile_deviations", []),

@@ -1,0 +1,90 @@
+"""按已经观察到的事件安排调查，保留每件任务独立的证据、资产和授权。"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from datetime import timedelta
+
+from scripts.ops import realtime_watch_trigger as watch
+from scripts.ops import stream_evidence as evidence
+from src.ai_engine.behavior_rules import (
+    assess_authentication,
+    assess_outbound,
+    dns_channels,
+    parse_ts,
+)
+from src.web_signals import upload_pairs
+
+# 优先级只抵扣排队时间，最多提前一分钟。后到的高优先级任务无法一直挤占老任务。
+CREDIT = {
+    "followup_login": 60, "login_after_failures": 60, "same_file_accessed": 60,
+    "periodic_dns": 45, "outbound_pattern": 45, "response_only": 30,
+    "failed_logins": 20, "distinct_probes": 10, "activity": 0,
+}
+
+
+def queue_order(job):
+    state = json.loads(job["result"] or "{}")
+    return job["started"] - CREDIT.get(state.get("lead"), 0), job["started"]
+
+
+def _reason(rows, ids):
+    if any(a["log_id"] in ids and b["log_id"] in ids for a, b in upload_pairs(rows)):
+        return "same_file_accessed"
+    auth = assess_authentication(rows)
+    if auth.brute_force and auth.success_logs and ids.intersection(auth.evidence_ids):
+        return "login_after_failures"
+    if any(ids.intersection(item["query_ids"]) for item in dns_channels(rows)):
+        return "periodic_dns"
+    if any(item.corroborated and any(row["log_id"] in ids for row in item.logs) for item in assess_outbound(rows)):
+        return "outbound_pattern"
+    rows = [r for r in rows if r["log_id"] in ids]
+    if any(
+        row.get("log_source") in {"nginx_access", "zeek_http"} and 200 <= (row.get("status_code") or 0) < 300
+        and any(evidence._supports_request(row, kind) for kind in evidence.WEB_TYPES)
+        for row in rows
+    ):
+        return "response_only"
+    if (auth.brute_force and ids.intersection(auth.evidence_ids)) or any(evidence.authentication_leads(rows)):
+        return "failed_logins"
+    if evidence._scan_refs(rows):
+        return "distinct_probes"
+    return "activity"
+
+
+def rank(jobs, registry):
+    """同一来源先探测端口、后尝试多个账号时，优先调查记录认证结果的资产。"""
+    probes = defaultdict(list)
+    pending = []
+    for seed, records in jobs:
+        ids = set(seed["evidence_log_ids"])
+        triggers = [r for r in records if r.get("log_id") in ids and r.get("asset_id") == seed["asset_id"]]
+        # 任务中的公网来源已经脱敏，历史样本仍可能保留原地址。只在原始证据唯一指向同一来源时补齐上下文。
+        sources = {r.get("src_ip") for r in triggers}
+        if len(sources) != 1 or not all(sources) or watch.mask_external_ip(next(iter(sources))) != seed["src_ip"]:
+            pending.append((seed, records, [], []))
+            continue
+        start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
+        related = [r for r in records if r.get("asset_id") == seed["asset_id"] and r.get("src_ip") in sources
+                   and start <= parse_ts(r["timestamp"]) <= end]
+        signals = evidence.link_signals(seed, triggers, registry)
+        for item in signals:
+            if item["kind"] == "probe":
+                probes[item["endpoint"]].append((seed["asset_id"], parse_ts(item["completed"])))
+        pending.append((seed, records, related, signals))
+
+    ranked = []
+    for seed, records, related, signals in pending:
+        reason = _reason(related, set(seed["evidence_log_ids"])) if related else "activity"
+        for item in signals:
+            if item["kind"] != "login_failure" or item.get("accounts_in_five_minutes", 0) < 3:
+                continue
+            start = parse_ts(item["time"])
+            if any(asset != seed["asset_id"] and timedelta() < start - end <= timedelta(minutes=30)
+                   for asset, end in probes[item["endpoint"]]):
+                reason = "followup_login"
+                break
+        ranked.append((seed, records, reason))
+    # 并列时优先处理先发生的事件，调查编号仅在时间相同时用于稳定排序。
+    return sorted(ranked, key=lambda r: (-CREDIT[r[2]], parse_ts(r[0]["time_start"]), r[0]["case_id"]))

@@ -147,6 +147,9 @@ services:
       - ../scripts:/app/scripts:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
+      - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
       - ../src/knowledge/text.py:/app/src/knowledge/text.py:ro
       - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro

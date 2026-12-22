@@ -22,6 +22,11 @@ const labels = {
   dns_peer_only:"仅能定位 DNS 对端，需核实解析器授权",
   unexplained_activity:"正常判定仍有异常线索待核实",unverified_chain:"部分阶段或先后顺序缺少证据",
   distinct_probes:"多路径或多端口探测",login_after_failures:"失败后登录成功，需核实身份",
+  followup_login:"端口探测后同一服务出现多账号认证失败",activity:"常规线索",
+  target_type_not_allowed:"该资产类型无此处置权限",asset_type_mismatch:"资产角色与台账不符",
+  protected_asset:"目标是受保护资产本身",policy_unavailable:"授权策略不可用",
+  missing_approval:"建议未要求必要的人工审批",allowlist_ip:"该来源受白名单保护",
+  allowlist_asset:"该资产受白名单保护",allowlist_user:"该账号受白名单保护",
   failed_logins:"集中认证失败",same_file_accessed:"上传后访问同名文件，执行结果未知",
   response_only:"请求收到成功响应，影响待查",attempt_only:"仅有请求尝试",periodic_dns:"周期性 TXT 查询及连接",
   outbound_pattern:"多项外连特征同时出现",
@@ -80,6 +85,8 @@ function description(r) {
     ["调查提示词",label(r.request_prompt)],
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["初查结论",label(r.diagnosis)],["恒脑原判",label(r.model_diagnosis)],
+    ["调查排序依据",label(r.lead)],
+    ["授权限制",label(r.policy_restriction)],
     ["分阶段证据",r.stage_review?.stages?.map(s=>[date(s.first),label(s.kind),label(s.observation),s.log_ids.join("、")].join(" · ")).join("；")],
     ["待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
     ["额外观察",r.stage_review?.omitted?.map(label).join("、")],
@@ -88,7 +95,9 @@ function description(r) {
     ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],
     ["同来源涉及资产数",r.related_asset_count],["本案目标地址",r.scope_destination],
     ["关联调查",Object.entries(r.related_cases || {}).sort((a,b)=>a[1].time.localeCompare(b[1].time))
-      .map(([id,v])=>[date(v.time),v.asset,v.stage==="probe"?"此前端口探测":"后续认证失败",id].join(" · ")).join("；")],
+      .map(([id,v])=>[date(v.time),v.asset,v.stage==="probe"?"此前端口探测":"后续认证失败",
+        label(v.diagnosis),v.verified_count==null?"引用待核验":v.verified_count+" 条引用已核验",id]
+        .filter(Boolean).join(" · ")).join("；")],
     ["关联线索",Object.values(r.related_cases || {}).filter(v=>v.hypothesis==="Brute_Force_After_Scan")
       .map(v=>v.affected_asset+" 端口被探测后，5 分钟内 "+v.accounts+" 个账号认证失败，疑似密码爆破").join("；")],
     ["解除后核验",recoveryStates[r.recovery?.state]],["限制结束",date(r.recovery?.ended_at)],

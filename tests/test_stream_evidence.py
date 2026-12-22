@@ -225,11 +225,14 @@ def test_cross_asset_activity_stays_in_two_cases(monkeypatch):
     assert len(jobs) == 2
     signals = {s["case_id"]: evidence.link_signals(s, r, registry) for s, r in jobs}
     summaries = [{"case_id": s["case_id"], "asset_id": s["asset_id"], "source": s["src_ip"]} for s, _ in jobs]
+    summaries[1].update(registry_verified=True, diagnosis="Brute_Force", cited_log_ids=["L1", "L2", "L2"])
     _link_investigations(summaries, signals)
     first, second = summaries
     assert first["related_cases"][second["case_id"]]["stage"] == "login_failure"
     link = first["related_cases"][second["case_id"]]
     assert link["hypothesis"] == "Brute_Force_After_Scan" and link["accounts"] == 3 and link["affected_asset"] == "db"
+    assert link["verified_count"] == 2 and link["diagnosis"] == "Brute_Force"
+    assert "L1" not in str(link) and second["related_cases"][first["case_id"]]["verified_count"] is None
     assert "login5" not in json.dumps(signals)
     assert second["related_cases"][first["case_id"]]["stage"] == "probe"
     assert set(jobs[0][0]["evidence_log_ids"]).isdisjoint(jobs[1][0]["evidence_log_ids"])
