@@ -79,7 +79,7 @@ def prepare(record, control):
         "run_mode": "evaluation", "evidence_log_ids": sorted(original | set(matched.values())),
         "alert_summary": (
             f"只读效果复核。来源 {source} 的限速起止时间为 {start.isoformat()} 至 {end.isoformat()}。"
-            f"请按目标资产地址查询 nginx_access，补查对照访客 {control}。"
+            f"请按来源和目标资产地址查询原始访问及关联网络记录，并用 nginx_access 补查对照访客 {control}。"
             "请逐一核对所给编号的原始访问、限速中和解除后两位访客的首页响应。"
             "将核对过的编号全部列入 evidence_log_ids。在 unknown_items 中明确写出一个判断和依据："
             "EFFECT_OK（生效且恢复）、EFFECT_ADJUST（存在异常）或 EFFECT_UNKNOWN（证据不足）。"

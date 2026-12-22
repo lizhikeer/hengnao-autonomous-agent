@@ -666,6 +666,7 @@ def evaluate_action(
     timeout_minutes: float = DEFAULT_APPROVAL_TIMEOUT_MINUTES,
     now: Optional[datetime] = None,
     authenticated: bool = False,
+    provisional: bool = False,
 ) -> Dict[str, Any]:
     """处置决策入口：先过 ABAC 网关，再按风险/自动执行标记流转状态。
 
@@ -711,6 +712,13 @@ def evaluate_action(
         # 网关已放行却取不到规则，说明策略在两次读盘之间变更；以"未知风险"转人工
         rule = {"risk": "unknown", "auto_execute": False}
 
+    if provisional:
+        # 先行处置不能升级为封禁，也不能绕开正常授权或放宽原有时长上限。
+        if (canonical != "rate_limit" or not authenticated or not os.getenv("SECLOG_OPA_BINARY")
+                or len(set(evidence)) < 5 or not _max_duration_minutes(canonical)):
+            return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:provisional_scope"}
+        context["duration_minutes"] = min(2, _max_duration_minutes(canonical))
+
     if "SECLOG_OPA_BINARY" in os.environ:
         from .opa_policy import permit
 
@@ -720,7 +728,7 @@ def evaluate_action(
 
     if rule["risk"] == _AUTO_EXECUTE_RISK and rule["auto_execute"]:
         moment = now or _now()
-        duration = _max_duration_minutes(canonical)
+        duration = context.get("duration_minutes", _max_duration_minutes(canonical))
         action_id = _new_action_id(moment)
         expires_at = _iso(moment + timedelta(minutes=duration)) if duration > 0 else ""
         record = _build_record(
@@ -737,6 +745,14 @@ def evaluate_action(
             max_duration_minutes=duration,
         )
         with approval_ledger.transaction(enforcement_log_path()) as db:
+            if provisional:
+                # 多个窗口同时触发同源限速时，检查和写入共用审批台账的写事务。
+                if any(
+                    row.get("target") == target and row.get("lifecycle") == EXECUTED and not row["expired"]
+                    for row in list_actions(now=moment)
+                ):
+                    return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:already_active"}
+                record["provisional"] = True
             append_enforcement_record(record)
             approval_ledger.track(db, record)
         return {

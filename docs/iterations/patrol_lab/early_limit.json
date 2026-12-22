@@ -1,0 +1,896 @@
+{
+  "scope": "loopback HTTP test",
+  "policy_probe": {
+    "states": [
+      "BLOCKED",
+      "BLOCKED",
+      "BLOCKED",
+      "EXECUTED",
+      "BLOCKED"
+    ],
+    "duration": 2,
+    "actions": 1
+  },
+  "trials": [
+    {
+      "case": {
+        "case": "INV-STREAM-4fa8e5cb8e09623952",
+        "started": "2026-12-22T05:41:49.362544+00:00",
+        "state": "needs_review",
+        "phase": null,
+        "initial": [
+          "LOG-20261222-0443",
+          "LOG-20261222-1210",
+          "LOG-20261222-2712",
+          "LOG-20261222-3276",
+          "LOG-20261222-5590",
+          "LOG-20261222-5792"
+        ],
+        "local_case": null,
+        "local_verified": null,
+        "local_evidence": null,
+        "action_id": "ACT-20261222054239-b4e2a6486f544415",
+        "status": "revoked",
+        "model": "Scan",
+        "verified": true,
+        "checked_at": "2026-12-22T05:42:39.365186+00:00",
+        "error": null,
+        "missing": 0,
+        "agreement": null,
+        "model_evidence": [
+          "LOG-20261222-0443",
+          "LOG-20261222-3276",
+          "LOG-20261222-1210",
+          "LOG-20261222-5792",
+          "LOG-20261222-5590",
+          "LOG-20261222-0582",
+          "LOG-20261222-2755",
+          "LOG-20261222-9827",
+          "LOG-20261222-2673",
+          "LOG-20261222-2712",
+          "LOG-20261222-2243",
+          "LOG-20261222-6804",
+          "LOG-20261222-6072",
+          "LOG-20261222-9088",
+          "LOG-20261222-4785"
+        ],
+        "supplement": null,
+        "candidate": "MEM-REVIEW-INV-STREAM-4fa8e5cb8e09623952",
+        "recovery": {
+          "passed": true,
+          "blocked": 2,
+          "control_ok": 18,
+          "recovery": {
+            "ended_at": "2026-12-22T06:12:39+00:00",
+            "deadline": "2026-12-22T06:17:39+00:00",
+            "target": {
+              "status": 200,
+              "at": "2026-12-22T06:12:44+00:00"
+            },
+            "control": {
+              "status": 200,
+              "at": "2026-12-22T06:12:44+00:00"
+            },
+            "state": "restored"
+          }
+        },
+        "effect": {
+          "case_id": "INV-STREAM-29854e64246642c5b1",
+          "verified": false,
+          "registry_verified": false,
+          "judgement": "EFFECT_UNKNOWN",
+          "evidence_log_ids": [],
+          "status": "manual_only",
+          "error": null,
+          "platform_code": null
+        }
+      },
+      "request_start": "2026-12-22T05:41:39.305351+00:00",
+      "status_codes": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "pcap": {
+        "pcap_sha256": "c753969bdc3b9d30c01b8080180199b2f007d88644f1eecdfba33a8112598de3",
+        "parser": "zeek_container",
+        "logs": {
+          "conn.log": {
+            "count": 5,
+            "sha256": "63d6c4a60832722dac0082beb3572feb0c85f34ae71584efc5d9e033f55639eb"
+          },
+          "http.log": {
+            "count": 5,
+            "sha256": "aac9ad514d536815b4201c9452bd1309683433c23678b9a15722e06dd7afa8a1"
+          }
+        }
+      },
+      "audit": [
+        {
+          "ts": "2026-12-22T05:42:39+00:00",
+          "case_id": "INV-STREAM-4fa8e5cb8e09623952",
+          "action_id": "ACT-20261222054239-b4e2a6486f544415",
+          "target": "127.0.0.18",
+          "event": "executed",
+          "action": "rate_limit",
+          "expires_at": "2026-12-22T06:12:39+00:00",
+          "provisional": null,
+          "evidence_log_ids": [
+            "LOG-20261222-0443",
+            "LOG-20261222-3276",
+            "LOG-20261222-1210",
+            "LOG-20261222-5792",
+            "LOG-20261222-5590",
+            "LOG-20261222-0582",
+            "LOG-20261222-2755",
+            "LOG-20261222-9827",
+            "LOG-20261222-2673",
+            "LOG-20261222-2712",
+            "LOG-20261222-2243",
+            "LOG-20261222-6804",
+            "LOG-20261222-6072",
+            "LOG-20261222-9088",
+            "LOG-20261222-4785"
+          ]
+        },
+        {
+          "ts": "2026-12-22T06:15:54+00:00",
+          "case_id": "INV-STREAM-4fa8e5cb8e09623952",
+          "action_id": "ACT-20261222054239-b4e2a6486f544415",
+          "target": "127.0.0.18",
+          "event": "revoked",
+          "action": "rate_limit",
+          "expires_at": "2026-12-22T06:12:39+00:00",
+          "provisional": null,
+          "evidence_log_ids": null
+        }
+      ],
+      "observations": [
+        {
+          "time": "2026-12-22T05:41:03.869745+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T05:42:39.984187+00:00",
+          "source": {
+            "status": 429,
+            "action_id": "ACT-20261222054239-b4e2a6486f544415"
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T06:12:30.265854+00:00",
+          "source": {
+            "status": 429,
+            "action_id": "ACT-20261222054239-b4e2a6486f544415"
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T06:12:44.512727+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T06:13:10.442804+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        }
+      ]
+    },
+    {
+      "case": {
+        "case": "INV-STREAM-1c6e53ff96dca4e334",
+        "started": "2026-12-22T05:44:30.621700+00:00",
+        "state": "needs_review",
+        "phase": null,
+        "initial": [
+          "LOG-20261222-2848",
+          "LOG-20261222-4226",
+          "LOG-20261222-4693",
+          "LOG-20261222-5031",
+          "LOG-20261222-9512"
+        ],
+        "local_case": "INV-STREAM-3b7f47dcfeb0462781",
+        "local_verified": true,
+        "local_evidence": [
+          "LOG-20261222-2848",
+          "LOG-20261222-4226",
+          "LOG-20261222-4693",
+          "LOG-20261222-5031",
+          "LOG-20261222-9512"
+        ],
+        "action_id": "ACT-20261222054431-917c663d3d8a4b76",
+        "status": "revoked",
+        "model": null,
+        "verified": false,
+        "checked_at": "2026-12-22T05:45:44.377057+00:00",
+        "error": "invalid_evidence",
+        "missing": 11,
+        "agreement": false,
+        "model_evidence": null,
+        "supplement": null,
+        "candidate": null,
+        "recovery": {
+          "passed": true,
+          "blocked": 2,
+          "control_ok": 2,
+          "recovery": {
+            "ended_at": "2026-12-22T05:46:31+00:00",
+            "deadline": "2026-12-22T05:51:31+00:00",
+            "target": {
+              "status": 200,
+              "at": "2026-12-22T05:46:36+00:00"
+            },
+            "control": {
+              "status": 200,
+              "at": "2026-12-22T05:46:36+00:00"
+            },
+            "state": "restored"
+          }
+        },
+        "effect": null
+      },
+      "request_start": "2026-12-22T05:44:23.358095+00:00",
+      "status_codes": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "pcap": {
+        "pcap_sha256": "6914933d5cef49bf1c491fa6f0d99f15dd296db3dca1136f0735dd288be58d9c",
+        "parser": "zeek_container",
+        "logs": {
+          "conn.log": {
+            "count": 5,
+            "sha256": "21f08594dcfdd5256d16168130897c2d87518fbfde7cb81ab45fb559680942bf"
+          },
+          "http.log": {
+            "count": 5,
+            "sha256": "ee3aa6ddd873f2d2a57164f36073e8ba2a14d42c34fea5389cdc24a6ae478b1e"
+          }
+        }
+      },
+      "audit": [
+        {
+          "ts": "2026-12-22T05:44:31+00:00",
+          "case_id": "INV-STREAM-3b7f47dcfeb0462781",
+          "action_id": "ACT-20261222054431-917c663d3d8a4b76",
+          "target": "127.0.0.19",
+          "event": "executed",
+          "action": "rate_limit",
+          "expires_at": "2026-12-22T05:46:31+00:00",
+          "provisional": true,
+          "evidence_log_ids": [
+            "LOG-20261222-2848",
+            "LOG-20261222-4226",
+            "LOG-20261222-4693",
+            "LOG-20261222-5031",
+            "LOG-20261222-9512"
+          ]
+        },
+        {
+          "ts": "2026-12-22T05:50:54+00:00",
+          "case_id": "INV-STREAM-3b7f47dcfeb0462781",
+          "action_id": "ACT-20261222054431-917c663d3d8a4b76",
+          "target": "127.0.0.19",
+          "event": "revoked",
+          "action": "rate_limit",
+          "expires_at": "2026-12-22T05:46:31+00:00",
+          "provisional": null,
+          "evidence_log_ids": null
+        }
+      ],
+      "observations": [
+        {
+          "time": "2026-12-22T05:43:47.057312+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T05:44:32.106084+00:00",
+          "source": {
+            "status": 429,
+            "action_id": "ACT-20261222054431-917c663d3d8a4b76"
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T05:46:22.198840+00:00",
+          "source": {
+            "status": 429,
+            "action_id": "ACT-20261222054431-917c663d3d8a4b76"
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T05:46:36.268985+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T05:47:02.332114+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        }
+      ],
+      "before_model_reply": {
+        "state": "investigating",
+        "status": "executed",
+        "local_verified": true,
+        "model_verified": null,
+        "action_id": "ACT-20261222054431-917c663d3d8a4b76"
+      }
+    },
+    {
+      "case": {
+        "case": "INV-STREAM-4ebd7b15b5dfedf3fe",
+        "started": "2026-12-22T05:47:39.566101+00:00",
+        "state": "needs_review",
+        "phase": null,
+        "initial": [
+          "LOG-20261222-5347",
+          "LOG-20261222-6736",
+          "LOG-20261222-7721",
+          "LOG-20261222-9695",
+          "LOG-20261222-9702"
+        ],
+        "local_case": "INV-STREAM-96130ffac16943e0bf",
+        "local_verified": true,
+        "local_evidence": [
+          "LOG-20261222-5347",
+          "LOG-20261222-6736",
+          "LOG-20261222-7721",
+          "LOG-20261222-9695",
+          "LOG-20261222-9702"
+        ],
+        "action_id": "ACT-20261222054739-fc7e11f88a094457",
+        "status": "revoked",
+        "model": "Scan",
+        "verified": true,
+        "checked_at": "2026-12-22T05:49:12.618939+00:00",
+        "error": null,
+        "missing": 0,
+        "agreement": true,
+        "model_evidence": [
+          "LOG-20261222-9695",
+          "LOG-20261222-9702",
+          "LOG-20261222-7721",
+          "LOG-20261222-5347",
+          "LOG-20261222-6736",
+          "LOG-20261222-4607",
+          "LOG-20261222-7774",
+          "LOG-20261222-9958",
+          "LOG-20261222-3592",
+          "LOG-20261222-0142",
+          "LOG-20261222-0463",
+          "LOG-20261222-3787",
+          "LOG-20261222-5700",
+          "LOG-20261222-4419",
+          "LOG-20261222-7093",
+          "LOG-20261222-4786"
+        ],
+        "supplement": [
+          "LOG-20261222-0142",
+          "LOG-20261222-0463",
+          "LOG-20261222-3592",
+          "LOG-20261222-3787",
+          "LOG-20261222-4419",
+          "LOG-20261222-4607",
+          "LOG-20261222-5700",
+          "LOG-20261222-7093",
+          "LOG-20261222-7774",
+          "LOG-20261222-9958",
+          "LOG-20261222-4786"
+        ],
+        "candidate": "MEM-REVIEW-INV-STREAM-4ebd7b15b5dfedf3fe",
+        "recovery": {
+          "passed": true,
+          "blocked": 2,
+          "control_ok": 2,
+          "recovery": {
+            "ended_at": "2026-12-22T05:49:39+00:00",
+            "deadline": "2026-12-22T05:54:39+00:00",
+            "target": {
+              "status": 200,
+              "at": "2026-12-22T05:49:43+00:00"
+            },
+            "control": {
+              "status": 200,
+              "at": "2026-12-22T05:49:43+00:00"
+            },
+            "state": "restored"
+          }
+        },
+        "effect": {
+          "case_id": "INV-STREAM-0bb26dc1246e4a2596",
+          "verified": true,
+          "registry_verified": true,
+          "judgement": "EFFECT_OK",
+          "evidence_log_ids": [
+            "LOG-20261222-1223",
+            "LOG-20261222-4154",
+            "LOG-20261222-4786",
+            "LOG-20261222-4905",
+            "LOG-20261222-5187",
+            "LOG-20261222-5347",
+            "LOG-20261222-6736",
+            "LOG-20261222-7167",
+            "LOG-20261222-7703",
+            "LOG-20261222-7721",
+            "LOG-20261222-7809",
+            "LOG-20261222-9449",
+            "LOG-20261222-9630",
+            "LOG-20261222-9695",
+            "LOG-20261222-9702"
+          ],
+          "status": "effective",
+          "error": null,
+          "platform_code": null
+        }
+      },
+      "request_start": "2026-12-22T05:47:30.460251+00:00",
+      "status_codes": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "pcap": {
+        "pcap_sha256": "7b5912e780a7f02db61327ffd95d20f392bc55cb4994ccfdee1f3114fdcc136a",
+        "parser": "zeek_container",
+        "logs": {
+          "conn.log": {
+            "count": 5,
+            "sha256": "7ceb051247b8004e9d28e74091f3a5171df9873bf56ebb3797b66aadcfa456a5"
+          },
+          "http.log": {
+            "count": 5,
+            "sha256": "aaca705e63dd6060f8046cf7fcbf76bb1a3c0132ca0f8e4fecd159941458c642"
+          }
+        }
+      },
+      "audit": [
+        {
+          "ts": "2026-12-22T05:47:39+00:00",
+          "case_id": "INV-STREAM-96130ffac16943e0bf",
+          "action_id": "ACT-20261222054739-fc7e11f88a094457",
+          "target": "127.0.0.20",
+          "event": "executed",
+          "action": "rate_limit",
+          "expires_at": "2026-12-22T05:49:39+00:00",
+          "provisional": true,
+          "evidence_log_ids": [
+            "LOG-20261222-5347",
+            "LOG-20261222-6736",
+            "LOG-20261222-7721",
+            "LOG-20261222-9695",
+            "LOG-20261222-9702"
+          ]
+        },
+        {
+          "ts": "2026-12-22T05:50:54+00:00",
+          "case_id": "INV-STREAM-96130ffac16943e0bf",
+          "action_id": "ACT-20261222054739-fc7e11f88a094457",
+          "target": "127.0.0.20",
+          "event": "revoked",
+          "action": "rate_limit",
+          "expires_at": "2026-12-22T05:49:39+00:00",
+          "provisional": null,
+          "evidence_log_ids": null
+        }
+      ],
+      "observations": [
+        {
+          "time": "2026-12-22T05:46:54.816674+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T05:47:43.608483+00:00",
+          "source": {
+            "status": 429,
+            "action_id": "ACT-20261222054739-fc7e11f88a094457"
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T05:49:29.710833+00:00",
+          "source": {
+            "status": 429,
+            "action_id": "ACT-20261222054739-fc7e11f88a094457"
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T05:49:43.901916+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T05:50:10.050728+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        }
+      ],
+      "before_model_reply": {
+        "state": "investigating",
+        "status": "executed",
+        "local_verified": true,
+        "model_verified": null,
+        "action_id": "ACT-20261222054739-fc7e11f88a094457"
+      }
+    },
+    {
+      "case": {
+        "case": "INV-STREAM-64320165b0cc09bea4",
+        "started": "2026-12-22T06:18:45.287568+00:00",
+        "state": "needs_review",
+        "phase": null,
+        "initial": [
+          "LOG-20261222-1113",
+          "LOG-20261222-2230",
+          "LOG-20261222-2434",
+          "LOG-20261222-4420",
+          "LOG-20261222-6835"
+        ],
+        "local_case": "INV-STREAM-64ee8053e5d94275b7",
+        "local_verified": true,
+        "local_evidence": [
+          "LOG-20261222-1113",
+          "LOG-20261222-2230",
+          "LOG-20261222-2434",
+          "LOG-20261222-4420",
+          "LOG-20261222-6835"
+        ],
+        "action_id": "ACT-20261222061845-3d12c43d83f4480e",
+        "status": "revoked",
+        "model": "Scan",
+        "verified": true,
+        "checked_at": "2026-12-22T06:20:48.446256+00:00",
+        "error": null,
+        "missing": 0,
+        "agreement": true,
+        "model_evidence": [
+          "LOG-20261222-2434",
+          "LOG-20261222-4420",
+          "LOG-20261222-1113",
+          "LOG-20261222-2230",
+          "LOG-20261222-6835",
+          "LOG-20261222-7391",
+          "LOG-20261222-3389",
+          "LOG-20261222-9870",
+          "LOG-20261222-2261",
+          "LOG-20261222-0955",
+          "LOG-20261222-7358",
+          "LOG-20261222-4509",
+          "LOG-20261222-4851",
+          "LOG-20261222-2141",
+          "LOG-20261222-9986"
+        ],
+        "supplement": [
+          "LOG-20261222-0955",
+          "LOG-20261222-2141",
+          "LOG-20261222-2261",
+          "LOG-20261222-3389",
+          "LOG-20261222-4509",
+          "LOG-20261222-4851",
+          "LOG-20261222-7358",
+          "LOG-20261222-7391",
+          "LOG-20261222-9870",
+          "LOG-20261222-9986"
+        ],
+        "candidate": "MEM-REVIEW-INV-STREAM-64320165b0cc09bea4",
+        "recovery": {
+          "passed": true,
+          "blocked": 2,
+          "control_ok": 2,
+          "recovery": {
+            "ended_at": "2026-12-22T06:20:45+00:00",
+            "deadline": "2026-12-22T06:25:45+00:00",
+            "target": {
+              "status": 200,
+              "at": "2026-12-22T06:20:50+00:00"
+            },
+            "control": {
+              "status": 200,
+              "at": "2026-12-22T06:20:50+00:00"
+            },
+            "state": "restored"
+          }
+        },
+        "effect": {
+          "case_id": "INV-STREAM-9ace4b84a4f84e1289",
+          "verified": true,
+          "registry_verified": true,
+          "judgement": "EFFECT_OK",
+          "evidence_log_ids": [
+            "LOG-20261222-0509",
+            "LOG-20261222-0701",
+            "LOG-20261222-0955",
+            "LOG-20261222-1113",
+            "LOG-20261222-2141",
+            "LOG-20261222-2230",
+            "LOG-20261222-2261",
+            "LOG-20261222-2434",
+            "LOG-20261222-3311",
+            "LOG-20261222-3341",
+            "LOG-20261222-3389",
+            "LOG-20261222-4065",
+            "LOG-20261222-4114",
+            "LOG-20261222-4420",
+            "LOG-20261222-4509",
+            "LOG-20261222-4851",
+            "LOG-20261222-5419",
+            "LOG-20261222-6835",
+            "LOG-20261222-7358",
+            "LOG-20261222-7391",
+            "LOG-20261222-7937",
+            "LOG-20261222-9346",
+            "LOG-20261222-9870",
+            "LOG-20261222-9986"
+          ],
+          "status": "effective",
+          "error": null,
+          "platform_code": null
+        }
+      },
+      "request_start": "2026-12-22T06:18:41.102275+00:00",
+      "status_codes": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "pcap": {
+        "pcap_sha256": "557d7ec7e211af4a857dd139e781335428223b08cf06cfa23dcbf8e4283b3795",
+        "parser": "zeek_container",
+        "logs": {
+          "conn.log": {
+            "count": 5,
+            "sha256": "5032ec48aaad75eb8f161ddbfe665c7f9f8af66764a56e89c40d26c1a786dc11"
+          },
+          "http.log": {
+            "count": 5,
+            "sha256": "aae3b9ea37c40484fce3669d6eaa9f39c6747b0e3bd541af62041abb8aeb1141"
+          }
+        }
+      },
+      "audit": [
+        {
+          "ts": "2026-12-22T06:18:45+00:00",
+          "case_id": "INV-STREAM-64ee8053e5d94275b7",
+          "action_id": "ACT-20261222061845-3d12c43d83f4480e",
+          "target": "127.0.0.21",
+          "event": "executed",
+          "action": "rate_limit",
+          "expires_at": "2026-12-22T06:20:45+00:00",
+          "provisional": true,
+          "evidence_log_ids": [
+            "LOG-20261222-1113",
+            "LOG-20261222-2230",
+            "LOG-20261222-2434",
+            "LOG-20261222-4420",
+            "LOG-20261222-6835"
+          ]
+        },
+        {
+          "ts": "2026-12-22T06:22:59+00:00",
+          "case_id": "INV-STREAM-64ee8053e5d94275b7",
+          "action_id": "ACT-20261222061845-3d12c43d83f4480e",
+          "target": "127.0.0.21",
+          "event": "revoked",
+          "action": "rate_limit",
+          "expires_at": "2026-12-22T06:20:45+00:00",
+          "provisional": null,
+          "evidence_log_ids": null
+        }
+      ],
+      "observations": [
+        {
+          "time": "2026-12-22T06:17:46.898029+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T06:18:47.902501+00:00",
+          "source": {
+            "status": 429,
+            "action_id": "ACT-20261222061845-3d12c43d83f4480e"
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T06:20:36.092279+00:00",
+          "source": {
+            "status": 429,
+            "action_id": "ACT-20261222061845-3d12c43d83f4480e"
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T06:20:50.218042+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        },
+        {
+          "time": "2026-12-22T06:21:16.355672+00:00",
+          "source": {
+            "status": 200,
+            "action_id": null
+          },
+          "control": {
+            "status": 200,
+            "action_id": null
+          }
+        }
+      ],
+      "before_model_reply": {
+        "state": "investigating",
+        "status": "executed",
+        "local_verified": true,
+        "model_verified": null,
+        "action_id": "ACT-20261222061845-3d12c43d83f4480e"
+      }
+    }
+  ],
+  "deduplication": {
+    "original": "INV-STREAM-4fa8e5cb8e09623952",
+    "duplicate": "INV-STREAM-9f4157dc4e595fc255",
+    "remaining": [
+      "LOG-20261222-9827"
+    ],
+    "original_status": "invalid_evidence",
+    "skip_duplicate": true,
+    "skip_new": false
+  },
+  "ingestion_repair": {
+    "before": {
+      "parsed_keys": 128,
+      "raw_keys": 128,
+      "verified": 127
+    },
+    "missing": {
+      "raw_offset": 116,
+      "parsed_offset": 116,
+      "source": "127.0.0.21",
+      "event_time": "2026-12-22T06:18:41Z",
+      "trace": "STREAM-24e04f66c2b3ccea76b8a68a"
+    },
+    "after_restore": {
+      "parsed_keys": 128,
+      "raw_keys": 128,
+      "verified": 128,
+      "missing": []
+    },
+    "after_new_visit": {
+      "parsed_keys": 129,
+      "raw_keys": 129,
+      "verified": 129,
+      "missing": []
+    },
+    "evidence": [
+      {
+        "log_id": "LOG-20261222-0049",
+        "trace_id": "LAB-TARGET",
+        "log_source": "nginx_access",
+        "timestamp": "2026-12-22 06:18:47.000",
+        "status_code": 429,
+        "src_ip": "127.0.0.21"
+      },
+      {
+        "log_id": "LOG-20261222-0057",
+        "trace_id": "STREAM-24e04f66c2b3ccea76b8a68a",
+        "log_source": "zeek_conn",
+        "timestamp": "2026-12-22 06:18:41.000",
+        "status_code": null,
+        "src_ip": "127.0.0.21"
+      },
+      {
+        "log_id": "LOG-20261222-2517",
+        "trace_id": "STREAM-45d389a21568f7ea5aab7f76",
+        "log_source": "nginx_access",
+        "timestamp": "2026-12-22 06:24:40.000",
+        "status_code": 200,
+        "src_ip": "127.0.0.17"
+      }
+    ]
+  }
+}

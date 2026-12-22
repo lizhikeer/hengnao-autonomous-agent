@@ -53,14 +53,16 @@ def sample(folder):
     return visits
 
 
-def run(folder=None):
+def run(folder=None, *, live_log=None):
     # 仅允许独立容器的回环接口，服务绑定该接口上的演练资产别名，无宿主机端口映射。
     if {name for _, name in socket.if_nameindex()} != {"lo"}:
         raise RuntimeError("需要独立断网容器")
+    if live_log and (not folder or not live_log.is_file()):
+        raise ValueError("直接采集需要已挂载的演练访问日志和独立抓包目录")
     if folder and any((folder / name).exists() for name in ("site.pcap", "access.log")):
         raise ValueError("请使用新的采集目录")
     app = lab_target.TargetApp(
-        access_log=folder / "access.log" if folder else None, missing_prefix="/fictional/",
+        access_log=live_log or (folder / "access.log" if folder else None), missing_prefix="/fictional/",
     )
     with make_server(HOST, PORT, app=app, proxy_protocol=False) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -76,4 +78,8 @@ def run(folder=None):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--capture", type=Path)
-    print(json.dumps(run(cli.parse_args().capture)))
+    cli.add_argument("--live-log", type=Path, help="靶机专用的 Filebeat 输入文件，保留已有内容")
+    cli.add_argument("--client", choices=("14", "18", "19", "20", "21"), default="14", help="断网演练使用的回环来源尾号")
+    args = cli.parse_args()
+    SOURCE = "127.0.0." + args.client
+    print(json.dumps(run(args.capture, live_log=args.live_log)))

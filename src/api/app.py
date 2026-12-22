@@ -276,6 +276,7 @@ def _request_response_enforced(req: RequestResponseRequest, *, authenticated=Fal
         evidence_log_ids=req.evidence_log_ids,
         case_id=req.case_id,
         authenticated=authenticated,
+        provisional=req.provisional,
     )
     state = result.get("status")
     payload = {
@@ -591,6 +592,11 @@ def query_logs(req: QueryLogsRequest):
             row.log_id: row.capture_id for row in validated_items
             if row.capture_id and row.log_source in {"zeek_conn", "zeek_http", "zeek_dns"}
         },
+        web_misses={
+            row.log_id: (row.timestamp, row.uri_or_target.partition("?")[0])
+            for row in validated_items if row.log_source == "nginx_access" and row.status_code == 404
+            and row.uri_or_target and row.trace_id.startswith("STREAM-")
+        },
         facts={
             row.log_id: (row.asset_id, tuple(ip for ip in (row.src_ip, row.dest_ip) if ip), row.user)
             for row in validated_items
@@ -640,11 +646,29 @@ def query_logs(req: QueryLogsRequest):
     description=(
         "整合 get_user_profile 与 get_asset_context 两类上下文："
         "判断一次登录是否偏离该账号的历史行为，以及受害资产的重要等级与是否处于维护窗口。"
-        "user 与 asset_id 至少填一项；查不到时返回 200 且 total=0（不是错误）。"
+        "指定账号或资产，或通过 case_id 与 login_log_id 补查本案登录历史。"
     ),
     tags=["调查工具"],
 )
 def get_context(req: GetContextRequest):
+    history = None
+    if req.login_log_id:
+        case = req.case_id or ""
+        entry = next((e for e in registry.snapshot(case_id=case) if e.log_id == req.login_log_id), None)
+        if (not case.startswith("INV-STREAM-") or not entry or not entry.user or not entry.asset_id
+                or entry.asset_id == "unknown" or entry.query_params.get("data_source") != "clickhouse"
+                or req.user not in (None, entry.user) or req.asset_id not in (None, entry.asset_id)):
+            return _error(HTTP_422, "invalid_params", "请先在本次流式调查中查到对应账号和资产的登录日志", {})
+        try:
+            source = _log_source()
+            if source.name != "clickhouse":
+                return _error(HTTP_503, "backend_unavailable", "登录画像需要 ClickHouse", {})
+            history = source.login_history(entry)
+        except (datasource.BackendUnavailable, ValueError):
+            return _error(HTTP_503, "backend_unavailable", "登录历史暂不可用", {})
+        if not history:
+            return _error(HTTP_422, "invalid_params", "无法核对该登录记录", {})
+        req = req.model_copy(update={"user": entry.user, "asset_id": entry.asset_id, "at_time": history["event_time"]})
     if not req.user and not req.asset_id:
         return _error(
             HTTP_422,
@@ -670,10 +694,13 @@ def get_context(req: GetContextRequest):
             {"backend": "asset_context", "reason": exc.reason, "backend_available": False, **exc.details},
         )
 
-    found = sum(1 for x in (profile, context) if x)
+    found = sum(1 for x in (profile, context, history) if x)
     notes: list[str] = []
+    if history and history["sample_days"] < 3:
+        notes.append("历史成功登录不足三个自然日，仅供核对，不能据此认定异常")
     if req.user and profile is None:
-        notes.append(f"账号 {req.user} 不在资产上下文中（已配置账号：{', '.join(entities['users'])}）")
+        notes.append("未查到该账号的授权配置" if history else
+                     f"账号 {req.user} 不在资产上下文中（已配置账号：{', '.join(entities['users'])}）")
     if req.asset_id and context is None:
         notes.append(
             f"资产 {req.asset_id} 未登记（已配置资产/IP：{', '.join(entities['assets'] + entities['hosts'])}）"
@@ -694,6 +721,7 @@ def get_context(req: GetContextRequest):
         ),
         user_profile=profile,
         asset_context=context,
+        login_history=history,
     )
 
 

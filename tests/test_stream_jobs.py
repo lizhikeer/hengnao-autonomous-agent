@@ -48,8 +48,11 @@ def test_expiring_rows_do_not_reopen_subset_or_hide_new_evidence(tmp_path):
                    [{**row, "log_id": value} for value in ids], job={"input": seed, "phase": "running"})
     remaining = {**seed, "evidence_log_ids": ids[2:]}
     assert stream.covered_by_previous(tmp_path, remaining)
-    queue.complete(tmp_path, case, {"case_id": case, "input": seed, "status": "needs_review", "registry_verified": True})
+    extra = "LOG-20261222-9827"
+    queue.complete(tmp_path, case, {"case_id": case, "input": seed, "status": "needs_review", "registry_verified": True,
+                                    "result": {"evidence_log_ids": [*ids, extra]}})
     assert stream.covered_by_previous(tmp_path, remaining)
+    assert stream.covered_by_previous(tmp_path, {**seed, "evidence_log_ids": [extra]})
     for fields in ({"src_ip": "192.0.2.3"}, {"asset_id": "other"},
                    {"evidence_log_ids": [*ids[2:], "LOG-20261222-0009"]}):
         assert not stream.covered_by_previous(tmp_path, {**remaining, **fields})

@@ -122,3 +122,23 @@ def test_scanning_trigger_includes_full_window():
     (seed, _), = stream_watch.cases(rows)
     assert len(seed["evidence_log_ids"]) == 5
     assert "5个不同路径" in seed["alert_summary"]
+
+
+def test_legacy_import_cannot_replace_stream_evidence():
+    from scripts import ingest_clickhouse as ingest
+
+    calls = []
+
+    def conflict(env, sql):
+        calls.append(sql)
+        return "LOG-20261222-0049\n"
+
+    rows = [{"log_id": "LOG-20261222-0049"}, {"log_id": "LOG-20261222-0050"}]
+    with pytest.raises(RuntimeError, match="流式证据冲突"):
+        ingest.replace_batch({}, "log_ai.full_chain_logs", rows, query=conflict)
+    assert len(calls) == 1 and calls[0].startswith("SELECT log_id")
+    assert "startsWith(trace_id,'STREAM-')" in calls[0] and "startsWith(source_file,'stream/')" in calls[0]
+    calls.clear()
+    ingest.replace_batch({}, "log_ai.full_chain_logs", rows, query=lambda env, sql: calls.append(sql) or "")
+    assert [sql.split()[0] for sql in calls] == ["SELECT", "ALTER", "INSERT"]
+    assert "AND NOT (startsWith(trace_id,'STREAM-')" in calls[1]

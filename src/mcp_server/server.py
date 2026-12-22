@@ -126,7 +126,9 @@ def seclog_query_logs(
     name="seclog_get_context",
     description=(
         "查询目标账号的行为基线（活跃时段、常用源 IP、账号类型）"
-        "与目标资产的上下文（重要性等级、维护窗口、是否白名单）。user 与 asset_id 至少填一项。"
+        "与目标资产的上下文（重要性等级、维护窗口、是否白名单）。可提供 user 或 asset_id。"
+        "流式调查查到认证日志后，传 case_id 和 login_log_id，用该次登录的时间核对前 30 个完整 UTC 日"
+        "的成功次数、来源、时段与此前 24 小时的失败次数。历史统计不代表授权。"
         "asset_id 也可填资产 IP。at_time 填被调查日志的时间，用于判断是否落在维护窗口内。"
     ),
 )
@@ -134,9 +136,12 @@ def seclog_get_context(
     user: Optional[str] = None,
     asset_id: Optional[str] = None,
     at_time: Optional[str] = None,
+    case_id: str | None = None,
+    login_log_id: str | None = None,
 ) -> dict[str, Any]:
     return _unwrap(
-        api_app.get_context(GetContextRequest(user=user, asset_id=asset_id, at_time=at_time))
+        api_app.get_context(GetContextRequest(user=user, asset_id=asset_id, at_time=at_time,
+                                             case_id=case_id, login_log_id=login_log_id))
     )
 
 

@@ -105,10 +105,15 @@ def proposal(seed, verdict, rows, *, now):
     }, None
 
 
-def submit(folder, seed, verdict, rows):
+def submit(folder, seed, verdict, rows, *, provisional=False):
     body, reason = proposal(seed, verdict, rows, now=datetime.now(UTC))
     if reason:
         return {"status": reason}
+    if provisional:
+        if body["action"] != "rate_limit":
+            return {"status": "requires_review"}
+        body["provisional"] = True
+        body["reason"] = "本地调查已核对多路径探测，先行限速不超过两分钟，恒脑继续独立复查。"
     token = os.getenv("SECLOG_RESPONSE_SUBMIT_TOKEN", "")
     if not token:
         return {"status": "unconfigured"}
@@ -118,7 +123,7 @@ def submit(folder, seed, verdict, rows):
         return json.loads(path.read_text(encoding="utf-8"))
     try:
         with path.open("x", encoding="utf-8") as handle:
-            json.dump({"status": "unknown"}, handle)
+            json.dump({"status": "unknown", **({"local_case_id": seed["case_id"]} if provisional else {})}, handle)
             handle.flush()
             os.fsync(handle.fileno())
     except FileExistsError:
@@ -132,6 +137,8 @@ def submit(folder, seed, verdict, rows):
     elif response.get("status") in {"blocked_by_policy", "rejected"}:
         receipt = {"status": response["status"]}
     receipt["action"] = body["action"]
+    if provisional:
+        receipt["local_case_id"] = seed["case_id"]
     write(path, receipt)
     return receipt
 
@@ -149,7 +156,7 @@ def refresh(record):
     token = os.getenv("SECLOG_RESPONSE_SUBMIT_TOKEN")
     if not token:
         return False
-    body = {"case_id": record["case_id"], "action_id": current.get("action_id"),
+    body = {"case_id": current.get("local_case_id") or record["case_id"], "action_id": current.get("action_id"),
             "approval_id": current.get("approval_id")}
     latest = call_api("response_receipt", body, token=token)
     if latest.get("status") == "rejected" and current["status"] == "approval_required":

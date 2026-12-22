@@ -73,7 +73,7 @@ def investigations(*, stream=False):
         item = dict(row)
         result = json.loads(item.pop("result") or "{}")
         model = (result.get("result") if stream else (result.get("hengnao") or {}).get("result")) or {}
-        disposition = result.get("disposition") or {}
+        disposition = result.get("disposition") or result.get("early") or {}
         local = result.get("local_review") or {}
         effect = checks.get(item["case_id"]) or result.get("effect_review") or {}
         item.update(
@@ -85,6 +85,9 @@ def investigations(*, stream=False):
             effect_judgement=effect.get("judgement"), effect_evidence=effect.get("evidence_log_ids", []),
             recommendation=model.get("recommended_action"),
             disposition=disposition.get("status"),
+            local_action_case=disposition.get("local_case_id"),
+            early_agreement=result.get("early_agreement") if result.get("registry_verified") else None,
+            supplemental_ids=result.get("supplemental_ids", []),
             approval_id=disposition.get("approval_id"),
             action=disposition.get("action"),
             stream_error=result.get("error") if stream else None,

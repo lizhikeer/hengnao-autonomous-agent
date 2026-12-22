@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 from collections import defaultdict
@@ -30,14 +31,22 @@ ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
 
 
-def recent(query):
+def recent(query, *, references=None):
     # 按入库时刻筛选，保留离线采集时间用于模型调查。排除回放和独立靶机数据。
+    condition = "ingest_time >= now() - INTERVAL 30 MINUTE"
+    if references is not None:
+        # 取证时间窗与轮询窗口不同，补查只读取本次明确引用的编号。
+        if not 1 <= len(references) <= 200 or not all(
+            re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", value) for value in references
+        ):
+            return []
+        condition = "log_id IN (" + ",".join(f"'{key}'" for key in sorted(references)) + ")"
     rows = query(
         "SELECT * EXCEPT(ingest_time,source_file,raw_log,user_name,timestamp),user_name AS user,"
         "extract(source_file,'/pcap/([a-f0-9]{64})$') AS capture_id,"
         "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
         "FROM log_ai.full_chain_logs WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
-        "AND ingest_time >= now() - INTERVAL 30 MINUTE ORDER BY timestamp,log_id "
+        f"AND {condition} ORDER BY timestamp,log_id "
         "SETTINGS output_format_json_quote_64bit_integers=0 FORMAT JSONEachRow"
     )
     return [json.loads(line) for line in rows.splitlines()]
@@ -141,6 +150,8 @@ def cases(rows, *, history=()):
             if profile:
                 seed["profile_deviations"] = ["new_source_ip", "outside_active_hours"]
                 seed["profile_only"] = not any(watch.is_high_suspicion(clue) and not _profile_signal(clue) for clue in clues)
+            if any(r["log_source"] == "auth_log" and r["log_id"] in ids for r in related):
+                context += "查询认证日志后，使用本案 case_id 和登录记录的 login_log_id 调用 get_context 核对历史行为。"
             seed["alert_summary"] = (
                 "该资产出现异常活动。请按证据编号核对访问、认证、网络日志与授权。"
                 "公网地址已按网段脱敏，同网段记录未必来自同一主体。" + context
@@ -183,7 +194,70 @@ def _context(kb, seed, rows):
         seed["alert_summary"] += " memory 中的历史案例已经审核，仅供选择查证步骤。请核对适用条件，结论须引用本次查询日志。"
 
 
-def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
+def _early_check(seed, records, folder, attempt):
+    """独立会话先查证。只有请求已提交时才占用处置单，拒收重试沿用已存回执。"""
+    receipt = folder / "disposition.json"
+    local = folder / "local_review.json"
+    if not receipt.exists() and attempt == 1:
+        try:
+            if not stream_investigation.early_candidate(seed, records):
+                return None, None
+            review = stream_investigation.examine(seed, records, for_response=True)
+            verdict = review.pop("proposal", None)
+            write(local, review)
+            if verdict:
+                # 不向恒脑的调查编号登记本地查到的证据。执行端按本地会话校验和追踪。
+                local_seed = {**seed, "case_id": review["case_id"]}
+                evidence = [r for r in records if r["log_id"] in verdict["evidence_log_ids"]]
+                if stream_investigation.early_candidate(seed, records):
+                    stream_response.submit(folder, local_seed, verdict, evidence, provisional=True)
+        except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
+            print(seed["case_id"], "local_check_error", type(exc).__name__, flush=True)
+    review = json.loads(local.read_text(encoding="utf-8")) if local.exists() else None
+    if not receipt.exists():
+        return review, None
+    try:
+        action = json.loads(receipt.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        action = {"status": "unknown"}
+    return review, action
+
+
+def _restore_action(folder, record):
+    """模型调用中断时仍保留已经执行的处置单，后续继续核对到期和恢复状态。"""
+    receipt = folder / "disposition.json"
+    if not receipt.exists():
+        return
+    try:
+        record["input"] = json.loads((folder / "seed.json").read_text(encoding="utf-8"))
+        action = json.loads(receipt.read_text(encoding="utf-8"))
+        record["disposition"] = action
+        if action.get("status") == "executed":
+            record["action"] = action
+    except (ValueError, OSError, AttributeError):
+        record["disposition"] = {"status": "unknown"}
+
+
+def _supplement(seed, relevant, result, query):
+    """补查模型调用期间才入库的同源日志。仅核对已引用编号，恒脑仍须独立登记这些证据。"""
+    ids = result.get("evidence_log_ids") or []
+    if query is None or not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+        return []
+    missing = set(ids) - {r["log_id"] for r in relevant}
+    if not missing:
+        return []
+    start, end = (datetime.fromisoformat(seed[k]) for k in ("time_start", "time_end"))
+    try:
+        return [
+            row for row in recent(query, references=missing)
+            if row["log_id"] in missing and row["asset_id"] == seed["asset_id"] and row["src_ip"] == seed["src_ip"]
+            and start <= datetime.fromisoformat(row["timestamp"]) <= end
+        ]
+    except (OSError, RuntimeError, ValueError, KeyError):
+        return []
+
+
+def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, query=None):
     case = seed["case_id"]
     folder = directory / case
     folder.mkdir(exist_ok=True)
@@ -194,6 +268,15 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
     if kb is not None:
         _context(kb, seed, records)
     write(folder / "seed.json", seed)
+    local, early = _early_check(seed, records, folder, attempt)
+    if early:
+        with queue.connect(directory) as db:
+            db.execute(
+                """UPDATE investigations SET action_id=?,updated=?,result=json_set(
+                   coalesce(result,'{}'),'$.early',json(?),'$.local_review',json(?))
+                   WHERE case_id=? AND state='investigating'""",
+                (early.get("action_id"), time.time(), json.dumps(early), json.dumps(local), case),
+            )
     response = watch.post_to_hengnao(seed, config)
     # 平台明确未受理才重试。服务超时、结论不确定和证据冲突不重复请求或自动处置。
     code = response.get("code")
@@ -204,6 +287,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
         return {
             "phase": "cooldown", "input": seed, "attempts": attempt, "platform_code": code,
             "retry_at": time.time() + 30 * 2 ** (attempt - 1),
+            "early": early, "local_review": local,
         }
     result = response.get("result", {})
     start, end = (datetime.fromisoformat(seed[key]) for key in ("time_start", "time_end"))
@@ -211,6 +295,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
         r for r in records if start <= datetime.fromisoformat(r["timestamp"]) <= end
         and (not seed.get("patrol") or r["src_ip"] == seed["src_ip"])
     ]
+    supplemental = _supplement(seed, relevant, result, query)
+    relevant.extend(supplemental)
     known = [r["log_id"] for r in relevant]
     check = verify_triage(result, evidence_log_ids=known, case_id=case)
     in_scope = (
@@ -226,15 +312,28 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
         "input": seed, "case_id": case, "status": "needs_review", "checked_at": time.time(),
         "attempts": attempt, "platform_code": code,
         "result": result if verified else None, "registry_verified": verified,
+        "supplemental_ids": [r["log_id"] for r in supplemental] if verified else [],
         "error": None if verified else response.get("error", "unregistered" if in_scope else "invalid_evidence"),
         "out_of_scope_count": len(set(result.get("evidence_log_ids", [])) - set(known)),
     }
-    if response.get("status") == "failed":
+    if local:
+        record["local_review"] = local
+    if early:
+        record["disposition"] = early
+        if early["status"] == "executed":
+            record["action"] = early
+            record["early_agreement"] = None if not verified else (
+                result["attack_type"] == "Scan" and result["is_malicious"] is True
+                and result["attacker_ip"] == seed["src_ip"] and result["recommended_action"] == "rate_limit"
+                and result["requires_human_approval"] is False
+            )
+    elif response.get("status") == "failed":
         record["disposition"] = {"status": "manual_only"}
-        try:
-            record["local_review"] = stream_investigation.examine(seed, relevant)
-        except (OSError, RuntimeError, TypeError, KeyError, ValueError):
-            record["local_review"] = {"verified": False, "failures": ["local_investigation"]}
+        if not local:
+            try:
+                record["local_review"] = stream_investigation.examine(seed, relevant)
+            except (OSError, RuntimeError, TypeError, KeyError, ValueError):
+                record["local_review"] = {"verified": False, "failures": ["local_investigation"]}
     if verified:
         evidence = [
             {k: v for k, v in r.items() if k not in {"attack_stage_hint", "raw_log", "source_file"}}
@@ -244,7 +343,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
             seed.get("patrol") and result["is_malicious"] is False and result["attack_type"] == "none"
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
-        if clear:
+        if early:
+            # 恒脑结果只用于复核，不能重复申请、延长时限或把本地动作升级为封禁。
+            disposition = early
+        elif clear:
             record["status"] = "patrol_clear"
             disposition = {"status": "no_action"}
         else:
@@ -281,13 +383,7 @@ def recover(directory):
             record = {**progress, "case_id": case, "status": "needs_review", "error": "interrupted"}
             record.pop("phase", None)
             folder.mkdir(exist_ok=True)
-            receipt = folder / "disposition.json"
-            if receipt.is_file():
-                try:
-                    record["disposition"] = json.loads(receipt.read_text(encoding="utf-8"))
-                    record["input"] = json.loads((folder / "seed.json").read_text(encoding="utf-8"))
-                except (ValueError, OSError):
-                    record["disposition"] = {"status": "unknown"}
+            _restore_action(folder, record)
             write(result_file, record)
         queue.complete(directory, case, record)
         write(directory / (case + ".json"), record)
@@ -323,14 +419,14 @@ class Scheduler:
             except Exception as exc:  # noqa: BLE001 - 单件任务失败不能使其他调查丢失
                 result = {"case_id": case, "status": "needs_review", "error": type(exc).__name__}
                 folder = directory / case
-                receipt = folder / "disposition.json"
-                if receipt.exists():
-                    result["disposition"] = {"status": "unknown"}
+                _restore_action(folder, result)
+                if folder.exists():
+                    write(folder / "result.json", result)
                 print(case, "worker_error", type(exc).__name__, flush=True)
             _finish(directory, case, result)
             del self.running[case]
 
-    def dispatch(self, directory, rows, config, kb):
+    def dispatch(self, directory, rows, config, kb, *, query=None):
         for job in queue.active(directory):
             if len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2:
                 break
@@ -351,7 +447,8 @@ class Scheduler:
             if kb is not None and state["phase"] == "ready":
                 _context(kb, seed, records)
             attempt = state["attempts"] + 1
-            progress = {"phase": "running", "input": seed, "attempts": attempt}
+            progress = {"phase": "running", "input": seed, "attempts": attempt,
+                        "early": state.get("early"), "local_review": state.get("local_review")}
             with queue.connect(directory) as db:
                 claimed = db.execute(
                     """UPDATE investigations SET result=?,updated=?
@@ -360,7 +457,7 @@ class Scheduler:
                 ).rowcount
             if claimed:
                 self.running[case] = self.workers.submit(
-                    _run, seed, records, config, directory, None, attempt=attempt, can_defer=True,
+                    _run, seed, records, config, directory, None, attempt=attempt, can_defer=True, query=query,
                 )
 
 
@@ -369,7 +466,7 @@ def covered_by_previous(directory, seed):
     ids = set(seed["evidence_log_ids"])
     with queue.connect(directory) as db:
         jobs = db.execute(
-            """SELECT evidence FROM investigations
+            """SELECT evidence,json_extract(result,'$.result.evidence_log_ids') AS confirmed FROM investigations
                WHERE started>=? AND source=? AND json_extract(result,'$.input.asset_id')=?
                AND coalesce(json_extract(result,'$.input.patrol'),0)=0
                AND (state='investigating' OR json_extract(result,'$.registry_verified')=1)
@@ -378,7 +475,13 @@ def covered_by_previous(directory, seed):
              int(bool(seed.get("profile_only")))),
         )
         # 一条新证据也允许重新调查。不能把多起历史调查的证据合并后做排除。
-        return any(ids < set(json.loads(job["evidence"])) for job in jobs)
+        for job in jobs:
+            # 恒脑可能补查到初筛时尚未到达的抓包证据。单独残留的同案网络记录也应去重。
+            covered = set(json.loads(job["evidence"]))
+            covered.update(json.loads(job["confirmed"] or "[]"))
+            if ids < covered:
+                return True
+        return False
 
 
 def poll(query, config, directory, kb=None, *, scheduler=None):
@@ -409,7 +512,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
             _finish(directory, seed["case_id"], _run(seed, records, config, directory, kb))
     if scheduler:
         stream_patrol.schedule(directory, rows, alerted)
-        scheduler.dispatch(directory, rows, config, kb)
+        scheduler.dispatch(directory, rows, config, kb, query=query)
         if not scheduler.running and (scheduler.effect is None or scheduler.effect.done()) and not queue.active(directory):
             scheduler.effect = stream_effect.schedule(directory, scheduler.workers, config)
 

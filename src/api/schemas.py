@@ -302,6 +302,11 @@ class QueryLogsResponse(BaseModel):
 class GetContextRequest(BaseModel):
     """用户画像 + 资产上下文合并查询请求。"""
 
+    case_id: str | None = Field(default=None, min_length=1, max_length=64)
+    login_log_id: str | None = Field(
+        default=None, pattern=r"^LOG-[0-9]{8}-[0-9]{4}$", description="本案查到的认证日志编号，用来确定画像的时间与范围。",
+    )
+
     user: Optional[str] = Field(
         default=None,
         description="目标账号名（与 asset_id 至少填一项）",
@@ -326,6 +331,9 @@ class GetContextResponse(BaseModel):
     """整合 get_user_profile 与 get_asset_context 的响应。"""
 
     meta: QueryMeta = Field(description="查询元信息（含 Mock 标识）")
+    login_history: dict[str, Any] | None = Field(
+        default=None, description="当次登录前的活动统计。独立于账号的静态授权信息。",
+    )
     user_profile: Optional[dict[str, Any]] = Field(
         default=None,
         description="用户行为基线：历史活跃时段、常用源 IP、近期登录成败统计",
@@ -424,6 +432,7 @@ class RequestResponseRequest(BaseModel):
         description="本次调查案例编号，用于隔离证据归属（不同 case 的证据不可混用）",
         examples=["EVAL-CHAIN-001"],
     )
+    provisional: bool = Field(default=False, strict=True, description="仅用于本地查证后的先行限速，最长两分钟。")
     action: Literal[
         "block_ip", "block_ip_short_term", "rate_limit", "none", "isolate_account"
     ] = Field(

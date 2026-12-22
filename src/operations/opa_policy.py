@@ -24,7 +24,7 @@ def permit(context, rule, decision, *, authenticated, approval_bound=False):
         "abac": context.get("policy_reason") == "ALLOWED",
         "asset_type": context["target_type"],
         "target_kind": "account" if context["action"] == "isolate_account" else "ip",
-        "duration_minutes": rule["max_duration_minutes"],
+        "duration_minutes": context.get("duration_minutes", rule["max_duration_minutes"]),
         "evidence_count": len(context["evidence_log_ids"]),
         "approval_bound": approval_bound,
         "rule": rule,

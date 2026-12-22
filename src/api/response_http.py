@@ -5,6 +5,7 @@ import json
 import os
 import threading
 from dataclasses import replace
+from datetime import UTC, datetime
 from ipaddress import ip_address, ip_network
 from typing import Any, Optional
 
@@ -14,7 +15,11 @@ from operations import response_step
 
 from . import asset_context
 from .evidence_check import registry
-from .schemas import ApproveResponseRequest, RequestResponseRequest, RequestResponseResponse
+from .schemas import (
+    ApproveResponseRequest,
+    RequestResponseRequest,
+    RequestResponseResponse,
+)
 
 _lock = threading.Lock()
 _orders: dict[str, response_step.DispositionRequest] = {}
@@ -160,6 +165,38 @@ def _expire_pending() -> None:
         _orders.pop(receipt.approval_id, None)
 
 
+def _provisional_allowed(req, asset, records, target_ip):
+    """在写入端重新核对同源、同资产的近期 404。只接受已登记的网站访问事实。"""
+    if (os.getenv("SECLOG_EARLY_RATE_LIMIT") != "1" or req.action != "rate_limit"
+            or not req.case_id.startswith("INV-STREAM-") or not target_ip or not ip_address(target_ip).is_loopback
+            or target_ip in {"127.0.0.1", "::1", os.getenv("SECLOG_STREAM_CONTROL_IP")}
+            or target_ip in {s.strip() for s in os.getenv("SECLOG_SHARED_SOURCES", "").split(",")}
+            or asset["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET") or asset.get("role") != "web"
+            or asset.get("whitelisted") is not False):
+        return False
+    now = datetime.now(UTC)
+    paths = set()
+    checked = set()
+    for log_id in req.evidence_log_ids:
+        entry = records.get(log_id)
+        if (not entry or entry.query_params.get("data_source") != "clickhouse" or not entry.web_miss
+                or entry.addresses != (target_ip, asset.get("ip")) or entry.asset_id != asset["asset_id"]):
+            return False
+        stamp, path = entry.web_miss
+        try:
+            if not path or not 0 <= (now - datetime.fromisoformat(stamp)).total_seconds() <= 30:
+                return False
+            if stamp not in checked:
+                context = asset_context.get_asset_context(asset["asset_id"], at_time=stamp)
+                if not context or context.get("in_maintenance_window") is not False:
+                    return False
+                checked.add(stamp)
+        except (ValueError, TypeError, asset_context.AssetContextUnavailable):
+            return False
+        paths.add(path)
+    return len(paths) >= 5
+
+
 def bound_target(req: RequestResponseRequest):
     """核对请求与本次查回的事实，排除猜测的主机、脱敏网段、受保护资产自身及跨资产引用。"""
     records = {r.log_id: r for r in registry.snapshot(case_id=req.case_id)}
@@ -187,6 +224,8 @@ def bound_target(req: RequestResponseRequest):
         if address.is_global and network.network_address == address:
             return None
     elif not target_user:
+        return None
+    if req.provisional and not _provisional_allowed(req, asset, records, target_ip):
         return None
     matched = False
     for log_id in req.evidence_log_ids:

@@ -38,6 +38,7 @@ class EvidenceRecord:
     addresses: tuple[str, ...] = ()
     user: str | None = None
     capture_id: str | None = None
+    web_miss: tuple[str, str] | None = None
 
 
 @dataclass
@@ -72,6 +73,7 @@ class EvidenceRegistry:
         query_params: dict[str, Any] | None = None,
         facts: dict[str, tuple[str | None, tuple[str, ...], str | None]] | None = None,
         captures: dict[str, str] | None = None,
+        web_misses: dict[str, tuple[str, str]] | None = None,
     ) -> int:
         """登记一次查询返回的证据编号，返回新登记条数。"""
         if not case_id or not case_id.strip() or case_id == UNSCOPED_BUCKET:
@@ -101,6 +103,7 @@ class EvidenceRegistry:
                     addresses=addresses,
                     user=user,
                     capture_id=(captures or {}).get(log_id),
+                    web_miss=(web_misses or {}).get(log_id),
                 )
                 added += 1
         return added

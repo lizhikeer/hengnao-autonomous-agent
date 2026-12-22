@@ -83,5 +83,7 @@ def schedule(directory, rows, excluded, *, now=None):
         "先判断是否存在异常，再决定是否需要补查。普通访问可判正常，证据不足时说明缺口。"
         "公网地址按网段脱敏，不能仅凭同网段认定同一访客。只引用本次查询返回的日志编号。"
     ))
+    if any(row["log_source"] == "auth_log" for row in sample):
+        seed["alert_summary"] += "查询认证日志后，使用本案 case_id 和 login_log_id 补查登录历史。"
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,
                    job={"phase": "ready", "input": seed, "attempts": 0})

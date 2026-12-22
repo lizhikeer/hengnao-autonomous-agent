@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional, Protocol
 
@@ -410,6 +410,50 @@ class ClickHouseLogSource:
                 details={"stage": "connect", "dsn": redact_text(self.dsn), "hint": "确认 log_ai.full_chain_logs 已建表并导入数据"},
             ) from exc
         return self._client
+
+    def login_history(self, anchor) -> dict[str, Any] | None:
+        """复查已登记的登录记录。仅返回同账号、同资产的聚合统计，历史行为不赋予访问权限。"""
+        client = self._connect()
+        params = {"uid": anchor.user, "asset": anchor.asset_id, "event": anchor.log_id}
+        scope = (
+            "FROM log_ai.full_chain_logs WHERE startsWith(trace_id,'STREAM-') "
+            "AND startsWith(source_file,'stream/') AND log_source='auth_log' "
+            "AND user_name={uid:String} AND asset_id={asset:String} AND src_ip!='' "
+        )
+        try:
+            rows = list(client.query(
+                "SELECT src_ip,toUnixTimestamp64Milli(timestamp) AS event_ms,"
+                "toUnixTimestamp64Milli(ingest_time) AS ingest_ms " + scope +
+                "AND log_id={event:String} AND action_or_method IN ('login_success','login_failure') LIMIT 2",
+                parameters=params,
+            ).named_results())
+            if len(rows) != 1 or not anchor.addresses or rows[0]["src_ip"] != anchor.addresses[0]:
+                return None
+            event = rows[0]
+            params.update(ip=event["src_ip"], stamp=event["event_ms"], received=event["ingest_ms"])
+            # 常用时段和来源仅按此前完整 UTC 日统计，排除同期批量补录的数据。
+            # 24 小时失败数单独计算，严格排除本次和之后的登录。
+            result = next(iter(client.query(
+                "WITH fromUnixTimestamp64Milli({stamp:Int64},'UTC') AS focus, "
+                "fromUnixTimestamp64Milli({received:Int64},'UTC') AS seen, "
+                "toStartOfDay(focus) AS day_start, "
+                "(action_or_method='login_success' AND timestamp<day_start "
+                "AND ingest_time < seen - INTERVAL 30 MINUTE) AS prior_ok "
+                "SELECT countIf(prior_ok) AS successes, uniqExactIf(toDate(timestamp,'UTC'),prior_ok) AS sample_days, "
+                "arraySort(groupUniqArrayIf(toHour(timestamp,'UTC'),prior_ok)) AS hours_utc, "
+                "countIf(prior_ok AND src_ip={ip:String}) AS same_source_successes, "
+                "countIf(prior_ok AND toHour(timestamp,'UTC')=toHour(focus)) AS same_hour_successes, "
+                "countIf(action_or_method='login_failure' AND timestamp>=focus - INTERVAL 24 HOUR) AS failures_24h "
+                + scope + "AND timestamp>=day_start - INTERVAL 30 DAY AND timestamp<focus AND ingest_time<=seen",
+                parameters=params,
+            ).named_results()))
+        except Exception as exc:
+            raise BackendUnavailable(self.name, "登录历史查询失败", details={"stage": "login_history"}) from exc
+        return {
+            "source": self.name, "log_id": anchor.log_id, "window_days": 30,
+            "event_time": datetime.fromtimestamp(event["event_ms"] / 1000, UTC).isoformat(),
+            **result,
+        }
 
     def query(self, q: LogQuery) -> LogQueryResult:
         _reject_unknown_source(q.log_source)

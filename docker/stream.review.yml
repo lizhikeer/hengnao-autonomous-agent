@@ -3,6 +3,10 @@ services:
   api:
     environment:
       SECLOG_STREAM_DATABASE: /stream/stream/investigations.sqlite3
+      SECLOG_EARLY_RATE_LIMIT: ${SECLOG_EARLY_RATE_LIMIT:-0}
+      SECLOG_STREAM_RESPONSE_ASSET: ${SECLOG_STREAM_RESPONSE_ASSET:-}
+      SECLOG_STREAM_CONTROL_IP: ${SECLOG_STREAM_CONTROL_IP:-}
+      SECLOG_SHARED_SOURCES: ${SECLOG_SHARED_SOURCES:-172.17.0.1}
     volumes:
       - stream_review:/stream:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/datasource.py:/app/src/api/datasource.py:ro

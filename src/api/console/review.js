@@ -76,6 +76,8 @@ function description(r) {
     ["行为偏离",r.profile_deviations?.map(label).join("、")],
     ["恒脑调用次数",r.model_attempts],["平台返回码",r.platform_code],["计划重试",date(r.retry_at)],
     ["本地研判",label(r.local_diagnosis)],["本地证据核验",check(r.local_verified)],
+    ["先行限速调查编号",r.local_action_case],["恒脑与先行处置一致",check(r.early_agreement)],
+    ["补查引用",r.supplemental_ids?.join("、")],
     ["本地取证步骤",r.local_tools?.map(label).join("、")],["本地引用日志",r.local_evidence?.join("、")],
     ["本地参考卡片",r.local_cards?.join("、")],
     ["恒脑复查",check(r.model_effect)],["候选案例",r.candidate],["记忆复用",r.memory_reused?"已引用历史案例":""],
