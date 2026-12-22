@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,9 @@ from src.operations import case_feedback
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
+LOCAL_REVIEW_DELAY = 30
+# 独立线程执行只读取证，不占用两条恒脑调查线程，也没有处置提交入口。
+_local_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="local-review")
 MEMORY_INSTRUCTION = (
     " memory 仅供参考。逐条核对适用条件，采用时请在 unknown_items 写明"
     "“已采用[卡号@v版本号]”及本案核对依据。未采用时不加标记。结论只引用本次实际查到的日志。"
@@ -297,6 +301,33 @@ def _supplement(seed, relevant, result, query):
         return []
 
 
+def _read_only_review(seed, records):
+    try:
+        return stream_investigation.examine(seed, records)
+    except Exception as exc:  # noqa: BLE001 - 本地取证失败不能中断恒脑或重发处置
+        return {"verified": False, "failures": [type(exc).__name__]}
+
+
+def _review_while_waiting(done, started, directory, seed, records, attempt):
+    if done.wait(max(0, LOCAL_REVIEW_DELAY - (time.monotonic() - started))):
+        return None
+    review = _read_only_review(seed, records)
+    review["prepared_seconds"] = round(time.monotonic() - started, 3)
+    if not done.is_set():
+        try:
+            with queue.connect(directory) as db:
+                # 只更新当前尝试的进度，禁止晚到的本地结果覆盖已完成、重试或中断的调查。
+                db.execute(
+                    """UPDATE investigations SET updated=?,result=json_set(result,'$.local_review',json(?))
+                       WHERE case_id=? AND state='investigating' AND json_extract(result,'$.phase')='running'
+                       AND json_extract(result,'$.attempts')=?""",
+                    (time.time(), json.dumps(review, ensure_ascii=False), seed["case_id"], attempt),
+                )
+        except sqlite3.Error as exc:
+            print(seed["case_id"], "progress_error", type(exc).__name__, flush=True)
+    return review
+
+
 def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, query=None):
     case = seed["case_id"]
     folder = directory / case
@@ -319,7 +350,18 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 (early.get("action_id"), time.time(), json.dumps(early), json.dumps(local), case),
             )
     # 版本名保存在本地，模型只接收实际提示内容，保持与只读评测的输入方式一致。
-    response = watch.post_to_hengnao({k: v for k, v in seed.items() if k != "request_prompt"}, config)
+    started = time.monotonic()
+    done = threading.Event()
+    pending = None
+    if can_defer and not local and not early:
+        pending = _local_workers.submit(_review_while_waiting, done, started, directory, seed, records, attempt)
+    try:
+        response = watch.post_to_hengnao({k: v for k, v in seed.items() if k != "request_prompt"}, config)
+    finally:
+        done.set()
+    elapsed = round(time.monotonic() - started, 3)
+    if pending is not None and pending.done():
+        local = pending.result()
     # 平台明确未受理才重试。服务超时、结论不确定和证据冲突不重复请求或自动处置。
     code = response.get("code")
     if (
@@ -330,6 +372,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             "phase": "cooldown", "input": seed, "attempts": attempt, "platform_code": code,
             "retry_at": time.time() + 30 * 2 ** (attempt - 1),
             "early": early, "local_review": local,
+            "model_wait_seconds": elapsed,
         }
     result = response.get("result", {})
     start, end = (datetime.fromisoformat(seed[key]) for key in ("time_start", "time_end"))
@@ -353,11 +396,14 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     record = {
         "input": seed, "case_id": case, "status": "needs_review", "checked_at": time.time(),
         "attempts": attempt, "platform_code": code,
+        "model_wait_seconds": elapsed,
         "result": result if verified else None, "registry_verified": verified,
         "supplemental_ids": [r["log_id"] for r in supplemental] if verified else [],
         "error": None if verified else response.get("error", "unregistered" if in_scope else "invalid_evidence"),
         "out_of_scope_count": len(set(result.get("evidence_log_ids", [])) - set(known)),
     }
+    if response.get("status") == "failed" and not early and not local and pending is not None:
+        local = pending.result()
     if local:
         record["local_review"] = local
     if early:
@@ -372,10 +418,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     elif response.get("status") == "failed":
         record["disposition"] = {"status": "manual_only"}
         if not local:
-            try:
-                record["local_review"] = stream_investigation.examine(seed, relevant)
-            except (OSError, RuntimeError, TypeError, KeyError, ValueError):
-                record["local_review"] = {"verified": False, "failures": ["local_investigation"]}
+            record["local_review"] = _read_only_review(seed, relevant)
     if verified:
         record["memory_citations"] = _cited_memory(seed, result)
         record["model_reused"] = bool(record["memory_citations"])

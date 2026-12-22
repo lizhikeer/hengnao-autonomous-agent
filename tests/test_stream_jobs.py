@@ -176,6 +176,111 @@ def test_local_review_is_scoped_and_never_writes(monkeypatch):
     assert info["cards"] == [{"card_id": "KB-DEMO", "version": 1}]
 
 
+def test_slow_rejection_shows_local_review_before_return_and_reuses_it(tmp_path, monkeypatch):
+    from api import review_console
+
+    seed, row = stage(tmp_path, 1)
+    calls = []
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    monkeypatch.setattr(stream, "LOCAL_REVIEW_DELAY", 0.02)
+
+    def local_check(current, records):
+        calls.append(current["case_id"])
+        return {"case_id": "INV-STREAM-" + "e"*18, "verified": True, "diagnosis": "Scan",
+                "evidence_log_ids": current["evidence_log_ids"]}
+
+    def delayed(current, config):
+        until = time.monotonic() + 3
+        while time.monotonic() < until:
+            job, = queue.active(tmp_path)
+            progress = json.loads(job["result"])
+            if progress.get("local_review"):
+                assert progress["phase"] == "running"
+                assert progress["local_review"]["case_id"] != current["case_id"]
+                visible, = review_console.investigations(stream=True)
+                assert visible["phase"] == "running" and visible["local_diagnosis"] == "Scan"
+                assert visible["local_verified"] and visible["local_ready_seconds"] is not None
+                assert visible["model_wait_seconds"] is None
+                return {"status": "failed", "error": "platform_rejected", "code": -504}
+            time.sleep(0.01)
+        pytest.fail("平台请求返回前没有本地证据")
+
+    monkeypatch.setattr(stream_investigation, "examine", local_check)
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", delayed)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        scheduler = stream.Scheduler(workers)
+        scheduler.dispatch(tmp_path, [row], {}, None)
+        result = scheduler.running[seed["case_id"]].result(timeout=5)
+        scheduler.collect(tmp_path)
+    assert calls == [seed["case_id"]]
+    assert result["local_review"]["prepared_seconds"] <= result["model_wait_seconds"]
+    assert result["disposition"]["status"] == "manual_only"
+    assert not result["registry_verified"] and result["result"] is None and "candidate" not in result
+    visible, = review_console.investigations(stream=True)
+    assert visible["platform_code"] == -504 and visible["local_verified"]
+    assert visible["model_wait_seconds"] >= visible["local_ready_seconds"]
+
+
+def test_local_check_does_not_replace_late_verified_model_result(tmp_path, monkeypatch):
+    seed, row = stage(tmp_path, 4)
+    seed["patrol"] = True
+    monkeypatch.setattr(stream, "LOCAL_REVIEW_DELAY", 0)
+    monkeypatch.setattr(stream_response, "call_api", lambda name, _: {"verified": name == "verify_results"})
+    monkeypatch.setattr(stream, "_candidate", lambda *_: "pending")
+    started = threading.Event()
+    finished = threading.Event()
+
+    def wait_for_cloud(*_):
+        started.set()
+        assert finished.wait(4)
+        return {"verified": True, "diagnosis": "Scan"}
+
+    def benign(*_):
+        assert started.wait(3)
+        return {"status": "sent", "result": {
+            "case_id": seed["case_id"], "attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"],
+            "attack_type": "none", "risk_level": "LOW", "is_malicious": False,
+            "evidence_log_ids": seed["evidence_log_ids"], "attack_chain_summary": "单次页面访问失败。",
+            "unknown_items": "无。", "recommended_action": "none", "requires_human_approval": False,
+        }}
+
+    monkeypatch.setattr(stream_investigation, "examine", wait_for_cloud)
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", benign)
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            task = pool.submit(stream._run, seed, [row], {}, tmp_path, None, can_defer=True)
+            record = task.result(timeout=3)
+            assert record["registry_verified"] and record["status"] == "patrol_clear"
+            assert record["diagnosis"] == "none" and record["disposition"]["status"] == "no_action"
+        finally:
+            finished.set()
+
+
+def test_delayed_local_check_cannot_overwrite_completed_task(tmp_path, monkeypatch):
+    seed, row = stage(tmp_path, 2)
+    case = seed["case_id"]
+    monkeypatch.setattr(stream, "LOCAL_REVIEW_DELAY", 0)
+    final = {"case_id": case, "status": "needs_review", "registry_verified": True}
+
+    def concurrent(*args):
+        queue.complete(tmp_path, case, final)
+        return {"verified": False}
+
+    monkeypatch.setattr(stream_investigation, "examine", concurrent)
+    stream._review_while_waiting(threading.Event(), time.monotonic(), tmp_path, seed, [row], 1)
+    with queue.connect(tmp_path) as db:
+        stored = json.loads(db.execute("SELECT result FROM investigations").fetchone()[0])
+    assert stored == final
+
+
+def test_fast_result_cancels_delayed_local_check(tmp_path, monkeypatch):
+    seed, row = stage(tmp_path, 3)
+    completed = threading.Event()
+    completed.set()
+    monkeypatch.setattr(stream_investigation, "examine", lambda *_: pytest.fail("快速返回时不应二次取证"))
+    assert stream._review_while_waiting(completed, time.monotonic(), tmp_path, seed, [row], 1) is None
+
+
 def test_scan_window_requires_five_distinct_queried_paths():
     seed, base = group(1)
     records = [{**base, "uri_or_target": f"/fixture/{i}", "log_id": f"log{i}"} for i in range(5)]

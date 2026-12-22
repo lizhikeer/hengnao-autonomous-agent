@@ -93,6 +93,7 @@ def investigations(*, stream=False):
             stream_error=result.get("error") if stream else None,
             phase=result.get("phase"), platform_code=result.get("platform_code"),
             model_attempts=result.get("attempts"), retry_at=result.get("retry_at"),
+            model_wait_seconds=result.get("model_wait_seconds"), local_ready_seconds=local.get("prepared_seconds"),
             local_verified=local.get("verified"), local_diagnosis=local.get("diagnosis"),
             local_evidence=local.get("evidence_log_ids", []),
             local_cards=[item["card_id"] for item in local.get("cards", [])],

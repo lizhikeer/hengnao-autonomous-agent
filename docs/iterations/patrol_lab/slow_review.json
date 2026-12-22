@@ -1,0 +1,81 @@
+{
+  "observed_proxy": {
+    "since_utc": "2026-12-22T06:48:30Z",
+    "until_utc": "2026-12-22T07:11:50Z",
+    "scope": "proxy window aggregate, includes concurrent business requests",
+    "/investigation/": {
+      "statuses": {
+        "200": 128
+      },
+      "max_seconds": 0.755926173
+    },
+    "/tools/verify_results": {
+      "statuses": {
+        "200": 29
+      },
+      "max_seconds": 0.011336979
+    }
+  },
+  "observed_clickhouse": {
+    "started": "378",
+    "finished": "378",
+    "errors": "0",
+    "max_ms": "26"
+  },
+  "simulated_delay": {
+    "time": "2026-12-22T07:21:51.711368+00:00",
+    "case": "INV-STREAM-ffa89ddce59aad5530",
+    "simulated_wait": 54,
+    "injected_code": -504,
+    "waiting_state": "running",
+    "local_result": {
+      "case_id": "INV-STREAM-4569be24748f4fc3a4",
+      "tools": [
+        "query_logs",
+        "get_context",
+        "search_knowledge",
+        "query_logs",
+        "query_logs"
+      ],
+      "failures": [],
+      "cards": [
+        {
+          "card_id": "MEM-DEV-007",
+          "version": 2
+        },
+        {
+          "card_id": "KB-WSTG-017",
+          "version": 2
+        },
+        {
+          "card_id": "MEM-DEV-009",
+          "version": 1
+        },
+        {
+          "card_id": "KB-W3-MW-002",
+          "version": 1
+        },
+        {
+          "card_id": "KB-WSTG-003",
+          "version": 2
+        }
+      ],
+      "retrieval": "ok",
+      "verified": true,
+      "diagnosis": "Scan",
+      "evidence_log_ids": [
+        "LOG-20261222-2672",
+        "LOG-20261222-3789",
+        "LOG-20261222-5644",
+        "LOG-20261222-7035",
+        "LOG-20261222-7516"
+      ],
+      "prepared_seconds": 30.341
+    },
+    "attempts": 1,
+    "model_wait_seconds": 54.0,
+    "final": "manual_only",
+    "actions": 0,
+    "candidates": 0
+  }
+}

@@ -77,6 +77,8 @@ function description(r) {
     ["调查异常",label(r.stream_error)],["提供的案例",r.suggested_cards?.join("、")],
     ["行为偏离",r.profile_deviations?.map(label).join("、")],
     ["恒脑调用次数",r.model_attempts],["平台返回码",r.platform_code],["计划重试",date(r.retry_at)],
+    ["本次恒脑等待",r.model_wait_seconds!=null?r.model_wait_seconds+" 秒":""],
+    ["本地取证就绪",r.local_ready_seconds!=null?"请求后 "+r.local_ready_seconds+" 秒":""],
     ["本地研判",label(r.local_diagnosis)],["本地证据核验",check(r.local_verified)],
     ["先行限速调查编号",r.local_action_case],["恒脑与先行处置一致",check(r.early_agreement)],
     ["补查引用",r.supplemental_ids?.join("、")],
