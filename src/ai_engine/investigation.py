@@ -36,7 +36,7 @@ from ai_engine.redaction import redact_text  # noqa: E402
 from ai_engine import attack_types  # noqa: E402
 from ai_engine import behavior_rules  # noqa: E402
 from ai_engine.results_schema import AgentResults, build_insufficient_evidence  # noqa: E402
-from web_signals import confirmed_types, probe_windows
+from web_signals import confirmed_types, probe_windows, upload_pairs
 
 #: 内部/保留地址段，不当作攻击源
 _PRIVATE_PREFIXES = ("10.", "127.", "192.168.", "169.254.")
@@ -562,6 +562,11 @@ class InvestigationSession:
         auth = behavior_rules.assess_authentication(self.logs)
         outbound = behavior_rules.assess_outbound(self.logs)
         corroborated = [group for group in outbound if group.corroborated]
+        asset = ((self.findings.get("context") or {}).get("asset_context") or {})
+        trusted = asset.get("whitelisted_ips") or []
+        dns = [group for group in behavior_rules.dns_channels(self.logs)
+               if not _ip_matches_scope(group["dest_ip"], trusted)]
+        dns_ids = {key for group in dns for key in group["query_ids"] + group["flow_ids"]}
         c2_group_ids = {
             str(log.get("log_id"))
             for group in corroborated
@@ -583,15 +588,12 @@ class InvestigationSession:
         enum_ids = {str(log.get("log_id")) for item in enumerations for log in item["logs"]}
 
         failure_ids = {str(log.get("log_id")) for log in auth.failure_logs if log.get("log_id")}
-        brute_sources = auth.brute_sources
-        brute_failure_ids = {
-            str(log["log_id"]) for log in auth.failure_logs
-            if log.get("log_id") and log.get("src_ip") in brute_sources
-        }
+        brute_failure_ids = set(auth.evidence_ids)
         success_ids = {str(log.get("log_id")) for log in auth.success_logs if log.get("log_id")}
         retry_ids = (failure_ids | success_ids) if auth.benign_retry else set()
 
         probe_ids = self._probe_ids()
+        upload_ids = {item.get("log_id") for pair in upload_pairs(self.logs) for item in pair if item.get("log_id")}
 
         attack: list[dict[str, Any]] = []
         c2_logs: list[dict[str, Any]] = []
@@ -617,6 +619,8 @@ class InvestigationSession:
 
             strong = [k for k in signals["strong"] if k not in {"Brute_Force", "C2_Exfiltration"}]
             strong.extend(sorted(confirmed_types(log)))
+            if log_id in upload_ids:
+                strong.append("Malicious_Upload")
             # ``cmd=cat /etc/passwd`` 是 webshell 执行命令的参数，不是文件读取路径；
             # 把它算成"目录遍历"会把上传与遍历混为一类（V1 CASE-02 的分类偏差来源）。
             if "cmd=" in text.lower() and "Path_Traversal_Privilege" in strong:
@@ -628,7 +632,7 @@ class InvestigationSession:
             if auth.brute_force and (log_id in brute_failure_ids or log_id in success_ids):
                 # 只有达到爆破门槛的失败才算攻击；低频人工输错走下面的"已解释"分支
                 strong.append("Brute_Force")
-            if c2 or log_id in c2_group_ids:
+            if c2 or log_id in c2_group_ids or log_id in dns_ids:
                 strong.append("C2_Exfiltration")
             if log_id in enum_ids:
                 strong.append("Path_Traversal_Privilege")
@@ -652,7 +656,9 @@ class InvestigationSession:
                 established = "conn_state=sf" in [
                     part.strip() for part in str(log.get("payload_summary") or "").lower().split(";")
                 ]
-                if "C2_Exfiltration" in strong and (established or self._is_external(log.get("dest_ip"))):
+                if "C2_Exfiltration" in strong and (established or (
+                    log_id not in dns_ids and self._is_external(log.get("dest_ip"))
+                )):
                     c2_logs.append(log)
                 elif 200 <= status < 300 and any(
                     kind in strong
@@ -700,6 +706,7 @@ class InvestigationSession:
             "has_confirmed_impact": bool(c2_logs) or bool(impact),
             "auth": auth,
             "outbound": outbound,
+            "dns_channels": dns,
             "sessions": sessions,
             "enumerations": enumerations,
             "benign_pattern": benign_pattern,
@@ -1500,12 +1507,16 @@ class InvestigationSession:
         if scan_only:
             risk = "MEDIUM"
         elif facts["c2"] or facts["responded"] or facts["impact"] or compromise:
-            # 外连建立、会话被异地复用、口令被猜中、批量导出都属已确认影响
+            # 高风险表示需要优先查证，仍须区分访问响应、会话建立和实际影响。
             risk = "HIGH"
         else:
             risk = "MEDIUM"
 
-        action = self._recommended_action(risk=risk, scan_only=scan_only, attacker_ip=attacker_ip)
+        # 解析器可能是共享转发节点。只观察到 DNS 异常时，保留告警并转交核查受影响主机。
+        dns_only = bool(facts.get("dns_channels")) and set(facts["kinds"]) == {"C2_Exfiltration"} and not any(
+            group.corroborated and group.dest_port != 53 for group in facts["outbound"]
+        )
+        action = "none" if dns_only else self._recommended_action(risk=risk, scan_only=scan_only, attacker_ip=attacker_ip)
         attack_type = self._attack_type(facts)
         summary = self._chain_summary(facts, attacker_ip, victim_asset)
         self._record_conclusion_basis(
@@ -1641,6 +1652,8 @@ class InvestigationSession:
         for group in facts.get("outbound") or []:
             if group.corroborated and self._is_external(group.dest_ip):
                 return str(group.dest_ip)
+        if facts.get("dns_channels"):
+            return facts["dns_channels"][0]["dest_ip"]
         return None
 
     def _benign_subject(self, facts: dict[str, Any]) -> Optional[str]:
@@ -1743,6 +1756,13 @@ class InvestigationSession:
         if not seg:
             seg.append("观察到未解释的行为")
 
+        if facts.get("dns_channels") and set(per_kind) == {"C2_Exfiltration"}:
+            group = facts["dns_channels"][0]
+            return (
+                f"{asset} 向 {group['dest_ip']} 周期性发送 TXT 查询，"
+                f"观测到 {group['distinct']} 个不同长标签，典型间隔 {group['interval']:.0f} 秒。"
+                f"同期有 {group['connections']} 条已建立的周期性 DNS 连接，疑似 DNS 隧道通信。"
+            )
         text = f"攻击源 {attacker or '未确定'} 对 {asset} 实施：" + "，".join(seg)
         if facts.get("c2"):
             text += "；已建立对外连接"
@@ -1751,7 +1771,7 @@ class InvestigationSession:
         if facts.get("impact") and not facts.get("sessions"):
             text += "；攻击源调用了批量导出/下载接口且响应体明显偏大"
         if (facts.get("auth") or behavior_rules.AuthAssessment()).compromise:
-            text += "；认证失败后同一来源成功登录，判定已失陷"
+            text += "。同一来源在多次失败后成功登录，需核对实际登录人和会话操作"
         if not facts.get("c2") and facts.get("responded"):
             text += "；攻击请求得到响应（未确认利用成功）"
         return text + "。"
@@ -1784,7 +1804,7 @@ class InvestigationSession:
             elif facts["impact"]:
                 risk_rule = "出现会话复用或攻击源批量导出等影响迹象"
             elif compromise:
-                risk_rule = "认证失败后同一来源成功登录（已失陷）"
+                risk_rule = "同一来源在多次认证失败后成功登录，账号有被冒用风险"
             else:
                 risk_rule = "强特征请求得到响应（未确认利用成功）"
         elif risk == "MEDIUM":
@@ -1832,6 +1852,10 @@ class InvestigationSession:
         missing: list[str] = []
         for log_id, reason in self.findings.get("request_target_errors", {}).items():
             missing.append(f"{log_id}：{reason}，保留待查")
+        if facts.get("auth") and facts["auth"].compromise:
+            missing.append("登录结果无法证明账号归属，需核对本人授权和登录后的操作。")
+        if facts.get("dns_channels"):
+            missing.append("目的地址仅标识 DNS 对端。需核实解析器授权、进程来源与实际传输内容，尚未确认数据泄露。")
         if not self._guess_attacker_ip(facts) and facts["has_attack"]:
             missing.append("处置目标未能定位，交人工复核，不建议封禁")
         times = [log.get("timestamp") for log in facts["attack"]]

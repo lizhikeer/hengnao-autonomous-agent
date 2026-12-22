@@ -60,6 +60,8 @@ class EvidenceRegistry:
         self._lock = threading.Lock()
         # bucket -> log_id -> record
         self._buckets: dict[str, dict[str, EvidenceRecord]] = {}
+        # 全局集合只用于区分“他案有记录”和“未登记”，接受证据始终以当前案件为准。
+        self._registered_ids: set[str] = set()
         self._traces: dict[str, set[str]] = {}
 
     # -- 写入 ---------------------------------------------------------------
@@ -105,16 +107,11 @@ class EvidenceRegistry:
                     capture_id=(captures or {}).get(log_id),
                     web_miss=(web_misses or {}).get(log_id),
                 )
+                self._registered_ids.add(log_id)
                 added += 1
         return added
 
     # -- 读取 ---------------------------------------------------------------
-
-    def _lookup_bucket(self, log_id: str) -> str | None:
-        for bucket, store in self._buckets.items():
-            if log_id in store:
-                return bucket
-        return None
 
     def check(self, log_ids: Iterable[str], *, case_id: str) -> EvidenceCheckResult:
         """校验一组证据编号是否属于 ``case_id`` 本次调查。
@@ -126,21 +123,19 @@ class EvidenceRegistry:
         accepted: list[str] = []
         unknown: list[str] = []
         foreign: list[str] = []
+        # 锁外消费调用方迭代器，锁内仅查提交的编号，不复制全部历史调查。
+        requested = list(log_ids)
         with self._lock:
             own = self._buckets.get(bucket, {})
-            all_buckets = {b: dict(s) for b, s in self._buckets.items()}
-        for log_id in log_ids:
-            if not isinstance(log_id, str) or not log_id.strip():
-                unknown.append(log_id)
-                continue
-            if case_id and case_id != UNSCOPED_BUCKET and log_id in own:
-                accepted.append(log_id)
-                continue
-            owner = next((b for b, s in all_buckets.items() if log_id in s), None)
-            if owner is None:
-                unknown.append(log_id)
-            else:
-                foreign.append(log_id)
+            for log_id in requested:
+                if not isinstance(log_id, str) or not log_id.strip():
+                    unknown.append(log_id)
+                elif case_id and case_id != UNSCOPED_BUCKET and log_id in own:
+                    accepted.append(log_id)
+                elif log_id in self._registered_ids:
+                    foreign.append(log_id)
+                else:
+                    unknown.append(log_id)
         return EvidenceCheckResult(
             ok=not unknown and not foreign,
             accepted=accepted,
@@ -156,7 +151,8 @@ class EvidenceRegistry:
         return sorted(records, key=lambda r: r.log_id)
 
     def known_log_ids(self, *, case_id: str) -> set[str]:
-        return {r.log_id for r in self.snapshot(case_id=case_id)}
+        with self._lock:
+            return set(self._buckets.get(case_id or UNSCOPED_BUCKET, {}))
 
     def capture_anchor(self, case_id: str, log_id: str) -> EvidenceRecord | None:
         """抓包补查只接受本案从 ClickHouse 查到的网络证据，不能由调用者指定文件。"""
@@ -181,6 +177,7 @@ class EvidenceRegistry:
         """清空全部登记（仅供测试与本地调试）。"""
         with self._lock:
             self._buckets.clear()
+            self._registered_ids.clear()
             self._traces.clear()
 
     def stats(self) -> dict[str, int]:

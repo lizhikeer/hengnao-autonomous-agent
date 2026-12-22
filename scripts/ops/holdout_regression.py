@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +22,7 @@ from src.operations import response_executor
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "data/full_chain_logs/dataset_manifest.json"
+SCOPED_PROTOCOL = "asset-window-registry-v2"
 
 
 def digest(path):
@@ -67,7 +69,7 @@ def run_metadata(config, prompt=None):
         "knowledge": digest(ROOT / "data/knowledge_cards/manifest.json"),
         "cases": digest(ROOT / "data/case_memories/manifest.json"),
         "agent": hashlib.sha256(config["agent_id"].encode()).hexdigest(),
-        "protocol": "free-window-registry-v1",
+        "protocol": SCOPED_PROTOCOL if os.getenv("SECLOG_SCOPE_DATABASE") else "free-window-registry-v1",
     }
     if prompt is not None:
         versions["prompt"] = prompt
@@ -262,7 +264,7 @@ def score(folder, *, include_supplement=False):
     if "prompt" in versions and versions.get("prompt_sha256") != prompt_digest(prompt):
         raise ValueError("调查提示词版本与回执不一致")
     if (versions["manifest"] != digest(MANIFEST) or versions["policy"] != digest(ROOT / "config/response-policy.yaml")
-            or versions["protocol"] != "free-window-registry-v1"):
+            or versions["protocol"] not in {"free-window-registry-v1", SCOPED_PROTOCOL}):
         raise ValueError("评测版本、授权策略或分集不一致")
     assets = yaml.safe_load((ROOT / "config/assets.yaml").read_text(encoding="utf-8"))["assets"]
     roles = {a["asset_id"]: a["type"] for a in assets}
@@ -270,6 +272,7 @@ def score(folder, *, include_supplement=False):
         "total", "attacks", "normal", "missing", "invalid", "abstained",
         "detected", "false_alarms", "diagnosis", "action", "normal_interventions",
         "policy_conflicts", "references", "key_hits", "key_total", "concurrency_rejections", "resumed",
+        "full_attack_chain",
         "rpc_errors", "supplemented",
     ), 0)
     seen = set()
@@ -312,6 +315,10 @@ def score(folder, *, include_supplement=False):
         summary["detected"] += int(metrics["label"] == "TP")
         summary["false_alarms"] += int(metrics["label"] == "FP")
         summary["diagnosis"] += int(metrics["diagnosis_ok"])
+        # 常规诊断允许核心类型命中。另查全部阶段和时间顺序，保留漏报、额外阶段及目标归属错误。
+        summary["full_attack_chain"] += int(
+            truth["is_malicious"] and metrics["diagnosis_ok"] and result["attack_type"] == truth["attack_type"]
+        )
         action = result["recommended_action"]
         # 无动作与 API 一致，不将正常业务的来源作为封禁目标提交白名单检查。
         allowed = action == "none"
@@ -356,6 +363,8 @@ def compare(candidate, previous=None):
         ):
             reasons.append("incomplete_baseline")
         reasons.extend(key for key in ("detected", "diagnosis", "action", "key_hits") if new[key] < old[key])
+        if new.get("full_attack_chain", 0) < old.get("full_attack_chain", 0):
+            reasons.append("full_attack_chain")
         reasons.extend(key for key in ("false_alarms", "abstained") if new[key] > old[key])
     return {"decision": "retain" if reasons else "eligible", "reasons": reasons}
 
@@ -369,7 +378,7 @@ if __name__ == "__main__":
     mode.add_argument("--supplement", type=Path)
     mode.add_argument("--diagnose-transport", type=Path)
     parser.add_argument("--previous", type=Path)
-    parser.add_argument("--challenger", choices=("timeline", "bounded"), default="timeline")
+    parser.add_argument("--challenger", choices=sorted(set(replay.REQUEST_SUFFIXES) - {"baseline"}), default="timeline")
     args = parser.parse_args()
     if not args.score:
         collect(args.resume_rejected, args.supplement, args.diagnose_transport,

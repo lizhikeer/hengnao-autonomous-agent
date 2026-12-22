@@ -26,11 +26,17 @@ def detect(rows):
         batches[-1].append({**row, "attack_stage_hint": None, "trace_id": "REPLAY"})
     groups = []
     prior = []
+    uploads = []
+    parameters = inspect.signature(stream_watch.cases).parameters
     for batch in batches:
         # 旧部署没有跨窗口认证查询。复用同一评分程序比较升级前后的真实入口。
-        args = {"failures": prior} if "failures" in inspect.signature(stream_watch.cases).parameters else {}
+        args = {"failures": prior} if "failures" in parameters else {}
+        if "uploads" in parameters:
+            args["uploads"] = uploads
         groups.extend(set(seed["evidence_log_ids"]) for seed, _ in stream_watch.cases(batch, **args))
         prior.extend(r for r in batch if r["log_source"] == "auth_log" and r["action_or_method"] == "login_failure")
+        if "uploads" in parameters:
+            uploads.extend(r for r in batch if stream_watch.upload_key(r))
     return groups
 
 

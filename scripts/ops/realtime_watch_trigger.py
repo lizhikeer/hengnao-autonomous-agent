@@ -52,6 +52,8 @@ from scripts.log_cleaners import normalize_logs  # noqa: E402
 
 DEFAULT_INTERVAL = 10.0
 OPENAPI_TIMEOUT_SECONDS = 180
+# 现场出现过第 194 秒才送达校验的只读调查。只增加接收回执的等待时间，动作时效仍由执行器核验。
+INVESTIGATION_TIMEOUT_SECONDS = 240
 DEFAULT_ASSET_ID = "web-prod-01"
 DEFAULT_DEST_IP = "10.0.0.15"
 #: 规则命中里属于"高可疑"的攻击类型；扫描/注入/上传/外连等单条即触发告警。
@@ -441,6 +443,18 @@ def _read_investigation_result(payload: dict[str, Any], case_id: str) -> dict[st
     return result.model_dump()
 
 
+def _platform_error(payload):
+    """仅透传白名单中的错误分类，丢弃可能包含调查输入和运行堆栈的原始报错。"""
+    detail = str(payload.get("message") or payload.get("msg") or "")
+    if "原始引用不属于本次查询" in detail or "引用缺少初始来源与目标资产的关联" in detail:
+        return "evidence_scope"
+    if "代码执行失败" in detail:
+        return "workflow_code"
+    if "超时" in detail or "timeout" in detail.lower():
+        return "remote_timeout"
+    return None
+
+
 def _stream_results(response):
     """只拼接结束节点的输出。忽略中间节点和心跳，拒绝跨消息拼接或截断结果。"""
     chunks = []
@@ -461,7 +475,8 @@ def _stream_results(response):
         if not isinstance(event, dict):
             raise TypeError("流式回执格式错误")
         if str(event.get("code")) not in {"0", "200"}:
-            return {"code": event.get("code")}
+            reason = _platform_error(event)
+            return {"code": event.get("code"), **({"category": reason} if reason else {})}
         data = event.get("data")
         if not isinstance(data, dict) or data.get("from") != "execute_result":
             continue
@@ -493,6 +508,15 @@ def post_to_hengnao(
 ) -> dict[str, Any]:
     if stream and alert.get("run_mode") != "evaluation":
         raise ValueError("流式复查仅允许只读模式")
+    if os.getenv("SECLOG_SCOPE_DATABASE"):
+        import sqlite3
+
+        from src import investigation_scope
+
+        try:
+            investigation_scope.bind(alert)
+        except (OSError, sqlite3.Error, KeyError, TypeError, ValueError):
+            return {"status": "failed", "error": "scope_unavailable"}
     timestamp = str(int(time.time() * 1000))
     headers = {
         "appKey": config["app_key"],
@@ -518,20 +542,30 @@ def post_to_hengnao(
     )
     try:
         # 画布多轮查证可超过一分钟，等待完整结果后再判断是否转待办。
-        with opener(request, timeout=OPENAPI_TIMEOUT_SECONDS) as response:
+        timeout = INVESTIGATION_TIMEOUT_SECONDS if alert.get("run_mode") == "evaluation" else OPENAPI_TIMEOUT_SECONDS
+        with opener(request, timeout=timeout) as response:
             if stream and "text/event-stream" in response.headers.get("Content-Type", ""):
                 payload = _stream_results(response)
             else:
                 payload = json.loads(response.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as exc:
         return {"status": "failed", "error": "http_error", "http_status": exc.code}
+    except urllib.error.URLError as exc:
+        # 连接阶段的超时可能被 urllib 包裹。避免把它与 HTTP 504 或平台业务码 -504 混记。
+        return {"status": "failed", "error": "TimeoutError" if isinstance(exc.reason, TimeoutError) else "URLError"}
     except (OSError, ValueError, TypeError) as exc:
         return {"status": "failed", "error": type(exc).__name__}
     code = payload.get("code") if isinstance(payload, dict) else None
     if str(code) not in {"0", "200"}:
         numeric = str(code)
         valid_code = len(numeric) <= 7 and numeric.isascii() and numeric.removeprefix("-").isdigit()
-        return {"status": "failed", "error": "platform_rejected", "code": int(numeric) if valid_code else None}
+        reason = _platform_error(payload) if isinstance(payload, dict) else None
+        if not reason and isinstance(payload, dict) and payload.get("category") in (
+            "evidence_scope", "workflow_code", "remote_timeout",
+        ):
+            reason = payload["category"]
+        return {"status": "failed", "error": "platform_rejected", "code": int(numeric) if valid_code else None,
+                **({"category": reason} if reason else {})}
     if alert.get("run_mode") != "evaluation":
         return {"status": "sent"}
     try:

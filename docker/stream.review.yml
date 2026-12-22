@@ -3,12 +3,17 @@ services:
   api:
     environment:
       SECLOG_STREAM_DATABASE: /stream/stream/investigations.sqlite3
+      SECLOG_SCOPE_DATABASE: ${SECLOG_SCOPE_DATABASE:-}
+      SECLOG_EVAL_SCOPE_DATABASE: ${SECLOG_EVAL_SCOPE_DATABASE:-}
       SECLOG_EARLY_RATE_LIMIT: ${SECLOG_EARLY_RATE_LIMIT:-0}
       SECLOG_STREAM_RESPONSE_ASSET: ${SECLOG_STREAM_RESPONSE_ASSET:-}
       SECLOG_STREAM_CONTROL_IP: ${SECLOG_STREAM_CONTROL_IP:-}
       SECLOG_SHARED_SOURCES: ${SECLOG_SHARED_SOURCES:-172.17.0.1}
     volumes:
       - stream_review:/stream:ro
+      - investigation_scopes:/scopes:ro
+      - evaluation_scopes:/evaluation-scopes:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/investigation_scope.py:/app/src/investigation_scope.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/config.py:/app/src/api/config.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/datasource.py:/app/src/api/datasource.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/evidence_check.py:/app/src/api/evidence_check.py:ro
@@ -18,6 +23,10 @@ services:
       - ${SECLOG_REVIEW_ROOT:-..}/scripts/log_cleaners/normalize_logs.py:/app/scripts/log_cleaners/normalize_logs.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
 volumes:
+  investigation_scopes:
+    name: seclog_investigation_scopes
+  evaluation_scopes:
+    name: seclog_evaluation_scopes
   stream_review:
     external: true
     name: seclog-stream_stream_cases

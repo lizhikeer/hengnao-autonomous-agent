@@ -13,6 +13,16 @@ from scripts.ops import prompt_release as release
 CONFIG = {"agent_id": "fixture"}
 
 
+def test_partial_detection_cannot_hide_a_regression_in_complete_chains(tmp_path):
+    gate.collect_pairs(tmp_path, [], CONFIG, challenger="corroborated")
+    before = gate.score(tmp_path / "baseline")
+    after = gate.score(tmp_path / "corroborated")
+    for arm in (before, after):
+        arm["summary"].update(missing=0, invalid=0, detected=4, diagnosis=4, full_attack_chain=3)
+    after["summary"]["full_attack_chain"] = 2
+    assert gate.compare(after, before)["reasons"] == ["full_attack_chain"]
+
+
 def test_bounded_pair_is_pinned_and_invalid_challengers_are_rejected(tmp_path):
     gate.collect_pairs(tmp_path, [], CONFIG, challenger="bounded")
     assert gate._prompt(tmp_path / "bounded", CONFIG) == "bounded"

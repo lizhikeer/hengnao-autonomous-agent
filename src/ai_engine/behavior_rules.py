@@ -26,6 +26,7 @@ import ipaddress
 import json
 import re
 import statistics
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
@@ -212,7 +213,69 @@ def _is_automated_credential_tool(log: dict[str, Any]) -> bool:
     return any(tool in ua for tool in _AUTOMATION_UA)
 
 
+def _matched_failures(entries, seconds, minimum, accounts=0):
+    """返回最密集的失败窗口和全部已命中记录。移动左右边界，每个时间桶最多新增和移除一次。"""
+    left = count = covered = 0
+    users = Counter()
+    matched = set()
+    peak = None
+    for right, entry in enumerate(entries):
+        count += entry["count"]
+        user = entry["logs"][0].get("user")
+        if user:
+            users[user] += 1
+        while (entry["stamp"] - entries[left]["stamp"]).total_seconds() > seconds:
+            old = entries[left]
+            left += 1
+            count -= old["count"]
+            previous = old["logs"][0].get("user")
+            if previous:
+                users[previous] -= 1
+                if not users[previous]:
+                    del users[previous]
+        if count < minimum or len(users) < accounts:
+            continue
+        if not peak or count > peak[0]:
+            peak = count, left, right
+        for bucket in entries[max(left, covered):right + 1]:
+            matched.update(id(row) for row in bucket["logs"])
+        covered = right + 1
+    if not peak:
+        return None, set()
+    count, left, right = peak
+    users = sorted({r["user"] for item in entries[left:right + 1] for r in item["logs"] if r.get("user")})
+    span = int((entries[right]["stamp"] - entries[left]["stamp"]).total_seconds())
+    return {"attempts": count, "window_seconds": span, "users": users}, matched
+
+
 def assess_authentication(logs: list[dict[str, Any]]) -> AuthAssessment:
+    """认证按实际服务资产单独计数，同一个来源在多台主机上的失败不可拼接成一次爆破。"""
+    groups = defaultdict(list)
+    for row in logs:
+        asset = row.get("asset_id")
+        target = asset if asset and asset != "unknown" else row.get("dest_ip")
+        groups[target].append(row)
+    active = [a for items in groups.values() if (a := _assess_auth_asset(items)).attempts]
+    if not active:
+        return AuthAssessment()
+    if len(active) == 1:
+        return active[0]
+    merged = AuthAssessment()
+    for part in active:
+        merged.attempts += part.attempts
+        merged.failure_logs.extend(part.failure_logs)
+        merged.brute_reasons.extend(part.brute_reasons)
+        merged.evidence_ids.extend(part.evidence_ids)
+        if part.brute_force:
+            merged.success_logs.extend(part.success_logs)
+    merged.brute_force = bool(merged.brute_reasons)
+    merged.compromise = bool(merged.success_logs)
+    merged.distinct_sources = len({r["src_ip"] for r in merged.failure_logs if r.get("src_ip")})
+    merged.distinct_users = len({r["user"] for r in merged.failure_logs if r.get("user")})
+    return merged
+
+
+def _assess_auth_asset(logs: list[dict[str, Any]]) -> AuthAssessment:
     """抽取认证事实：失败簇、账号发散度、节奏、失败后是否成功登录。
 
     失败记录先按 ``(来源, 账号, 秒级时间)`` 合并：同一次尝试在 nginx 与 auth_log
@@ -269,89 +332,63 @@ def assess_authentication(logs: list[dict[str, Any]]) -> AuthAssessment:
             if gap >= 0:
                 intervals.append(gap)
     assessment.median_interval = _median(intervals)
+    implicated = set()
 
-    # 2) 同账号短窗口重复失败 —— 经典口令爆破
+    # 2) 同一账号反复失败。没有来源时不将多人的失败视为同一人所为。
+    by_source = defaultdict(list)
     for (src, user), entries in attempts.items():
-        for start in entries:
-            window = [
-                entry
-                for entry in entries
-                if 0 <= (entry["stamp"] - start["stamp"]).total_seconds() <= _MAX_FAILURE_SPAN_SECONDS
-            ]
-            failures_in_window = sum(entry["count"] for entry in window)
-            if failures_in_window >= 5:
-                assessment.brute_force = True
-                assessment.brute_reasons.append(
-                    {
-                        "rule": "same_account_repeated_failure",
-                        "src_ip": src,
-                        "user": user,
-                        "attempts": failures_in_window,
-                        "window_seconds": int(
-                            (window[-1]["stamp"] - window[0]["stamp"]).total_seconds()
-                        ),
-                    }
-                )
-                break
-    # 3) 同源多账号连续失败 —— 只看账号唯一性会漏掉这一整类（V1 CASE-06 盲区）
-    by_source: dict[str, list[dict[str, Any]]] = {}
-    for (src, _user), entries in attempts.items():
-        if src:
-            by_source.setdefault(src, []).extend(entries)
+        if not src:
+            continue
+        by_source[src].extend(entries)
+        reason, hits = _matched_failures(entries, _MAX_FAILURE_SPAN_SECONDS, 5)
+        if reason:
+            implicated.update(hits)
+            assessment.brute_force = True
+            assessment.brute_reasons.append({
+                **reason, "rule": "same_account_repeated_failure" if user else "same_source_repeated_failure",
+                "src_ip": src, "user": user,
+            })
+
+    # 3) 同一来源尝试多个账号。较早的单次失败不应掩盖或混入后续集中失败。
     for src, entries in by_source.items():
         entries.sort(key=lambda item: item["stamp"])
-        span = (entries[-1]["stamp"] - entries[0]["stamp"]).total_seconds()
-        attempts_count = sum(entry["count"] for entry in entries)
-        users = {
-            str(log.get("user"))
-            for entry in entries
-            for log in entry["logs"]
-            if log.get("user")
-        }
-        if (
-            attempts_count >= _MULTI_ACCOUNT_MIN_ATTEMPTS
-            and len(users) >= _MULTI_ACCOUNT_MIN_USERS
-            and span <= _MAX_MULTI_ACCOUNT_SPAN
-        ):
+        reason, hits = _matched_failures(
+            entries, _MAX_MULTI_ACCOUNT_SPAN, _MULTI_ACCOUNT_MIN_ATTEMPTS, _MULTI_ACCOUNT_MIN_USERS,
+        )
+        if reason:
+            implicated.update(hits)
             assessment.brute_force = True
-            assessment.brute_reasons.append(
-                {
-                    "rule": "multi_account_sequential_failure",
-                    "src_ip": src,
-                    "users": sorted(users),
-                    "attempts": attempts_count,
-                    "window_seconds": int(span),
-                }
-            )
-
+            assessment.brute_reasons.append({**reason, "rule": "multi_account_sequential_failure", "src_ip": src})
     # 4) 自动化口令工具 UA
     for log in failures:
         if _is_automated_credential_tool(log):
+            implicated.add(id(log))
             assessment.brute_force = True
             assessment.brute_reasons.append(
                 {"rule": "automation_user_agent", "src_ip": log.get("src_ip"), "user_agent": log.get("user_agent")}
             )
     if assessment.brute_force:
+        matched = [row for row in assessment.failure_logs if id(row) in implicated]
+        assessment.evidence_ids = [row["log_id"] for row in matched if row.get("log_id")]
         # 只关联触发爆破规则的来源，避免把同案正常用户重试后的成功算作失陷。
         attacker_sources = assessment.brute_sources
         for log in logs:
             src = log.get("src_ip")
-            if src not in attacker_sources:
+            if src not in attacker_sources or not _is_login_success(log):
                 continue
             matching_failures = [
-                row for row in assessment.failure_logs
+                row for row in matched
                 if row.get("src_ip") == src
-                and not any(
-                    log.get(field) and row.get(field) and log[field] != row[field]
-                    for field in ("asset_id", "dest_ip", "user")
-                )
+                and ((row.get("user") and log.get("user") == row["user"])
+                     or (row.get("session_id") and row.get("session_id") == log.get("session_id")
+                         and not (row.get("user") and log.get("user"))))
+                and not (log.get("dest_ip") and row.get("dest_ip") and log["dest_ip"] != row["dest_ip"])
             ]
             times = [stamp for row in matching_failures if (stamp := parse_ts(row.get("timestamp")))]
             if not times or not _is_login_success(log, {int(stamp.timestamp()) for stamp in times}):
                 continue
-            last_failure = max(times)
             stamp = parse_ts(log.get("timestamp"))
-            if stamp and 0 <= (stamp - last_failure).total_seconds() <= _LOGIN_SUCCESS_LOOKAHEAD:
+            if stamp and any(0 <= (stamp - t).total_seconds() <= _LOGIN_SUCCESS_LOOKAHEAD for t in times):
                 assessment.success_logs.append(log)
         assessment.compromise = bool(assessment.success_logs)
         return assessment
@@ -513,6 +550,69 @@ def _sent_counts(logs):
     )]
 
 
+def dns_channels(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """在同一资产与通信双方内，交叉核对变化的 TXT 标签、查询节奏和已建立的连接。
+
+    多条连接仅佐证观察时段内有持续通信。没有会话对应关系时不声称某个应答包含数据。
+    """
+    queries = defaultdict(list)
+    connections = defaultdict(dict)
+    for log in logs:
+        source = log.get("log_source")
+        if source not in {"zeek_dns", "zeek_conn"} or _dest_port(log) != 53:
+            continue
+        stamp = parse_ts(log.get("timestamp"))
+        key = (log.get("asset_id"), log.get("src_ip"), log.get("dest_ip"))
+        if (not stamp or not all(key) or key[0] == "unknown" or not log.get("log_id")
+                or is_external_ip(key[1]) or not is_external_ip(key[2])):
+            continue
+        if source == "zeek_conn":
+            if _conn_state(log) == "SF" and log.get("session_id"):
+                connections[key][log["session_id"]] = (stamp, log)
+            continue
+        fields = dict(part.split("=", 1) for part in str(log.get("payload_summary") or "").split(";") if "=" in part)
+        if fields.get("qtype") not in {"TXT", "16"} or fields.get("rcode") not in {None, "NOERROR", "0", "unknown"}:
+            continue
+        label, _, suffix = fields.get("query", "").lower().rstrip(".").partition(".")
+        if (not re.fullmatch("[a-z0-9-]{12,63}", label) or len(set(label)) < 7
+                or (suffix and "." not in suffix) or label.startswith("xn--")):
+            continue
+        queries[key, suffix].append((stamp, label, log))
+
+    findings = []
+    for (key, _suffix), observations in queries.items():
+        if len(connections[key]) < 3:
+            continue
+        observations.sort(key=lambda item: item[0])
+        # 只用不同查询构成节奏，重复解析同一名称不会提高置信度。
+        first = {}
+        for stamp, label, row in observations:
+            first.setdefault(label, (stamp, row))
+        distinct = list(first.values())
+        if len(distinct) < 6 or len(distinct) * 2 < len(observations):
+            continue
+        start, end = distinct[0][0], observations[-1][0]
+        if end - start > timedelta(minutes=30):
+            continue
+        regular, interval = _periodic([row for _, row in distinct])
+        if not regular:
+            continue
+        flows = [r for ts, r in connections[key].values() if start <= ts <= end]
+        peer = ipaddress.ip_address(key[2])
+        prefix = 24 if peer.version == 4 else 64
+        if peer == ipaddress.ip_network((peer, prefix), strict=False).network_address:
+            # 公网地址已按网段脱敏。缺少同一会话编号时，不能把同网段不同服务器的记录合在一起。
+            sessions = {r.get("session_id") for _, _, r in observations if r.get("session_id")}
+            flows = [r for r in flows if r.get("session_id") in sessions]
+        if len(flows) < 3 or not _periodic(flows)[0]:
+            continue
+        findings.append({
+            "dest_ip": key[2], "interval": interval, "distinct": len(distinct), "connections": len(flows),
+            "query_ids": [r["log_id"] for _, r in distinct], "flow_ids": [r["log_id"] for r in flows],
+        })
+    return findings
+
+
 def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
     """按目的地址聚合对外连接，并用多信号共同确认可疑外连。
 
@@ -532,17 +632,21 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
         and not is_external_ip(log.get("src_ip"))
         and is_external_ip(log.get("dest_ip"))
     ]
-    groups: dict[tuple[str, Optional[int]], OutboundGroup] = {}
+    groups = {}
+    hosts = {}
     for log in candidates:
-        key = (str(log.get("dest_ip")), _dest_port(log))
-        groups.setdefault(key, OutboundGroup(dest_ip=key[0], dest_port=key[1])).logs.append(log)
+        host = (log.get("asset_id"), log.get("src_ip"))
+        key = (host, str(log.get("dest_ip")), _dest_port(log))
+        groups.setdefault(key, OutboundGroup(dest_ip=key[1], dest_port=key[2])).logs.append(log)
+        hosts.setdefault(host, []).append(log)
 
     # 该主机全部对外连接的字节基线，用于判断"相对自身基线是否突增"
-    baseline_bytes = _sent_counts(candidates)
-    baseline_median = statistics.median(baseline_bytes) if baseline_bytes else 0
+    baselines = {host: statistics.median(measured) if (measured := _sent_counts(items)) else 0
+                 for host, items in hosts.items()}
 
     result: list[OutboundGroup] = []
-    for group in groups.values():
+    for (host, _, _), group in groups.items():
+        baseline_median = baselines[host]
         group.logs.sort(key=lambda log: parse_ts(log.get("timestamp")) or datetime.min.replace(tzinfo=timezone.utc))
         events = group.logs
         count = len(events)
@@ -618,9 +722,12 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
     # 同一目的地址上的不同端口属于同一条外连通道：主通道已被多信号确认时，
     # 附属端口（例如指令通道 :4444 + 心跳页 :8080）并入同一结论，
     # 但它们自身仍不足以独立定性（不改变"单次连接不算 C2"的下限）。
-    confirmed_destinations = {group.dest_ip for group in result if group.corroborated}
-    for group in result:
-        if group.corroborated or group.dest_ip not in confirmed_destinations:
+    confirmed_destinations = {(host, dest) for (host, dest, _), group in groups.items() if group.corroborated}
+    for (host, dest, _), group in groups.items():
+        if group.corroborated or (host, dest) not in confirmed_destinations:
+            continue
+        # 公共目的地址可以同时承载多个服务。DNS 查询不能由其他端口的回连代为确认。
+        if group.dest_port == 53:
             continue
         group.corroborated = True
         group.signals["corroborated_via"] = "same_destination"

@@ -83,6 +83,10 @@ class LogQuery:
     limit: int = 50
     capture_id: Optional[str] = None
     capture_asset: Optional[str] = None
+    scope_asset: str | None = None
+    scope_source: str | None = None
+    scope_host: str | None = None
+    scope_end: datetime | None = None
 
     @property
     def scenario_key(self) -> Optional[str]:
@@ -465,6 +469,16 @@ class ClickHouseLogSource:
         stream = bool(q.case_id and q.case_id.startswith("INV-STREAM-"))
         if stream:
             where.extend(["startsWith(trace_id,'STREAM-')", "startsWith(source_file,'stream/')"])
+        # 与恒脑证据复核节点相同，只返回本资产上关联来源或资产地址的记录。先过滤再排序分页。
+        if q.scope_asset:
+            if not (q.scope_source and q.scope_host and q.scope_end and q.start_time):
+                raise ValueError("调查边界不完整")
+            where.extend([
+                "asset_id = {scope_asset:String}",
+                "(src_ip = {scope_source:String} OR src_ip = {scope_host:String} OR dest_ip = {scope_host:String})",
+                "timestamp < {scope_end:DateTime64(3)}",
+            ])
+            params.update(scope_asset=q.scope_asset, scope_source=q.scope_source, scope_host=q.scope_host)
         # 只提取归档摘要，避免把采集路径或日志原文交给模型。
         capture = "extract(source_file, '^stream/[a-f0-9]{64}/pcap/([a-f0-9]{64})$')"
         network = "log_source IN ('zeek_conn','zeek_http','zeek_dns')"
@@ -495,6 +509,8 @@ class ClickHouseLogSource:
             # 毫秒会被抹掉（.123 → .000），导致边界记录被误包含/误排除。
             from clickhouse_connect.driver.binding import DT64Param  # noqa: PLC0415
 
+            if q.scope_asset:
+                params["scope_end"] = DT64Param(q.scope_end)
             if q.start_time is not None:
                 where.append("timestamp >= {start_time:DateTime64(3)}")
                 params["start_time"] = DT64Param(q.start_time)

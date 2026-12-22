@@ -2,7 +2,19 @@
 
 from __future__ import annotations
 
-from api.evidence_check import EvidenceRegistry, UNSCOPED_BUCKET
+from api.evidence_check import EvidenceRegistry
+
+
+def test_overlapping_queries_never_grant_another_case_ownership():
+    reg = EvidenceRegistry()
+    for i in range(500):
+        reg.register(["common", f"log-{i}"], case_id=f"case-{i}")
+    ids = ("common", "log-0", "log-499", "missing")
+    status = reg.check(iter(ids), case_id="case-499")
+    assert not status.ok and status.accepted == ["common", "log-499"]
+    assert status.foreign == ["log-0"] and status.unknown == ["missing"]
+    reg.clear()
+    assert reg.check(ids, case_id="case-499").unknown == list(ids)
 
 
 def test_register_then_check_ok():

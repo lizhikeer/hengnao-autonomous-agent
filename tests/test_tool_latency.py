@@ -1,0 +1,72 @@
+"""验证只读调查的等待时限与计时脱敏，分别记录客户端、HTTP 和恒脑错误。"""
+
+import hashlib
+import io
+import json
+import logging
+import urllib.error
+
+import pytest
+
+from api import app
+from scripts.ops import realtime_watch_trigger as watch
+
+CONFIG = {"base_url": "https://service.invalid", "agent_id": "test", "app_key": "demo", "app_secret": "test"}
+
+
+def test_timing_fields_do_not_log_input_or_output(client, caplog, monkeypatch):
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    case = "INV-" + "1" * 16
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        reply = client.post("/tools/get_context", json={
+            "case_id": case, "user": "sensitive-user", "login_log_id": "LOG-20261119-1555",
+        })
+    assert reply.status_code == 422
+    timing, = [r.getMessage() for r in caplog.records if r.getMessage().startswith("INVESTIGATION_TOOL ")]
+    assert not any(k in timing for k in (case, "sensitive-user", "LOG-20261119-1555"))
+    data = json.loads(timing.partition(" ")[2])
+    assert data["case"] == hashlib.sha256(case.encode()).hexdigest()[:16]
+    assert data["ms"] >= 0 and data["status"] == 422 and data["fields"] == ["user", "login_log_id"]
+    assert data["live"] is False
+
+
+def test_failed_verify_is_distinct_from_an_http_failure(client, caplog, monkeypatch):
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        reply = client.post("/tools/verify_results", json={"case_id": "fixture", "results": {"case_id": "other"}})
+    assert reply.status_code == 200
+    event, = [json.loads(r.getMessage().partition(" ")[2]) for r in caplog.records
+              if r.getMessage().startswith("INVESTIGATION_TOOL ")]
+    assert not event["verified"] and event["status"] == 200
+    monkeypatch.delenv("SECLOG_TOOL_TIMINGS")
+    caplog.clear()
+    assert app.verify_results(app.VerifyResultsRequest(case_id="fixture", results={}))["verified"] is False
+    assert all("INVESTIGATION_TOOL" not in item.getMessage() for item in caplog.records)
+
+
+def test_workflow_rejection_is_not_a_network_timeout():
+    body = json.dumps({"code": -504, "message": "代码执行失败，原始引用不属于本次查询 private"}).encode()
+    result = watch.post_to_hengnao({"run_mode": "evaluation"}, CONFIG, opener=lambda *a, **kw: io.BytesIO(body))
+    assert result == {"status": "failed", "error": "platform_rejected", "code": -504, "category": "evidence_scope"}
+    assert watch._stream_results([b"data:" + body]) == {"code": -504, "category": "evidence_scope"}
+
+
+@pytest.mark.parametrize(("exception", "label"), [
+    (urllib.error.URLError(TimeoutError()), "TimeoutError"),
+    (urllib.error.URLError("private text"), "URLError"),
+    (urllib.error.HTTPError("https://service.invalid", 504, "gateway", {}, None), "http_error"),
+    (None, "platform_rejected"),
+])
+def test_timeout_does_not_retry_or_disclose_upstream_response(exception, label):
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(timeout)
+        if exception:
+            raise exception
+        return io.BytesIO(b'{"code":-504,"message":"private text"}')
+
+    for mode in ("evaluation", "live"):
+        result = watch.post_to_hengnao({"run_mode": mode}, CONFIG, opener=opener)
+        assert result["error"] == label and "private text" not in str(result)
+    assert calls == [240, 180]

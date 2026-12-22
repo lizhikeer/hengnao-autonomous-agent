@@ -1,0 +1,122 @@
+"""首查和补查必须共享同一调查范围，查询出错时不允许登记不合格的证据。"""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from unittest.mock import Mock
+
+import pytest
+
+from api import app, datasource
+from mcp_server.server import seclog_query_logs
+from scripts.ops import holdout_regression as gate
+from scripts.ops import realtime_watch_trigger as watch
+from src import investigation_scope as scope
+
+SEED = {
+    "run_mode": "evaluation", "case_id": "INV-STREAM-" + "b" * 18,
+    "asset_id": "web-prod-01", "src_ip": "192.0.2.1",
+    "time_start": "2026-12-22T10:00:00Z", "time_end": "2026-12-22T10:15:00Z",
+}
+ROW = {
+    "log_id": "LOG-20261222-1101", "timestamp": SEED["time_start"], "trace_id": "STREAM-" + "3" * 24,
+    "asset_id": SEED["asset_id"], "src_ip": SEED["src_ip"], "dest_ip": "10.0.0.15", "log_source": "zeek_conn",
+}
+
+
+@pytest.fixture
+def source(tmp_path, monkeypatch):
+    app.registry.clear()
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.db"))
+    scope.bind(SEED)
+    backend = datasource.ClickHouseLogSource()
+    rows = [ROW]
+    query = Mock(side_effect=lambda q: datasource.LogQueryResult(items=rows, total=len(rows), data_source="clickhouse"))
+    monkeypatch.setattr(backend, "query", query)
+    monkeypatch.setattr(app, "_log_source", lambda: backend)
+    yield rows, query
+    app.registry.clear()
+
+
+def test_scope_binding_is_immutable_and_cannot_be_set_from_query(source):
+    scope.bind(SEED)
+    with pytest.raises(ValueError, match="绑定"):
+        scope.bind({**SEED, "asset_id": "another"})
+    reply = seclog_query_logs(case_id=SEED["case_id"], log_source="zeek_conn")
+    assert reply["items"][0]["log_id"] == ROW["log_id"]
+    q, = source[1].call_args.args
+    assert q.scope_asset == SEED["asset_id"] and q.scope_source == SEED["src_ip"]
+    assert q.scope_host == ROW["dest_ip"]
+    assert q.start_time == datetime.fromisoformat(SEED["time_start"])
+    assert q.end_time == q.scope_end == datetime.fromisoformat(SEED["time_end"])
+    assert app.registry.known_log_ids(case_id=SEED["case_id"]) == {ROW["log_id"]}
+
+
+def test_concurrent_scope_writers_keep_independent_cases(source):
+    def save_and_read(i):
+        seed = {**SEED, "case_id": "INV-STREAM-" + f"{i:018x}", "asset_id": f"asset-{i}"}
+        scope.bind(seed)
+        return scope.lookup(seed["case_id"]).asset
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert list(pool.map(save_and_read, range(48))) == [f"asset-{n}" for n in range(48)]
+
+
+@pytest.mark.parametrize("bad", [
+    {"timestamp": SEED["time_end"]}, {"asset_id": "other"},
+    {"src_ip": "192.0.2.8", "dest_ip": "10.0.0.30"},
+])
+def test_scope_mismatch_never_registers_partial_results(source, client, bad):
+    source[0].append({**ROW, "log_id": "LOG-20261222-1102", **bad})
+    response = client.post("/tools/query_logs", json={"case_id": SEED["case_id"], "src_ip": SEED["src_ip"]})
+    assert response.status_code == 503
+    assert not app.registry.known_log_ids(case_id=SEED["case_id"])
+
+
+def test_database_error_cannot_widen_the_search(source, client, tmp_path, monkeypatch):
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "missing.db"))
+    req = {"case_id": SEED["case_id"], "src_ip": SEED["src_ip"]}
+    assert client.post("/tools/query_logs", json=req).status_code == 503
+    assert not source[1].called
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "absent" / "scope.db"))
+    assert watch.post_to_hengnao(SEED, {}, opener=Mock())["error"] == "scope_unavailable"
+
+
+def test_legacy_and_scoped_runs_cannot_be_promoted_by_comparison(monkeypatch):
+    config = {"agent_id": "test"}
+    monkeypatch.delenv("SECLOG_SCOPE_DATABASE", raising=False)
+    old = gate.run_metadata(config)
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", "enabled")
+    new = gate.run_metadata(config)
+    assert new["protocol"] == gate.SCOPED_PROTOCOL
+    assert not gate._compatible(old, new)
+
+
+def test_replay_does_not_read_live_scope_database(source, monkeypatch, tmp_path):
+    other = {**SEED, "case_id": "INV-" + "e" * 16}
+    path = str(tmp_path / "evaluation.db")
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", path)
+    scope.bind(other)
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", path)
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.db"))
+    assert scope.lookup(other["case_id"]).asset == other["asset_id"]
+    assert scope.lookup(SEED["case_id"]).asset == SEED["asset_id"]
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", str(tmp_path / "scope.db"))
+    assert scope.lookup(other["case_id"]) is None
+
+
+def test_scope_sql_is_bound_before_limit(source, monkeypatch):
+    backend = datasource.ClickHouseLogSource()
+    db = Mock()
+    monkeypatch.setattr(backend, "_connect", lambda: db)
+    db.query.return_value.named_results.return_value = []
+    db.query.return_value.first_row = (0,)
+    s = scope.lookup(SEED["case_id"])
+    backend.query(datasource.LogQuery(case_id=SEED["case_id"], start_time=s.start, end_time=s.end,
+                                       scope_asset=s.asset, scope_source=s.source, scope_host=ROW["dest_ip"], scope_end=s.end))
+    assert db.query.call_count == 2
+    for call in db.query.call_args_list:
+        statement = call.args[0]
+        assert "asset_id = {scope_asset:String}" in statement and "timestamp < {scope_end:" in statement
+        assert "src_ip = {scope_source:String}" in statement and "dest_ip = {scope_host:String}" in statement
+        assert s.source not in statement and s.asset not in statement
+        assert call.kwargs["parameters"]["scope_source"] == s.source

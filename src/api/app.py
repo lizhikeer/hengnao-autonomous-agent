@@ -34,9 +34,15 @@ POST /tools/request_response   处置申请（登录待审批）    未接入权
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
+import json
+import logging
 import os
+import sqlite3
 import sys
 import threading
+import time
+from functools import wraps
 from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
@@ -167,6 +173,38 @@ def _audit(event: str, payload: dict[str, Any]) -> None:
                 **payload,
             }
         )
+
+
+def _timed_tool(function):
+    """REST 和 MCP 直调共用的工具耗时。用案件摘要对照请求，不输出日志原文、查询参数或校验消息。"""
+    @wraps(function)
+    def measured(req):
+        if os.getenv("SECLOG_TOOL_TIMINGS") != "1":
+            return function(req)
+        start = time.monotonic()
+        result = None
+        try:
+            result = function(req)
+            return result
+        finally:
+            case = getattr(req, "case_id", None)
+            record = {
+                "case": hashlib.sha256(case.encode()).hexdigest()[:16] if case else None,
+                "tool": function.__name__,
+                "ms": round((time.monotonic() - start) * 1000, 2),
+                "status": getattr(result, "status_code", 200 if result is not None else 500),
+            }
+            if isinstance(result, dict) and "verified" in result:
+                record["verified"] = result["verified"] is True
+            if function.__name__ == "get_context":
+                record["fields"] = [k for k in ("asset_id", "user", "login_log_id", "at_time") if getattr(req, k, None)]
+                record["live"] = bool(case and case.startswith("INV-STREAM-"))
+            items = getattr(result, "items", None)
+            if isinstance(items, list):
+                record["returned"] = len(items)
+            logging.getLogger("uvicorn.error").info("INVESTIGATION_TOOL %s", json.dumps(record))
+
+    return measured
 
 
 def _error(
@@ -434,6 +472,7 @@ def health() -> HealthResponse:
     ),
     tags=["调查工具"],
 )
+@_timed_tool
 def query_logs(req: QueryLogsRequest):
     # 至少一个过滤条件，避免无界全量查询。
     # case_id 若本身就是场景标识（CHAIN-xxx），等价于给了 trace_id。
@@ -515,6 +554,27 @@ def query_logs(req: QueryLogsRequest):
     except ValueError as exc:
         return _error(HTTP_422, "invalid_params", str(exc), {})
 
+    scope = None
+    host = None
+    if os.getenv("SECLOG_SCOPE_DATABASE") or os.getenv("SECLOG_EVAL_SCOPE_DATABASE"):
+        from src import investigation_scope
+
+        try:
+            scope = investigation_scope.lookup(req.case_id)
+            if scope:
+                info = asset_context.get_asset_context(scope.asset, at_time=scope.start.isoformat()) or {}
+                host = info.get("ip")
+                if source.name != "clickhouse" or not host or info.get("asset_id") != scope.asset:
+                    raise ValueError("无有效资产或实库")
+                # 只在原案时间窗内补查。历史调查缺少明确时间时，采用已登记的绝对时间窗。
+                start_time = max(start_time or scope.start, scope.start)
+                end_time = min(end_time or scope.end, scope.end)
+                window = None
+                if end_time < start_time:
+                    return _error(HTTP_422, "invalid_params", "补查时间超出本案范围", {})
+        except (OSError, sqlite3.Error, TypeError, ValueError, asset_context.AssetContextUnavailable):
+            return _error(HTTP_503, "backend_unavailable", "调查范围暂不可用", {})
+
     try:
         if anchor and source.name != "clickhouse":
             return _error(HTTP_503, "backend_unavailable", "抓包补查需要 ClickHouse", {})
@@ -526,6 +586,10 @@ def query_logs(req: QueryLogsRequest):
                 dest_ip=anchor.addresses[1] if anchor else req.dest_ip,
                 capture_id=anchor.capture_id if anchor else None,
                 capture_asset=anchor.asset_id if anchor else None,
+                scope_asset=scope.asset if scope else None,
+                scope_source=scope.source if scope else None,
+                scope_host=host,
+                scope_end=scope.end if scope else None,
                 log_source=req.log_source,
                 window=window,
                 start_time=start_time,
@@ -558,6 +622,10 @@ def query_logs(req: QueryLogsRequest):
         ]
         if any(not item.log_id.strip() for item in validated_items):
             raise ValueError("日志编号不能为空白")
+        if scope and (result.data_source != "clickhouse" or any(
+            not scope.contains(item, host) for item in validated_items
+        )):
+            raise ValueError("补查结果超出已登记范围")
         if anchor and (result.data_source != "clickhouse" or any(
             item.capture_id != anchor.capture_id or item.asset_id != anchor.asset_id
             or (item.src_ip, item.dest_ip) != anchor.addresses or not item.log_source.startswith("zeek_")
@@ -651,6 +719,7 @@ def query_logs(req: QueryLogsRequest):
     ),
     tags=["调查工具"],
 )
+@_timed_tool
 def get_context(req: GetContextRequest):
     history = None
     if req.login_log_id:
@@ -742,6 +811,7 @@ def get_context(req: GetContextRequest):
     ),
     tags=["调查工具"],
 )
+@_timed_tool
 def search_knowledge(req: SearchKnowledgeRequest):
     # 当前案例的经验与答案必须留在评测或审核端。
     scope = {"knowledge_only": True}
@@ -1211,6 +1281,7 @@ def settle_expired() -> SweepExpiredResponse:
 
 
 @app.post("/tools/verify_results", tags=["调查校验"])
+@_timed_tool
 def verify_results(req: VerifyResultsRequest):
     """工作流校验节点调用；证据取自服务器登记表，不接受模型提供的已知证据列表。"""
     from ai_engine.verify import verify_triage

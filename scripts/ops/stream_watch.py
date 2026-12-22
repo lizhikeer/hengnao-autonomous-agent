@@ -20,6 +20,7 @@ from scripts.ops import (
     prompt_release,
     stream_effect,
     stream_evidence,
+    stream_ingest,
     stream_investigation,
     stream_patrol,
     stream_recheck,
@@ -30,6 +31,7 @@ from scripts.ops.patrol_hengnao import write
 from scripts.ops.propose_case_memory import propose_case_memory
 from src.ai_engine.verify import verify_triage
 from src.operations import case_feedback
+from src.web_signals import access_key, upload_key, upload_pairs
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
@@ -86,6 +88,28 @@ def prior_failures(query, current):
             and r.get("action_or_method") == "login_failure" and r.get("log_source") == "auth_log"]
 
 
+def prior_uploads(query, current):
+    """只在出现上传目录脚本访问时补查同名文件，SQL 不接收外部路径或文件名。"""
+    wanted = {(r["asset_id"], r["src_ip"], key) for r in current
+              if r.get("src_ip") and 200 <= (r.get("status_code") or 0) < 300 and (key := access_key(r))}
+    if not wanted:
+        return []
+    sql = (
+        "SELECT * EXCEPT(ingest_time,source_file,raw_log,user_name,timestamp),user_name AS user,"
+        "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
+        "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
+        "AND log_source='nginx_access' AND status_code BETWEEN 200 AND 299 "
+        "AND position(payload_summary,'上传文件摘要')>0 AND ingest_time < now() - INTERVAL 30 MINUTE "
+        "AND facts.timestamp >= now() - INTERVAL 25 HOUR ORDER BY facts.timestamp DESC "
+        "LIMIT 10001 SETTINGS output_format_json_quote_64bit_integers=0 FORMAT JSONEachRow"
+    )
+    rows = [json.loads(line) for line in query(sql).splitlines()]
+    if len(rows) > 10000:
+        return []
+    known = {r["log_id"] for r in current}
+    return [r for r in rows if r["log_id"] not in known and (r["asset_id"], r["src_ip"], upload_key(r)) in wanted]
+
+
 def login_history(query, current):
     """只读前 30 个完整 UTC 日的成功认证。当前和回放数据不能污染用户历史。"""
     if not any(row.get("log_source") == "auth_log" and row.get("user") for row in current):
@@ -122,7 +146,7 @@ def _profile_signal(clue):
     return {"new_source_ip", "outside_active_hours"} <= deviations
 
 
-def cases(rows, *, history=(), failures=()):
+def cases(rows, *, history=(), failures=(), uploads=()):
     assets = defaultdict(list)
     for row in rows:
         if not row.get("asset_id") or row["asset_id"] == "unknown":
@@ -132,6 +156,13 @@ def cases(rows, *, history=(), failures=()):
         groups = defaultdict(list)
         prior = [r for r in history if r["asset_id"] == asset]
         previous = [r for r in failures if r["asset_id"] == asset]
+        submitted = [r for r in uploads if r["asset_id"] == asset]
+        for upload, visit in upload_pairs(submitted + records):
+            groups[visit["src_ip"]].append({
+                "attack_type": "Upload_Access", "src_ip": visit["src_ip"],
+                "related_event_ids": [upload["log_id"], visit["log_id"]],
+                "rule_hits": ["上传后访问同名脚本"], "risk_level": "medium",
+            })
         for clue in stream_evidence.authentication_leads(records, previous):
             groups[clue["src_ip"]].append(clue)
         for clue in stream_evidence.dns_leads(records):
@@ -149,6 +180,9 @@ def cases(rows, *, history=(), failures=()):
             auth_ids = {key for clue in clues if clue.get("attack_type") == "Multiple_Account_Failures"
                         for key in clue["related_event_ids"]}
             extra = [r for r in previous if r["log_id"] in auth_ids and r.get("src_ip") == source]
+            upload_ids = {key for clue in clues if clue.get("attack_type") == "Upload_Access"
+                          for key in clue["related_event_ids"]}
+            extra.extend(r for r in submitted if r["log_id"] in upload_ids and r.get("src_ip") == source)
             related.extend(extra)
             alert = watch.build_alert(clues, related, asset_id=asset)
             referenced = {k for clue in clues for k in (clue.get("related_event_ids") or [])}
@@ -197,9 +231,18 @@ def cases(rows, *, history=(), failures=()):
                 seed["profile_only"] = not any(watch.is_high_suspicion(clue) and not _profile_signal(clue) for clue in clues)
             if any(r["log_source"] == "auth_log" and r["log_id"] in ids for r in related):
                 context += "查询认证日志后，使用本案 case_id 和登录记录的 login_log_id 调用 get_context 核对历史行为。"
+            if upload_ids:
+                context += "同一来源提交文件后访问了上传目录内的同名脚本，请核对文件处理、访问授权和执行证据。"
             if any(clue.get("attack_type") == "Port_Probe" for clue in clues):
                 context += "按目标地址和不同端口核对 zeek_conn 连接状态，查明是否有授权探测和后续成功连接。"
             if any(clue.get("attack_type") == "DNS_Query_Burst" for clue in clues):
+                stats = next((c["dns_statistics"] for c in clues if c.get("dns_statistics")), None)
+                if stats:
+                    context += (
+                        f"采集端统计同一组 TXT 查询包含 {stats['distinct']} 个不同长标签，"
+                        f"查询间隔中位数 {stats['interval']:.0f} 秒，"
+                        f"同期有 {stats['connections']} 条周期性 DNS 连接。请核对编号、方向和授权。"
+                    )
                 context += (
                     "核对 zeek_dns 的查询类型、域名变化及频次，按会话关联 zeek_conn。"
                     "区分解析器、业务主机和外部通信方。仅见域名异常时需补证，不封禁解析器或业务主机。"
@@ -208,7 +251,7 @@ def cases(rows, *, history=(), failures=()):
                 "该资产出现异常活动。请按证据编号核对访问、认证、网络日志与授权。"
                 "公网地址已按网段脱敏，同网段记录未必来自同一主体。" + context
             )
-            stream_evidence.bind_scope(seed, rows)
+            stream_evidence.bind_scope(seed, rows + extra)
             yield seed, records + extra
 
 
@@ -445,7 +488,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     ).get("verified") is True
     record = {
         "input": seed, "case_id": case, "status": "needs_review", "checked_at": time.time(),
+        "link_signals": stream_evidence.link_signals(seed, triggers, stream_ingest.asset_registry()),
         "attempts": attempt, "platform_code": code,
+        "platform_category": response.get("category"), "http_status": response.get("http_status"),
         "model_wait_seconds": elapsed,
         "result": result if verified else None, "registry_verified": verified,
         "supplemental_ids": [r["log_id"] for r in supplemental] if verified else [],
@@ -484,6 +529,11 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         if conflict:
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
+            record["diagnosis"] = "insufficient_evidence"
+            if (conflict == "dns_peer_only" and local and local.get("verified")
+                    and local.get("diagnosis") == "C2_Exfiltration" and local.get("recommendation") == "none"):
+                # 本地也核实了可疑通信时保留风险提示，解析器地址仍不作为封禁目标。
+                record["diagnosis"] = "C2_Exfiltration"
             record["disposition"] = early or {"status": "manual_only"}
             write(folder / "evidence.json", evidence)
             write(folder / "hengnao.json", result)
@@ -654,6 +704,11 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
     reconcile(directory)
     rows = recent(query)
     try:
+        uploads = prior_uploads(query, rows)
+    except (OSError, RuntimeError, ValueError, KeyError):
+        print("prior_uploads_unavailable", flush=True)
+        uploads = []
+    try:
         failures = prior_failures(query, rows)
     except (OSError, RuntimeError, ValueError, KeyError):
         print("prior_failures_unavailable", flush=True)
@@ -664,7 +719,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         print("history_unavailable", type(exc).__name__, flush=True)
         history = []
     alerted = set()
-    for seed, records in cases(rows, history=history, failures=failures):
+    for seed, records in cases(rows, history=history, failures=failures, uploads=uploads):
         alerted.add((seed["asset_id"], seed["src_ip"]))
         path = directory / (seed["case_id"] + ".json")
         if path.exists() or (directory / path.name.replace("INV-STREAM-", "INV-", 1)).exists():
@@ -680,7 +735,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
             _finish(directory, seed["case_id"], _run(seed, records, config, directory, kb))
     if scheduler:
         stream_patrol.schedule(directory, rows, alerted)
-        scheduler.dispatch(directory, rows + failures, config, kb, query=query)
+        scheduler.dispatch(directory, rows + failures + uploads, config, kb, query=query)
         if not scheduler.running and (scheduler.effect is None or scheduler.effect.done()) and not queue.active(directory):
             scheduler.effect = stream_effect.schedule(directory, scheduler.workers, config)
             if scheduler.effect is None:

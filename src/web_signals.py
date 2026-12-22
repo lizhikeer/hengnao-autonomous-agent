@@ -8,7 +8,7 @@ import re
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timedelta
-from urllib.parse import unquote_plus
+from urllib.parse import unquote, unquote_plus
 
 SQLI_PATTERN = re.compile(
     r"(union\s+(?:all\s+)?select|or\s+1\s*=\s*1|'\s*or\s*'|sleep\s*\(|benchmark\s*\("
@@ -73,8 +73,61 @@ def probe_windows(
     return hits
 
 
+def _file_key(asset, filename):
+    if not re.fullmatch(r"[^/\\\x00-\x1f]{1,255}\.(?:php\d*|aspx?|jspx?)", filename, re.IGNORECASE):
+        return None
+    return hashlib.sha256(json.dumps([asset, filename]).encode()).hexdigest()[:32]
+
+
+def _submitted_file(asset, body):
+    match = re.search(r"""\bfilename\s*=\s*["']?([^"'\s,;/&\\]{1,255})""", body, re.IGNORECASE)
+    return _file_key(asset, unquote(match[1])) if match else None
+
+
+def upload_key(row):
+    """历史日志就地计算同名摘要。流式记录只能采用采集端生成的受控字段。"""
+    if row.get("log_source") != "nginx_access" or row.get("action_or_method") not in {"POST", "PUT", "PATCH"}:
+        return None
+    payload = row.get("payload_summary") or ""
+    if not str(row.get("trace_id", "")).startswith("STREAM-"):
+        return _submitted_file(row.get("asset_id"), payload)
+    if not payload.startswith('{"web_v1":'):
+        return None
+    try:
+        key = json.loads(payload)["web_v1"]["上传文件摘要"]
+    except (TypeError, ValueError, KeyError):
+        return None
+    return key if isinstance(key, str) and re.fullmatch("[a-f0-9]{32}", key) else None
+
+
+def access_key(row):
+    if row.get("log_source") not in {"nginx_access", "zeek_http"}:
+        return None
+    path = unquote((row.get("uri_or_target") or "").partition("?")[0])
+    name = re.search(r"/uploads?/(?:[^/]+/)*([^/]+)$", path, re.IGNORECASE)
+    return _file_key(row.get("asset_id"), name[1]) if name else None
+
+
+def upload_pairs(rows):
+    """关联同一资产、来源先提交后成功访问的同名脚本。只查当前调查前一天内的记录。"""
+    uploads = {}
+    for row in sorted(rows, key=lambda item: item.get("timestamp") or ""):
+        if (not row.get("timestamp") or not row.get("src_ip") or not row.get("asset_id")
+                or not 200 <= (row.get("status_code") or 0) < 300):
+            continue
+        stamp = datetime.fromisoformat(row["timestamp"])
+        actor = row["asset_id"], row["src_ip"]
+        if ((target := access_key(row)) and (earlier := uploads.get((actor, target)))
+                and timedelta(0) < stamp - earlier[0] <= timedelta(days=1)):
+            yield earlier[1], row
+        if name := upload_key(row):
+            uploads[actor, name] = stamp, row
+
+
 def summarize(asset: str, path: str, query: str, body: str) -> str | None:
     data = {}
+    if body and (name := _submitted_file(asset, body)):
+        data["上传文件摘要"] = name
     structures = set()
     for location, raw in (("参数", query), ("正文", body)):
         if raw:

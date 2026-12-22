@@ -52,6 +52,27 @@ def _readonly_url(location):
     return url
 
 
+def _link_investigations(recent, signals):
+    """展示相同端点先探测后认证失败的两项调查，不合并证据、模型结论或审批状态。"""
+    by_key = {}
+    for item in recent:
+        for signal in signals.get(item["case_id"], []):
+            by_key.setdefault(signal["endpoint"], {}).setdefault(signal["kind"], []).append((item, signal["time"]))
+    for group in by_key.values():
+        for scan, first in group.get("probe", []):
+            for login, second in group.get("login_failure", []):
+                if scan["asset_id"] == login["asset_id"] or scan["source"] != login["source"]:
+                    continue
+                elapsed = (datetime.fromisoformat(second) - datetime.fromisoformat(first)).total_seconds()
+                if not 0 < elapsed <= 1800:
+                    continue
+                for current, other, stage, stamp in (
+                    (scan, login, "login_failure", second), (login, scan, "probe", first),
+                ):
+                    links = current.setdefault("related_cases", {})
+                    links[other["case_id"]] = {"asset": other["asset_id"], "stage": stage, "time": stamp}
+
+
 def investigations(*, stream=False):
     location = os.getenv("SECLOG_STREAM_DATABASE" if stream else "SECLOG_PATROL_DATABASE")
     if not location or not Path(location).is_file():
@@ -76,10 +97,13 @@ def investigations(*, stream=False):
                       for r in db.execute("SELECT case_id,result FROM effect_checks WHERE case_id IN "
                                           "(SELECT case_id FROM investigations ORDER BY updated DESC LIMIT 60)")}
     recent = []
+    signals = {}
     feedback = case_feedback.statuses()
     for row in rows:
         item = dict(row)
         result = json.loads(item.pop("result") or "{}")
+        if stream and result.get("link_signals"):
+            signals[item["case_id"]] = result["link_signals"]
         model = (result.get("result") if stream else (result.get("hengnao") or {}).get("result")) or {}
         disposition = result.get("disposition") or result.get("early") or {}
         local = result.get("local_review") or {}
@@ -92,6 +116,7 @@ def investigations(*, stream=False):
             model_effect=effect.get("verified"), effect_status=effect.get("status") if stream else None,
             effect_judgement=effect.get("judgement"), effect_evidence=effect.get("evidence_log_ids", []),
             recommendation=model.get("recommended_action"),
+            model_diagnosis=model.get("attack_type") if stream else None,
             disposition=disposition.get("status"),
             local_action_case=disposition.get("local_case_id"),
             early_agreement=result.get("early_agreement") if result.get("registry_verified") else None,
@@ -100,6 +125,7 @@ def investigations(*, stream=False):
             action=disposition.get("action"),
             stream_error=result.get("error") if stream else None,
             phase=result.get("phase"), platform_code=result.get("platform_code"),
+            platform_category=result.get("platform_category"), http_status=result.get("http_status"),
             model_attempts=result.get("attempts"), retry_at=result.get("retry_at"),
             model_wait_seconds=result.get("model_wait_seconds"), local_ready_seconds=local.get("prepared_seconds"),
             local_verified=local.get("verified"), local_diagnosis=local.get("diagnosis"),
@@ -124,6 +150,8 @@ def investigations(*, stream=False):
             feedback=feedback.get(item["case_id"]),
         )
         recent.append(item)
+    if signals:
+        _link_investigations(recent, signals)
     return recent
 
 

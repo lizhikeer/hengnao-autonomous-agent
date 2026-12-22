@@ -70,8 +70,10 @@ def test_case06_multi_account_bruteforce_is_not_abstained(replay):
     reasons = [item["rule"] for item in facts["auth"].brute_reasons]
     assert "multi_account_sequential_failure" in reasons
     assert facts["auth"].distinct_users >= 3
-    # 失败之后同源拿到会话 → 判定失陷
+    # 同源成功建立会话是高风险信号，日志本身不能证明实际登录人身份。
     assert facts["auth"].compromise is True
+    assert "判定已失陷" not in result.attack_chain_summary
+    assert "本人授权" in result.unknown_items
     # 失陷后的内网异常行为（跳板机对外非常规端口连接）必须进证据
     assert "LOG-20261104-0617" in result.evidence_log_ids
     assert "LOG-20261104-0613" in result.evidence_log_ids

@@ -95,6 +95,8 @@ def test_dns_without_suffix_needs_more_independent_observations():
 
 
 def test_registered_but_unsupported_diagnosis_never_submits_or_generates_memory(tmp_path, monkeypatch):
+    from api import review_console
+
     rows = [row(1, status_code=500)]
     verdict = dict(result("SQL_Injection", rows), risk_level="HIGH", case_id="INV-STREAM-" + "f" * 18,
                    requires_human_approval=True, recommended_action="block_ip",
@@ -107,8 +109,15 @@ def test_registered_but_unsupported_diagnosis_never_submits_or_generates_memory(
     stream.queue.initialize(tmp_path)
     record = stream._run(seed, rows, {}, tmp_path, None)
     assert record["registry_verified"] and record["error"] == "server_errors_only"
+    assert record["diagnosis"] == "insufficient_evidence" and record["result"]["attack_type"] == "SQL_Injection"
     assert record["result"] == verdict and record["disposition"]["status"] == "manual_only"
     assert record["status"] == "needs_review"
+    stream.queue.complete(tmp_path, seed["case_id"], record)
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    monkeypatch.setattr(review_console.case_feedback, "statuses", dict)
+    shown, = review_console.investigations(stream=True)
+    assert shown["model_diagnosis"] == "SQL_Injection" and shown["diagnosis"] == "insufficient_evidence"
+    assert shown["disposition"] == "manual_only" and not shown["candidate"]
 
 
 def test_denied_requests_and_errors_need_independent_confirmation():
@@ -120,6 +129,40 @@ def test_denied_requests_and_errors_need_independent_confirmation():
     assert evidence.conflict(verdict, records) == "server_errors_only"
     records[-1]["payload_summary"] = summary
     assert evidence.conflict(verdict, records) is None
+
+
+def test_delayed_file_access_requires_the_same_object_and_source():
+    upload = row(1, trace_id="historical", status_code=201, action_or_method="POST", payload_summary='filename="demo.jsp"')
+    access = row(3400, status_code=200, uri_or_target="/uploads/demo.jsp")
+    verdict = result("Malicious_Upload", [upload, access])
+    assert evidence.conflict(verdict, [access, upload]) is None
+    for change in ({"uri_or_target": "/uploads/other.jsp"}, {"status_code": 404},
+                   {"src_ip": "192.0.2.80"}, {"timestamp": row(0)["timestamp"]}):
+        assert evidence.conflict(verdict, [upload, {**access, **change}]) == "unconfirmed_web_signal"
+
+
+def test_live_upload_correlation_uses_only_local_digest_and_limits_lookback(monkeypatch):
+    from src.web_signals import summarize
+
+    marker = summarize("web-prod-01", "/submit", "", 'filename="sample.jsp"')
+    assert marker and "sample.jsp" not in marker
+    upload = row(1, status_code=201, action_or_method="POST", payload_summary=marker)
+    access = row(3400, status_code=200, uri_or_target="/uploads/sample.jsp")
+    unrelated = row(2, src_ip="192.0.2.75", status_code=201, action_or_method="POST", payload_summary=marker)
+    monkeypatch.setattr(stream.watch, "run_detection", lambda *a, **kw: [])
+    captured = []
+
+    def history(sql):
+        captured.append(sql)
+        return "\n".join(map(json.dumps, (upload, unrelated)))
+
+    previous = stream.prior_uploads(history, [access])
+    assert previous == [upload] and "sample.jsp" not in captured[0]
+    (seed, facts), = stream.cases([access], uploads=previous)
+    assert set(seed["evidence_log_ids"]) == {upload["log_id"], access["log_id"]}
+    assert evidence.conflict(result("Malicious_Upload", facts), facts) is None
+    assert not list(stream.cases([{**access, "timestamp": row(86402)["timestamp"]}], uploads=previous))
+    assert not list(stream.cases([access], uploads=[{**upload, "payload_summary": 'filename="sample.jsp"'}]))
 
 
 def test_historical_review_cannot_use_action_or_live_channels():
@@ -167,6 +210,33 @@ def test_connection_scope_requires_distinct_failed_ports_and_one_target():
     for change in ({"dest_port": 1001}, {"payload_summary": "conn_state=SF"}, {"dest_ip": "10.0.0.40"},
                    {"asset_id": "another"}, {"timestamp": row(100)["timestamp"]}):
         assert not list(evidence.network_probes([*batch[:3], {**batch[-1], **change}]))
+
+
+def test_cross_asset_activity_stays_in_two_cases(monkeypatch):
+    from api.review_console import _link_investigations
+
+    registry = {"web": "10.0.0.15", "db": "10.0.0.30"}
+    records = [row(i, asset_id="web", log_source="zeek_conn", payload_summary="conn_state=S0",
+                   dest_port=1000 + i, src_ip=registry["web"], dest_ip=registry["db"]) for i in range(4)]
+    records += [row(i, asset_id="db", log_source="auth_log", action_or_method="login_failure",
+                    user=f"login{i}", dest_port=1001, src_ip=registry["web"], dest_ip="db") for i in range(5, 8)]
+    monkeypatch.setattr(stream.watch, "run_detection", lambda *a, **kw: [])
+    jobs = list(stream.cases(records))
+    assert len(jobs) == 2
+    signals = {s["case_id"]: evidence.link_signals(s, r, registry) for s, r in jobs}
+    summaries = [{"case_id": s["case_id"], "asset_id": s["asset_id"], "source": s["src_ip"]} for s, _ in jobs]
+    _link_investigations(summaries, signals)
+    first, second = summaries
+    assert first["related_cases"][second["case_id"]]["stage"] == "login_failure"
+    assert second["related_cases"][first["case_id"]]["stage"] == "probe"
+    assert set(jobs[0][0]["evidence_log_ids"]).isdisjoint(jobs[1][0]["evidence_log_ids"])
+    for item in summaries:
+        item.pop("related_cases")
+    signals[second["case_id"]][0]["time"] = row(1900)["timestamp"]
+    _link_investigations(summaries, signals)
+    assert not any("related_cases" in x for x in summaries)
+    monkeypatch.setenv("SECLOG_SHARED_SOURCES", registry["web"])
+    assert all(not evidence.link_signals(s, r, registry) for s, r in jobs)
 
 
 def test_knowledge_preload_only_in_hybrid_mode(monkeypatch, caplog):

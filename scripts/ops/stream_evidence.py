@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 from collections import OrderedDict, defaultdict
 from datetime import timedelta
 from ipaddress import ip_address
 from itertools import pairwise
+from urllib.parse import unquote_plus
 
-from src.ai_engine.behavior_rules import assess_authentication, parse_ts
-from src.web_signals import confirmed_types, probe_windows
+from src.ai_engine.behavior_rules import assess_authentication, dns_channels, parse_ts
+from src.web_signals import (
+    SIGNAL_TYPES,
+    STRUCTURES,
+    confirmed_types,
+    probe_windows,
+    upload_pairs,
+)
 
 WEB_TYPES = {"SQL_Injection", "XSS", "Path_Traversal_Privilege", "Malicious_Upload"}
 
@@ -80,9 +89,45 @@ def network_probes(rows):
             }
 
 
+def link_signals(seed, rows, registry):
+    """为跨资产的端口探测和认证失败保留时间与通信端点摘要，仅用于界面关联。"""
+    source = seed["src_ip"]
+    shared = os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1").split(",")
+    try:
+        ip = ip_address(source)
+    except ValueError:
+        return []
+    # 外部地址可能已经合并为网段。只关联有台账的内部主机，跳过代理和回环测试流量。
+    if source not in registry.values() or ip.is_loopback or source in {s.strip() for s in shared}:
+        return []
+    required = set(seed["evidence_log_ids"])
+    batch = [r for r in rows if r.get("log_id") in required and r.get("src_ip") == source
+             and r.get("asset_id") == seed["asset_id"]]
+    probes = {key for item in network_probes(batch) for key in item["related_event_ids"]}
+    signals = {}
+    for row in batch:
+        target = row.get("dest_ip")
+        port = row.get("dest_port")
+        if target == seed["asset_id"]:
+            target = registry.get(seed["asset_id"])
+        if target not in registry.values() or target == source or not isinstance(port, int) or not 0 < port < 65536:
+            continue
+        if row["log_id"] in probes:
+            kind = "probe"
+        elif (row["log_source"] == "auth_log" and row["action_or_method"] == "login_failure"
+              and target == registry.get(seed["asset_id"])):
+            kind = "login_failure"
+        else:
+            continue
+        key = hashlib.sha256(f"{source}|{target}|{port}".encode()).hexdigest()[:32]
+        signals[kind, key] = min(row["timestamp"], signals.get((kind, key), row["timestamp"]))
+    return [{"kind": k, "endpoint": key, "time": stamp} for (k, key), stamp in signals.items()]
+
+
 def dns_leads(rows):
     """同一主机向同一解析器反复查询一个域下的大量不同 TXT 名称，仅触发调查。"""
     windows = defaultdict(OrderedDict)
+    channels = {key: group for group in dns_channels(rows) for key in group["query_ids"]}
     for row in sorted(rows, key=lambda r: r.get("timestamp") or ""):
         if row.get("log_source") != "zeek_dns" or not row.get("src_ip") or not row.get("dest_ip"):
             continue
@@ -115,9 +160,16 @@ def dns_leads(rows):
         recent[label] = stamp, row["log_id"]
         recent.move_to_end(label)
         if crossed:
+            ids = [key for _, key in recent.values()]
+            group = channels.get(row["log_id"])
+            stats = None
+            if group:
+                # 告警只送编号和计数。保留原始查询用于本地审计，连接与查询按各自类型计数。
+                ids = list(dict.fromkeys(ids + group["query_ids"][:12] + group["flow_ids"][:6]))
+                stats = {k: group[k] for k in ("distinct", "connections", "interval")}
             yield {
                 "src_ip": row["src_ip"], "attack_type": "DNS_Query_Burst",
-                "related_event_ids": [key for _, key in recent.values()],
+                "related_event_ids": ids, "dns_statistics": stats,
                 "rule_hits": ["同一解析器出现多个不同长标签的 TXT 查询"], "risk_level": "medium",
             }
 
@@ -152,6 +204,18 @@ def authentication_leads(rows, prior=()):
         }
 
 
+def _supports_request(row, kind):
+    """实采与历史数据都须有对应请求结构，历史明文只在本地检查。"""
+    if kind in confirmed_types(row):
+        return True
+    if str(row.get("trace_id", "")).startswith("STREAM-"):
+        return False
+    text = unquote_plus(str(row.get("uri_or_target") or "") + " " + str(row.get("payload_summary") or ""))
+    if kind == "Malicious_Upload" and row.get("action_or_method") not in {"POST", "PUT", "PATCH"}:
+        return False
+    return any(SIGNAL_TYPES[name] == kind and pattern.search(text) for name, pattern in STRUCTURES.items())
+
+
 def conflict(verdict, rows):
     """检查模型引用本身是否支持干预。原始判断仍保留，存疑时交由人工重新核对。"""
     if not verdict.get("is_malicious"):
@@ -174,18 +238,23 @@ def conflict(verdict, rows):
         if not web:
             return "missing_web_evidence"
         # 其他路径的成功响应不能证明本次利用成功。仅见服务端错误和拒绝时保留请求证据，转人工补查。
-        supported = [r for r in web if final in confirmed_types(r)]
+        supported = [r for r in web if _supports_request(r, final)]
+        if final == "Malicious_Upload" and not supported:
+            supported = [visit for _, visit in upload_pairs(web)]
         statuses = [r["status_code"] for r in (supported or web) if r.get("status_code") is not None]
         if any(500 <= status < 600 for status in statuses) and all(400 <= status < 600 for status in statuses):
             return "server_errors_only"
-        # 已脱敏的日志无法从单一关键词、响应码或超时反推出攻击语法。
-        # 仅处置流式记录，历史回放的明文特征由原评测流程核验。
-        if not supported and all(str(r.get("trace_id", "")).startswith("STREAM-") for r in web):
+        if not supported:
             return "unconfirmed_web_signal"
     if final == "Brute_Force" and source not in assess_authentication(direct).brute_sources:
         return "unconfirmed_auth_pattern"
-    if final == "C2_Exfiltration" and not any(
-        r.get("dest_ip") == source and r["log_source"] in {"zeek_conn", "zeek_http"} for r in cited
-    ):
-        return "unconfirmed_remote_endpoint"
+    if final == "C2_Exfiltration":
+        endpoints = [r for r in cited if r.get("dest_ip") == source
+                     and r["log_source"] in {"zeek_conn", "zeek_http"}]
+        if not endpoints:
+            return "unconfirmed_remote_endpoint"
+        if verdict.get("recommended_action") not in (None, "none") and all(
+            r.get("dest_port") == 53 for r in endpoints
+        ):
+            return "dns_peer_only"
     return None
