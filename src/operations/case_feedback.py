@@ -52,6 +52,29 @@ def _db():
         yield db
 
 
+def correction_digest(record, rows):
+    """争议原判不生成候选卡。仅为可追溯、未干预的误报复核绑定原始查询与日志。"""
+    verdict = record.get("result") or {}
+    seed = record.get("input") or {}
+    if (
+        record.get("registry_verified") is not True or verdict.get("is_malicious") is not True
+        or record.get("status") != "needs_review" or record.get("diagnosis") != "insufficient_evidence"
+        or (record.get("disposition") or {}).get("status") != "manual_only"
+        or record.get("action") or record.get("approval_id") or record.get("candidate")
+        or record.get("error") not in {
+            "unconfirmed_scan", "unconfirmed_web_signal", "server_errors_only",
+            "unconfirmed_auth_pattern", "unconfirmed_remote_endpoint", "missing_web_evidence",
+        }
+        or not rows or not any(r.get("log_id") in seed.get("evidence_log_ids", [])
+                               and r.get("src_ip") == seed.get("src_ip") for r in rows)
+        or any(r.get("asset_id") != seed.get("asset_id")
+               or not re.fullmatch(r"STREAM-[0-9a-f]{24}", r.get("trace_id") or "") for r in rows)
+    ):
+        return None
+    facts = [seed, verdict, record["error"], rows]
+    return hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+
+
 def inspect_case(root, case):
     if not re.fullmatch(r"(?:PATROL-[a-f0-9]{12}|INV-STREAM-[a-f0-9]{18})", case):
         raise ValueError("调查编号无效")
@@ -63,11 +86,20 @@ def inspect_case(root, case):
     eligible = result["status"] == "needs_review" or (
         stream and result["status"] == "patrol_clear" and result.get("input", {}).get("patrol")
     )
-    if result["case_id"] != case or not eligible or result.get("candidate") != candidate:
+    correction_only = stream and "correction_digest" in result
+    if result["case_id"] != case or not eligible:
         raise ValueError("该调查没有可复核的候选案例")
-    card = json.loads((folder / "pending" / (candidate + ".json")).read_text(encoding="utf-8"))
-    if card["review_status"] != "pending" or card["origin"]["case_id"] != case or card["card_id"] != candidate:
-        raise ValueError("案例来源或审核状态不一致")
+    if correction_only:
+        digest = correction_digest(result, rows)
+        if not digest or digest != result["correction_digest"]:
+            raise ValueError("争议调查与原始证据不一致")
+        candidate = card = None
+    else:
+        if result.get("candidate") != candidate:
+            raise ValueError("该调查没有可复核的候选案例")
+        card = json.loads((folder / "pending" / (candidate + ".json")).read_text(encoding="utf-8"))
+        if card["review_status"] != "pending" or card["origin"]["case_id"] != case or card["card_id"] != candidate:
+            raise ValueError("案例来源或审核状态不一致")
     verdict = result["result"] if stream else result["hengnao"]["result"]
     cited = set(verdict["evidence_log_ids"])
     if (
@@ -77,16 +109,20 @@ def inspect_case(root, case):
         raise ValueError("证据不属于本次调查")
     if stream:
         seed = result["input"]
-        scope = set(card["origin"]["scenario_ids"])
+        if card and (
+            card["dataset_split"] != "production"
+            or {ref["source_id"] for ref in card["evidence_refs"]} != cited
+            or not {r["trace_id"] for r in rows} <= set(card["origin"]["scenario_ids"])
+        ):
+            raise ValueError("候选案例与原始证据不一致")
         start, end = (datetime.fromisoformat(seed[k]) for k in ("time_start", "time_end"))
         if (
             result.get("registry_verified") is not True or seed["case_id"] != case
-            or seed["asset_id"] != verdict["victim_asset"] or card["dataset_split"] != "production"
+            or seed["asset_id"] != verdict["victim_asset"]
             or cited != {r["log_id"] for r in rows} or not cited.intersection(seed["evidence_log_ids"])
-            or {ref["source_id"] for ref in card["evidence_refs"]} != cited
             or any(
                 r["asset_id"] != seed["asset_id"] or not re.fullmatch(r"STREAM-[0-9a-f]{24}", r["trace_id"])
-                or r["trace_id"] not in scope or not start <= datetime.fromisoformat(r["timestamp"]) <= end
+                or not start <= datetime.fromisoformat(r["timestamp"]) <= end
                 for r in rows
             )
         ):
@@ -103,6 +139,10 @@ def inspect_case(root, case):
     digest = hashlib.sha256(json.dumps([result, card, rows], sort_keys=True).encode()).hexdigest()
     return {
         "case_id": case, "snapshot": digest, "candidate": candidate,
+        "correction_only": correction_only,
+        "correction_anchors": [
+            r["log_id"] for r in rows if r["log_id"] in seed["evidence_log_ids"] and r["src_ip"] == seed["src_ip"]
+        ] if correction_only else [],
         "stream": stream, "malicious": verdict["is_malicious"],
         "disposition": (result.get("disposition") or {}).get("status"),
         "conclusion": verdict["attack_chain_summary"], "diagnosis": verdict["attack_type"],
@@ -123,6 +163,11 @@ def validate(snapshot, feedback):
         raise ValueError("证据已经变化，请重新查看后复核")
     if feedback.decision == "reject":
         return
+    if snapshot.get("correction_only") and (
+        feedback.decision != "correct" or feedback.diagnosis != "incorrect" or feedback.outcome != "benign"
+        or feedback.category != snapshot["diagnosis"].split("_After_")[0]
+    ):
+        raise ValueError("仅可将已核实的误报按原调查类别修订为正常行为")
     if feedback.retained_evidence is not None:
         if feedback.decision != "correct" or feedback.evidence != "incorrect":
             raise ValueError("只有纠正证据时才可重新选择日志")
@@ -131,6 +176,8 @@ def validate(snapshot, feedback):
             r["log_id"] for r in snapshot["evidence"]
         }:
             raise ValueError("只能选择本次复核快照中的日志，编号不能重复")
+        if snapshot.get("correction_only") and not selected.intersection(snapshot["correction_anchors"]):
+            raise ValueError("纠错须保留至少一条触发原调查的同来源日志")
     if snapshot["stream"] and snapshot["disposition"] in {"approval_required", "unknown", "executed"}:
         raise ValueError("处置结果尚未核实，暂缓收录")
     if snapshot["stream"] and snapshot["executed"]:
@@ -255,6 +302,8 @@ def _publish(root, project, kb, item):
         }
         if feedback.decision == "correct":
             review.update(error_reason=feedback.error_reason, corrected_steps=[feedback.next_step])
+        if feedback.outcome == "benign":
+            review["risk_level"] = "low"
         stream_options = {}
         if snapshot["stream"]:
             review["origin"] = {"scenario_ids": [r["trace_id"] for r in snapshot["evidence"]]}

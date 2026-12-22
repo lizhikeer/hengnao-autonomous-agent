@@ -539,6 +539,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 # 本地也核实了可疑通信时保留风险提示，解析器地址仍不作为封禁目标。
                 record["diagnosis"] = "C2_Exfiltration"
             record["disposition"] = early or {"status": "manual_only"}
+            digest = case_feedback.correction_digest(record, evidence)
+            if digest:
+                record["correction_digest"] = digest
             write(folder / "evidence.json", evidence)
             write(folder / "hengnao.json", result)
             write(folder / "result.json", record)

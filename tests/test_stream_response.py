@@ -172,3 +172,65 @@ def test_stream_approval_and_case_review(fixture, client, monkeypatch, tmp_path)
         assert not any(row["log_id"] in json.dumps(same["memory"]) for row in rows)
     finally:
         kb.close()
+
+
+def test_verified_false_alarm_is_correction_only(fixture, client, monkeypatch, tmp_path):
+    root, seed, rows, verdict, reviewer = fixture
+    queue.initialize(root)
+    case = seed["case_id"]
+    for row in rows:
+        row["uri_or_target"] = "/fictional/same-missing-page"
+    seed["evidence_log_ids"] = seed["evidence_log_ids"][:-1]
+    monkeypatch.setattr(response, "call_api", lambda tool, *_: {"verified": tool == "verify_results"})
+    monkeypatch.setattr(response, "submit", lambda *_: pytest.fail("争议诊断不能发起处置"))
+    record = stream._run(seed, rows, {}, root, None)
+    assert record["error"] == "unconfirmed_scan" and record["correction_digest"]
+    assert "candidate" not in record and not (root / case / "pending").exists()
+    assert not case_feedback.statuses()
+    url = "/review/cases/" + case
+    assert client.get(url).status_code in (401, 403)
+    snapshot = client.get(url, headers=reviewer).json()
+    assert snapshot["correction_only"] and snapshot["candidate"] is None
+    assert set(snapshot["correction_anchors"]) == set(seed["evidence_log_ids"])
+    body = {
+        "snapshot": snapshot["snapshot"], "decision": "correct", "category": "Scan", "outcome": "benign",
+        "diagnosis": "incorrect", "evidence": "correct", "response": "not_applicable",
+        "title": "区分同页重试与多路径探测", "condition": "同一来源重复访问同一失效页面",
+        "error_reason": "将同一路径的重复重试计为多个不同路径。", "next_step": "核对去重后的路径和客户端重试记录。",
+        "conclusion": "已核对测试客户端的重试记录，五次请求均为正常重试。",
+    }
+    for invalid in ({"decision": "confirm"}, {"outcome": "confirmed_attack"}, {"category": "XSS"},
+                    {"diagnosis": "correct"}, {"error_reason": ""}, {"response": "correct"},
+                    {"evidence": "incorrect", "retained_evidence": [rows[-1]["log_id"]]}):
+        assert client.post(url, json={**body, **invalid}, headers=reviewer).status_code == 422
+    assert not case_feedback.statuses()
+    evidence = root / case / "evidence.json"
+    original = evidence.read_bytes()
+    changed = json.loads(original)
+    changed[0]["trace_id"] = "STREAM-" + "a" * 24
+    evidence.write_text(json.dumps(changed), encoding="utf-8")
+    assert client.get(url, headers=reviewer).status_code == 404
+    evidence.write_bytes(original)
+    for patch in ({"action": {"status": "executed"}}, {"registry_verified": False}, {"candidate": "other"},
+                  {"approval_id": "pending"}, {"diagnosis": "Scan"}, {"error": "unverified_chain"}):
+        assert case_feedback.correction_digest({**record, **patch}, json.loads(original)) is None
+    assert client.post(url, json=body, headers=reviewer).status_code == 200
+    assert client.post(url, json=body, headers=reviewer).status_code == 409
+    kb = KnowledgeService(KnowledgeConfig(sqlite_path=str(tmp_path / "cards.db"),
+                                         qdrant_path=str(tmp_path / "index")), encoder=FakeEncoder())
+    try:
+        assert not kb.search(seed["alert_summary"])
+        case_feedback.process_one(root, tmp_path, kb, stream=True)
+        receipt = case_feedback.statuses()[case]
+        assert receipt["state"] == "published"
+        card = kb.store.get("default", receipt["card_id"], 1)
+        assert card["card_type"] == "verified_error_revision"
+        assert card["case_details"]["outcome"] == "benign" and card["case_details"]["risk_level"] == "low"
+        assert card["recommended_action"] == "none"
+        assert not kb.search(seed["alert_summary"], filters={"exclude_scenario_ids": [rows[0]["trace_id"]]})
+        other = {**seed, "case_id": "INV-STREAM-" + "c" * 18}
+        stream._context(kb, other, [{**r, "trace_id": f"STREAM-{n+10:024x}"} for n, r in enumerate(rows)])
+        assert other["memory"][0]["revision"] == body["error_reason"]
+        assert json.loads((root / case / "hengnao.json").read_bytes()) == verdict
+    finally:
+        kb.close()

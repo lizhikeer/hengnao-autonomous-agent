@@ -124,6 +124,7 @@ def investigations(*, stream=False):
         item.update(
             evidence_log_ids=json.loads(item.pop("evidence")),
             candidate=result.get("candidate"),
+            correction_only=stream and bool(result.get("correction_digest")),
             effect=(result.get("post_check") or {}).get("passed"),
             recovery=(result.get("post_check") or {}).get("recovery"),
             model_effect=effect.get("verified"), effect_status=effect.get("status") if stream else None,

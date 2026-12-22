@@ -181,7 +181,18 @@ async function decide(r,decision,title) {
   $("assessment").disabled=$("assessment").hidden=!candidate;
   $("reason").hidden=$("reason").querySelector("textarea").disabled=candidate;
   if(candidate){
-    $("details").append(el("b","模型初判"),el("p",r.detail.conclusion),el("b","本案访问证据"));
+    const correction=r.detail.correction_only, fields=$("review").elements;
+    for(const [field,allowed] of Object.entries({
+      decision:["correct","reject"],outcome:["benign"],diagnosis:["incorrect"],
+      response:["not_applicable"],category:[r.detail.diagnosis.split("_After_")[0]]
+    })){
+      for(const opt of fields[field].options)opt.disabled=!!(correction && opt.value && !allowed.includes(opt.value));
+    }
+    if(correction){
+      fields.category.value=r.detail.diagnosis.split("_After_")[0];
+      $("destination").textContent="仅在核实为正常行为后收录误报纠错。证据不足时取消并保留待审。";
+    }
+    $("details").append(el("b","模型初判"),el("p",r.detail.conclusion),el("b","本案证据"));
     const hint=el("p","勾选纠错卡要保留的证据，至少保留一条。原调查记录不变。");
     hint.id="keepHint";$("details").append(hint);
     for(const row of r.detail.evidence){
@@ -190,7 +201,8 @@ async function decide(r,decision,title) {
       tick.onchange=adjustForm;
       tick.setAttribute("aria-label","保留 "+row.log_id);
       line.append(tick,el("span",[row.log_id,date(row.timestamp),row.log_source,row.src_ip,row.action,row.uri_or_target,row.status_code,
-        row.cited?"已引用":"未引用"].filter(x=>x!=null && x!=="").join(" · ")));
+        row.cited?"已引用":"未引用",r.detail.correction_anchors?.includes(row.log_id)?"调查触发记录":""]
+        .filter(x=>x!=null && x!=="").join(" · ")));
       $("details").append(line);
       if(row.capture_id)$("details").append(el("code","PCAP · "+row.capture_id));
     }
@@ -237,6 +249,7 @@ function render() {
     if(tab==="pending" && !r.expired){option("reject","拒绝申请");option("approve","批准执行");}
     if(tab==="active" && r.case_id && !r.expired)option("revoke","提前解除");
     if((tab==="patrol"||tab==="stream") && r.candidate && !r.feedback)option("feedback","复核案例");
+    if(tab==="stream" && r.correction_only && !r.feedback)option("feedback","复核疑似误报");
     if(actions.childElementCount) d.append(actions);
     list.append(d);
   }
