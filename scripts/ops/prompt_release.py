@@ -32,7 +32,7 @@ def current(config, path=None):
         uri = Path(filename).resolve().as_uri()
         with closing(sqlite3.connect(uri + "?mode=ro", uri=True, timeout=1)) as db:
             _, name, versions = _read(db)
-        if name == CHALLENGER and versions == gate.run_metadata(config, name):
+        if name in REQUEST_SUFFIXES and name != DEFAULT and versions == gate.run_metadata(config, name):
             return name
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
         return DEFAULT
@@ -53,7 +53,11 @@ def evaluate(folder):
     reports = {}
     used = set()
     reasons = []
-    for name in (DEFAULT, CHALLENGER):
+    meta = folder / "pair.json"
+    challenger = json.loads(meta.read_text(encoding="utf-8"))["challenger"] if meta.exists() else CHALLENGER
+    if challenger not in REQUEST_SUFFIXES or challenger == DEFAULT:
+        raise ValueError("未登记的对照版本")
+    for name in (DEFAULT, challenger):
         arm = folder / name
         report = gate.score(arm)
         versions = report["versions"]
@@ -71,9 +75,9 @@ def evaluate(folder):
                 reasons.append("shared_session")
             used.add(identifier)
         reports[name] = report
-    status = gate.compare(reports[CHALLENGER], reports[DEFAULT])
+    status = gate.compare(reports[challenger], reports[DEFAULT])
     reasons.extend(status["reasons"])
-    return {**reports, "decision": "retain" if reasons else "eligible", "reasons": reasons}
+    return {**reports, "challenger": challenger, "decision": "retain" if reasons else "eligible", "reasons": reasons}
 
 
 def change(path, *, folder=None, rollback=False):
@@ -94,8 +98,9 @@ def change(path, *, folder=None, rollback=False):
                 return {"decision": "already_baseline", "active": old, "id": last}
             active, versions, decision = DEFAULT, {}, "rollback"
         elif report["decision"] == "eligible":
-            active, versions = CHALLENGER, report[CHALLENGER]["versions"]
-            if old == active:
+            active = report.get("challenger", CHALLENGER)
+            versions = report[active]["versions"]
+            if old != DEFAULT:
                 raise ValueError("当前不是本次对照的原版，不能重复切换")
             decision = "published"
         else:

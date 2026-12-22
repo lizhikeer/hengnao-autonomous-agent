@@ -1,0 +1,122 @@
+"""恒脑超时后用新会话做一次小范围复核。只更新复核记录，不申请处置或写入案例。"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from datetime import timedelta
+from ipaddress import ip_address
+from uuid import uuid4
+
+from scripts.ops import patrol_queue as queue
+from scripts.ops import realtime_watch_trigger as watch
+from scripts.ops import stream_evidence, stream_response
+from src.ai_engine.behavior_rules import parse_ts
+from src.ai_engine.verify import verify_triage
+
+
+def prepare(original, rows):
+    """只复用初查范围内、可按通信双方归属的证据。原始模型输出不能成为复核输入。"""
+    seed = original["input"]
+    if (not re.fullmatch("INV-STREAM-[a-f0-9]{18}", seed["case_id"]) or seed["case_id"] != original["case_id"]
+            or seed["run_mode"] != "evaluation" or seed["asset_id"] in ("", "unknown")):
+        return None
+    start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    if not start or not end:
+        return None
+    scope = [
+        r for r in rows if r["src_ip"] == seed["src_ip"] and r["asset_id"] == seed["asset_id"]
+        and (not seed.get("dest_ip") or seed["dest_ip"] == r.get("dest_ip"))
+        and start <= parse_ts(r["timestamp"]) <= end
+    ]
+    ids = {r["log_id"] for r in scope}
+    required = set(seed["evidence_log_ids"])
+    if not required or not required <= ids or len(ids) != len(scope) or len(ids) > 100:
+        return None
+    stamps = [parse_ts(r["timestamp"]) for r in scope]
+    request = {
+        "case_id": "INV-STREAM-" + uuid4().hex[:18], "run_mode": "evaluation",
+        "asset_id": seed["asset_id"], "src_ip": seed["src_ip"],
+        "time_start": max(start, min(stamps) - timedelta(seconds=1)).isoformat(),
+        "time_end": min(end, max(stamps) + timedelta(seconds=1)).isoformat(),
+        "evidence_log_ids": sorted(required),
+        "alert_summary": (
+            "仅核查本案指定的来源和资产。查询携带 case_id、src_ip、给定时间窗及已有 dest_ip，limit=100，"
+            "核对实际日志和授权，避免重复查询。先区分尝试与已证实的影响，其他来源不计入本案。"
+            "证据不足时给出缺口和人工复核建议。最多四次工具调用，摘要限两句。"
+        ),
+    }
+    targets = {r.get("dest_ip") for r in scope}
+    if len(targets) == 1 and None not in targets:
+        target = targets.pop()
+        request["dest_ip"] = target if target == seed["asset_id"] else str(ip_address(target))
+    return request, scope
+
+
+def review(request, scope, config):
+    started = time.monotonic()
+    reply = watch.post_to_hengnao(request, config)
+    result = reply.get("result") or {}
+    case = request["case_id"]
+    known = [r["log_id"] for r in scope]
+    verified = (
+        reply.get("status") == "sent" and verify_triage(result, case_id=case, evidence_log_ids=known).ok
+        and result["victim_asset"] == request["asset_id"]
+        and result["attacker_ip"] in {request["src_ip"], request.get("dest_ip")}
+        and bool(set(request["evidence_log_ids"]) & set(result["evidence_log_ids"]))
+        and stream_response.call_api("verify_results", {"case_id": case, "results": result}).get("verified") is True
+    )
+    conflict = stream_evidence.conflict(result, scope) if verified else None
+    return {
+        "case_id": case, "seconds": round(time.monotonic() - started, 3), "verified": verified,
+        "status": "verified" if verified and not conflict else "manual_only",
+        "error": conflict or reply.get("error") or (None if verified else "invalid_evidence"),
+        "diagnosis": result["attack_type"] if verified and not conflict else None,
+        "evidence_log_ids": result["evidence_log_ids"] if verified else [],
+    }
+
+
+def _run(directory, parent, request, scope, config):
+    try:
+        result = review(request, scope, config)
+    except Exception as exc:  # noqa: BLE001 - 记录异常类型，避免故障触发下一轮重复提交
+        result = {"case_id": request["case_id"], "status": "manual_only", "error": type(exc).__name__}
+    with queue.connect(directory) as db:
+        db.execute("UPDATE timeout_reviews SET result=? WHERE case_id=? AND result IS NULL",
+                   (json.dumps(result), parent))
+    print(parent, "timeout_review", result["status"], flush=True)
+
+
+def schedule(directory, workers, config, rows):
+    """告警和效果复查优先。每五分钟最多复核一件，先登记再调用，进程中断也不重复提交。"""
+    if os.getenv("SECLOG_TIMEOUT_REVIEW") != "1":
+        return None
+    now = time.time()
+    with queue.connect(directory) as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM timeout_reviews WHERE started>=? LIMIT 1", (now - 300,)).fetchone():
+            return None
+        jobs = db.execute(
+            """SELECT case_id,result FROM investigations AS i
+               WHERE state='needs_review' AND updated BETWEEN ? AND ? AND action_id IS NULL
+               AND json_extract(result,'$.registry_verified')=0
+               AND json_extract(result,'$.disposition.status')='manual_only'
+               AND (json_extract(result,'$.platform_code')=-504 OR json_extract(result,'$.error')='TimeoutError')
+               AND NOT EXISTS (SELECT 1 FROM timeout_reviews t WHERE t.case_id=i.case_id)
+               ORDER BY updated DESC LIMIT 20""", (now - 1800, now - 60),
+        ).fetchall()
+        for job in jobs:
+            try:
+                prepared = prepare(json.loads(job["result"]), rows)
+            except (ValueError, TypeError, KeyError):
+                continue
+            if prepared:
+                request, scope = prepared
+                db.execute("INSERT INTO timeout_reviews(case_id,started,review_id) VALUES(?,?,?)",
+                           (job["case_id"], now, request["case_id"]))
+                break
+        else:
+            return None
+    return workers.submit(_run, directory, job["case_id"], request, scope, config)

@@ -29,6 +29,10 @@ def initialize(root):
                 state TEXT NOT NULL, evidence TEXT NOT NULL, result TEXT
             );
             CREATE INDEX IF NOT EXISTS active_cases ON investigations(state, started);
+            CREATE TABLE IF NOT EXISTS timeout_reviews (
+                case_id TEXT PRIMARY KEY REFERENCES investigations(case_id), started REAL NOT NULL,
+                review_id TEXT NOT NULL UNIQUE, result TEXT
+            );
             CREATE INDEX IF NOT EXISTS recent_cases ON investigations(started);
             CREATE TABLE IF NOT EXISTS effect_checks (
                 case_id TEXT PRIMARY KEY REFERENCES investigations(case_id), result TEXT

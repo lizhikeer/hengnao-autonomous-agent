@@ -5,10 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import OrderedDict, defaultdict
+from collections.abc import Iterable
+from datetime import datetime, timedelta
 from urllib.parse import unquote_plus
 
 SQLI_PATTERN = re.compile(
-    r"(union\s+select|or\s+1\s*=\s*1|'\s*or\s*'|sleep\s*\(|benchmark\s*\("
+    r"(union\s+(?:all\s+)?select|or\s+1\s*=\s*1|'\s*or\s*'|sleep\s*\(|benchmark\s*\("
     r"|information_schema|into\s+outfile|load_file\s*\(|;\s*drop\s+table)",
     re.IGNORECASE,
 )
@@ -31,16 +34,58 @@ FEATURES = {
     "上级目录或系统文件引用": TRAVERSAL_PATTERN,
     "服务端脚本结构": PHP_OR_JSP_PAYLOAD,
 }
+# 采集端保留宽松命中以触发调查。只有结构明确的输入才支持本地定性，单个关键词继续补查。
+STRUCTURES = {
+    "SQL 语句结构": re.compile(r"\bunion\s+(?:all\s+)?select\b|\bor\s+1\s*=\s*1\b|\binto\s+outfile\b", re.IGNORECASE),
+    "浏览器脚本或事件属性": re.compile(r"<script\b[^>]*>|<[a-z][^>]*\bon(?:error|load)\s*=", re.IGNORECASE),
+    "上级目录或系统文件引用": re.compile(r"(?:\.\.[/\\]){2,}|\.\.[/\\].*(?:/etc/|win\.ini)", re.IGNORECASE),
+    "服务端脚本结构": re.compile(r"<\?php\b|<%[!=@]?", re.IGNORECASE),
+}
+SIGNAL_TYPES = {
+    "SQL 语句结构": "SQL_Injection",
+    "浏览器脚本或事件属性": "XSS",
+    "上级目录或系统文件引用": "Path_Traversal_Privilege",
+    "服务端脚本结构": "Malicious_Upload",
+}
+
+
+def probe_windows(
+    events: Iterable[tuple[datetime, str, str, str, str]],
+    window: timedelta = timedelta(minutes=5),
+    threshold: int = 5,
+) -> dict[str, list[str]]:
+    """按资产和访客统计不同的失败路径，返回跨过阈值时每个路径最近的一条证据。"""
+    groups = defaultdict(OrderedDict)
+    hits = {}
+    for stamp, asset, source, uri, event_id in sorted(events, key=lambda item: item[0]):
+        path = uri.partition("?")[0].partition("#")[0]
+        if not source or not path or not event_id:
+            continue
+        recent = groups[asset, source]
+        while recent and stamp - next(iter(recent.values()))[0] > window:
+            recent.popitem(last=False)
+        # 网关与 Zeek 对同一路径重复上报时刷新记录，避免多个采集点放大失败次数。
+        crossed = path not in recent and len(recent) == threshold - 1
+        recent[path] = stamp, event_id
+        recent.move_to_end(path)
+        if crossed:
+            hits[event_id] = [key for _, key in recent.values()]
+    return hits
 
 
 def summarize(asset: str, path: str, query: str, body: str) -> str | None:
     data = {}
+    structures = set()
     for location, raw in (("参数", query), ("正文", body)):
         if raw:
             decoded = unquote_plus(raw)
             matches = [key for key, pattern in FEATURES.items() if pattern.search(decoded)]
             if matches:
                 data[location] = matches
+                structures.update(key for key in matches if STRUCTURES[key].search(decoded)
+                                  and (key != "服务端脚本结构" or location == "正文"))
+    if structures:
+        data["结构"] = sorted(structures)
     # 明文对象编号不进入事实库。按资产与接口隔离，摘要只用于窗口内对不同对象计数。
     if query and (matched := IDOR_URI_PATTERN.match(path + "?" + query)):
         api, field, value = matched.groups()
@@ -68,3 +113,19 @@ def read(trace_id: str, payload: str):
         return signals, None
     except (KeyError, TypeError, ValueError):
         return set(), None
+
+
+def confirmed_types(row: dict) -> set[str]:
+    """返回可支持攻击尝试的脱敏特征，不据此推断利用结果。"""
+    if row.get("log_source") not in {"nginx_access", "zeek_http"}:
+        return set()
+    payload = row.get("payload_summary") or ""
+    signals, _ = read(row.get("trace_id"), payload)
+    structures = json.loads(payload)["web_v1"].get("结构") if signals else None
+    confirmed = {key for key in signals if isinstance(structures, list) and key in structures}
+    # 采集端剥离查询参数后，路径本身仍可能留下系统文件引用等结构。
+    path = unquote_plus(str(row.get("uri_or_target") or "").partition("?")[0])
+    confirmed.update(key for key, pattern in STRUCTURES.items() if key != "服务端脚本结构" and pattern.search(path))
+    if row.get("action_or_method") not in {"POST", "PUT", "PATCH"}:
+        confirmed.discard("服务端脚本结构")
+    return {SIGNAL_TYPES[key] for key in confirmed}

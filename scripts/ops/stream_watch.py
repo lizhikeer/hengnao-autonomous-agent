@@ -19,8 +19,10 @@ from scripts.ops import patrol_queue as queue
 from scripts.ops import (
     prompt_release,
     stream_effect,
+    stream_evidence,
     stream_investigation,
     stream_patrol,
+    stream_recheck,
     stream_response,
 )
 from scripts.ops import realtime_watch_trigger as watch
@@ -31,7 +33,7 @@ from src.operations import case_feedback
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
-LOCAL_REVIEW_DELAY = 30
+LOCAL_REVIEW_DELAY = 3
 # 独立线程执行只读取证，不占用两条恒脑调查线程，也没有处置提交入口。
 _local_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="local-review")
 MEMORY_INSTRUCTION = (
@@ -59,6 +61,29 @@ def recent(query, *, references=None):
         "SETTINGS output_format_json_quote_64bit_integers=0 FORMAT JSONEachRow"
     )
     return [json.loads(line) for line in rows.splitlines()]
+
+
+def prior_failures(query, current):
+    """仅为新到达的认证失败补齐前一天的同源证据，旧记录不会自行产生告警。"""
+    subjects = {(r["asset_id"], r["src_ip"]) for r in current if r.get("log_source") == "auth_log"
+                and r.get("action_or_method") == "login_failure" and r.get("src_ip") and r.get("user")}
+    if not subjects:
+        return []
+    # 固定条件在 ClickHouse 内筛选，避免把日志字段拼入 SQL。历史过大时放弃跨窗推断。
+    sql = (
+        "SELECT * EXCEPT(ingest_time,source_file,raw_log,user_name,timestamp),user_name AS user,"
+        "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
+        "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
+        "AND log_source='auth_log' AND action_or_method='login_failure' AND src_ip!='' AND user_name!='' "
+        "AND ingest_time < now() - INTERVAL 30 MINUTE AND facts.timestamp >= now() - INTERVAL 25 HOUR "
+        "ORDER BY facts.timestamp DESC LIMIT 10001 FORMAT JSONEachRow"
+    )
+    rows = [json.loads(line) for line in query(sql).splitlines()]
+    if len(rows) > 10000:
+        return []
+    known = {r["log_id"] for r in current}
+    return [r for r in rows if r["log_id"] not in known and (r["asset_id"], r["src_ip"]) in subjects
+            and r.get("action_or_method") == "login_failure" and r.get("log_source") == "auth_log"]
 
 
 def login_history(query, current):
@@ -97,7 +122,7 @@ def _profile_signal(clue):
     return {"new_source_ip", "outside_active_hours"} <= deviations
 
 
-def cases(rows, *, history=()):
+def cases(rows, *, history=(), failures=()):
     assets = defaultdict(list)
     for row in rows:
         if not row.get("asset_id") or row["asset_id"] == "unknown":
@@ -106,6 +131,13 @@ def cases(rows, *, history=()):
     for asset, records in assets.items():
         groups = defaultdict(list)
         prior = [r for r in history if r["asset_id"] == asset]
+        previous = [r for r in failures if r["asset_id"] == asset]
+        for clue in stream_evidence.authentication_leads(records, previous):
+            groups[clue["src_ip"]].append(clue)
+        for clue in stream_evidence.dns_leads(records):
+            groups[clue["src_ip"]].append(clue)
+        for clue in stream_evidence.network_probes(records):
+            groups[clue["src_ip"]].append(clue)
         for clue in watch.run_detection(records, watch.ROOT, history=prior):
             source = clue.get("src_ip") or (clue.get("evidence") or {}).get("src_ip")
             if source and (watch.is_high_suspicion(clue) or _profile_signal(clue)):
@@ -114,6 +146,10 @@ def cases(rows, *, history=()):
             related = [r for r in records if r["src_ip"] == source]
             if not related:
                 continue
+            auth_ids = {key for clue in clues if clue.get("attack_type") == "Multiple_Account_Failures"
+                        for key in clue["related_event_ids"]}
+            extra = [r for r in previous if r["log_id"] in auth_ids and r.get("src_ip") == source]
+            related.extend(extra)
             alert = watch.build_alert(clues, related, asset_id=asset)
             referenced = {k for clue in clues for k in (clue.get("related_event_ids") or [])}
             referenced.update(clue.get("event_id") for clue in clues)
@@ -129,7 +165,7 @@ def cases(rows, *, history=()):
                     "相对于本资产此前30个完整自然日的成功认证记录，账号从新来源在非常用时段活动。"
                     "请核查账号授权、维护安排和关联操作，不能仅据画像偏离认定恶意。"
                 )
-            if any(str(clue.get("attack_type", "")).lower() in {"brute_force", "credential_stuffing"} for clue in clues):
+            if auth_ids or any(str(clue.get("attack_type", "")).lower() in {"brute_force", "credential_stuffing"} for clue in clues):
                 end = max(datetime.fromisoformat(r["timestamp"]) for r in related if r["log_id"] in ids)
                 attempts = [
                     r for r in related if r["log_source"] == "auth_log"
@@ -143,14 +179,14 @@ def cases(rows, *, history=()):
                 end = max(datetime.fromisoformat(r["timestamp"]) for r in related if r["log_id"] in ids)
                 misses = [
                     r for r in related
-                    if r["log_source"] == "nginx_access" and r["status_code"] == 404
+                    if r["log_source"] == "nginx_access" and r["status_code"] in {403, 404}
                     and 0 <= (end - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 30
                 ]
                 if misses:
                     ids = sorted(set(ids) | {r["log_id"] for r in misses})
-                    paths = {r["uri_or_target"] for r in misses}
+                    paths = {(r["uri_or_target"] or "").partition("?")[0] for r in misses}
                     context += (
-                        f"本地规则在30秒内统计到{len(misses)}次404，涉及{len(paths)}个不同路径。"
+                        f"网站30秒内记录{len(misses)}次403或404，涉及{len(paths)}个不同路径。"
                         "请复核路径去重、是否授权、是否为单一失效链接重试，区分探测行为和后续利用。"
                     )
             fingerprint = json.dumps([asset, source, ids]).encode()
@@ -161,11 +197,19 @@ def cases(rows, *, history=()):
                 seed["profile_only"] = not any(watch.is_high_suspicion(clue) and not _profile_signal(clue) for clue in clues)
             if any(r["log_source"] == "auth_log" and r["log_id"] in ids for r in related):
                 context += "查询认证日志后，使用本案 case_id 和登录记录的 login_log_id 调用 get_context 核对历史行为。"
+            if any(clue.get("attack_type") == "Port_Probe" for clue in clues):
+                context += "按目标地址和不同端口核对 zeek_conn 连接状态，查明是否有授权探测和后续成功连接。"
+            if any(clue.get("attack_type") == "DNS_Query_Burst" for clue in clues):
+                context += (
+                    "核对 zeek_dns 的查询类型、域名变化及频次，按会话关联 zeek_conn。"
+                    "区分解析器、业务主机和外部通信方。仅见域名异常时需补证，不封禁解析器或业务主机。"
+                )
             seed["alert_summary"] = (
                 "该资产出现异常活动。请按证据编号核对访问、认证、网络日志与授权。"
                 "公网地址已按网段脱敏，同网段记录未必来自同一主体。" + context
             )
-            yield seed, records
+            stream_evidence.bind_scope(seed, rows)
+            yield seed, records + extra
 
 
 def _candidate(folder, verdict, evidence):
@@ -308,27 +352,32 @@ def _read_only_review(seed, records):
         return {"verified": False, "failures": [type(exc).__name__]}
 
 
-def _review_while_waiting(done, started, directory, seed, records, attempt):
-    if done.wait(max(0, LOCAL_REVIEW_DELAY - (time.monotonic() - started))):
+def _review_while_waiting(done, started, directory, seed, records, attempt, *, queued=False):
+    delay = 0 if queued else LOCAL_REVIEW_DELAY
+    if done.wait(max(0, delay - (time.monotonic() - started))):
         return None
     review = _read_only_review(seed, records)
     review["prepared_seconds"] = round(time.monotonic() - started, 3)
+    if queued:
+        review["before_dispatch"] = True
     if not done.is_set():
         try:
             with queue.connect(directory) as db:
                 # 只更新当前尝试的进度，禁止晚到的本地结果覆盖已完成、重试或中断的调查。
                 db.execute(
                     """UPDATE investigations SET updated=?,result=json_set(result,'$.local_review',json(?))
-                       WHERE case_id=? AND state='investigating' AND json_extract(result,'$.phase')='running'
-                       AND json_extract(result,'$.attempts')=?""",
-                    (time.time(), json.dumps(review, ensure_ascii=False), seed["case_id"], attempt),
+                       WHERE case_id=? AND state='investigating' AND json_extract(result,'$.local_review') IS NULL
+                       AND ((json_extract(result,'$.phase')='running' AND json_extract(result,'$.attempts')=?)
+                       OR (? AND json_extract(result,'$.phase')='ready' AND json_extract(result,'$.attempts')=0))""",
+                    (time.time(), json.dumps(review, ensure_ascii=False), seed["case_id"], attempt, queued),
                 )
         except sqlite3.Error as exc:
             print(seed["case_id"], "progress_error", type(exc).__name__, flush=True)
     return review
 
 
-def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, query=None):
+def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, query=None,
+         queued_review=None, previous_review=None):
     case = seed["case_id"]
     folder = directory / case
     folder.mkdir(exist_ok=True)
@@ -341,6 +390,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     prompt_release.bind(seed, config)
     write(folder / "seed.json", seed)
     local, early = _early_check(seed, records, folder, attempt)
+    local = local or previous_review
     if early:
         with queue.connect(directory) as db:
             db.execute(
@@ -352,8 +402,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     # 版本名保存在本地，模型只接收实际提示内容，保持与只读评测的输入方式一致。
     started = time.monotonic()
     done = threading.Event()
-    pending = None
-    if can_defer and not local and not early:
+    pending = queued_review if not local else None
+    if can_defer and not local and not early and pending is None:
         pending = _local_workers.submit(_review_while_waiting, done, started, directory, seed, records, attempt)
     try:
         response = watch.post_to_hengnao({k: v for k, v in seed.items() if k != "request_prompt"}, config)
@@ -402,7 +452,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         "error": None if verified else response.get("error", "unregistered" if in_scope else "invalid_evidence"),
         "out_of_scope_count": len(set(result.get("evidence_log_ids", [])) - set(known)),
     }
-    if response.get("status") == "failed" and not early and not local and pending is not None:
+    if not verified and not early and not local and pending is not None:
         local = pending.result()
     if local:
         record["local_review"] = local
@@ -415,7 +465,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 and result["attacker_ip"] == seed["src_ip"] and result["recommended_action"] == "rate_limit"
                 and result["requires_human_approval"] is False
             )
-    elif response.get("status") == "failed":
+    elif not verified and (can_defer or response.get("status") == "failed"):
         record["disposition"] = {"status": "manual_only"}
         if not local:
             record["local_review"] = _read_only_review(seed, relevant)
@@ -430,6 +480,15 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             seed.get("patrol") and result["is_malicious"] is False and result["attack_type"] == "none"
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
+        conflict = stream_evidence.conflict(result, evidence)
+        if conflict:
+            # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
+            record["error"] = conflict
+            record["disposition"] = early or {"status": "manual_only"}
+            write(folder / "evidence.json", evidence)
+            write(folder / "hengnao.json", result)
+            write(folder / "result.json", record)
+            return record
         if early:
             # 恒脑结果只用于复核，不能重复申请、延长时限或把本地动作升级为封禁。
             disposition = early
@@ -455,6 +514,8 @@ def recover(directory):
     """进程重启时恢复已完成的回执。没有回执的旧任务只标记待核对，避免重复申请。"""
     queue.initialize(directory)
     with queue.connect(directory) as db:
+        db.execute("UPDATE timeout_reviews SET result=? WHERE result IS NULL",
+                   (json.dumps({"status": "manual_only", "verified": False, "error": "interrupted"}),))
         db.execute("UPDATE effect_checks SET result=? WHERE result IS NULL",
                    (json.dumps({"status": "manual_only", "error": "interrupted", "verified": False}),))
     for job in queue.active(directory):
@@ -495,6 +556,7 @@ class Scheduler:
     def __init__(self, workers):
         self.workers = workers
         self.running = {}
+        self.queued_reviews = {}
         self.effect = None
 
     def collect(self, directory):
@@ -514,9 +576,11 @@ class Scheduler:
             del self.running[case]
 
     def dispatch(self, directory, rows, config, kb, *, query=None):
-        for job in queue.active(directory):
-            if len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2:
-                break
+        jobs = queue.active(directory)
+        active = {job["case_id"] for job in jobs}
+        for case in self.queued_reviews.keys() - active:
+            self.queued_reviews.pop(case).cancel()
+        for job in jobs:
             case = job["case_id"]
             state = json.loads(job["result"] or "{}")
             if case in self.running or state.get("phase") not in {"ready", "cooldown"}:
@@ -524,11 +588,22 @@ class Scheduler:
             if state.get("retry_at", 0) > time.time():
                 continue
             seed = state["input"]
+            busy = len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2
+            if busy and (seed.get("patrol") or state.get("local_review") or case in self.queued_reviews
+                         or state["phase"] != "ready" or sum(not f.done() for f in self.queued_reviews.values()) >= 2):
+                continue
             records = [row for row in rows if row["asset_id"] == seed["asset_id"]]
             if not set(seed["evidence_log_ids"]) <= {row["log_id"] for row in records}:
                 _finish(directory, case, {
                     "case_id": case, "input": seed, "status": "needs_review", "error": "window_elapsed",
                 })
+                continue
+            if busy:
+                # 两个恒脑请求均在途时，新告警先独立查证。后台查证无提交权限，不能绕过原授权流程。
+                started = time.monotonic() - max(0, time.time() - job["started"])
+                self.queued_reviews[case] = _local_workers.submit(
+                    _review_while_waiting, threading.Event(), started, directory, seed, records, 1, queued=True,
+                )
                 continue
             # Qdrant Local 和 SQLite 检索连接只在主线程访问。补交沿用首次输入。
             if kb is not None and state["phase"] == "ready":
@@ -545,6 +620,7 @@ class Scheduler:
             if claimed:
                 self.running[case] = self.workers.submit(
                     _run, seed, records, config, directory, None, attempt=attempt, can_defer=True, query=query,
+                    queued_review=self.queued_reviews.pop(case, None), previous_review=state.get("local_review"),
                 )
 
 
@@ -578,12 +654,17 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
     reconcile(directory)
     rows = recent(query)
     try:
+        failures = prior_failures(query, rows)
+    except (OSError, RuntimeError, ValueError, KeyError):
+        print("prior_failures_unavailable", flush=True)
+        failures = []
+    try:
         history = login_history(query, rows)
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         print("history_unavailable", type(exc).__name__, flush=True)
         history = []
     alerted = set()
-    for seed, records in cases(rows, history=history):
+    for seed, records in cases(rows, history=history, failures=failures):
         alerted.add((seed["asset_id"], seed["src_ip"]))
         path = directory / (seed["case_id"] + ".json")
         if path.exists() or (directory / path.name.replace("INV-STREAM-", "INV-", 1)).exists():
@@ -599,9 +680,11 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
             _finish(directory, seed["case_id"], _run(seed, records, config, directory, kb))
     if scheduler:
         stream_patrol.schedule(directory, rows, alerted)
-        scheduler.dispatch(directory, rows, config, kb, query=query)
+        scheduler.dispatch(directory, rows + failures, config, kb, query=query)
         if not scheduler.running and (scheduler.effect is None or scheduler.effect.done()) and not queue.active(directory):
             scheduler.effect = stream_effect.schedule(directory, scheduler.workers, config)
+            if scheduler.effect is None:
+                scheduler.effect = stream_recheck.schedule(directory, scheduler.workers, config, rows)
 
 
 def reconcile(directory):

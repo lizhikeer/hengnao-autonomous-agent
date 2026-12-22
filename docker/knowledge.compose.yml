@@ -6,6 +6,7 @@ services:
         WITH_KNOWLEDGE: "1"
     environment:
       SECLOG_SEARCH_MODE: auto
+      SECLOG_PRELOAD_KNOWLEDGE: "1"
       BGE_MODEL_PATH: /app/models/bge-small-zh-v1.5
       KNOWLEDGE_SQLITE_PATH: /app/work/knowledge.sqlite3
       OMP_NUM_THREADS: "2"

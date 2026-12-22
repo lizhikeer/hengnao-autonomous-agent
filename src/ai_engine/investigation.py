@@ -36,6 +36,7 @@ from ai_engine.redaction import redact_text  # noqa: E402
 from ai_engine import attack_types  # noqa: E402
 from ai_engine import behavior_rules  # noqa: E402
 from ai_engine.results_schema import AgentResults, build_insufficient_evidence  # noqa: E402
+from web_signals import confirmed_types, probe_windows
 
 #: 内部/保留地址段，不当作攻击源
 _PRIVATE_PREFIXES = ("10.", "127.", "192.168.", "169.254.")
@@ -533,6 +534,16 @@ class InvestigationSession:
                 return True
         return False
 
+    def _probe_ids(self) -> set[str]:
+        """同源失败路径按名称去重。网站和网络同时记录一次访问时，按一个路径计数。"""
+        probes = probe_windows(
+            (self._event_time(row), row.get("asset_id") or "", row.get("src_ip") or "",
+             row.get("uri_or_target") or "", row.get("log_id") or "")
+            for row in self.logs if row.get("log_source") in {"nginx_access", "zeek_http"}
+            and row.get("status_code") in {403, 404} and behavior_rules.parse_ts(row.get("timestamp"))
+        )
+        return {key for group in probes.values() for key in group}
+
     def _behavior_facts(self) -> dict[str, Any]:
         """从日志事实提取攻击证据，**不以人工阶段标签为依据**。
 
@@ -580,6 +591,8 @@ class InvestigationSession:
         success_ids = {str(log.get("log_id")) for log in auth.success_logs if log.get("log_id")}
         retry_ids = (failure_ids | success_ids) if auth.benign_retry else set()
 
+        probe_ids = self._probe_ids()
+
         attack: list[dict[str, Any]] = []
         c2_logs: list[dict[str, Any]] = []
         responded: list[dict[str, Any]] = []
@@ -603,12 +616,13 @@ class InvestigationSession:
             c2 = self._c2_signal(log)
 
             strong = [k for k in signals["strong"] if k not in {"Brute_Force", "C2_Exfiltration"}]
+            strong.extend(sorted(confirmed_types(log)))
             # ``cmd=cat /etc/passwd`` 是 webshell 执行命令的参数，不是文件读取路径；
             # 把它算成"目录遍历"会把上传与遍历混为一类（V1 CASE-02 的分类偏差来源）。
             if "cmd=" in text.lower() and "Path_Traversal_Privilege" in strong:
                 strong = [kind for kind in strong if kind != "Path_Traversal_Privilege"]
 
-            scanner = self._is_authorized_scan_candidate(log)
+            scanner = self._is_authorized_scan_candidate(log) or log_id in probe_ids
             if scanner and not strong:
                 strong.append("Scan")
             if auth.brute_force and (log_id in brute_failure_ids or log_id in success_ids):

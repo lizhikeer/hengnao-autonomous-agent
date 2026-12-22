@@ -23,6 +23,7 @@ V1 的判定散落在 ``investigation.py`` 里，规则与"下结论"耦合，�
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import statistics
 from dataclasses import dataclass, field
@@ -482,6 +483,36 @@ def _periodic(events: list[dict[str, Any]]) -> tuple[bool, Optional[float]]:
     return steady / len(gaps) >= 0.6, median
 
 
+def originator_bytes(source: str, payload: str | None) -> int | None:
+    """只读发起方字节字段，历史数据缺少这一方向时返回未知。"""
+    if not isinstance(payload, str):
+        return None
+    if source == "zeek_http" and payload.startswith('{"web_v1":'):
+        try:
+            count = json.loads(payload)["web_v1"]["request_body_len"]
+        except (TypeError, ValueError, KeyError):
+            return None
+        return count if type(count) is int and 0 <= count < 2**64 else None
+    field = {"zeek_conn": "orig_bytes", "zeek_http": "request_body_len"}.get(source)
+    if not field:
+        return None
+    values = [part.partition("=")[2] for part in payload.split(";") if part.startswith(field + "=")]
+    if len(values) != 1 or not re.fullmatch(r"[0-9]{1,20}", values[0]):
+        return None
+    count = int(values[0])
+    return count if count < 2**64 else None
+
+
+def _sent_counts(logs):
+    # 同一连接已上报发起方总量时，不再累加该连接的 HTTP 请求体。
+    measured = [(r, originator_bytes(r.get("log_source"), r.get("payload_summary"))) for r in logs]
+    sessions = {r["session_id"] for r, n in measured
+                if n is not None and r["log_source"] == "zeek_conn" and r.get("session_id")}
+    return [n for r, n in measured if n is not None and (
+        r["log_source"] != "zeek_http" or r.get("session_id") not in sessions
+    )]
+
+
 def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
     """按目的地址聚合对外连接，并用多信号共同确认可疑外连。
 
@@ -507,7 +538,7 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
         groups.setdefault(key, OutboundGroup(dest_ip=key[0], dest_port=key[1])).logs.append(log)
 
     # 该主机全部对外连接的字节基线，用于判断"相对自身基线是否突增"
-    baseline_bytes = [log.get("bytes_out") for log in candidates if isinstance(log.get("bytes_out"), (int, float))]
+    baseline_bytes = _sent_counts(candidates)
     baseline_median = statistics.median(baseline_bytes) if baseline_bytes else 0
 
     result: list[OutboundGroup] = []
@@ -542,7 +573,8 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
             beacon_paths.append({"path": path, "requests": len(rows), "sizes": sorted(sizes)})
         fixed_beacon = bool(beacon_paths)
         unusual_port = group.dest_port is not None and group.dest_port not in _COMMON_EGRESS_PORTS
-        total_bytes = sum(log.get("bytes_out") or 0 for log in events)
+        sent = _sent_counts(events)
+        total_bytes = sum(sent)
         volume_spike = (
             baseline_median > 0
             and total_bytes >= 5 * baseline_median
@@ -561,7 +593,7 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
             "outbound_upload": outbound_upload,
             "unusual_port": unusual_port,
             "established": established,
-            "total_bytes_out": total_bytes,
+            "total_bytes_out": total_bytes if sent else None,
             "volume_spike": volume_spike,
         }
 

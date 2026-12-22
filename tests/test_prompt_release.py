@@ -13,6 +13,17 @@ from scripts.ops import prompt_release as release
 CONFIG = {"agent_id": "fixture"}
 
 
+def test_bounded_pair_is_pinned_and_invalid_challengers_are_rejected(tmp_path):
+    gate.collect_pairs(tmp_path, [], CONFIG, challenger="bounded")
+    assert gate._prompt(tmp_path / "bounded", CONFIG) == "bounded"
+    assert release.evaluate(tmp_path)["decision"] == "retain"
+    with pytest.raises(ValueError, match="未登记"):
+        gate.collect_pairs(tmp_path, [], CONFIG, challenger="../unknown")
+    replay.write(tmp_path / "pair.json", {"challenger": "baseline"})
+    with pytest.raises(ValueError, match="未登记"):
+        release.evaluate(tmp_path)
+
+
 def test_adjacent_runs_only_change_prompt_and_session(tmp_path, monkeypatch):
     calls = []
 

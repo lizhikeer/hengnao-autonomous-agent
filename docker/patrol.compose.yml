@@ -69,6 +69,7 @@ services:
       - ../scripts:/app/scripts:ro
       - ../src/knowledge/text.py:/app/src/knowledge/text.py:ro
       - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
+      - ../src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - ../src/operations/request_guard.py:/app/src/operations/request_guard.py:ro
       - ../src/web_signals.py:/app/src/web_signals.py:ro

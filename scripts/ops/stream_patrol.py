@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
+from scripts.ops import stream_evidence
 
 # 轮询每十秒运行。抽查使用独立的时间预算，规则和画像触发的调查不受该预算影响。
 INTERVAL = 600
@@ -99,5 +100,6 @@ def schedule(directory, rows, excluded, *, now=None):
         seed["alert_summary"] += "查询 zeek_dns，结合查询类型、返回码、应答数量和频次判断。"
     if any(row["log_source"] == "auth_log" for row in sample):
         seed["alert_summary"] += "查询认证日志后，使用本案 case_id 和 login_log_id 补查登录历史。"
+    stream_evidence.bind_scope(seed, rows)
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,
                    job={"phase": "ready", "input": seed, "attempts": 0})

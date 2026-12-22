@@ -181,9 +181,12 @@ def diagnose_transport(folder, cases, config):
         replay.investigate(replay.free_seed(rows, prompt=prompt), rows, config, path, stream=True)
 
 
-def collect_pairs(folder, cases, config):
+def collect_pairs(folder, cases, config, *, challenger="timeline"):
     """同一场景的两版相邻运行，每组交换先后顺序。单并发避免争抢恒脑调查额度。"""
-    versions = ("baseline", "timeline")
+    if challenger not in replay.REQUEST_SUFFIXES or challenger == "baseline":
+        raise ValueError("未登记的对照版本")
+    versions = ("baseline", challenger)
+    replay.write(folder / "pair.json", {"challenger": challenger})
     for name in versions:
         (folder / name).mkdir(mode=0o700)
         replay.write(folder / name / "run.json", run_metadata(config, name))
@@ -196,7 +199,7 @@ def collect_pairs(folder, cases, config):
                 retry_rejected(folder / name, [(trace, rows)], config)
 
 
-def collect(resume=None, supplementary=None, diagnostic=None, *, paired=False):
+def collect(resume=None, supplementary=None, diagnostic=None, *, paired=False, challenger="timeline"):
     config = replay.watch.openapi_config()
     if not config or config["base_url"] != "https://www.das-ai.com":
         raise ValueError("需配置恒脑开放服务")
@@ -226,7 +229,7 @@ def collect(resume=None, supplementary=None, diagnostic=None, *, paired=False):
     folder.mkdir(mode=0o700)
     print(folder, flush=True)
     if paired:
-        return collect_pairs(folder, cases, config)
+        return collect_pairs(folder, cases, config, challenger=challenger)
     replay.write(folder / "run.json", run_metadata(config))
 
     def run(pair):
@@ -366,9 +369,11 @@ if __name__ == "__main__":
     mode.add_argument("--supplement", type=Path)
     mode.add_argument("--diagnose-transport", type=Path)
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--challenger", choices=("timeline", "bounded"), default="timeline")
     args = parser.parse_args()
     if not args.score:
-        collect(args.resume_rejected, args.supplement, args.diagnose_transport, paired=args.paired)
+        collect(args.resume_rejected, args.supplement, args.diagnose_transport,
+                paired=args.paired, challenger=args.challenger)
     else:
         report = score(args.score)
         old = score(args.previous) if args.previous else None

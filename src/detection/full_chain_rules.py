@@ -27,6 +27,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from urllib.parse import unquote
 
+from src.ai_engine.behavior_rules import originator_bytes
 from src.detection.anomaly_builder import AnomalyEventBuilder
 from src.schemas import AnomalyEvent, NormalizedLog
 from src.web_signals import (
@@ -35,6 +36,7 @@ from src.web_signals import (
     SQLI_PATTERN,
     TRAVERSAL_PATTERN,
     XSS_PATTERN,
+    probe_windows,
 )
 from src.web_signals import read as read_web_signals
 
@@ -87,7 +89,7 @@ def _text_of(log: NormalizedLog) -> tuple[str, str]:
 BEACON_MIN_BEATS = 3
 #: 心跳间隔的变异系数上限（标准差/均值）。真实业务请求不会这么规整。
 BEACON_MAX_CV = 0.25
-#: 单次出向字节达到该值视为大流量外传
+#: 单次由资产发出的数据超过阈值时触发复核，传输规模本身不能证明泄露。
 EXFIL_BYTES_THRESHOLD = 100_000
 
 
@@ -117,16 +119,13 @@ def _outbound_signals(logs: list[NormalizedLog]) -> dict[str, tuple[str, dict[st
 
     signals: dict[str, tuple[str, dict[str, object]]] = {}
     for (src, dst, uri), items in buckets.items():
-        # exfil：任意一条出向字节超过阈值即成立（不要求周期性，一次性拖库也算）
+        # 接收大响应不能证明上传。旧日志缺少发送字节时，保留其他行为规则。
         for log in items:
-            try:
-                nbytes = int(getattr(log, "bytes_out", 0) or 0)
-            except (TypeError, ValueError):
-                nbytes = 0
-            if nbytes >= EXFIL_BYTES_THRESHOLD:
+            nbytes = originator_bytes(log.log_type, getattr(log, "payload_summary", None))
+            if nbytes is not None and nbytes >= EXFIL_BYTES_THRESHOLD:
                 signals[log.event_id] = (
                     "exfil",
-                    {"internal_ip": src, "external_ip": dst, "bytes_out": nbytes},
+                    {"internal_ip": src, "external_ip": dst, "originator_bytes": nbytes},
                 )
 
         # beacon：URI 非空、次数足够、且间隔足够规整
@@ -178,8 +177,11 @@ def detect_supplementary(
     events: list[AnomalyEvent] = []
     outbound = _outbound_signals(logs)
 
-    # 扫描探测的滑动窗口：src_ip -> 最近 N 分钟的 404/403 时间戳
-    error_window: dict[str, deque[datetime]] = defaultdict(deque)
+    probes = probe_windows((
+        (log.event_time, log.host or "", log.src_ip or "", log.resource or "", log.event_id)
+        for log in logs if log.log_type in {"nginx_access", "zeek_http"}
+        and str(getattr(log, "status_code", "")) in {"403", "404"}
+    ), timedelta(minutes=scan_window_minutes), scan_error_threshold)
     # 业务对象 ID 连续遍历窗口：(src_ip, api_path, param) -> [(event_time, obj_id), ...]
     idor_window: dict[tuple[str, str, str], deque[tuple[datetime, str, str]]] = defaultdict(deque)
     idor_alerted: set[tuple[str, str, str]] = set()
@@ -195,26 +197,21 @@ def detect_supplementary(
         except (TypeError, ValueError):
             status_int = None
 
-        # ---- 1. 扫描探测：同源 IP 在窗口内大量 404/403 ----
-        if log.src_ip and status_int in (403, 404):
-            q = error_window[log.src_ip]
-            q.append(log.event_time)
-            while q and log.event_time - q[0] > window:
-                q.popleft()
-            if len(q) == scan_error_threshold:  # 只在跨过阈值的那一次报，避免刷屏
-                events.append(builder.build(
-                    log=log,
-                    rule_hits=["同源IP短时间大量敏感路径探测"],
-                    reason_codes=["scanning_probe"],
-                    evidence={
-                        "src_ip": log.src_ip,
-                        "error_count_in_window": len(q),
-                        "window_minutes": scan_window_minutes,
-                        "sample_uri": uri,
-                    },
-                    attack_type="Scanning_Probe",
-                    risk_component_overrides={"rule_strength": 20},
-                ))
+        # ---- 1. 同一来源连续访问多个被拒或不存在的路径 ----
+        if log.event_id in probes:
+            events.append(builder.build(
+                log=log,
+                rule_hits=["同一来源短时间访问多个失败路径"],
+                reason_codes=["scanning_probe"],
+                related_event_ids=probes[log.event_id],
+                evidence={
+                    "src_ip": log.src_ip,
+                    "distinct_paths": len(probes[log.event_id]),
+                    "window_minutes": scan_window_minutes,
+                },
+                attack_type="Scanning_Probe",
+                risk_component_overrides={"rule_strength": 20},
+            ))
 
         # ---- 1b. 业务逻辑枚举（IDOR）：同源 IP 短时连续遍历 200 接口的不同数字 ID ----
         raw_uri = str(getattr(log, "resource", "") or "")

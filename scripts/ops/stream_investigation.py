@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from ipaddress import ip_address, ip_network
 from uuid import uuid4
 
-from scripts.ops import stream_response
+from scripts.ops import stream_evidence, stream_response
 from src.ai_engine.investigation import InvestigationSession
 
 
@@ -32,9 +32,26 @@ def scan_window(rows, seed):
     return {r["log_id"] for r in window}
 
 
-def examine(seed, records, *, for_response=False):
+def same_event(source, row):
+    """核对快照和工具响应，仅对可空文本兼容 ClickHouse 空串与 JSON null。"""
+    fixed = ("trace_id", "src_ip", "dest_ip", "asset_id", "log_source", "status_code", "uri_or_target",
+             "action_or_method", "src_port", "dest_port", "bytes_out")
+    if not source or any(source.get(k) != row.get(k) for k in fixed):
+        return False
+    for key in ("payload_summary", "user", "session_id", "user_agent"):
+        left, right = source.get(key), row.get(key)
+        if left != right and not (left in (None, "") and right in (None, "")):
+            return False
+    return datetime.fromisoformat(source["timestamp"]) == datetime.fromisoformat(row["timestamp"])
+
+
+def examine(seed, records, *, for_response=False, replay=False):
     # 使用与恒脑不同的调查编号，避免本地查询替另一条工作流登记证据。
+    if replay and (for_response or seed.get("run_mode") != "evaluation" or seed["case_id"].startswith("INV-STREAM-")):
+        raise ValueError("历史回放仅允许独立只读调查")
     local_id = "INV-STREAM-" + uuid4().hex[:18]
+    if replay:
+        local_id = "INV-" + uuid4().hex[:16]
     start, end = (datetime.fromisoformat(seed[name]) for name in ("time_start", "time_end"))
     known = {
         r["log_id"]: r for r in records
@@ -49,17 +66,28 @@ def examine(seed, records, *, for_response=False):
     context = {}
 
     class LocalSession(InvestigationSession):
-        def _is_authorized_scan_candidate(self, log):
-            return log.get("log_id") in scan_ids or super()._is_authorized_scan_candidate(log)
+        def _probe_ids(self):
+            # 网站自身的证据已经达到阈值时，不再把同次访问的网络副本加入处置证据。
+            network = {key for clue in stream_evidence.network_probes(self.logs) for key in clue["related_event_ids"]}
+            return network | (scan_ids or super()._probe_ids())
 
         def _guess_attacker_ip(self, facts=None):
             # 断网靶机用回环地址表示不同客户端。仅当攻击记录全部属于查回的同源探测时采用该来源。
             source = super()._guess_attacker_ip(facts)
             attacks = (facts or {}).get("attack") or []
+            if (not source and not for_response and attacks and set(facts.get("kinds", [])) == {"Scan"}
+                    and all(r["src_ip"] == seed["src_ip"] and r["log_id"] in observed for r in attacks)):
+                # 内网探测有明确发起方，也需要呈现来源。资产地址只供人工核查。
+                return seed["src_ip"]
             if (not source and for_response and attacks and ip_address(seed["src_ip"]).is_loopback
                     and all(r["log_id"] in scan_ids and r["src_ip"] == seed["src_ip"] for r in attacks)):
                 return seed["src_ip"]
             return source
+
+        def _recommended_action(self, *, risk, scan_only, attacker_ip):
+            if not for_response and not self._is_external(attacker_ip):
+                return "none"
+            return super()._recommended_action(risk=risk, scan_only=scan_only, attacker_ip=attacker_ip)
 
     def request(name, args):
         steps.append(name)
@@ -79,6 +107,7 @@ def examine(seed, records, *, for_response=False):
     def query(args):
         result = request("query_logs", {
             "case_id": local_id, "src_ip": seed["src_ip"], "time_start": seed["time_start"],
+            **({"dest_ip": seed["dest_ip"]} if seed.get("dest_ip") else {}),
             "time_end": seed["time_end"], "log_source": args.get("log_source", "all"), "limit": 100,
         })
         if (result.get("meta") or {}).get("data_source") != "clickhouse":
@@ -93,9 +122,7 @@ def examine(seed, records, *, for_response=False):
                     and 0 <= (datetime.now(UTC) - datetime.fromisoformat(row["timestamp"])).total_seconds() <= 30):
                 errors.append("mixed_access")
             source = known.get(row.get("log_id"))
-            if source and all(source.get(k) == row.get(k) for k in (
-                "trace_id", "src_ip", "asset_id", "log_source", "status_code", "uri_or_target",
-            )) and datetime.fromisoformat(source["timestamp"]) == datetime.fromisoformat(row["timestamp"]):
+            if same_event(source, row):
                 rows.append(row)
                 observed[row["log_id"]] = row
         scan_ids.update(scan_window(observed.values(), seed))
@@ -114,6 +141,9 @@ def examine(seed, records, *, for_response=False):
     )
     verdict = session.run().model_dump()
     ids = verdict["evidence_log_ids"]
+    if verdict["attack_type"] == "insufficient_evidence":
+        # 待核查时也要能回看已取回的原始线索，不能用尚未查回的编号填补证据缺口。
+        ids.extend(key for key in seed["evidence_log_ids"] if key in observed and key not in ids)
     verified = (
         bool(set(ids) & set(seed["evidence_log_ids"])) and set(ids) <= set(known)
         and stream_response.call_api("verify_results", {"case_id": local_id, "results": verdict}).get("verified") is True
@@ -124,6 +154,16 @@ def examine(seed, records, *, for_response=False):
         "diagnosis": verdict["attack_type"] if verified else "insufficient_evidence",
         "evidence_log_ids": ids if verified else [],
     }
+    if verified:
+        conflict = stream_evidence.conflict(verdict, list(observed.values()))
+        if conflict:
+            review["diagnosis"] = "insufficient_evidence"
+            review["evidence_gap"] = conflict
+        # 仅呈现已登记且核对通过的本地建议。模型失败时不代替它申请动作或发布记忆。
+        elif (not errors and session.retrieval_state == "ok" and context.get("asset_id") == seed["asset_id"]
+              and verdict["attack_type"] != "insufficient_evidence"):
+            review["recommendation"] = verdict["recommended_action"]
+            review["risk_level"] = verdict["risk_level"]
     if for_response and (
         verified and not errors and citations and scan_ids <= set(ids) and len(scan_ids) >= 5
         and context.get("asset_id") == seed["asset_id"] and context.get("role") == "web"

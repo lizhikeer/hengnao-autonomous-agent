@@ -63,6 +63,14 @@ def investigations(*, stream=False):
                FROM investigations ORDER BY updated DESC LIMIT 60"""
         ).fetchall()
         checks = {}
+        rechecks = {}
+        if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='timeout_reviews'").fetchone():
+            rechecks = {r["case_id"]: ({"case_id": r["review_id"]} | (
+                json.loads(r["result"]) if r["result"] else {"status": "running"}
+            )) for r in db.execute(
+                "SELECT case_id,review_id,result FROM timeout_reviews WHERE case_id IN "
+                "(SELECT case_id FROM investigations ORDER BY updated DESC LIMIT 60)"
+            )}
         if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='effect_checks'").fetchone():
             checks = {r["case_id"]: json.loads(r["result"]) if r["result"] else {"status": "running"}
                       for r in db.execute("SELECT case_id,result FROM effect_checks WHERE case_id IN "
@@ -95,10 +103,15 @@ def investigations(*, stream=False):
             model_attempts=result.get("attempts"), retry_at=result.get("retry_at"),
             model_wait_seconds=result.get("model_wait_seconds"), local_ready_seconds=local.get("prepared_seconds"),
             local_verified=local.get("verified"), local_diagnosis=local.get("diagnosis"),
+            local_before_dispatch=local.get("before_dispatch", False),
+            timeout_review=rechecks.get(item["case_id"]),
+            local_evidence_gap=local.get("evidence_gap"), local_recommendation=local.get("recommendation"),
             local_evidence=local.get("evidence_log_ids", []),
             local_cards=[item["card_id"] for item in local.get("cards", [])],
             local_tools=local.get("tools", []),
             asset_id=(result.get("input") or {}).get("asset_id"),
+            related_asset_count=(result.get("input") or {}).get("related_asset_count"),
+            scope_destination=(result.get("input") or {}).get("dest_ip"),
             scheduled_patrol=bool((result.get("input") or {}).get("patrol")),
             request_prompt=(result.get("input") or {}).get("request_prompt"),
             cited_log_ids=model.get("evidence_log_ids", []) if stream else [],

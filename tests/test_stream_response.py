@@ -55,6 +55,8 @@ def test_response_gates_and_repeat_suppression(fixture, monkeypatch):
     root, seed, rows, verdict, _ = fixture
     now = datetime.now(UTC)
     assert response.proposal(seed, verdict, rows, now=now)[0]["action"] == "rate_limit"
+    mismatched = {**seed, "dest_ip": "10.0.0.30"}
+    assert response.proposal(mismatched, verdict, rows, now=now) == (None, "scope_mismatch")
     for changes in ({"attacker_ip": "127.0.0.8"}, {"requires_human_approval": True},
                     {"victim_asset": "other"}, {"attack_type": "insufficient_evidence"}):
         assert response.proposal(seed, {**verdict, **changes}, rows, now=now)[0] is None

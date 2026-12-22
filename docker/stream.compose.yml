@@ -135,6 +135,7 @@ services:
       SECLOG_STREAM_PATROL_ASSET: ${SECLOG_STREAM_PATROL_ASSET:-}
       SECLOG_STREAM_CONTROL_IP: ${SECLOG_STREAM_CONTROL_IP:-}
       SECLOG_EARLY_RATE_LIMIT: ${SECLOG_EARLY_RATE_LIMIT:-0}
+      SECLOG_TIMEOUT_REVIEW: ${SECLOG_TIMEOUT_REVIEW:-0}
       SECLOG_PROMPT_STORE: /instructions/prompt_versions.sqlite3
       SECLOG_SHARED_SOURCES: ${SECLOG_SHARED_SOURCES:-172.17.0.1}
       SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
@@ -148,6 +149,7 @@ services:
       - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
       - ../src/knowledge/text.py:/app/src/knowledge/text.py:ro
       - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
+      - ../src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
       - ../src/web_signals.py:/app/src/web_signals.py:ro
       - ../src/detection/full_chain_rules.py:/app/src/detection/full_chain_rules.py:ro
       - ../src/detection/from_full_chain.py:/app/src/detection/from_full_chain.py:ro

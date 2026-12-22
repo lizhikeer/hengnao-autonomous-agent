@@ -51,7 +51,14 @@ def _web_summary(message, row):
         parts = message.split('"', 2)[1].split(" ")
         uri = parts[1] if len(parts) >= 2 else ""
     body = row.get("payload_summary") if row["log_source"] == "nginx_access" else None
-    return summarize(row["asset_id"], row["uri_or_target"] or "", uri.partition("?")[2], body or "")
+    summary = summarize(row["asset_id"], row["uri_or_target"] or "", uri.partition("?")[2], body or "")
+    if row["log_source"] == "zeek_http" and re.fullmatch(r"request_body_len=\d{1,20}", row["payload_summary"] or ""):
+        if not summary:
+            return row["payload_summary"]
+        fields = json.loads(summary)
+        fields["web_v1"]["request_body_len"] = int(row["payload_summary"].partition("=")[2])
+        return json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
+    return summary
 
 
 def parse_event(event):

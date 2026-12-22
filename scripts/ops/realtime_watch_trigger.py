@@ -60,6 +60,7 @@ HIGH_SIGNAL_TYPES = frozenset(
         "sql_injection",
         "xss",
         "path_traversal",
+        "path_traversal_privilege",
         "malicious_upload",
         "webshell_access",
         "scanning_probe",

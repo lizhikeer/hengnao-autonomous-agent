@@ -213,6 +213,12 @@ def patrol(kb, state: dict, access: Path) -> None:
             continue
         clues = watch.run_detection(group, ROOT)
         if not any(c["attack_type"] == "Scanning_Probe" and c["src_ip"] == source for c in clues):
+            # 演练保留对照结果。仍让这些请求参与后续窗口，不发告警，也不提交恒脑。
+            save(DATA / f"{source}.json", {
+                "source": source, "rule": "repeated_not_found", "diagnosis": "insufficient_evidence",
+                "evidence_log_ids": [r["log_id"] for r in group],
+                "distinct_paths": len({r["uri_or_target"].partition("?")[0] for r in group}),
+            })
             continue
         case = "PATROL-" + uuid4().hex[:12]
         folder = DATA / case

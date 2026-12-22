@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 from scripts.ops import stream_watch as stream
 
@@ -148,9 +149,78 @@ def verify_slow(case):
         }
 
 
+def verify_pressure(case):
+    """用同一批真实日志模拟三个独立调查，确认前两次调用等待时第三件已能查看证据。"""
+    if not re.fullmatch("INV-STREAM-[0-9a-f]{18}", case):
+        raise ValueError("仅允许读取已归档调查")
+    folder = stream.STATE / case
+    original = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    records = json.loads((folder / "evidence.json").read_text(encoding="utf-8"))
+    if not original.get("registry_verified") or original["case_id"] != case:
+        raise ValueError("原案未通过证据核验")
+    waiting = threading.Barrier(3, timeout=15)
+    release = threading.Event()
+    cases = ["INV-STREAM-" + uuid4().hex[:18] for _ in range(3)]
+    calls = []
+
+    def stalled(request, config):
+        key = request["case_id"]
+        calls.append(key)
+        if key != cases[-1]:
+            waiting.wait()
+            if not release.wait(45):
+                raise TimeoutError("本地取证未能按时完成")
+        return {"status": "failed", "error": "platform_rejected", "code": -504}
+
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        patch.dict(os.environ, {"SECLOG_EARLY_RATE_LIMIT": "0"}),
+        patch.object(stream.watch, "post_to_hengnao", stalled),
+        patch.object(stream.stream_response, "submit", side_effect=AssertionError("禁止处置")),
+        ThreadPoolExecutor(max_workers=2) as workers,
+    ):
+        directory = Path(tmp)
+        stream.queue.initialize(directory)
+        for key in cases:
+            seed = {**original["input"], "case_id": key}
+            stream.queue.register(directory, {"case_id": key, "source": seed["src_ip"], "diagnosis": "unknown"},
+                                  records, job={"phase": "ready", "input": seed, "attempts": 0})
+        scheduler = stream.Scheduler(workers)
+        try:
+            scheduler.dispatch(directory, records, {}, None)
+            waiting.wait()
+            queued = scheduler.queued_reviews[cases[-1]].result(timeout=42)
+            job, = [job for job in stream.queue.active(directory) if job["case_id"] == cases[-1]]
+            if (not queued.get("verified") or not queued["cards"] or queued["failures"]
+                    or not queued.get("before_dispatch") or cases[-1] in calls
+                    or json.loads(job["result"])["local_review"] != queued):
+                raise RuntimeError("排队期间未能独立查证")
+        finally:
+            release.set()
+        wait(list(scheduler.running.values()))
+        scheduler.collect(directory)
+        scheduler.dispatch(directory, records, {}, None)
+        wait(list(scheduler.running.values()))
+        scheduler.collect(directory)
+        outcomes = [json.loads((directory / (key + ".json")).read_text(encoding="utf-8")) for key in cases]
+        if (sorted(calls) != sorted(cases) or stream.queue.active(directory)
+                or outcomes[-1].get("local_review") != queued or any(
+                    r.get("registry_verified") or r.get("candidate") or r.get("action")
+                    or r.get("platform_code") != -504 or r["disposition"]["status"] != "manual_only"
+                    for r in outcomes)):
+            raise RuntimeError("调查重复、待审记录丢失或发生处置")
+        return {
+            "time": datetime.now(UTC).isoformat(), "source": case, "simulated_platform_code": -504,
+            "in_flight": 2, "queued_review": queued, "requests": len(calls), "actions": 0, "candidates": 0,
+        }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case")
-    parser.add_argument("--slow", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--slow", action="store_true")
+    mode.add_argument("--pressure", action="store_true")
     args = parser.parse_args()
-    print(json.dumps((verify_slow if args.slow else verify)(args.case), ensure_ascii=False))
+    run = verify_pressure if args.pressure else verify_slow if args.slow else verify
+    print(json.dumps(run(args.case), ensure_ascii=False))

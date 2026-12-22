@@ -45,7 +45,9 @@ def test_same_error_count_different_behavior(tmp_path, monkeypatch):
     assert report["diagnosis"] == "Scan"
     trace = lab.read(tmp_path / report["case_id"] / "trace.json")
     assert "部分分类同时命中" not in trace["unknown_items"]
-    assert "action" not in lab.read(tmp_path / f"{control}.json")
+    observation = lab.read(tmp_path / f"{control}.json")
+    assert "action" not in observation and observation["rule"] == "repeated_not_found"
+    assert observation["distinct_paths"] == 1 and len(observation["evidence_log_ids"]) == 5
     assert target.handle("GET", "/", source)[0] == 429
     assert target.handle("GET", "/", control)[0] == 200
     lab.patrol(RetrievalFixture(), state, path)

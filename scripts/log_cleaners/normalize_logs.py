@@ -547,6 +547,10 @@ def parse_zeek_conn_line(line, trace_id, asset_id, fields=None, dest_ip=None, de
     payload = None
     if conn_state or duration:
         payload = "conn_state=%s;duration=%s" % (conn_state or "-", duration or "-")
+    # bytes_out 沿用响应方字节数。发起方计数单独保留，缺失时不能用响应长度代替。
+    sent = _to_int(obj.get("orig_bytes"))
+    if sent is not None and sent >= 0:
+        payload = f"{payload};orig_bytes={sent}" if payload else f"orig_bytes={sent}"
 
     return new_record(
         trace_id=trace_id,
@@ -937,7 +941,7 @@ def _selftest():
         src_ip="10.0.0.15", src_port=49712, dest_ip="45.77.128.203", dest_port=4444,
         session_id="C9a1c4e77b0d3f28", action_or_method="TCP",
         uri_or_target="45.77.128.203:4444",
-        payload_summary="conn_state=SF;duration=512.3",
+        payload_summary="conn_state=SF;duration=512.3;orig_bytes=1240",
         bytes_out=880, attack_stage_hint="c2_callback",
     )
     expect(
@@ -982,7 +986,7 @@ def _selftest():
         src_ip="127.0.0.1", src_port=39096, dest_ip="127.0.0.1", dest_port=18081,
         session_id="CfjGre4uVZbpwyvdlg", action_or_method="tcp",
         uri_or_target="127.0.0.1:18081",
-        payload_summary="conn_state=SF;duration=0.000589",
+        payload_summary="conn_state=SF;duration=0.000589;orig_bytes=173",
         bytes_out=190, attack_stage_hint="benign",
     )
     # ---- W3 新增：DNS 隧道判定依赖 zeek_dns

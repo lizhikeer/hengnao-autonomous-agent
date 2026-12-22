@@ -110,6 +110,47 @@ def test_slow_job_does_not_block_another_or_duplicate(tmp_path, monkeypatch):
         assert "candidate" not in record
 
 
+def test_two_stalled_calls_do_not_block_read_only_review_of_next_alert(tmp_path, monkeypatch):
+    queue_items = [stage(tmp_path, n) for n in (1, 2, 3)]
+    rows = [row for _, row in queue_items]
+    last = queue_items[-1][0]["case_id"]
+    release = threading.Event()
+    calls, reviews = [], []
+
+    def delay(seed, config):
+        calls.append(seed["case_id"])
+        release.wait(5)
+        return {"status": "failed", "error": "platform_rejected", "code": -504}
+
+    def inspect(seed, records):
+        reviews.append(seed["case_id"])
+        return {"verified": True, "diagnosis": "insufficient_evidence", "evidence_log_ids": seed["evidence_log_ids"]}
+
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", delay)
+    monkeypatch.setattr(stream.stream_investigation, "examine", inspect)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        scheduler = stream.Scheduler(pool)
+        try:
+            scheduler.dispatch(tmp_path, rows, {}, None)
+            result = scheduler.queued_reviews[last].result(timeout=3)
+            assert result["before_dispatch"] and last not in calls
+            scheduler.dispatch(tmp_path, rows, {}, None)
+            job, = [x for x in queue.active(tmp_path) if x["case_id"] == last]
+            assert json.loads(job["result"])["local_review"] == result
+        finally:
+            release.set()
+        wait(list(scheduler.running.values()))
+        scheduler.collect(tmp_path)
+        scheduler.dispatch(tmp_path, rows, {}, None)
+        scheduler.running[last].result(timeout=3)
+        scheduler.collect(tmp_path)
+    assert not queue.active(tmp_path)
+    state = json.loads((tmp_path / (last + ".json")).read_text())
+    assert state["local_review"] == result
+    assert calls.count(last) == reviews.count(last) == 1
+    assert not state["registry_verified"] and "action" not in state and "candidate" not in state
+
+
 def test_cooldown_survives_restart_and_only_retries_unaccepted(tmp_path, monkeypatch):
     seed, row = stage(tmp_path, 1)
     attempts = []

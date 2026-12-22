@@ -46,6 +46,10 @@ def proposal(seed, verdict, rows, *, now):
         return None, "profile_only"
     if not verdict["is_malicious"] or verdict["attack_type"] == "insufficient_evidence" or decision == "none":
         return None, "no_action"
+    if seed.get("dest_ip") and any(
+        r.get("dest_ip") != seed["dest_ip"] for r in rows if r["log_id"] in verdict["evidence_log_ids"]
+    ):
+        return None, "scope_mismatch"
     if seed["asset_id"] == "unknown" or seed["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET"):
         return None, "outside_scope"
     shared = os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1")
@@ -65,7 +69,7 @@ def proposal(seed, verdict, rows, *, now):
         return None, "scope_mismatch"
     direct = [
         r for r in rows if r["src_ip"] == target and r["log_id"] in seed["evidence_log_ids"]
-        and r["log_source"] != "nginx_error"
+        and r["log_source"] not in {"nginx_error", "zeek_dns"}
         and r["log_id"] in verdict["evidence_log_ids"] and r["dest_ip"] != target
     ]
     if not direct:

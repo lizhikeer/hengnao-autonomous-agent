@@ -4,6 +4,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
+from api import knowledge_adapter
 from api.app import _response_mode, app as rest_app, response_executor, settle_expired
 from operations import approval_ledger, mail_queue
 from starlette.applications import Starlette
@@ -79,6 +80,18 @@ async def _notification_loop(stop):
             continue
 
 
+def preload_knowledge():
+    """在接收首个调查前完成模型冷启动。检索故障时仍保留审批、撤销等接口。"""
+    if os.getenv("SECLOG_PRELOAD_KNOWLEDGE") != "1" or knowledge_adapter.resolve_mode() != "auto":
+        return
+    try:
+        _, meta = knowledge_adapter.search("日志调查证据", top_k=1)
+        if meta.get("retrieval_mode") != "hybrid" or meta.get("degraded") is not False:
+            raise RuntimeError("未就绪")
+    except Exception as exc:  # noqa: BLE001 - 模型和向量库的启动异常均不得阻塞审批、撤销
+        logging.getLogger(__name__).warning("知识库预加载失败 %s", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(app):
     async with mcp.session_manager.run():
@@ -93,6 +106,7 @@ async def lifespan(app):
             if mail_queue.enabled() and os.getenv("SECLOG_SMTP_ENABLED") == "1":
                 delivery = asyncio.create_task(_notification_loop(stop))
             try:
+                await asyncio.to_thread(preload_knowledge)
                 yield
             finally:
                 stop.set()
