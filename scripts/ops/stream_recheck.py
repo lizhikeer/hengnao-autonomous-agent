@@ -1,4 +1,4 @@
-"""恒脑超时后用新会话做一次小范围复核。只更新复核记录，不申请处置或写入案例。"""
+"""恒脑超时或引用越界后独立取证一次。只更新复核记录，不申请处置或写入案例。"""
 
 from __future__ import annotations
 
@@ -24,12 +24,12 @@ def prepare(original, rows):
             or seed["run_mode"] != "evaluation" or seed["asset_id"] in ("", "unknown")):
         return None
     start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
-    if not start or not end:
+    if not start or not end or start >= end:
         return None
     scope = [
         r for r in rows if r["src_ip"] == seed["src_ip"] and r["asset_id"] == seed["asset_id"]
         and (not seed.get("dest_ip") or seed["dest_ip"] == r.get("dest_ip"))
-        and start <= parse_ts(r["timestamp"]) <= end
+        and start <= parse_ts(r["timestamp"]) < end
     ]
     ids = {r["log_id"] for r in scope}
     required = set(seed["evidence_log_ids"])
@@ -64,7 +64,10 @@ def review(request, scope, config):
     verified = (
         reply.get("status") == "sent" and verify_triage(result, case_id=case, evidence_log_ids=known).ok
         and result["victim_asset"] == request["asset_id"]
-        and result["attacker_ip"] in {request["src_ip"], request.get("dest_ip")}
+        and (result["attacker_ip"] == request["src_ip"] or (
+            result["attack_type"].split("_After_")[0] == "C2_Exfiltration"
+            and result["attacker_ip"] == request.get("dest_ip")
+        ))
         and bool(set(request["evidence_log_ids"]) & set(result["evidence_log_ids"]))
         and stream_response.call_api("verify_results", {"case_id": case, "results": result}).get("verified") is True
     )
@@ -89,34 +92,79 @@ def _run(directory, parent, request, scope, config):
     print(parent, "timeout_review", result["status"], flush=True)
 
 
-def schedule(directory, workers, config, rows):
+def _pending(db, now):
+    if db.execute("SELECT 1 FROM timeout_reviews WHERE started>=? LIMIT 1", (now - 300,)).fetchone():
+        return []
+    return db.execute(
+        """SELECT case_id,result FROM investigations AS i
+           WHERE state='needs_review' AND updated BETWEEN ? AND ? AND action_id IS NULL
+           AND json_extract(result,'$.registry_verified')=0
+           AND json_extract(result,'$.disposition.status')='manual_only'
+           AND json_extract(result,'$.approval_id') IS NULL AND json_extract(result,'$.action') IS NULL
+           AND (json_extract(result,'$.platform_code')=-504 OR json_extract(result,'$.error')='TimeoutError'
+                OR (json_extract(result,'$.error')='invalid_evidence'
+                    AND json_extract(result,'$.out_of_scope_count')>0))
+           AND NOT EXISTS (SELECT 1 FROM timeout_reviews t WHERE t.case_id=i.case_id)
+           ORDER BY updated DESC LIMIT 20""", (now - 1800, now - 60),
+    ).fetchall()
+
+
+def _prepare_pending(jobs, rows, lookup):
+    # 等待期间触发日志可能移出了采集窗口。只补原始触发编号，不追查被模型越界引用的日志。
+    visible = {r["log_id"] for r in rows}
+    pending, missing = [], set()
+    for job in jobs:
+        try:
+            original = json.loads(job["result"])
+            if original["case_id"] != job["case_id"]:
+                continue
+            ids = set(original["input"]["evidence_log_ids"])
+            if not 1 <= len(ids) <= 100:
+                continue
+            required = ids - visible
+            if required and (not lookup or len(required | missing) > 200):
+                continue
+            missing.update(required)
+            pending.append((job, original, required))
+        except (ValueError, TypeError, KeyError):
+            continue
+    extra = []
+    if missing:
+        try:
+            extra = lookup(missing)
+        except (OSError, RuntimeError, ValueError, KeyError):
+            # 历史查询失败不影响仍有完整证据的任务。
+            pass
+    for job, original, required in pending:
+        try:
+            facts = rows + [r for r in extra if r["log_id"] in required] if required else rows
+            prepared = prepare(original, facts)
+        except (ValueError, TypeError, KeyError):
+            continue
+        if prepared:
+            return job, *prepared
+    return None
+
+
+def schedule(directory, workers, config, rows, *, lookup=None):
     """告警和效果复查优先。每五分钟最多复核一件，先登记再调用，进程中断也不重复提交。"""
     if os.getenv("SECLOG_TIMEOUT_REVIEW") != "1":
         return None
-    now = time.time()
+    # 历史查询期间不占 SQLite 写锁。登记前复查频率、案情与处置状态。
+    with queue.connect(directory) as db:
+        jobs = _pending(db, time.time())
+    if not jobs:
+        return None
+    prepared = _prepare_pending(jobs, rows, lookup)
+    if not prepared:
+        return None
+    job, request, scope = prepared
     with queue.connect(directory) as db:
         db.execute("BEGIN IMMEDIATE")
-        if db.execute("SELECT 1 FROM timeout_reviews WHERE started>=? LIMIT 1", (now - 300,)).fetchone():
+        now = time.time()
+        if not any(row["case_id"] == job["case_id"] and row["result"] == job["result"]
+                   for row in _pending(db, now)):
             return None
-        jobs = db.execute(
-            """SELECT case_id,result FROM investigations AS i
-               WHERE state='needs_review' AND updated BETWEEN ? AND ? AND action_id IS NULL
-               AND json_extract(result,'$.registry_verified')=0
-               AND json_extract(result,'$.disposition.status')='manual_only'
-               AND (json_extract(result,'$.platform_code')=-504 OR json_extract(result,'$.error')='TimeoutError')
-               AND NOT EXISTS (SELECT 1 FROM timeout_reviews t WHERE t.case_id=i.case_id)
-               ORDER BY updated DESC LIMIT 20""", (now - 1800, now - 60),
-        ).fetchall()
-        for job in jobs:
-            try:
-                prepared = prepare(json.loads(job["result"]), rows)
-            except (ValueError, TypeError, KeyError):
-                continue
-            if prepared:
-                request, scope = prepared
-                db.execute("INSERT INTO timeout_reviews(case_id,started,review_id) VALUES(?,?,?)",
-                           (job["case_id"], now, request["case_id"]))
-                break
-        else:
-            return None
+        db.execute("INSERT INTO timeout_reviews(case_id,started,review_id) VALUES(?,?,?)",
+                   (job["case_id"], now, request["case_id"]))
     return workers.submit(_run, directory, job["case_id"], request, scope, config)

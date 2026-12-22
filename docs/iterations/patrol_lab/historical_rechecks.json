@@ -1,0 +1,93 @@
+{
+  "direct_read_only": [
+    {
+      "original": "INV-STREAM-42255193b971b10a31",
+      "initial_error": "invalid_evidence",
+      "outside": 6,
+      "parent_unchanged": true,
+      "facts": 4,
+      "recheck": {
+        "case_id": "INV-STREAM-3184c412b6d2432db5",
+        "seconds": 22.057,
+        "verified": true,
+        "status": "verified",
+        "error": null,
+        "diagnosis": "none",
+        "evidence_log_ids": [
+          "LOG-20261222-3357",
+          "LOG-20261222-4141",
+          "LOG-20261222-4283",
+          "LOG-20261222-9061"
+        ]
+      }
+    },
+    {
+      "original": "INV-STREAM-64339e7d660d2e6e7a",
+      "initial_error": "TimeoutError",
+      "outside": 0,
+      "parent_unchanged": true,
+      "facts": 3,
+      "recheck": {
+        "case_id": "INV-STREAM-077b72a8f05f4445b5",
+        "seconds": 13.76,
+        "verified": true,
+        "status": "verified",
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "evidence_log_ids": [
+          "LOG-20261222-4114",
+          "LOG-20261222-7937",
+          "LOG-20261222-9346"
+        ]
+      }
+    }
+  ],
+  "isolated_scheduling": [
+    {
+      "original": "INV-STREAM-42255193b971b10a31",
+      "original_unchanged": true,
+      "supplemented": [
+        4
+      ],
+      "independent_reviews": 1,
+      "result": {
+        "case_id": "INV-STREAM-edb1fd3c589d4b9a9c",
+        "seconds": 23.974,
+        "verified": true,
+        "status": "verified",
+        "error": null,
+        "diagnosis": "none",
+        "evidence_log_ids": [
+          "LOG-20261222-3357",
+          "LOG-20261222-4141",
+          "LOG-20261222-4283",
+          "LOG-20261222-9061"
+        ]
+      }
+    },
+    {
+      "original": "INV-STREAM-64339e7d660d2e6e7a",
+      "original_unchanged": true,
+      "supplemented": [
+        3
+      ],
+      "independent_reviews": 1,
+      "result": {
+        "case_id": "INV-STREAM-b660b664d21744bfa4",
+        "seconds": 18.419,
+        "verified": true,
+        "status": "verified",
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "evidence_log_ids": [
+          "LOG-20261222-4114",
+          "LOG-20261222-7937",
+          "LOG-20261222-9346"
+        ]
+      }
+    }
+  ],
+  "manual_only_on_copy": true,
+  "history_writes": 0,
+  "actions_submitted": 0
+}

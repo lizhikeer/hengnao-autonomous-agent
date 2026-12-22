@@ -113,7 +113,7 @@ function description(r) {
     ["本地取证就绪",r.local_ready_seconds!=null?(r.local_before_dispatch?"入队后 ":"请求后 ")+r.local_ready_seconds+" 秒":""],
     ["本地研判",label(r.local_diagnosis)],["本地证据核验",check(r.local_verified)],
     ["本地复核建议",label(r.local_recommendation)],["待核实依据",label(r.local_evidence_gap)],
-    ["超时复核编号",r.timeout_review?.case_id],["只读复核状态",label(r.timeout_review?.status)],
+    ["只读复核编号",r.timeout_review?.case_id],["只读复核状态",label(r.timeout_review?.status)],
     ["复核诊断",label(r.timeout_review?.diagnosis)],["复核异常",label(r.timeout_review?.error)],
     ["复核耗时",r.timeout_review?.seconds!=null?r.timeout_review.seconds+" 秒":""],
     ["复核证据",r.timeout_review?.evidence_log_ids?.join("、")],

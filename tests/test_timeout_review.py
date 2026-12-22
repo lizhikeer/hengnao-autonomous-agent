@@ -102,3 +102,54 @@ def test_interrupted_review_is_not_resubmitted(incident, tmp_path):
         assert recheck.schedule(tmp_path, pool, {}, [log]) is None
     with queue.connect(tmp_path) as db:
         assert json.loads(db.execute("SELECT result FROM timeout_reviews").fetchone()[0])["error"] == "interrupted"
+
+
+@pytest.mark.parametrize("mode", ["ready", "foreign", "lost", "changed", "approved", "verified", "no_overflow"])
+def test_refresh_only_original_ids_before_claim(incident, tmp_path, monkeypatch, mode):
+    event, log = incident
+    event.update(error="invalid_evidence", platform_code=None, out_of_scope_count=2,
+                 result={"evidence_log_ids": ["LOG-20261222-9999"]})
+    if mode == "approved":
+        event["approval_id"] = "other"
+    if mode == "verified":
+        event["registry_verified"] = True
+    if mode == "no_overflow":
+        event["out_of_scope_count"] = 0
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET updated=?,result=?", (time.time() - 80, json.dumps(event)))
+    requested, reviews = [], []
+
+    def lookup(ids):
+        requested.append(ids)
+        assert ids == {log["log_id"]}
+        if mode == "lost":
+            raise OSError
+        if mode == "changed":
+            with queue.connect(tmp_path) as db:
+                db.execute("UPDATE investigations SET action_id='already-acted'")
+        if mode == "foreign":
+            return [{**log, "asset_id": "other"}]
+        return [log, {**log, "log_id": "LOG-20261222-9999"}]
+
+    def capture(request, scope, config):
+        reviews.append((request, scope))
+        return {"status": "manual_only", "case_id": request["case_id"]}
+
+    monkeypatch.setattr(recheck, "review", capture)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        handle = recheck.schedule(tmp_path, pool, {}, [], lookup=lookup)
+        if mode == "ready":
+            handle.result(timeout=5)
+            assert recheck.schedule(tmp_path, pool, {}, [], lookup=lookup) is None
+            assert reviews[0][1] == [log] and "9999" not in str(reviews[0][0]["evidence_log_ids"])
+        else:
+            assert handle is None and not reviews
+    assert len(requested) == (0 if mode in {"approved", "verified", "no_overflow"} else 1)
+    with queue.connect(tmp_path) as db:
+        assert json.loads(db.execute("SELECT result FROM investigations").fetchone()[0]) == event
+        assert db.execute("SELECT count(*) FROM timeout_reviews").fetchone()[0] == int(mode == "ready")
+
+
+def test_review_rejects_exclusive_end_boundary(incident):
+    event, log = incident
+    assert recheck.prepare(event, [{**log, "timestamp": event["input"]["time_end"]}]) is None

@@ -773,7 +773,9 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         if not scheduler.running and (scheduler.effect is None or scheduler.effect.done()) and not queue.active(directory):
             scheduler.effect = stream_effect.schedule(directory, scheduler.workers, config)
             if scheduler.effect is None:
-                scheduler.effect = stream_recheck.schedule(directory, scheduler.workers, config, rows)
+                scheduler.effect = stream_recheck.schedule(
+                    directory, scheduler.workers, config, rows, lookup=lambda ids: recent(query, references=ids),
+                )
 
 
 def reconcile(directory):
