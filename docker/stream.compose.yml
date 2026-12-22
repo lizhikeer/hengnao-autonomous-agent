@@ -61,9 +61,19 @@ services:
         bind:
           create_host_path: false
   parser:
-    build: {context: .., dockerfile: docker/stream/Dockerfile, target: parser}
+    build:
+      context: ..
+      dockerfile: docker/stream/Dockerfile
+      target: parser
+      args:
+        FLINK_PYPI: ${FLINK_PYPI:-https://pypi.org/simple}
     mem_limit: 1664m
     cpus: 2
+    # PyFlink 的安装目录由 root 持有。独立日志目录允许 flink 用户写入并限制占用。
+    environment:
+      FLINK_LOG_DIR: /var/log/pyflink
+    tmpfs:
+      - /var/log/pyflink:rw,nosuid,nodev,noexec,size=32m,uid=10001,gid=10001,mode=0750
     restart: unless-stopped
     networks: [pipeline]
     depends_on:
@@ -122,6 +132,7 @@ services:
       SECLOG_RESPONSE_SUBMIT_TOKEN: ${SECLOG_RESPONSE_SUBMIT_TOKEN:-}
       SECLOG_STREAM_RESPONSE_ASSET: ${SECLOG_STREAM_RESPONSE_ASSET:-}
       SECLOG_STREAM_PATROL_ASSET: ${SECLOG_STREAM_PATROL_ASSET:-}
+      SECLOG_STREAM_CONTROL_IP: ${SECLOG_STREAM_CONTROL_IP:-}
       SECLOG_SHARED_SOURCES: ${SECLOG_SHARED_SOURCES:-172.17.0.1}
       SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
       BGE_MODEL_PATH: /model

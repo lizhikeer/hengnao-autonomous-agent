@@ -361,8 +361,10 @@ def build_card(
     if not isinstance(evidence_ids_raw, list) or not evidence_ids_raw:
         raise ValueError("调查输出与复核均未提供 evidence_log_ids，无法生成案例证据")
     evidence_ids = list(dict.fromkeys(str(item).strip() for item in evidence_ids_raw))
+    # 实流量演练通过独立回执核验后仍属开发样本。它和正式案例一样逐条绑定本案日志。
+    experiment = split == "development" and confirmed and review["verification"]["method"] == "controlled_experiment"
     if stream_bindings is not None and (
-        split != "production" or not re.fullmatch(r"INV-STREAM-[a-f0-9]{18}", case_id)
+        (split != "production" and not experiment) or not re.fullmatch(r"INV-STREAM-[a-f0-9]{18}", case_id)
         or set(stream_bindings) != set(evidence_ids)
         or not all(re.fullmatch(r"STREAM-[0-9a-f]{24}", value) for value in stream_bindings.values())
     ):

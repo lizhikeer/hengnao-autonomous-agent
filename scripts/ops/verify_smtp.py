@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import secrets
@@ -48,7 +49,7 @@ def _require(condition, message):
         raise RuntimeError(message)
 
 
-def check(root):
+def check(root, recorded=None):
     openssl = shutil.which("openssl") or r"C:\Program Files\Git\usr\bin\openssl.exe"
     cert, key = root / "cert.pem", root / "private.pem"
     subprocess.run([
@@ -77,9 +78,36 @@ def check(root):
     server.start()
     try:
         with patch.dict(os.environ, env):
-            return _exercise(root, mailbox, secret)
+            result = _exercise(root, mailbox, secret)
+            if recorded:
+                result["stream_copy"] = check_recorded(recorded, mailbox, secret)
+            return result
     finally:
         server.stop()
+
+
+def check_recorded(recorded, mailbox, secret):
+    """只用导出的四条演练通知检查实际模板和跳转，不消费线上队列。"""
+    events = json.loads(recorded.read_text(encoding="utf-8"))
+    routes = {"alert": "stream", "executed": "active", "needs_review": "stream", "revoked": "revoked"}
+    _require(set(events) == set(routes), "缺少演练通知")
+    case = events["alert"]["case_id"]
+    _require(case.startswith("INV-STREAM-"), "非流式调查")
+    count = len(mailbox.messages)
+    for event, tab in routes.items():
+        payload = events[event]
+        _require(payload["case_id"] == case and payload["evidence_log_ids"], "通知证据不完整")
+        stream = tab == "stream"
+        ref = case if stream else payload["action_id"]
+        link = f"https://example.invalid/console#{tab}/{ref}"
+        result = mail_queue.send(event, payload, patrol=stream)
+        _require(result["status"] == "sent", "演练通知投递失败")
+        for mode in ("plain", "html"):
+            content = mailbox.messages[-1].get_body((mode,)).get_content()
+            _require(all(i in content for i in (case, link, payload["evidence_log_ids"][0]))
+                     and secret not in content, "演练通知内容不符")
+    _require(len(mailbox.messages) - count == len(events), "演练通知数量不符")
+    return {"case": case, "events": list(routes), "accepted": len(events), "verified_links": list(routes.values())}
 
 
 def _exercise(root, mailbox, secret):
@@ -127,5 +155,8 @@ def _exercise(root, mailbox, secret):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--recorded", type=Path)
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        print(json.dumps(check(Path(directory))))
+        print(json.dumps(check(Path(directory), args.recorded)))

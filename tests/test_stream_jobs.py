@@ -38,6 +38,32 @@ def stage(root, n):
     return seed, row
 
 
+def test_expiring_rows_do_not_reopen_subset_or_hide_new_evidence(tmp_path):
+    seed, row = group(1)
+    ids = [f"LOG-20261222-{i:04}" for i in range(1, 6)]
+    seed["evidence_log_ids"] = ids
+    case = seed["case_id"]
+    queue.initialize(tmp_path)
+    queue.register(tmp_path, {"case_id": case, "source": row["src_ip"], "diagnosis": "Scan"},
+                   [{**row, "log_id": value} for value in ids], job={"input": seed, "phase": "running"})
+    remaining = {**seed, "evidence_log_ids": ids[2:]}
+    assert stream.covered_by_previous(tmp_path, remaining)
+    queue.complete(tmp_path, case, {"case_id": case, "input": seed, "status": "needs_review", "registry_verified": True})
+    assert stream.covered_by_previous(tmp_path, remaining)
+    for fields in ({"src_ip": "192.0.2.3"}, {"asset_id": "other"},
+                   {"evidence_log_ids": [*ids[2:], "LOG-20261222-0009"]}):
+        assert not stream.covered_by_previous(tmp_path, {**remaining, **fields})
+
+
+@pytest.mark.parametrize("flag", ["patrol", "profile_only"])
+def test_lower_priority_observation_does_not_suppress_alert(tmp_path, flag):
+    seed, row = group(2)
+    queue.initialize(tmp_path)
+    queue.register(tmp_path, {"case_id": seed["case_id"], "source": row["src_ip"], "diagnosis": "unknown"},
+                   [row, {**row, "log_id": "LOG-20261222-0099"}], job={"input": {**seed, flag: True}})
+    assert not stream.covered_by_previous(tmp_path, seed)
+
+
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     queue.initialize(tmp_path)

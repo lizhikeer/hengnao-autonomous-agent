@@ -16,7 +16,27 @@ filebeat.inputs:
       asset_ip: "${STREAM_ASSET_IP}"
     exclude_lines: ['^#']
     prospector.scanner.check_interval: 2s
+    backoff.max: 2s
 
+  # 靶机保留历史访问台账。只跟进启用后的新增行，不把旧处置回放成新告警。
+  - type: filestream
+    id: seclog-live-target
+    enabled: ${STREAM_LIVE_TARGET:false}
+    paths: ["/lab/access.log"]
+    fields:
+      asset_id: "${STREAM_ASSET_ID}"
+      asset_ip: "${STREAM_ASSET_IP}"
+    ignore_inactive: since_first_start
+    prospector.scanner.check_interval: 2s
+    backoff.max: 2s
+    processors:
+      - drop_event:
+          when:
+            range:
+              log.offset.lt: ${STREAM_LIVE_START_OFFSET:0}
+
+# 小流量演练也要及时送达，避免少量告警长期等待凑批。
+queue.mem.flush.timeout: 1s
 output.kafka:
   hosts: ["kafka:9092"]
   topic: raw_logs

@@ -15,7 +15,12 @@ from pathlib import Path
 from scripts import ingest_clickhouse as ch
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
-from scripts.ops import stream_investigation, stream_patrol, stream_response
+from scripts.ops import (
+    stream_effect,
+    stream_investigation,
+    stream_patrol,
+    stream_response,
+)
 from scripts.ops.patrol_hengnao import write
 from scripts.ops.propose_case_memory import propose_case_memory
 from src.ai_engine.verify import verify_triage
@@ -260,6 +265,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False):
 def recover(directory):
     """进程重启时恢复已完成的回执。没有回执的旧任务只标记待核对，避免重复申请。"""
     queue.initialize(directory)
+    with queue.connect(directory) as db:
+        db.execute("UPDATE effect_checks SET result=? WHERE result IS NULL",
+                   (json.dumps({"status": "manual_only", "error": "interrupted", "verified": False}),))
     for job in queue.active(directory):
         case = job["case_id"]
         progress = json.loads(job["result"] or "{}")
@@ -304,6 +312,7 @@ class Scheduler:
     def __init__(self, workers):
         self.workers = workers
         self.running = {}
+        self.effect = None
 
     def collect(self, directory):
         for case, future in list(self.running.items()):
@@ -323,7 +332,7 @@ class Scheduler:
 
     def dispatch(self, directory, rows, config, kb):
         for job in queue.active(directory):
-            if len(self.running) >= 2:
+            if len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2:
                 break
             case = job["case_id"]
             state = json.loads(job["result"] or "{}")
@@ -355,6 +364,23 @@ class Scheduler:
                 )
 
 
+def covered_by_previous(directory, seed):
+    """窗口向前移动时，原调查中尚未移出窗口的部分证据不能单独再触发一次。"""
+    ids = set(seed["evidence_log_ids"])
+    with queue.connect(directory) as db:
+        jobs = db.execute(
+            """SELECT evidence FROM investigations
+               WHERE started>=? AND source=? AND json_extract(result,'$.input.asset_id')=?
+               AND coalesce(json_extract(result,'$.input.patrol'),0)=0
+               AND (state='investigating' OR json_extract(result,'$.registry_verified')=1)
+               AND coalesce(json_extract(result,'$.input.profile_only'),0)<=?""",
+            (time.time() - stream_patrol.WINDOW - 60, seed["src_ip"], seed["asset_id"],
+             int(bool(seed.get("profile_only")))),
+        )
+        # 一条新证据也允许重新调查。不能把多起历史调查的证据合并后做排除。
+        return any(ids < set(json.loads(job["evidence"])) for job in jobs)
+
+
 def poll(query, config, directory, kb=None, *, scheduler=None):
     queue.initialize(directory)
     if scheduler:
@@ -372,6 +398,8 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         path = directory / (seed["case_id"] + ".json")
         if path.exists() or (directory / path.name.replace("INV-STREAM-", "INV-", 1)).exists():
             continue
+        if covered_by_previous(directory, seed):
+            continue
         if scheduler:
             triggers = [r for r in records if r["log_id"] in seed["evidence_log_ids"]]
             queue.register(directory, {"case_id": seed["case_id"], "source": seed["src_ip"],
@@ -382,6 +410,8 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
     if scheduler:
         stream_patrol.schedule(directory, rows, alerted)
         scheduler.dispatch(directory, rows, config, kb)
+        if not scheduler.running and (scheduler.effect is None or scheduler.effect.done()) and not queue.active(directory):
+            scheduler.effect = stream_effect.schedule(directory, scheduler.workers, config)
 
 
 def reconcile(directory):

@@ -1,5 +1,20 @@
 # NAS 自主巡检实测
 
+## 2026 年 12 月 22 日全链路实测
+
+断网靶机收到 5 次不同虚构路径的访问，均返回 404。Zeek 9.0.2 解析同批抓包。Filebeat 采集网站与网络日志，经 Kafka、Flink 写入 ClickHouse。恒脑 DeepSeek 判定目录探测，后台核对证据和权限后执行限速。[完整回执](full_pipeline.json)
+
+| 环节 | 实测结果 |
+| --- | --- |
+| 取证 | 5 条网站访问、5 条 Zeek HTTP 和 5 条连接记录对应同一批 5 次请求。恒脑引用的 15 条证据全部通过核验 |
+| 处置 | 从开始采集到执行约 111 秒，其中调查约 73 秒。30 分钟内目标返回 429，对照访客返回 200 |
+| 解除 | 到期后 1 秒登记解除，4 秒后双方重访均返回 200。恒脑复查引用 13 条记录，判断无需追加处置 |
+| 对照 | 合成的正常登录未触发处置。独立入口演练的 4 条无害违规样本均返回 403，同源后续访问和对照访问均为 200 |
+| 案例 | 独立实验库以 77 张卡为基础。核验通过后新案例检索第 1，原案与同一日志链均排除。正式候选仍待人工复核 |
+| 通知 | 隔离邮箱收到了告警、执行、待复核和解除 4 条通知副本，线上队列保留原任务 |
+
+含重访和认证对照在内，ClickHouse 共写入 26 条不同记录，两段 Kafka 消费均无积压。一次窗口滑动把原 5 条网站证据中的 3 条重新送审，核验拒绝了这次调查。修复后用现场编号回放，旧证据子集跳过，新增证据仍触发调查。
+
 ## 恒脑实时调查与处置
 
 2026 年 12 月 21 日，隔离客户端访问 5 个不同的虚构页面，均返回 404。日志经流式解析函数写入 ClickHouse。恒脑判定目录探测，建议限速。后台核对 5 条查询记录和授权范围后执行，首条处置记录距最后一次访问 **53 秒**。本轮采用靶机 30 分钟限速策略。[原始编号、访问结果与处置单](stream_live.json)
@@ -55,7 +70,7 @@ NAS 隔离测试使用 5 条现场 HTTP 日志申请短时封禁。API 重启后
 
 实机处置和模拟审批都要求证据属于当前调查和同一资产，至少一条记录明确包含目标地址或账号。公网脱敏网段仅供查询。NAS 实测中，替换目标访客或资产的请求均被拒绝，原申请经审批后仍可执行和解除。[范围核对](scope.json)
 
-OPA 二次授权使用 [Rego 规则](../../../config/response.rego)。在 x86_64 NAS 运行 `bash docker/prepare-opa.sh` 校验[官方程序](https://github.com/open-policy-agent/opa/releases/tag/v1.23.3)和规则。将 `SECLOG_OPA_HOST_BINARY` 指向校验通过的程序，叠加 `docker/opa.compose.yml`。服务按 [OPA eval](https://www.openpolicyagent.org/docs/cli) 核对自动执行、发起审批与批准执行。启用后 OPA 缺失或超时会拒绝新动作，仍允许解除。当前只完成独立 Rego 测试和 NAS 缺失程序时的拒绝测试，线上继续使用内置授权。
+NAS 已启用 OPA 1.23.3 二次授权。独立台账验证了授权限速、封禁申请和审批执行，未认证的申请与批准均被拒绝。运行 `bash docker/prepare-opa.sh` 校验[官方程序](https://github.com/open-policy-agent/opa/releases/tag/v1.23.3)和 [Rego 规则](../../../config/response.rego)，将 `SECLOG_OPA_HOST_BINARY` 指向校验通过的程序，叠加 `docker/opa.compose.yml`。OPA 缺失或超时会拒绝新动作，仍允许解除。
 
 | 访客 | 待审批 | 批准后 | 提前解除后 |
 | --- | ---: | ---: | ---: |
@@ -79,13 +94,15 @@ SQLite 保存审批状态和处理记录，靶机继续读取 JSONL 审计。启
 
 ## 多源日志接入
 
-NAS 断网容器采集 3 次普通 HTTP 访问。使用仓库的单包解析器得到 3 条连接和 3 条 HTTP 日志，均能回查原始 PCAP 摘要。连同项目实采样本共 482 条，区分出 203 条辅助审计记录，其余 279 条写入 ClickHouse 内存表，重投后仍为 279 条。实测直接调用解析和入库函数，Filebeat、Kafka、Flink 和原生 Zeek 尚未联跑。[采集与回读结果](capture_result.json)
+早期对照实验中，NAS 断网容器采集 3 次普通 HTTP 访问。仓库单包解析器得到 3 条连接和 3 条 HTTP 日志，均能回查原始 PCAP 摘要。连同项目实采样本共 482 条，区分出 203 条辅助审计记录，其余 279 条直接写入 ClickHouse 内存表，重投后仍为 279 条。[采集与回读结果](capture_result.json)
 
 另用临时表核对抓包关联。REST 查到 3 条 HTTP 记录，MCP 用其中一条的 `log_id` 作为 `capture_log_id`，沿用调查编号与时间窗，补查到同一抓包、资产和通信端点的 3 条连接记录。6 条证据均已登记。换用另一调查编号返回 422，登记数为 0。[抓包关联回执](capture_mcp.json)
 
 另将隔离靶机 5 条真实 HTTP 访问日志写入 ClickHouse。巡检按来源、资产和时间窗自动调用恒脑。初次只传入触发阈值的一条编号，恒脑查到全部 5 条后保留待审。补齐 30 秒内的全部编号与路径统计后，恒脑判断为未授权探测，建议限速。两次均为只读调查。[对照回执](stream_receipts.json)
 
 采集目录 `STREAM_LOG_DIR` 接收 `access.log`、`auth.log` 以及 Zeek JSON 格式的 `conn.log`、`http.log`、`dns.log`。设置 `STREAM_ASSET_ID`、`STREAM_ASSET_IP`、`PATROL_HENGNAO_ENV` 和 `SECLOG_ENV` 后，运行 `bash docker/prepare-runtime.sh` 准备 OPA、Zeek 和流式依赖，运行 `bash docker/stream/start.sh` 启动采集。两者加 `--check` 均只检查配置。
+
+常驻靶机通过 `STREAM_LIVE_ACCESS_LOG` 只读接入。首启可将 `STREAM_LIVE_START_OFFSET` 设为接入前的文件字节数，确认新记录入库后清除此配置，由 [Filebeat 游标](https://www.elastic.co/guide/en/beats/filebeat/8.13/filebeat-input-filestream.html) 接续读取。设置 `SECLOG_STREAM_CONTROL_IP` 指定演练对照访客，供解除后只读复查。已有镜像时可使用 `bash docker/stream/start.sh --offline`。
 
 使用 [Zeek JSON 输出](https://docs.zeek.org/en/current/quickstart.html) 时，运行 `python -m scripts.ops.import_capture <抓包文件> --archive <原件目录> --log-dir <采集目录>`。原件目录须位于采集目录之外。使用本机已有 Zeek 镜像时加 `--container`。
 

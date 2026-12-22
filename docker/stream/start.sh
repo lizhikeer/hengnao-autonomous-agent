@@ -7,8 +7,13 @@ export STREAM_LOG_DIR="${STREAM_LOG_DIR:-$root/work/stream-logs}"
 test -r "$PATROL_HENGNAO_ENV" || { echo "请设置 PATROL_HENGNAO_ENV"; exit 1; }
 test -d "$STREAM_LOG_DIR" || { echo "请设置 STREAM_LOG_DIR"; exit 1; }
 compose() {
+    local extra=()
+    if [ -n "${STREAM_LIVE_ACCESS_LOG:-}" ]; then
+        test -f "$STREAM_LIVE_ACCESS_LOG" || { echo "靶机访问日志不存在"; return 1; }
+        extra=(-f "$root/docker/stream.lab.yml")
+    fi
     docker compose --env-file "${SECLOG_ENV:-$HOME/seclog/.env}" -p seclog-stream \
-        -f "$root/docker/stream.compose.yml" --profile hengnao "$@"
+        -f "$root/docker/stream.compose.yml" "${extra[@]}" --profile hengnao "$@"
 }
 compose config --quiet
 if [ "${1:-}" = "--check" ]; then
@@ -20,5 +25,9 @@ if [ "${1:-}" = "--prepare" ]; then
     compose build parser writer
     exit 0
 fi
-compose up -d --build
+if [ "${1:-}" = "--offline" ]; then
+    compose up -d --no-build --pull never
+else
+    compose up -d --build
+fi
 compose ps

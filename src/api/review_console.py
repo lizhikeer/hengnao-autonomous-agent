@@ -62,6 +62,11 @@ def investigations(*, stream=False):
             """SELECT case_id,source,diagnosis,state,started,updated,action_id,evidence,result
                FROM investigations ORDER BY updated DESC LIMIT 60"""
         ).fetchall()
+        checks = {}
+        if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='effect_checks'").fetchone():
+            checks = {r["case_id"]: json.loads(r["result"]) if r["result"] else {"status": "running"}
+                      for r in db.execute("SELECT case_id,result FROM effect_checks WHERE case_id IN "
+                                          "(SELECT case_id FROM investigations ORDER BY updated DESC LIMIT 60)")}
     recent = []
     feedback = case_feedback.statuses()
     for row in rows:
@@ -70,12 +75,14 @@ def investigations(*, stream=False):
         model = (result.get("result") if stream else (result.get("hengnao") or {}).get("result")) or {}
         disposition = result.get("disposition") or {}
         local = result.get("local_review") or {}
+        effect = checks.get(item["case_id"]) or result.get("effect_review") or {}
         item.update(
             evidence_log_ids=json.loads(item.pop("evidence")),
             candidate=result.get("candidate"),
             effect=(result.get("post_check") or {}).get("passed"),
             recovery=(result.get("post_check") or {}).get("recovery"),
-            model_effect=(result.get("effect_review") or {}).get("verified"),
+            model_effect=effect.get("verified"), effect_status=effect.get("status") if stream else None,
+            effect_judgement=effect.get("judgement"), effect_evidence=effect.get("evidence_log_ids", []),
             recommendation=model.get("recommended_action"),
             disposition=disposition.get("status"),
             approval_id=disposition.get("approval_id"),

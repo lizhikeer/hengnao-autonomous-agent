@@ -30,6 +30,9 @@ def initialize(root):
             );
             CREATE INDEX IF NOT EXISTS active_cases ON investigations(state, started);
             CREATE INDEX IF NOT EXISTS recent_cases ON investigations(started);
+            CREATE TABLE IF NOT EXISTS effect_checks (
+                case_id TEXT PRIMARY KEY REFERENCES investigations(case_id), result TEXT
+            );
             CREATE TABLE IF NOT EXISTS notifications (
                 case_id TEXT NOT NULL REFERENCES investigations(case_id),
                 event TEXT NOT NULL, created REAL NOT NULL, payload TEXT NOT NULL,
