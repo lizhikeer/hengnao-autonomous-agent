@@ -408,6 +408,8 @@ def check_action(
     target_ip: str = "",
     target_user: str = "",
     evidence_log_ids: Any = None,
+    *,
+    asset_id: str = "",
 ) -> Tuple[bool, str]:
     """处置受理前的 Pre-flight ABAC 预检，返回 ``(allowed, policy_reason)``。
 
@@ -455,6 +457,13 @@ def check_action(
         code, detail = hit
         return False, f"{BLOCKED_BY_POLICY}:{code}:{detail}"
 
+    # 同时核对登记资产与角色，避免把核心数据库作为普通网站提交。审批时重新读取当前台账。
+    if asset_id and canonical != "none":
+        assets = [a for a in policy["assets_by_ip"].values() if a.get("asset_id") == asset_id]
+        if len(assets) != 1 or assets[0].get("type") != target_type:
+            return False, f"{BLOCKED_BY_POLICY}:asset_type_mismatch"
+        if target_ip and assets[0]["ip"] == target_ip:
+            return False, f"{BLOCKED_BY_POLICY}:protected_asset"
     # 4) target_types 越界：防止误伤数据库/备份机等非授权类型资产
     allowed_types = rule["target_types"]
     if allowed_types:
@@ -548,6 +557,7 @@ def _build_record(
     policy_reason: str,
     approved_by: Optional[str] = None,
     case_id: str = "",
+    asset_id: str = "",
     approval_id: str = "",
     ts: Optional[str] = None,
     action_id: str = "",
@@ -571,6 +581,8 @@ def _build_record(
     }
     if case_id:
         record["case_id"] = str(case_id)
+    if asset_id:
+        record["asset_id"] = asset_id
     if approval_id:
         record["approval_id"] = str(approval_id)
     if approved_by:
@@ -663,6 +675,7 @@ def evaluate_action(
     evidence_log_ids: Any = None,
     *,
     case_id: str = "",
+    asset_id: str = "",
     timeout_minutes: float = DEFAULT_APPROVAL_TIMEOUT_MINUTES,
     now: Optional[datetime] = None,
     authenticated: bool = False,
@@ -687,13 +700,14 @@ def evaluate_action(
           只有显式 low 才自动执行，任何"风险不明"都降级到人工，符合 fail-closed。
     """
     allowed, policy_reason = check_action(
-        action, target_type, target_ip, target_user, evidence_log_ids
+        action, target_type, target_ip, target_user, evidence_log_ids, asset_id=asset_id
     )
     canonical = _canonical_action(action)
     evidence = _normalize_evidence_ids(evidence_log_ids)
     target = _target_of(target_ip, target_user)
     context = {
         "action": canonical,
+        "asset_id": str(asset_id or "").strip(),
         "target_type": str(target_type or "").strip(),
         "target": target,
         "evidence_log_ids": evidence,
@@ -733,6 +747,7 @@ def evaluate_action(
         expires_at = _iso(moment + timedelta(minutes=duration)) if duration > 0 else ""
         record = _build_record(
             action=canonical,
+            asset_id=context["asset_id"],
             target_type=context["target_type"],
             target=target,
             evidence_log_ids=evidence,
@@ -749,6 +764,7 @@ def evaluate_action(
                 # 多个窗口同时触发同源限速时，检查和写入共用审批台账的写事务。
                 if any(
                     row.get("target") == target and row.get("lifecycle") == EXECUTED and not row["expired"]
+                    and (not row.get("asset_id") or row["asset_id"] == context["asset_id"])
                     for row in list_actions(now=moment)
                 ):
                     return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:already_active"}
@@ -768,6 +784,7 @@ def evaluate_action(
     deadline = moment + timedelta(minutes=float(timeout_minutes))
     pending = {
         "approval_id": approval_id,
+        "asset_id": context["asset_id"],
         "status": PENDING_APPROVAL,
         "action": canonical,
         "target_type": context["target_type"],
@@ -845,6 +862,9 @@ def approve(
 
 
 def _execute_approved(db, record_order, order, submitted_action, approved_by, moment, authenticated):
+    # 审批、执行和撤销沿用申请的精确资产。禁止以同类型的其他站点替换原目标。
+    if str(order.get("asset_id") or "").strip() != (record_order.get("asset_id") or ""):
+        raise ApprovalError("审批单与原调查资产不一致")
     if str(order["case_id"]).strip() != record_order["case_id"]:
         raise ApprovalError("审批单与原调查编号不一致")
     if _normalize_evidence_ids(order["evidence_log_ids"]) != record_order["evidence_log_ids"]:
@@ -872,6 +892,7 @@ def _execute_approved(db, record_order, order, submitted_action, approved_by, mo
     allowed, reason = check_action(
         submitted_action, record_order["target_type"], record_order["target_ip"],
         record_order["target_user"], record_order["evidence_log_ids"],
+        asset_id=record_order.get("asset_id", ""),
     )
     if not allowed:
         raise ApprovalError(f"审批时策略已禁止该动作：{reason}")
@@ -889,6 +910,7 @@ def _execute_approved(db, record_order, order, submitted_action, approved_by, mo
     expires_at = _iso(moment + timedelta(minutes=duration)) if duration > 0 else ""
     record = _build_record(
         action=record_order["action"],
+        asset_id=record_order.get("asset_id", ""),
         target_type=record_order["target_type"],
         target=record_order["target"],
         evidence_log_ids=record_order["evidence_log_ids"],
@@ -1099,7 +1121,7 @@ def _revoke(db, moment, requested="", case_id="", reviewer="SYSTEM_TIMEOUT", rea
             "revoked_by": reviewer,
             "expires_at": record.get("expires_at", ""),
         }
-        for key in ("case_id", "approval_id"):
+        for key in ("case_id", "approval_id", "asset_id"):
             if record.get(key):
                 event[key] = record[key]
         append_enforcement_record(event)
@@ -1157,6 +1179,8 @@ def run_post_check(
     other_logs: List[Dict[str, Any]] = []
     is_account_action = record.get("action") == "isolate_account"
     for item in logs:
+        if record.get("asset_id") and item.get("asset_id") != record["asset_id"]:
+            continue
         if target and (
             (is_account_action and target in (item.get("user"), item.get("user_name")))
             or (not is_account_action and target in (item.get("src_ip"), item.get("dest_ip")))

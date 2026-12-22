@@ -58,6 +58,12 @@ def load_target_logs(
             line, trace_id, asset_id, dest_ip=dest_ip, dest_port=80
         )
         if record is not None:
+            if line.lstrip().startswith("{"):
+                metadata = json.loads(line)
+                if metadata.get("asset_id") and metadata["asset_id"] != asset_id:
+                    continue
+                record["action_id"] = metadata.get("action_id") or ""
+                record["guard_id"] = metadata.get("guard_id") or ""
             records.append(record)
     return records
 
@@ -113,6 +119,8 @@ def run_target_post_check(
     )
     if record is None:
         raise ValueError(f"找不到处置动作：{action_id}")
+    if record.get("asset_id") and record["asset_id"] != asset_id:
+        raise ValueError("处置记录与被核验的资产不一致")
 
     target = str(record.get("target") or "").strip()
     executed_at = _parse_ts(record.get("executed_at") or record.get("ts"))
@@ -141,24 +149,36 @@ def run_target_post_check(
         if record["action"] == lab_target.RATE_LIMIT_ACTION
         else lab_target.BLOCKED_STATUS
     )
+    # 已绑定资产的新动作必须有同号的入口回执。其他规则或其他审批单造成的拒绝不能证明本单生效。
+    def confirmed(row):
+        if row.get("status_code") != expected or row.get("guard_id"):
+            return False
+        if record.get("asset_id") or row.get("action_id"):
+            return row.get("action_id") == action_id
+        return True
+
     blocked_retries = [
         row
         for row in recent
         if str(row.get("src_ip") or "") == target
-        and row.get("status_code") == expected
+        and confirmed(row)
+    ]
+    unmatched = [
+        row for row in recent if row.get("src_ip") == target
+        and row.get("status_code") in (403, 429) and not confirmed(row)
     ]
     bypassed = [
         row
         for row in recent
         if str(row.get("src_ip") or "") == target
-        and row.get("status_code") != expected
+        and row.get("status_code") not in (403, 429)
     ]
     observation = [
         row
         for row in recent
         if not (
             str(row.get("src_ip") or "") == target
-            and row.get("status_code") == expected
+            and row.get("status_code") in (403, 429)
         )
     ]
     check = response_executor.run_post_check(action_id, observation, now=moment)
@@ -173,6 +193,8 @@ def run_target_post_check(
                 "处置未完全生效"
             ),
         )
+    elif unmatched:
+        effect.update(passed=False, unconfirmed=len(unmatched), detail="拒绝响应与本次处置单或预期状态不符")
     elif not blocked_retries:
         effect.update(passed=False, detail=f"未观察到目标请求返回 {expected}，阻断效果待核实")
     else:
@@ -188,6 +210,7 @@ def run_target_post_check(
         )
         for item in actions
         if item.get("target") and item.get("action") in {*lab_target.BLOCK_ACTIONS, lab_target.RATE_LIMIT_ACTION}
+        and (not item.get("asset_id") or item["asset_id"] == asset_id)
     ]
     def controlled(src, stamp):
         return any(

@@ -231,6 +231,7 @@ def patrol(kb, state: dict, access: Path) -> None:
         if report["retrieval"] == "ok" and report["asset_role"] == "web" and eligible(result, group):
             action = executor.evaluate_action(
                 "rate_limit", target_ip=source, target_type="web",
+                asset_id=group[0]["asset_id"],
                 evidence_log_ids=result["evidence_log_ids"], case_id=case,
             )
             report["action"] = action

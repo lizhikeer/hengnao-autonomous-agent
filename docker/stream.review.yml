@@ -3,6 +3,7 @@ services:
   api:
     environment:
       SECLOG_STREAM_DATABASE: /stream/stream/investigations.sqlite3
+      LAB_TARGET_ASSET_ID: ${LAB_TARGET_ASSET_ID:-web-prod-01}
       SECLOG_SCOPE_DATABASE: ${SECLOG_SCOPE_DATABASE:-}
       SECLOG_EVAL_SCOPE_DATABASE: ${SECLOG_EVAL_SCOPE_DATABASE:-}
       SECLOG_EARLY_RATE_LIMIT: ${SECLOG_EARLY_RATE_LIMIT:-0}

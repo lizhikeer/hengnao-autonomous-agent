@@ -11,7 +11,12 @@ from ipaddress import ip_address
 from itertools import pairwise
 from urllib.parse import unquote_plus
 
-from src.ai_engine.behavior_rules import assess_authentication, dns_channels, parse_ts
+from src.ai_engine.behavior_rules import (
+    assess_authentication,
+    assess_outbound,
+    dns_channels,
+    parse_ts,
+)
 from src.web_signals import (
     SIGNAL_TYPES,
     STRUCTURES,
@@ -103,8 +108,14 @@ def link_signals(seed, rows, registry):
     required = set(seed["evidence_log_ids"])
     batch = [r for r in rows if r.get("log_id") in required and r.get("src_ip") == source
              and r.get("asset_id") == seed["asset_id"]]
-    probes = {key for item in network_probes(batch) for key in item["related_event_ids"]}
+    by_id = {r["log_id"]: r for r in batch}
+    probes = {}
+    for probe in network_probes(batch):
+        finished = max(by_id[key]["timestamp"] for key in probe["related_event_ids"])
+        for key in probe["related_event_ids"]:
+            probes[key] = finished
     signals = {}
+    accounts = defaultdict(dict)
     for row in batch:
         target = row.get("dest_ip")
         port = row.get("dest_port")
@@ -120,8 +131,22 @@ def link_signals(seed, rows, registry):
         else:
             continue
         key = hashlib.sha256(f"{source}|{target}|{port}".encode()).hexdigest()[:32]
-        signals[kind, key] = min(row["timestamp"], signals.get((kind, key), row["timestamp"]))
-    return [{"kind": k, "endpoint": key, "time": stamp} for (k, key), stamp in signals.items()]
+        stamp = row["timestamp"]
+        signal = signals.setdefault((kind, key), {"kind": kind, "endpoint": key, "time": stamp})
+        signal["time"] = min(stamp, signal["time"])
+        if kind == "probe":
+            signal["completed"] = min(probes[row["log_id"]], signal.get("completed", probes[row["log_id"]]))
+        elif row.get("user"):
+            # 仅存账号去重数量，界面关联不传递账号名或另一案件的证据。
+            user = row["user"]
+            accounts[key][user] = min(stamp, accounts[key].get(user, stamp))
+    for key, users in accounts.items():
+        signal = signals["login_failure", key]
+        start = parse_ts(signal["time"])
+        signal["accounts_in_five_minutes"] = sum(
+            timedelta() <= parse_ts(stamp) - start <= timedelta(minutes=5) for stamp in users.values()
+        )
+    return list(signals.values())
 
 
 def dns_leads(rows):
@@ -216,6 +241,84 @@ def _supports_request(row, kind):
     return any(SIGNAL_TYPES[name] == kind and pattern.search(text) for name, pattern in STRUCTURES.items())
 
 
+def _scan_refs(direct):
+    probes = probe_windows(
+        (parse_ts(r["timestamp"]), r["asset_id"], r["src_ip"], r.get("uri_or_target") or "", r["log_id"])
+        for r in direct if r["log_source"] in {"nginx_access", "zeek_http"}
+        and r.get("status_code") in {403, 404} and parse_ts(r.get("timestamp"))
+    )
+    ids = {key for group in probes.values() for key in group}
+    ids.update(key for item in network_probes(direct) for key in item["related_event_ids"])
+    return ids
+
+
+def stage_review(verdict, rows):
+    """对本案已核验的引用分段取证。只展示有直接依据的阶段，不把同一资产的不同访客串成一人。"""
+    cited = set(verdict["evidence_log_ids"])
+    records = {r["log_id"]: r for r in rows if r.get("asset_id") == verdict["victim_asset"]
+               and r.get("log_id") in cited and parse_ts(r.get("timestamp"))}
+    actor = verdict["attacker_ip"]
+    direct = [r for r in records.values() if r.get("src_ip") == actor]
+    web = [r for r in direct if r["log_source"] in {"nginx_access", "zeek_http"}]
+    stages = []
+
+    def add(kind, keys, observation):
+        keys = set(keys) & records.keys()
+        if not keys:
+            return
+        ordered = sorted(keys, key=lambda k: (parse_ts(records[k]["timestamp"]), k))
+        stages.append({"kind": kind, "observation": observation, "log_ids": ordered,
+                       "first": records[ordered[0]]["timestamp"], "last": records[ordered[-1]]["timestamp"]})
+
+    add("Scan", _scan_refs(direct), "distinct_probes")
+    auth = assess_authentication(direct)
+    if auth.brute_force:
+        add("Brute_Force", auth.evidence_ids + [r["log_id"] for r in auth.success_logs],
+            "login_after_failures" if auth.success_logs else "failed_logins")
+    pairs = list(upload_pairs(web))
+    for kind in sorted(WEB_TYPES):
+        hits = [r for r in web if _supports_request(r, kind)]
+        if kind == "Malicious_Upload" and pairs:
+            add(kind, [r["log_id"] for pair in pairs for r in pair], "same_file_accessed")
+        elif hits:
+            statuses = [r.get("status_code") or 0 for r in hits]
+            outcome = "response_only" if any(200 <= code < 300 for code in statuses) else "attempt_only"
+            add(kind, [r["log_id"] for r in hits], outcome)
+    # 解析器或外连目的地址只能佐证通信活动。它与入站来源相同也不能证明是同一操作者。
+    outbound = [r for r in records.values() if r.get("dest_ip") == actor]
+    for group in dns_channels(outbound):
+        add("C2_Exfiltration", group["query_ids"] + group["flow_ids"], "periodic_dns")
+    for channel in assess_outbound(outbound):
+        if channel.corroborated and channel.dest_port != 53:
+            add("C2_Exfiltration", [r["log_id"] for r in channel.logs], "outbound_pattern")
+    stages.sort(key=lambda stage: (parse_ts(stage["first"]), stage["kind"]))
+    claimed = list(reversed(verdict["attack_type"].split("_After_"))) if verdict.get("is_malicious") else []
+    observed = {step["kind"] for step in stages}
+    missing = [kind for kind in claimed if kind not in observed]
+    times = [min(parse_ts(s["first"]) for s in stages if s["kind"] == kind)
+             for kind in claimed if kind in observed]
+    return {
+        "stages": stages, "unsupported": missing,
+        "omitted": sorted(observed - set(claimed)),
+        "order_conflict": any(a >= b for a, b in pairwise(times)),
+    }
+
+
+def review(verdict, rows, *, patrol=False):
+    """线上与离线采用相同的证据检查。检测到矛盾时保留原判供复核。"""
+    reason = conflict(verdict, rows)
+    timeline = stage_review(verdict, rows)
+    if patrol and verdict["attack_type"] == "none" and timeline["omitted"]:
+        reason = "unexplained_activity"
+    if not reason and verdict.get("is_malicious") and (timeline["unsupported"] or timeline["order_conflict"]):
+        reason = "unverified_chain"
+        # 前置探测未被证实时仍保留直接观察到的末段。该独立判断不构成复合结论的处置授权。
+        primary = verdict["attack_type"].split("_After_")[0]
+        if primary not in timeline["unsupported"] and not timeline["order_conflict"]:
+            timeline["supported_primary"] = primary
+    return reason, timeline
+
+
 def conflict(verdict, rows):
     """检查模型引用本身是否支持干预。原始判断仍保留，存疑时交由人工重新核对。"""
     if not verdict.get("is_malicious"):
@@ -225,14 +328,8 @@ def conflict(verdict, rows):
     cited = [r for r in rows if r["log_id"] in ids and r.get("asset_id") == verdict["victim_asset"]]
     direct = [r for r in cited if r.get("src_ip") == source]
     final = verdict["attack_type"].split("_After_")[0]
-    if final == "Scan":
-        probes = probe_windows(
-            (parse_ts(r["timestamp"]), r["asset_id"], source, r.get("uri_or_target") or "", r["log_id"])
-            for r in direct if r["log_source"] in {"nginx_access", "zeek_http"}
-            and r.get("status_code") in {403, 404} and parse_ts(r.get("timestamp"))
-        )
-        if not probes and not any(network_probes(direct)):
-            return "unconfirmed_scan"
+    if final == "Scan" and not _scan_refs(direct):
+        return "unconfirmed_scan"
     if final in WEB_TYPES:
         web = [r for r in direct if r["log_source"] in {"nginx_access", "zeek_http"}]
         if not web:

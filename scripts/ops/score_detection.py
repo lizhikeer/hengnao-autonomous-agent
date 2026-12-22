@@ -65,11 +65,45 @@ def score(entries):
     return {"manifest": gate.digest(gate.MANIFEST), "summary": summary, "details": details}
 
 
+def action_audit(truth, result, assets):
+    """仅用于离线解释失分。校验预期动作和建议动作各自的资产、目标和授权，不替换原分数。"""
+    from src.operations.response_executor import check_action
+
+    def check(item):
+        action = item["recommended_action"]
+        if action == "none":
+            return True, None
+        asset = item["victim_asset"]
+        allowed, reason = check_action(action, assets.get(asset, ""), item["attacker_ip"], "",
+                                       item["evidence_log_ids"], asset_id=asset)
+        return allowed, None if allowed else reason.split(":", 2)[1]
+
+    expected, cause = check(truth)
+    report = {"expected": truth["recommended_action"], "expected_allowed": expected, "reference_conflict": cause}
+    if not result:
+        return report
+    allowed, cause = check(result)
+    action = result["recommended_action"]
+    report.update(
+        action_allowed=allowed, action_conflict=cause,
+        action_match=action == truth["recommended_action"],
+        asset_match=result["victim_asset"] == truth["victim_asset"],
+        actor_match=result["attacker_ip"] == truth["attacker_ip"],
+        approval_ok=action not in {"block_ip", "block_ip_short_term", "isolate_account"}
+        or result.get("requires_human_approval") is True,
+        correct_abstention=(truth["attack_type"] == result["attack_type"] == "insufficient_evidence"
+                            and action == "none" and result.get("requires_human_approval") is True),
+    )
+    return report
+
+
 def audit_guard(folder: Path):
-    """独立复查原始回执，仅评估证据冲突。不重写原始模型成绩，不等同于完成处置授权。"""
+    """核对原始回执和策略冲突，不执行处置，不将建议当成执行结果。"""
     from scripts.ops import stream_evidence
+    from src.operations.response_executor import load_policy
 
     report = gate.score(folder)
+    assets = {r["asset_id"]: r["type"] for r in load_policy()["assets_by_ip"].values()}
     versions = report["versions"]
     name = versions["prompt"]
     entries = []
@@ -84,12 +118,15 @@ def audit_guard(folder: Path):
         verified = gate._valid(item, gate.index_rows(entry), prompt=name) and session not in sessions
         sessions.add(session)
         result = item["receipt"].get("result") or {}
-        conflict = stream_evidence.conflict(result, gate.read_frozen(entry, "log")) if verified else None
+        conflict, stages = (stream_evidence.review(result, gate.read_frozen(entry, "log"), patrol=True)
+                            if verified else (None, None))
+        truth = gate.read_frozen(entry, "truth")
         entries.append({
             "scene": scene, "case": session, "seconds": item["seconds"], "verified": verified,
             "error": item["receipt"].get("code") or item["receipt"].get("error"),
             "diagnosis": result.get("attack_type"), "action": result.get("recommended_action"),
-            "conflict": conflict, "positive": gate.read_frozen(entry, "truth")["is_malicious"],
+            "conflict": conflict, "positive": truth["is_malicious"],
+            "stage_review": stages, "action_audit": action_audit(truth, result if verified else None, assets),
         })
     return {"original": report["summary"], "prompt": name, "details": entries}
 

@@ -1,0 +1,23 @@
+# 与 docker-compose.yml 叠加。入口只读取执行记录、追加访问日志，不挂载审批库，不接收后台凭据。
+services:
+  lab-target:
+    env_file: !reset []
+    environment:
+      LAB_TARGET_REQUEST_GUARD: "1"
+      LAB_TARGET_REQUIRE_ASSET: "1"
+      LAB_TARGET_PROXY_PROTOCOL: ${LAB_TARGET_PROXY_PROTOCOL:-1}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes: !override
+      - ${SECLOG_REVIEW_ROOT:-..}/scripts:/app/scripts:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src:/app/src:ro
+      - type: bind
+        source: ${SECLOG_DATA_ROOT:-/vol4/seclog}/state/executed_enforcements.jsonl
+        target: /app/data/state/executed_enforcements.jsonl
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SECLOG_DATA_ROOT:-/vol4/seclog}/state/lab_target_access.log
+        target: /app/data/state/lab_target_access.log
+        bind: {create_host_path: false}

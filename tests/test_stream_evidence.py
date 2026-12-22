@@ -228,8 +228,16 @@ def test_cross_asset_activity_stays_in_two_cases(monkeypatch):
     _link_investigations(summaries, signals)
     first, second = summaries
     assert first["related_cases"][second["case_id"]]["stage"] == "login_failure"
+    link = first["related_cases"][second["case_id"]]
+    assert link["hypothesis"] == "Brute_Force_After_Scan" and link["accounts"] == 3 and link["affected_asset"] == "db"
+    assert "login5" not in json.dumps(signals)
     assert second["related_cases"][first["case_id"]]["stage"] == "probe"
     assert set(jobs[0][0]["evidence_log_ids"]).isdisjoint(jobs[1][0]["evidence_log_ids"])
+    for item in summaries:
+        item.pop("related_cases")
+    signals[second["case_id"]][0]["accounts_in_five_minutes"] = 2
+    _link_investigations(summaries, signals)
+    assert "hypothesis" not in first["related_cases"][second["case_id"]]
     for item in summaries:
         item.pop("related_cases")
     signals[second["case_id"]][0]["time"] = row(1900)["timestamp"]

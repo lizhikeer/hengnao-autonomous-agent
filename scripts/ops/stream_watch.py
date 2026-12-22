@@ -525,11 +525,11 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             seed.get("patrol") and result["is_malicious"] is False and result["attack_type"] == "none"
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
-        conflict = stream_evidence.conflict(result, evidence)
+        conflict, record["stage_review"] = stream_evidence.review(result, evidence, patrol=clear)
         if conflict:
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
-            record["diagnosis"] = "insufficient_evidence"
+            record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
             if (conflict == "dns_peer_only" and local and local.get("verified")
                     and local.get("diagnosis") == "C2_Exfiltration" and local.get("recommendation") == "none"):
                 # 本地也核实了可疑通信时保留风险提示，解析器地址仍不作为封禁目标。
@@ -697,12 +697,34 @@ def covered_by_previous(directory, seed):
         return False
 
 
+def record_gate_decisions(directory, rows):
+    """提取已发生的入口处置。保留 ClickHouse 和请求编号，避免拒绝响应再次被统计为探测。"""
+    remaining = []
+    receipts = []
+    for row in rows:
+        if row.get("log_source") == "nginx_access" and row.get("status_code") in {403, 429}:
+            summary = row.get("payload_summary") or ""
+            if re.fullmatch(r"action_id=ACT-[0-9]{14}-[0-9a-f]{16}", summary):
+                continue
+            hit = re.fullmatch(r"guard=(query|script|path|upload|format|size);id=(GUARD-[0-9a-f]{18})", summary)
+            if hit and row["status_code"] == 403:
+                receipts.append({
+                    "request_id": hit[2], "rule": hit[1], "source": row["src_ip"],
+                    "method": row["action_or_method"], "timestamp": row["timestamp"],
+                    "asset_id": row["asset_id"], "status_code": 403, "log_id": row["log_id"],
+                })
+                continue
+        remaining.append(row)
+    queue.record_blocks(directory, receipts)
+    return remaining
+
+
 def poll(query, config, directory, kb=None, *, scheduler=None):
     queue.initialize(directory)
     if scheduler:
         scheduler.collect(directory)
     reconcile(directory)
-    rows = recent(query)
+    rows = record_gate_decisions(directory, recent(query))
     try:
         uploads = prior_uploads(query, rows)
     except (OSError, RuntimeError, ValueError, KeyError):

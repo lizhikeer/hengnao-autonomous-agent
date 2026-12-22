@@ -41,9 +41,26 @@ def asset_registry():
     return {entry["asset_id"]: entry["ip"] for entry in assets if entry.get("ip")}
 
 
-def _web_summary(message, row):
+def _web_summary(message, row, file=None):
     if message.lstrip().startswith("{"):
         doc = json.loads(message)
+        # 仅识别受控靶机挂载点的固定枚举和编号，普通站点请求提供的同名字段不可充当执行回执。
+        if file == "/lab/access.log" and doc.get("asset_id"):
+            if doc["asset_id"] != row["asset_id"]:
+                raise ValueError("靶机与采集资产不一致")
+            if doc.get("guard_id"):
+                rule = doc.get("guard_rule")
+                if (row.get("status_code") != 403 or doc.get("action_id")
+                        or rule not in {"query", "script", "path", "upload", "format", "size"}
+                        or not re.fullmatch(r"GUARD-[0-9a-f]{18}", str(doc["guard_id"]))):
+                    raise ValueError("请求拒绝回执无效")
+                return f"guard={rule};id={doc['guard_id']}"
+            if doc.get("action_id"):
+                if row.get("status_code") not in {403, 429} or not re.fullmatch(
+                    r"ACT-[0-9]{14}-[0-9a-f]{16}", str(doc["action_id"])
+                ):
+                    raise ValueError("处置回执无效")
+                return f"action_id={doc['action_id']}"
         request = doc.get("request", "")
         parts = str(request).split(" ")
         uri = parts[1] if len(parts) >= 2 else str(doc.get("request_uri") or doc.get("uri") or "")
@@ -94,7 +111,7 @@ def parse_event(event):
     # 仅保留请求路径及工具特征，不转发查询参数、请求正文、凭据或完整 User-Agent。
     if source in {"nginx_access", "zeek_http"}:
         row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
-        row["payload_summary"] = _web_summary(message, row)
+        row["payload_summary"] = _web_summary(message, row, file)
         agent = re.search(r"(?i)nikto|dirsearch|sqlmap|nuclei|nmap|nessus", row["user_agent"] or "")
         row["user_agent"] = agent.group().lower() if agent else None
     elif source in {"zeek_conn", "zeek_dns"}:

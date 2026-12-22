@@ -19,6 +19,15 @@ TRACES = tuple(f"CHAIN-CASE-{i:02}" for i in range(1, 11))
 BASE_REQUEST = "该资产出现连续活动。请跨日志源核查来源、授权和实际影响，区分入站请求与出站连接。"
 REQUEST_SUFFIXES = {
     "baseline": "",
+    "policy": (
+        "先查给定来源和绝对时间窗的日志，再核对资产和授权。将证据按阶段和时间归并，"
+        "只将已证实属于同一主体的阶段写入攻击链。每个阶段均引用本次工具返回的日志。"
+        "先核对正常业务、授权扫描、偶发错误和登录重试是否足以解释异常。"
+        "若只有失败响应、模糊关键词或相互矛盾的证据，先选 insufficient_evidence，建议 none 并转人工。"
+        "纯探测优先考虑限速。对有独立证据的持续入侵，结合危害范围和持续时间评估是否需申请封禁。"
+        "先区分访问来源、受影响资产、共享服务和外连对端。不能把共享解析器、受保护资产或脱敏网段当成封禁对象。"
+        "在授权范围内选择足以控制风险的最小动作。输出建议不等于执行，审批由后台负责。"
+    ),
     "corroborated": (
         "先查一次给定来源和绝对时间窗的全部日志，按时间排列，区分业务请求、访问控制拒绝和后台异常。"
         "逐段验证来源与资产是否一致、前后阶段有无连续证据。仅有相关性时分开陈述，"
@@ -45,6 +54,27 @@ REQUEST_SUFFIXES = {
 }
 
 
+def request_suffix(name, asset_id):
+    """按台账角色生成可选动作及审批要求。仅用于提供建议边界，真实授权仍由执行器核验。"""
+    suffix = REQUEST_SUFFIXES[name]
+    if name != "policy":
+        return suffix
+    from operations import response_executor
+
+    policy = response_executor.load_policy()
+    matches = [entry["type"] for entry in policy["assets_by_ip"].values() if entry["asset_id"] == asset_id]
+    role = matches[0] if len(matches) == 1 else "unknown"
+    options = ["none（仅记录）"]
+    for action in ("rate_limit", "block_ip_short_term", "block_ip"):
+        rule = policy["actions"].get(action)
+        if not rule or role not in rule["target_types"] or not rule["max_duration_minutes"]:
+            continue
+        automatic = action == "rate_limit" and rule["auto_execute"] and rule["risk"] == "low"
+        approval = "达阈值可自动" if automatic else "必须审批"
+        options.append(f"{action}（上限{rule['max_duration_minutes']}分钟，{approval}）")
+    return suffix + f"台账角色为 {role}，可选动作包括" + "、".join(options) + "。"
+
+
 def make_seed(trace, rows):
     """从同一时间窗最活跃的来源与资产开始，允许 Agent 查找真正的攻击方。"""
     if trace not in TRACES or not rows or any(row["trace_id"] != trace for row in rows):
@@ -66,7 +96,7 @@ def free_seed(rows, *, prompt="baseline"):
         "time_start": (min(times) - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "time_end": (max(times) + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_mode": "evaluation",
-        "alert_summary": BASE_REQUEST + REQUEST_SUFFIXES[prompt],
+        "alert_summary": BASE_REQUEST + request_suffix(prompt, asset),
     }
 
 

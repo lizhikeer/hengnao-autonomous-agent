@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from scripts.ops import holdout_regression as gate
-from scripts.ops.patrol_replay import REQUEST_SUFFIXES
+from scripts.ops.patrol_replay import REQUEST_SUFFIXES, request_suffix
 
 DEFAULT = "baseline"
 CHALLENGER = "timeline"
@@ -45,7 +45,7 @@ def bind(seed, config):
         name = current(config)
         seed["request_prompt"] = name
         if name != DEFAULT:
-            seed["alert_summary"] = seed.get("alert_summary", "") + REQUEST_SUFFIXES[name]
+            seed["alert_summary"] = seed.get("alert_summary", "") + request_suffix(name, seed.get("asset_id"))
 
 
 def evaluate(folder):

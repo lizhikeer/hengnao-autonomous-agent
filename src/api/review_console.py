@@ -57,12 +57,13 @@ def _link_investigations(recent, signals):
     by_key = {}
     for item in recent:
         for signal in signals.get(item["case_id"], []):
-            by_key.setdefault(signal["endpoint"], {}).setdefault(signal["kind"], []).append((item, signal["time"]))
+            by_key.setdefault(signal["endpoint"], {}).setdefault(signal["kind"], []).append((item, signal))
     for group in by_key.values():
-        for scan, first in group.get("probe", []):
-            for login, second in group.get("login_failure", []):
+        for scan, probe in group.get("probe", []):
+            for login, failure in group.get("login_failure", []):
                 if scan["asset_id"] == login["asset_id"] or scan["source"] != login["source"]:
                     continue
+                first, second = probe["time"], failure["time"]
                 elapsed = (datetime.fromisoformat(second) - datetime.fromisoformat(first)).total_seconds()
                 if not 0 < elapsed <= 1800:
                     continue
@@ -71,6 +72,13 @@ def _link_investigations(recent, signals):
                 ):
                     links = current.setdefault("related_cases", {})
                     links[other["case_id"]] = {"asset": other["asset_id"], "stage": stage, "time": stamp}
+                    count = failure.get("accounts_in_five_minutes", 0)
+                    if count >= 3 and probe.get("completed") and (
+                        datetime.fromisoformat(probe["completed"]) < datetime.fromisoformat(second)
+                    ):
+                        links[other["case_id"]].update(
+                            hypothesis="Brute_Force_After_Scan", affected_asset=login["asset_id"], accounts=count,
+                        )
 
 
 def investigations(*, stream=False):
@@ -117,6 +125,7 @@ def investigations(*, stream=False):
             effect_judgement=effect.get("judgement"), effect_evidence=effect.get("evidence_log_ids", []),
             recommendation=model.get("recommended_action"),
             model_diagnosis=model.get("attack_type") if stream else None,
+            stage_review=result.get("stage_review") if stream else None,
             disposition=disposition.get("status"),
             local_action_case=disposition.get("local_case_id"),
             early_agreement=result.get("early_agreement") if result.get("registry_verified") else None,
@@ -285,11 +294,20 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
         raise HTTPException(404, "未找到本案处置单")
     from scripts.ops.lab_target_post_check import run_target_post_check
 
-    check = run_target_post_check(action_id)
+    target_asset = os.getenv("LAB_TARGET_ASSET_ID", "web-prod-01")
+    if action.get("asset_id") and action["asset_id"] != target_asset:
+        return {
+            "status": "revoked" if action["lifecycle"] == executor.REVOKED else "executed",
+            "action_id": action_id, "action": action["action"], "target": action["target"],
+            "asset_id": action["asset_id"], "executed_at": action["executed_at"],
+            "expires_at": action["expires_at"], "post_check": {"passed": None, "reason": "other_asset"},
+        }
+    check = run_target_post_check(action_id, asset_id=target_asset)
     observed = bool(check["blocked_retries"] and check["business_impact"].get("normal_successes"))
     return {
         "status": "revoked" if action["lifecycle"] == executor.REVOKED else "executed",
         "action_id": action_id, "action": action["action"], "target": action["target"],
+        "asset_id": action.get("asset_id"),
         "executed_at": action["executed_at"], "expires_at": action["expires_at"],
         "post_check": {
             "passed": check["passed"] if observed else None, "blocked": check["blocked_retries"],

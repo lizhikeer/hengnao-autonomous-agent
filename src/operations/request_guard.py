@@ -23,6 +23,9 @@ def check(method, target, headers, body):
     path = unquote(path).lower()
     if TRAVERSAL_PATTERN.search(path) or "\x00" in path:
         return "path"
+    # 上传区只提供静态文件。即使外部写入了脚本，也不允许经 Web 入口访问。
+    if re.search(r"/uploads?/.*\.(?:php\d*|phtml|aspx?|jspx?|cgi|sh)(?:$|[;/])", path):
+        return "upload"
     if path not in {"/search", "/comment", "/download", "/upload"}:
         return None
     try:

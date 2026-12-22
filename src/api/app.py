@@ -308,6 +308,7 @@ def _request_response_enforced(req: RequestResponseRequest, *, authenticated=Fal
     target_type = asset.get("role") or asset.get("type") or ""
     result = response_executor.evaluate_action(
         req.action,
+        asset_id=asset["asset_id"],
         target_type=target_type,
         target_ip=target_ip,
         target_user=target_user,
@@ -319,6 +320,7 @@ def _request_response_enforced(req: RequestResponseRequest, *, authenticated=Fal
     state = result.get("status")
     payload = {
         "case_id": req.case_id,
+        "asset_id": asset["asset_id"],
         "action": result.get("action") or req.action,
         "target": result.get("target") or req.target_ip or req.target_user,
         "target_type": target_type,
@@ -635,6 +637,18 @@ def query_logs(req: QueryLogsRequest):
     except ValueError as exc:
         return _error(HTTP_503, "backend_unavailable", "日志后端返回无效记录", {"reason": str(exc)})
 
+    anchors = None
+    notes = list(result.notes or [])
+    if scope:
+        anchors = {item.log_id for item in validated_items if item.src_ip == scope.source}
+        notes.append(
+            f"本案绑定资产 {scope.asset}。引用证据时，victim_asset 须沿用该资产编号，"
+            "并至少引用一条本案已查回的初始来源日志。其他访客记录只供对照。"
+        )
+        if anchors:
+            notes.append("本批初始来源编号（最多列 3 条）：" + "、".join(sorted(anchors)[:3]))
+        elif validated_items:
+            notes.append("本批没有初始来源记录，需保留此前的本案直接证据，或按初始来源补查。")
     response = QueryLogsResponse(
         meta=QueryMeta(
             reference_time=result.reference_time,
@@ -647,7 +661,7 @@ def query_logs(req: QueryLogsRequest):
             time_window_applied=result.time_window_applied,
             scenarios=result.scenarios,
             scenario_time_bases=result.scenario_time_bases,
-            notes=result.notes,
+            notes=notes,
         ),
         items=validated_items,
     )
@@ -656,6 +670,7 @@ def query_logs(req: QueryLogsRequest):
     registered = registry.register(
         (row.log_id for row in validated_items),
         case_id=req.case_id,
+        scope_anchors=anchors,
         captures={
             row.log_id: row.capture_id for row in validated_items
             if row.capture_id and row.log_source in {"zeek_conn", "zeek_http", "zeek_dns"}
@@ -1051,6 +1066,7 @@ def _enforced_guard() -> Optional[JSONResponse]:
 def _to_action_item(record: dict[str, Any]) -> ResponseActionItem:
     return ResponseActionItem(
         action_id=str(record.get("action_id") or ""),
+        asset_id=record.get("asset_id") or None,
         action=str(record.get("action") or ""),
         target=str(record.get("target") or ""),
         target_type=str(record.get("target_type") or ""),
@@ -1133,6 +1149,7 @@ def approve_response(
         if req.decision == "approve":
             order = {
                 "case_id": pending.get("case_id") or "",
+                "asset_id": pending.get("asset_id") or "",
                 "action": pending.get("action") or "",
                 "target_ip": pending.get("target_ip") or "",
                 "target_user": pending.get("target_user") or "",
@@ -1288,10 +1305,19 @@ def verify_results(req: VerifyResultsRequest):
     from ai_engine.results_schema import AgentResults
     from pydantic import ValidationError
 
-    result = verify_triage(req.results, case_id=req.case_id,
-                          evidence_log_ids=sorted(registry.known_log_ids(case_id=req.case_id)))
+    records = registry.snapshot(case_id=req.case_id)
+    result = verify_triage(req.results, case_id=req.case_id, evidence_log_ids=[r.log_id for r in records])
     try:
-        AgentResults.model_validate(req.results)
+        verdict = AgentResults.model_validate(req.results)
+        if result.ok and verdict.evidence_log_ids and any(r.scope_anchor is not None for r in records):
+            cited = set(verdict.evidence_log_ids)
+            checked = [r for r in records if r.log_id in cited]
+            if not all(r.scope_anchor is not None and r.asset_id == verdict.victim_asset for r in checked):
+                result.ok = False
+                result.problems.append("原始引用不属于本次查询的资产")
+            elif not any(r.scope_anchor for r in checked):
+                result.ok = False
+                result.problems.append("引用缺少初始来源与目标资产的关联")
     except ValidationError as exc:
         result.ok = False
         result.problems.append(str(exc))

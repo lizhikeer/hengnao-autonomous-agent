@@ -124,6 +124,7 @@ def test_stream_approval_and_case_review(fixture, client, monkeypatch, tmp_path)
     stream.poll(lambda _: "\n".join(map(json.dumps, rows)), {}, root)
     pending, = response_executor.list_pending()
     assert pending["case_id"] == case
+    assert pending["asset_id"] == seed["asset_id"]
     assert client.post("/tools/response_receipt", json={"case_id": case, "approval_id": pending["approval_id"]}).status_code == 401
     record, = client.get("/review/state", headers=reviewer).json()["stream"]
     assert record["approval_id"] == pending["approval_id"] and record["registry_verified"]

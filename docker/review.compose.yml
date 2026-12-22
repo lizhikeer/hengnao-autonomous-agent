@@ -20,6 +20,7 @@ services:
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/operations/response_step.py:/app/src/operations/response_step.py:ro
       - review_patrol:/patrol:ro
       - case_feedback:/feedback
 volumes:

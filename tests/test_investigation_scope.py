@@ -51,6 +51,28 @@ def test_scope_binding_is_immutable_and_cannot_be_set_from_query(source):
     assert app.registry.known_log_ids(case_id=SEED["case_id"]) == {ROW["log_id"]}
 
 
+def test_claim_needs_bound_asset_and_at_least_one_direct_reference(client, source):
+    source[0].append({**ROW, "log_id": "LOG-20261222-1102", "src_ip": "192.0.2.77"})
+    response = seclog_query_logs(case_id=SEED["case_id"], log_source="zeek_conn")
+    assert response["meta"]["total"] == 2
+    notes = " ".join(response["meta"]["notes"])
+    assert SEED["asset_id"] in notes and ROW["log_id"] in notes and "LOG-20261222-1102" not in notes
+    assert "192.0.2.77" not in notes
+
+    def verify(ids, asset):
+        data = {
+            "case_id": SEED["case_id"], "risk_level": "LOW", "is_malicious": False, "attack_type": "none",
+            "attacker_ip": SEED["src_ip"], "victim_asset": asset, "evidence_log_ids": ids,
+            "attack_chain_summary": "本次查询未发现未授权操作。", "recommended_action": "none",
+            "requires_human_approval": False, "unknown_items": "未取得终端审计。",
+        }
+        return client.post("/tools/verify_results", json={"case_id": SEED["case_id"], "results": data}).json()
+
+    assert not verify(["LOG-20261222-1102"], SEED["asset_id"])["verified"]
+    assert not verify([ROW["log_id"]], "db-core-01")["verified"]
+    assert verify([ROW["log_id"], "LOG-20261222-1102"], SEED["asset_id"])["verified"]
+
+
 def test_concurrent_scope_writers_keep_independent_cases(source):
     def save_and_read(i):
         seed = {**SEED, "case_id": "INV-STREAM-" + f"{i:018x}", "asset_id": f"asset-{i}"}

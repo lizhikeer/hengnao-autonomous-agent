@@ -628,6 +628,7 @@ class ResponseActionItem(BaseModel):
     action_id: str = Field(description="生效动作编号", examples=["ACT-20261125143000-0001"])
     action: str = Field(description="权威动作名", examples=["rate_limit"])
     target: str = Field(description="处置目标（IP 或账号）", examples=["198.51.100.23"])
+    asset_id: str | None = Field(default=None, description="本次处置适用的资产编号")
     target_type: str = Field(default="", description="目标资产类型", examples=["web"])
     lifecycle: str = Field(description="当前生命周期：EXECUTED / REVOKED", examples=["EXECUTED"])
     case_id: Optional[str] = Field(default=None, description="所属案例编号")

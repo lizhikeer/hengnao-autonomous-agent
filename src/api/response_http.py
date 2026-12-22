@@ -269,7 +269,7 @@ def submit(req: RequestResponseRequest, bearer: str) -> RequestResponseResponse:
     asset, target_ip, target_user = binding
     order = response_step.DispositionRequest(
         case_id=req.case_id, action=req.action, target_ip=target_ip, target_user=target_user,
-        target_type=asset["role"] or "", evidence_log_ids=list(dict.fromkeys(req.evidence_log_ids)),
+        asset_id=asset["asset_id"], target_type=asset["role"] or "", evidence_log_ids=list(dict.fromkeys(req.evidence_log_ids)),
         reason=req.reason,
     )
     with _lock:

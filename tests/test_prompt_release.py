@@ -13,6 +13,23 @@ from scripts.ops import prompt_release as release
 CONFIG = {"agent_id": "fixture"}
 
 
+@pytest.mark.parametrize(("asset", "allowed"), [
+    ("web-prod-01", {"rate_limit", "block_ip_short_term", "block_ip"}),
+    ("nas-host-01", {"rate_limit", "block_ip_short_term"}),
+    ("db-core-01", set()), ("unknown", set()),
+])
+def test_policy_variant_is_derived_from_registered_role(asset, allowed, monkeypatch):
+    import re
+
+    suffix = replay.request_suffix("policy", asset)
+    assert set(re.findall(r"(\w+)（上限", suffix)) == allowed
+    seed = {"asset_id": asset, "alert_summary": "检查日志。"}
+    monkeypatch.setattr(release, "current", lambda _: "policy")
+    release.bind(seed, CONFIG)
+    assert seed["alert_summary"] == "检查日志。" + suffix
+    assert not any(k in suffix for k in ("LOG-", "CHAIN-", "10.0.0.", "1440分钟，达阈值可自动"))
+
+
 def test_partial_detection_cannot_hide_a_regression_in_complete_chains(tmp_path):
     gate.collect_pairs(tmp_path, [], CONFIG, challenger="corroborated")
     before = gate.score(tmp_path / "baseline")

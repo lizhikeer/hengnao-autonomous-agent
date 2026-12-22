@@ -164,6 +164,8 @@ def refresh(record):
     body = {"case_id": current.get("local_case_id") or record["case_id"], "action_id": current.get("action_id"),
             "approval_id": current.get("approval_id")}
     latest = call_api("response_receipt", body, token=token)
+    if latest.get("asset_id") and latest["asset_id"] != record["input"]["asset_id"]:
+        return False
     if latest.get("status") == "rejected" and current["status"] == "approval_required":
         current["status"] = "rejected"
         return True
