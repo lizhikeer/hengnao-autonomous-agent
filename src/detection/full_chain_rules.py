@@ -23,19 +23,19 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections import defaultdict, deque
-from datetime import datetime, timedelta
+from collections import defaultdict
+from datetime import timedelta
 from urllib.parse import unquote
 
 from src.ai_engine.behavior_rules import originator_bytes
 from src.detection.anomaly_builder import AnomalyEventBuilder
 from src.schemas import AnomalyEvent, NormalizedLog
 from src.web_signals import (
-    IDOR_URI_PATTERN,
     PHP_OR_JSP_PAYLOAD,
     SQLI_PATTERN,
     TRAVERSAL_PATTERN,
     XSS_PATTERN,
+    object_windows,
     probe_windows,
 )
 from src.web_signals import read as read_web_signals
@@ -182,14 +182,23 @@ def detect_supplementary(
         for log in logs if log.log_type in {"nginx_access", "zeek_http"}
         and str(getattr(log, "status_code", "")) in {"403", "404"}
     ), timedelta(minutes=scan_window_minutes), scan_error_threshold)
-    # 业务对象 ID 连续遍历窗口：(src_ip, api_path, param) -> [(event_time, obj_id), ...]
-    idor_window: dict[tuple[str, str, str], deque[tuple[datetime, str, str]]] = defaultdict(deque)
-    idor_alerted: set[tuple[str, str, str]] = set()
-    window = timedelta(minutes=scan_window_minutes)
+    windows = object_windows((
+        (log.event_time, {
+            "log_id": log.event_id, "asset_id": log.host, "src_ip": log.src_ip, "log_source": log.log_type,
+            "user": log.user_id, "session_id": log.session_id, "uri_or_target": log.resource,
+            "status_code": getattr(log, "status_code", None), "trace_id": log.trace_id,
+            "payload_summary": getattr(log, "payload_summary", None),
+            "action_or_method": getattr(log, "action_or_method", None),
+        }) for log in logs if log.log_type == "nginx_access"
+    ), timedelta(minutes=scan_window_minutes), IDOR_DISTINCT_THRESHOLD)
+    # 以最后一条关联记录的时间生成汇总告警，避免较早的告警引用未来证据。
+    stamps = {log.event_id: log.event_time for log in logs}
+    objects = {max(item["log_ids"] + item.get("operation_ids", []), key=stamps.__getitem__): item
+               for item in windows.values()}
 
     for log in logs:
         uri, payload = _text_of(log)
-        signals, obj = read_web_signals(log.trace_id, payload)
+        signals, _ = read_web_signals(log.trace_id, payload)
         haystack = f"{uri} {payload}"
         status = getattr(log, "status_code", None)
         try:
@@ -213,38 +222,22 @@ def detect_supplementary(
                 risk_component_overrides={"rule_strength": 20},
             ))
 
-        # ---- 1b. 业务逻辑枚举（IDOR）：同源 IP 短时连续遍历 200 接口的不同数字 ID ----
-        raw_uri = str(getattr(log, "resource", "") or "")
-        idor_match = IDOR_URI_PATTERN.match(raw_uri) if (log.src_ip and status_int == 200) else None
-        if idor_match or (obj and log.src_ip and status_int == 200):
-            if idor_match:
-                api_path, param_name, obj_id = idor_match.group(1).lower(), idor_match.group(2).lower(), idor_match.group(3)
-            else:
-                api_path, (param_name, obj_id) = raw_uri.lower(), obj
-            key = (log.src_ip, api_path, param_name)
-            iq = idor_window[key]
-            iq.append((log.event_time, obj_id, log.event_id))
-            while iq and log.event_time - iq[0][0] > window:
-                iq.popleft()
-            distinct_ids = {oid for _, oid, _ in iq}
-            if len(distinct_ids) >= IDOR_DISTINCT_THRESHOLD and key not in idor_alerted:
-                idor_alerted.add(key)
-                events.append(builder.build(
-                    log=log,
-                    rule_hits=["同源IP短时间连续遍历业务对象ID"],
-                    related_event_ids=[event_id for _, _, event_id in iq],
-                    reason_codes=["idor_enumeration"],
-                    evidence={
-                        "src_ip": log.src_ip,
-                        "api_path": api_path,
-                        "param": param_name,
-                        "distinct_ids_in_window": len(distinct_ids),
-                        "window_minutes": scan_window_minutes,
-                        "sample_uri": raw_uri,
-                    },
-                    attack_type="Path_Traversal_Privilege",
-                    risk_component_overrides={"rule_strength": 20},
-                ))
+        # 这里只记录访问事实，授权需结合对象归属和应用审计判定。
+        if batch := objects.get(log.event_id):
+            events.append(builder.build(
+                log=log,
+                rule_hits=["批量访问后提交了已访问对象" if batch.get("operation_ids") else "同一接口短时间内成功请求多个不同业务对象"],
+                related_event_ids=batch["log_ids"] + batch.get("operation_ids", []),
+                reason_codes=["idor_enumeration"],
+                evidence={
+                    "src_ip": log.src_ip, "api_path": batch["path"], "param": batch["parameter"],
+                    "distinct_ids_in_window": IDOR_DISTINCT_THRESHOLD, "window_minutes": scan_window_minutes,
+                    "distinct_ids_observed": len(batch["log_ids"]),
+                    "subsequent_operations": len(batch.get("operation_ids", [])),
+                },
+                attack_type="Path_Traversal_Privilege",
+                risk_component_overrides={"rule_strength": 20},
+            ))
 
         # ---- 2. SQL 注入 ----
         sql = SQLI_PATTERN.search(haystack)

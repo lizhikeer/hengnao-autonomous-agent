@@ -73,6 +73,8 @@ services:
     # PyFlink 的安装目录由 root 持有。独立日志目录允许 flink 用户写入并限制占用。
     environment:
       FLINK_LOG_DIR: /var/log/pyflink
+    volumes:
+      - ../src/web_signals.py:/app/src/web_signals.py:ro
     tmpfs:
       - /var/log/pyflink:rw,nosuid,nodev,noexec,size=32m,uid=10001,gid=10001,mode=0750
     restart: unless-stopped

@@ -750,14 +750,14 @@ def detect_session_reuse(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     返回 ``{session_id, original_src, reused_src, logs, pivot_logs}``；
     ``pivot_logs`` 是劫持前原来源在同一会话上的最后若干请求（被投毒页面的访问通常在这里）。
     """
-    by_session: dict[str, list[dict[str, Any]]] = {}
+    by_session: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for log in logs:
         session = str(log.get("session_id") or "").strip()
         if session:
-            by_session.setdefault(session, []).append(log)
+            by_session.setdefault((log.get("asset_id") or "", session), []).append(log)
 
     findings: list[dict[str, Any]] = []
-    for session, rows in by_session.items():
+    for (_, session), rows in by_session.items():
         rows.sort(key=lambda log: parse_ts(log.get("timestamp")) or datetime.min.replace(tzinfo=timezone.utc))
         sources: list[str] = []
         for log in rows:
@@ -790,45 +790,38 @@ def detect_session_reuse(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return findings
 
 
-_SEQUENTIAL_PARAM = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(\d{2,})")
-
-
 def detect_parameter_enumeration(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """同一来源对同一路径按递增编号批量请求 —— 越权/遍历读取的通用特征。"""
-    groups: dict[tuple[str, str, str], list[tuple[int, dict[str, Any]]]] = {}
-    for log in logs:
-        if log.get("log_source") != "nginx_access":
-            continue
-        if not (200 <= int(log.get("status_code") or 0) < 300):
-            continue
-        uri = str(log.get("uri_or_target") or "")
-        path, _, query = uri.partition("?")
-        for name, value in _SEQUENTIAL_PARAM.findall(query):
-            groups.setdefault((str(log.get("src_ip") or ""), path, name), []).append((int(value), log))
+    """复用采集端的对象去重规则，向研判层返回计数依据和对应日志。"""
+    if __package__ == "src.ai_engine":
+        from src.web_signals import object_windows, script_before_view
+    else:
+        from web_signals import object_windows, script_before_view
 
-    findings: list[dict[str, Any]] = []
-    for (src, path, name), rows in groups.items():
-        if len({value for value, _ in rows}) < 3:
+    indexed = {row["log_id"]: row for row in logs if row.get("log_id")}
+    hits = object_windows((parse_ts(row.get("timestamp")), row) for row in indexed.values())
+    covered = {key: hit for hit in hits.values() for key in hit["log_ids"]}
+    # 会话在另一来源出现后，单独记录短时间内访问的多个对象，供人工核对归属。
+    # 此处按原会话的账号、来源和时间核对，连接标识和不同用户不能补作同一会话。
+    web = [r for r in indexed.values() if r.get("log_source") == "nginx_access" and r.get("user")]
+    for session in detect_session_reuse(web):
+        prior = session["pivot_logs"]
+        if not prior:
             continue
-        rows.sort(key=lambda item: item[0])
-        stamps = sorted(
-            (parse_ts(log.get("timestamp")) for _, log in rows if parse_ts(log.get("timestamp"))),
-        )
-        if not stamps or (stamps[-1] - stamps[0]).total_seconds() > 900:
-            continue
-        values = [value for value, _ in rows]
-        if max(values) - min(values) > 50:  # 编号跳跃过大更像正常分页/筛选
-            continue
-        findings.append(
-            {
-                "src_ip": src,
-                "path": path,
-                "parameter": name,
-                "values": values,
-                "logs": [log for _, log in rows],
-            }
-        )
-    return findings
+        anchor = prior[-1]
+        start = parse_ts(anchor.get("timestamp"))
+        linked = [r for r in session["logs"] if r.get("user") == anchor["user"]
+                  and (stamp := parse_ts(r.get("timestamp"))) and start < stamp <= start + timedelta(minutes=15)]
+        for item in object_windows(((parse_ts(r["timestamp"]), r) for r in linked), threshold=3).values():
+            existing = next((covered[k] for k in item["log_ids"] if k in covered), None)
+            if existing:
+                item = existing
+            else:
+                hits[item["log_ids"][-1]] = item
+            item["pivot_id"] = anchor["log_id"]
+            if script_id := script_before_view(indexed, item):
+                item["script_id"] = script_id
+    return [{**item, "logs": [indexed[key] for key in item["log_ids"] + item.get("operation_ids", [])]}
+            for item in hits.values()]
 
 
 def detect_bulk_export(

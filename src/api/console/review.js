@@ -18,6 +18,8 @@ const labels = {
   baseline:"原版",timeline:"时间线核查版",bounded:"限定补查版",corroborated:"分阶段核验版",policy:"资产授权版",
   unconfirmed_scan:"引用记录不足以确认多路径探测",unconfirmed_auth_pattern:"认证失败模式缺少佐证",
   missing_web_evidence:"未引用目标来源的网站请求",unconfirmed_web_signal:"网站日志缺少对应的攻击特征",
+  object_permission_unknown:"同一接口访问多个对象，需核实账号权限与对象归属",
+  session_object_access:"会话切换来源后访问多个对象，疑似越权",
   unconfirmed_remote_endpoint:"无法核实外连对端",
   dns_peer_only:"仅能定位 DNS 对端，需核实解析器授权",
   unexplained_activity:"正常判定仍有异常线索待核实",unverified_chain:"部分阶段或先后顺序缺少证据",
@@ -89,6 +91,11 @@ function description(r) {
     ["授权限制",label(r.policy_restriction)],
     ["分阶段证据",r.stage_review?.stages?.map(s=>[date(s.first),label(s.kind),label(s.observation),s.log_ids.join("、")].join(" · ")).join("；")],
     ["待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
+    ["批量访问待核实",r.stage_review?.object_access?.map(v=>[
+      v.script_id?"此前脚本提交 "+v.script_id:"",
+      v.pivot_id?"同一会话此前的来源记录 "+v.pivot_id:"",v.log_ids.length+" 个对象",v.log_ids.join("、"),
+      v.operation_ids?.length?"后续提交 "+v.operation_ids.join("、"):""
+    ].filter(Boolean).join(" · ")).join("；")],
     ["额外观察",r.stage_review?.omitted?.map(label).join("、")],
     ["时间顺序",r.stage_review?.order_conflict?"证据时间与阶段顺序不符或重叠":""],
     ["恒脑建议",label(r.recommendation)],["本地核验",check(r.effect)],

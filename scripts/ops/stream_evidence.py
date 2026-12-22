@@ -14,6 +14,7 @@ from urllib.parse import unquote_plus
 from src.ai_engine.behavior_rules import (
     assess_authentication,
     assess_outbound,
+    detect_parameter_enumeration,
     dns_channels,
     parse_ts,
 )
@@ -276,10 +277,18 @@ def stage_review(verdict, rows):
         add("Brute_Force", auth.evidence_ids + [r["log_id"] for r in auth.success_logs],
             "login_after_failures" if auth.success_logs else "failed_logins")
     pairs = list(upload_pairs(web))
+    batches = [
+        {"log_ids": batch["log_ids"], "pivot_id": batch.get("pivot_id"), "script_id": batch.get("script_id"),
+         "operation_ids": batch.get("operation_ids", [])}
+        for batch in detect_parameter_enumeration(list(records.values())) if batch["src_ip"] == actor
+    ]
     for kind in sorted(WEB_TYPES):
         hits = [r for r in web if _supports_request(r, kind)]
         if kind == "Malicious_Upload" and pairs:
             add(kind, [r["log_id"] for pair in pairs for r in pair], "same_file_accessed")
+        elif kind == "Path_Traversal_Privilege" and not hits:
+            add(kind, [key for b in batches if b["script_id"] for key in [b["pivot_id"], *b["log_ids"]]],
+                "session_object_access")
         elif hits:
             statuses = [r.get("status_code") or 0 for r in hits]
             outcome = "response_only" if any(200 <= code < 300 for code in statuses) else "attempt_only"
@@ -299,6 +308,7 @@ def stage_review(verdict, rows):
              for kind in claimed if kind in observed]
     return {
         "stages": stages, "unsupported": missing,
+        "object_access": batches,
         "omitted": sorted(observed - set(claimed)),
         "order_conflict": any(a >= b for a, b in pairwise(times)),
     }
@@ -308,7 +318,7 @@ def review(verdict, rows, *, patrol=False):
     """线上与离线采用相同的证据检查。检测到矛盾时保留原判供复核。"""
     reason = conflict(verdict, rows)
     timeline = stage_review(verdict, rows)
-    if patrol and verdict["attack_type"] == "none" and timeline["omitted"]:
+    if patrol and verdict["attack_type"] == "none" and (timeline["omitted"] or timeline["object_access"]):
         reason = "unexplained_activity"
     if not reason and verdict.get("is_malicious") and (timeline["unsupported"] or timeline["order_conflict"]):
         reason = "unverified_chain"
@@ -342,6 +352,12 @@ def conflict(verdict, rows):
         if any(500 <= status < 600 for status in statuses) and all(400 <= status < 600 for status in statuses):
             return "server_errors_only"
         if not supported:
+            if final == "Path_Traversal_Privilege":
+                batches = [b for b in detect_parameter_enumeration(cited) if b["src_ip"] == source]
+                if batches:
+                    if verdict.get("recommended_action") == "none" and any(b.get("script_id") for b in batches):
+                        return None
+                    return "object_permission_unknown"
             return "unconfirmed_web_signal"
     if final == "Brute_Force" and source not in assess_authentication(direct).brute_sources:
         return "unconfirmed_auth_pattern"

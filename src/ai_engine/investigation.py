@@ -580,12 +580,9 @@ class InvestigationSession:
         pivot_ids = {
             str(log.get("log_id")) for item in sessions for log in item["pivot_logs"] if log.get("log_id")
         }
-        enumerations = [
-            item
-            for item in behavior_rules.detect_parameter_enumeration(self.logs)
-            if behavior_rules.is_external_ip(item["src_ip"])
-        ]
+        enumerations = behavior_rules.detect_parameter_enumeration(self.logs)
         enum_ids = {str(log.get("log_id")) for item in enumerations for log in item["logs"]}
+        linked_ids = {key for batch in enumerations if batch.get("script_id") for key in batch["log_ids"]}
 
         failure_ids = {str(log.get("log_id")) for log in auth.failure_logs if log.get("log_id")}
         brute_failure_ids = set(auth.evidence_ids)
@@ -634,7 +631,7 @@ class InvestigationSession:
                 strong.append("Brute_Force")
             if c2 or log_id in c2_group_ids or log_id in dns_ids:
                 strong.append("C2_Exfiltration")
-            if log_id in enum_ids:
+            if log_id in linked_ids:
                 strong.append("Path_Traversal_Privilege")
 
             policy_window = self._authorized_scan_window(log, strong) if scanner else None
@@ -666,6 +663,9 @@ class InvestigationSession:
                 ):
                     # 强特征 + 2xx：说明攻击请求得到了响应，**不等于利用成功**
                     responded.append(log)
+            elif log_id in enum_ids and (self._is_external(log.get("src_ip")) or log_id in takeover_ids):
+                # HTTP 200 只能证明请求收到响应。对象归属和授权需另查，不能据此自动封禁。
+                unexplained.append(log)
             elif log_id in takeover_ids or log_id in pivot_ids:
                 impact.append(log)
                 impact_ids.add(log_id)
@@ -1247,6 +1247,8 @@ class InvestigationSession:
             )
 
         missing: list[str] = []
+        if facts.get("enumerations"):
+            missing.append("同一接口返回多个对象的成功响应，需核对账号授权、对象归属和应用审计")
         if not auth["available"]:
             missing.append("上下文不可用，无法判断该行为是否属授权范围")
         else:
@@ -1382,6 +1384,10 @@ class InvestigationSession:
         """
         if facts["has_attack"]:
             plan: list[tuple[str, list[str]]] = [("attack", self._ordered_ids(facts["attack"]))]
+            subjects = {(row.get("asset_id"), row.get("src_ip")) for row in facts["attack"]}
+            for batch in facts.get("enumerations", []):
+                if (batch["logs"][0].get("asset_id"), batch["src_ip"]) in subjects:
+                    plan.append(("object_access", batch["log_ids"] + batch.get("operation_ids", [])))
             if facts["impact"]:
                 plan.append(("impact", self._ordered_ids(facts["impact"])))
             correlated = self._correlated_attempt_logs(facts)
@@ -1768,6 +1774,8 @@ class InvestigationSession:
             text += "；已建立对外连接"
         if facts.get("sessions"):
             text += "；同一会话标识被另一来源复用（会话劫持迹象）"
+        if any(batch.get("script_id") for batch in facts.get("enumerations", [])):
+            text += "；账号浏览脚本提交页面后，会话在提交来源访问多个对象，疑似越权"
         if facts.get("impact") and not facts.get("sessions"):
             text += "；攻击源调用了批量导出/下载接口且响应体明显偏大"
         if (facts.get("auth") or behavior_rules.AuthAssessment()).compromise:
@@ -1854,6 +1862,8 @@ class InvestigationSession:
             missing.append(f"{log_id}：{reason}，保留待查")
         if facts.get("auth") and facts["auth"].compromise:
             missing.append("登录结果无法证明账号归属，需核对本人授权和登录后的操作。")
+        if facts.get("enumerations"):
+            missing.append("需核对会话归属、对象访问授权和应用处理结果。")
         if facts.get("dns_channels"):
             missing.append("目的地址仅标识 DNS 对端。需核实解析器授权、进程来源与实际传输内容，尚未确认数据泄露。")
         if not self._guess_attacker_ip(facts) and facts["has_attack"]:

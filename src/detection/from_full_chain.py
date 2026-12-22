@@ -153,6 +153,8 @@ def to_normalized(row: dict[str, Any]) -> NormalizedLog:
         # extra="allow" 允许带过去，供审计与下游展示，但不参与规则判定
         attack_stage_hint=str(row.get("attack_stage_hint") or "") or None,
         log_source=log_source or None,
+        # 统一动作 api_call 不区分读取和提交。保留 HTTP 方法供后续对象访问核对。
+        action_or_method=method or None,
         asset_id=str(row.get("asset_id") or "") or None,
         payload_summary=str(row.get("payload_summary") or "") or None,
         # 补充规则（扫描探测）需要状态码，NormalizedLog 无此字段，走 extra 透传

@@ -64,6 +64,7 @@ def correction_digest(record, rows):
         or record.get("error") not in {
             "unconfirmed_scan", "unconfirmed_web_signal", "server_errors_only",
             "unconfirmed_auth_pattern", "unconfirmed_remote_endpoint", "missing_web_evidence",
+            "object_permission_unknown",
         }
         or not rows or not any(r.get("log_id") in seed.get("evidence_log_ids", [])
                                and r.get("src_ip") == seed.get("src_ip") for r in rows)

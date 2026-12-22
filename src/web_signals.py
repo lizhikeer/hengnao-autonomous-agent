@@ -8,7 +8,7 @@ import re
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timedelta
-from urllib.parse import unquote, unquote_plus
+from urllib.parse import parse_qsl, unquote, unquote_plus
 
 SQLI_PATTERN = re.compile(
     r"(union\s+(?:all\s+)?select|or\s+1\s*=\s*1|'\s*or\s*'|sleep\s*\(|benchmark\s*\("
@@ -24,10 +24,7 @@ TRAVERSAL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 PHP_OR_JSP_PAYLOAD = re.compile(r"(<\?php|<%|eval\s*\(|base64_decode\s*\()", re.IGNORECASE)
-IDOR_URI_PATTERN = re.compile(
-    r"^(/api/[a-z0-9_/-]+)\?(?:.*&)?(id|user_id|order_id|coupon_id|account_id)=(\d+)\b",
-    re.IGNORECASE,
-)
+OBJECT_FIELDS = {"id", "user_id", "order_id", "coupon_id", "account_id"}
 FEATURES = {
     "SQL 语句结构": SQLI_PATTERN,
     "浏览器脚本或事件属性": XSS_PATTERN,
@@ -124,6 +121,36 @@ def upload_pairs(rows):
             uploads[actor, name] = stamp, row
 
 
+def _object_digest(asset, api, field, value):
+    identity = json.dumps([asset, api.lower(), field.lower(), value.lstrip("0") or "0"])
+    return hashlib.sha256(identity.encode()).hexdigest()[:32]
+
+
+def _object_field(raw, allowed):
+    # 重复参数的取值随框架而异。只有一个明确编号时才参与关联。
+    try:
+        items = [(key.lower(), value) for key, value in parse_qsl(raw, keep_blank_values=True, max_num_fields=64)
+                 if key.lower() in allowed]
+    except ValueError:
+        return None
+    if len(items) == 1 and re.fullmatch("[0-9]{1,32}", items[0][1]):
+        return items[0]
+    return None
+
+
+def _operation_digest(asset, path, body):
+    # 仅关联同一资源下的表单操作。父路径决定应取哪个字段，避免将订单号错配成用户号。
+    parent, _, action = path.rpartition("/")
+    if not body or not action or not re.fullmatch(r"/api/[a-zA-Z0-9_/-]+", parent):
+        return None
+    field = parent.rsplit("/", 1)[-1].lower() + "_id"
+    if field not in OBJECT_FIELDS:
+        return None
+    if item := _object_field(body, {"id", field}):
+        return _object_digest(asset, parent, "id", item[1])
+    return None
+
+
 def summarize(asset: str, path: str, query: str, body: str) -> str | None:
     data = {}
     if body and (name := _submitted_file(asset, body)):
@@ -140,11 +167,11 @@ def summarize(asset: str, path: str, query: str, body: str) -> str | None:
     if structures:
         data["结构"] = sorted(structures)
     # 明文对象编号不进入事实库。按资产与接口隔离，摘要只用于窗口内对不同对象计数。
-    if query and (matched := IDOR_URI_PATTERN.match(path + "?" + query)):
-        api, field, value = matched.groups()
-        identity = json.dumps([asset, api.lower(), field.lower(), value.lstrip("0") or "0"])
-        data["字段"] = field.lower()
-        data["对象摘要"] = hashlib.sha256(identity.encode()).hexdigest()[:32]
+    if query and re.fullmatch(r"/api/[a-zA-Z0-9_/-]+", path) and (item := _object_field(query, OBJECT_FIELDS)):
+        data["字段"] = item[0]
+        data["对象摘要"] = _object_digest(asset, path, *item)
+    if operation := _operation_digest(asset, path, body):
+        data["操作对象摘要"] = operation
     return json.dumps({"web_v1": data}, ensure_ascii=False, separators=(",", ":")) if data else None
 
 
@@ -161,11 +188,119 @@ def read(trace_id: str, payload: str):
             if name in FEATURES and (name != "服务端脚本结构" or key == "正文")
         }
         field, digest = data.get("字段"), data.get("对象摘要")
-        if field in {"id", "user_id", "order_id", "coupon_id", "account_id"} and re.fullmatch(r"[0-9a-f]{32}", digest or ""):
+        if field in OBJECT_FIELDS and re.fullmatch(r"[0-9a-f]{32}", digest or ""):
             return signals, (field, digest)
         return signals, None
     except (KeyError, TypeError, ValueError):
         return set(), None
+
+
+def _operation(row, path):
+    if row.get("action_or_method") not in {"POST", "PUT", "PATCH", "DELETE"}:
+        return None
+    trace, body = row.get("trace_id") or "", row.get("payload_summary") or ""
+    if not trace.startswith("STREAM-"):
+        return _operation_digest(row["asset_id"], path, body)
+    if re.fullmatch(r"STREAM-[0-9a-f]{24}", trace) and body.startswith('{"web_v1":'):
+        try:
+            digest = json.loads(body)["web_v1"]["操作对象摘要"]
+            if re.fullmatch("[a-f0-9]{32}", digest):
+                return digest
+        except (KeyError, ValueError, TypeError):
+            return None
+    return None
+
+
+def object_windows(events, window=timedelta(minutes=5), threshold=5):
+    """按不同业务对象计数。摘要只支持判重，不能证明编号连续或访问越权。"""
+    groups = defaultdict(OrderedDict)
+    hits = {}
+    active = {}
+    for stamp, row in sorted(((t, r) for t, r in events if t), key=lambda item: item[0]):
+        asset, source, key = row.get("asset_id"), row.get("src_ip"), row.get("log_id")
+        if not key or not source or not asset or asset == "unknown" or row.get("log_source") != "nginx_access":
+            continue
+        if str(row.get("status_code")) != "200":
+            continue
+        uri = row.get("uri_or_target") or ""
+        path, _, query = uri.partition("?")
+        if not re.fullmatch(r"/api/[a-zA-Z0-9_/-]+", path):
+            continue
+        trace = row.get("trace_id") or ""
+        account = (row.get("user") or "", row.get("session_id") or "")
+        if operation := _operation(row, path):
+            parent = (asset, source, path.rpartition("/")[0], "id", *account)
+            if parent in active:
+                end, trigger, objects, writes = active[parent]
+                if operation in objects and end < stamp <= end + window and objects[operation][0] < stamp:
+                    writes.setdefault(operation, key)
+                    hits[trigger]["operation_ids"] = list(writes.values())
+            # 一条操作记录不能同时充当一次独立读取。
+            continue
+        if trace.startswith("STREAM-"):
+            _, obj = read(trace, row.get("payload_summary") or "")
+            if not obj:
+                continue
+            field, identity = obj
+        else:
+            item = _object_field(query, OBJECT_FIELDS)
+            if not item:
+                continue
+            field, value = item
+            identity = _object_digest(asset, path, field, value)
+        # 分开统计不同资产、账号和会话。缺少会话时只能确认同一个来源键出现多次。
+        scope = (asset, source, path, field.lower(), *account)
+        recent = groups[scope]
+        while recent and stamp - next(iter(recent.values()))[0] > window:
+            recent.popitem(last=False)
+        crossed = identity not in recent and len(recent) == threshold - 1
+        recent[identity] = stamp, key
+        recent.move_to_end(identity)
+        if crossed:
+            ids = [event_id for _, event_id in recent.values()]
+            if len(set(ids)) == threshold:
+                hits[key] = {"src_ip": source, "path": path, "parameter": field.lower(), "log_ids": ids}
+                active[scope] = (stamp, key, dict(recent), {})
+        elif scope in active:
+            end, trigger, objects, _ = active[scope]
+            # 触发仍要求五分钟内出现五个对象。后续同组读取沿用原调查的十五分钟取证范围。
+            first = next(iter(objects.values()))[0]
+            if identity not in objects and stamp <= first + timedelta(minutes=15) and len(objects) < 50:
+                # 新读取也属于本批。预留同等数量的提交引用，控制在一次查询的 100 条上限内。
+                objects[identity] = (stamp, key)
+                hits[trigger]["log_ids"].append(key)
+    return hits
+
+
+def script_before_view(records, batch):
+    """同一来源先提交脚本，另一来源查看同一路径，随后原会话从提交来源读取多个对象。"""
+    pivot = records.get(batch.get("pivot_id"))
+    if not pivot or pivot.get("action_or_method") != "GET" or pivot.get("status_code") != 200:
+        return None
+    path = (pivot.get("uri_or_target") or "").partition("?")[0]
+    if not path:
+        return None
+    try:
+        viewed = datetime.fromisoformat(pivot["timestamp"])
+    except (ValueError, TypeError, KeyError):
+        return None
+    for key, row in records.items():
+        if (row.get("asset_id") != pivot["asset_id"] or row.get("src_ip") != batch["src_ip"]
+                or row.get("log_source") != "nginx_access" or row.get("action_or_method") not in {"POST", "PUT", "PATCH"}
+                or (row.get("uri_or_target") or "").partition("?")[0] != path or row.get("status_code") != 200):
+            continue
+        try:
+            gap = viewed - datetime.fromisoformat(row["timestamp"])
+        except (ValueError, TypeError, KeyError):
+            continue
+        if not timedelta() < gap <= timedelta(minutes=15):
+            continue
+        if "XSS" in confirmed_types(row) or (
+            not str(row.get("trace_id") or "").startswith("STREAM-")
+            and STRUCTURES["浏览器脚本或事件属性"].search(unquote_plus(row.get("payload_summary") or ""))
+        ):
+            return key
+    return None
 
 
 def confirmed_types(row: dict) -> set[str]:

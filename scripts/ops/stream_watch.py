@@ -170,6 +170,15 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             groups[clue["src_ip"]].append(clue)
         for clue in stream_evidence.network_probes(records):
             groups[clue["src_ip"]].append(clue)
+        for batch in stream_evidence.detect_parameter_enumeration(records):
+            if batch.get("pivot_id"):
+                # 原会话来源只解释触发原因，调查与处置证据限于后续来源自身的请求。
+                groups[batch["src_ip"]].append({
+                    "attack_type": "Object_Access", "src_ip": batch["src_ip"],
+                    "related_event_ids": batch["log_ids"] + batch.get("operation_ids", []),
+                    "reason_codes": ["idor_enumeration"], "risk_level": "medium",
+                    "rule_hits": ["账号会话切换来源后访问多个对象"],
+                })
         for clue in watch.run_detection(records, watch.ROOT, history=prior):
             source = clue.get("src_ip") or (clue.get("evidence") or {}).get("src_ip")
             if source and (watch.is_high_suspicion(clue) or _profile_signal(clue)):
@@ -234,6 +243,15 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 context += "查询认证日志后，使用本案 case_id 和登录记录的 login_log_id 调用 get_context 核对历史行为。"
             if upload_ids:
                 context += "同一来源提交文件后访问了上传目录内的同名脚本，请核对文件处理、访问授权和执行证据。"
+            if any("idor_enumeration" in (clue.get("reason_codes") or []) for clue in clues):
+                if any(c.get("attack_type") == "Object_Access" for c in clues):
+                    context += "同一账号的会话近期变更了来源，请核实会话归属和正常网络切换。"
+                context += (
+                    "同一接口短时返回多个不同对象的成功响应。核对账号、会话、对象归属及批量任务授权。"
+                    "对象摘要只用于去重。只有访问记录时保留证据缺口，不据此封禁。"
+                )
+                if any((c.get("evidence") or {}).get("subsequent_operations") for c in clues):
+                    context += "同一来源随后提交了已访问对象，请按时间和操作对象摘要核对提交记录及应用处理结果。"
             if any(clue.get("attack_type") == "Port_Probe" for clue in clues):
                 context += "按目标地址和不同端口核对 zeek_conn 连接状态，查明是否有授权探测和后续成功连接。"
             if any(clue.get("attack_type") == "DNS_Query_Burst" for clue in clues):
