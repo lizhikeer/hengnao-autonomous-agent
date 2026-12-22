@@ -33,15 +33,21 @@ def samples():
             }
 
 
-def capture_samples(folder):
+def capture_samples(folder, *, asset="unknown"):
     from scripts.ops.import_capture import fingerprint
 
+    # 仓库历史回环样本沿用原设置。其他抓包使用指定台账资产，由解析器逐条核对端点。
+    address = "127.0.0.1" if asset == "unknown" else stream.asset_registry().get(asset)
+    if not address:
+        raise ValueError("抓包所属资产未登记")
     for manifest in (folder / "logs/pcap").glob("*/manifest.json"):
         report = json.loads(manifest.read_text(encoding="utf-8"))
         digest = manifest.parent.name
         if digest != report["pcap_sha256"] or fingerprint(folder / "archive" / (digest + ".pcap")) != digest:
             raise ValueError("原始抓包摘要错误")
-        for name in ("http.log", "conn.log"):
+        for name in ("http.log", "conn.log", "dns.log"):
+            if name not in report["logs"]:
+                continue
             path = manifest.parent / name
             if fingerprint(path) != report["logs"][name]["sha256"]:
                 raise ValueError("网络日志摘要错误")
@@ -50,7 +56,7 @@ def capture_samples(folder):
                 for line in handle:
                     yield {
                         "message": line.decode().strip(),
-                        "fields": {"asset_id": "unknown", "asset_ip": "127.0.0.1"},
+                        "fields": {"asset_id": asset, "asset_ip": address},
                         "log": {"file": {"path": "/logs/pcap/" + digest + "/" + name}, "offset": offset},
                     }
                     offset += len(line)
@@ -84,7 +90,7 @@ def recorded():
                 }
 
 
-def check(capture=None, *, use_recorded=False):
+def check(capture=None, *, use_recorded=False, capture_asset="unknown"):
     table = "log_ai.stream_check_" + uuid4().hex
     env = stream.ch.load_env(ROOT)
 
@@ -97,7 +103,7 @@ def check(capture=None, *, use_recorded=False):
         ids = set()
         inputs = list(recorded() if use_recorded else samples())
         if capture:
-            inputs.extend(capture_samples(capture))
+            inputs.extend(capture_samples(capture, asset=capture_asset))
         refs = {}
         auxiliary = 0
         for sample in inputs:
@@ -135,6 +141,7 @@ def check(capture=None, *, use_recorded=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capture", type=Path)
+    parser.add_argument("--capture-asset", default="unknown", help="抓包对应的台账资产编号，默认使用回环样本")
     parser.add_argument("--recorded", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(check(args.capture, use_recorded=args.recorded)))
+    print(json.dumps(check(args.capture, use_recorded=args.recorded, capture_asset=args.capture_asset)))

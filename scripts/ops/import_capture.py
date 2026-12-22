@@ -97,6 +97,13 @@ def publish(source, archive, log_dir, *, parser=zeek):
                             "ts", "uid", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p",
                             "method", "uri", "status_code", "request_body_len", "response_body_len",
                         ) if k in event}
+                    elif name == "dns.log":
+                        answers = event.get("answers")
+                        event = {k: event[k] for k in (
+                            "ts", "uid", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p",
+                            "query", "qtype", "qtype_name", "rcode", "rcode_name", "resp_bytes",
+                        ) if k in event}
+                        event["answer_count"] = len(answers) if isinstance(answers, list) else int(bool(answers))
                     dest.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n")
                     count += 1
             report["logs"][name] = {"count": count, "sha256": fingerprint(output / name)}

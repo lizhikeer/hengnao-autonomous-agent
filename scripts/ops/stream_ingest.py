@@ -90,7 +90,7 @@ def parse_event(event):
         row["payload_summary"] = _web_summary(message, row)
         agent = re.search(r"(?i)nikto|dirsearch|sqlmap|nuclei|nmap|nessus", row["user_agent"] or "")
         row["user_agent"] = agent.group().lower() if agent else None
-    elif source == "zeek_conn":
+    elif source in {"zeek_conn", "zeek_dns"}:
         row["uri_or_target"] = f"{row['dest_ip']}:{row['dest_port']}"
     elif source == "auth_log":
         row["payload_summary"] = None

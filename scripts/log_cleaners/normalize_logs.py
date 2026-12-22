@@ -59,6 +59,7 @@ __all__ = [
     "parse_auth_line",
     "parse_zeek_conn_line",
     "parse_zeek_http_line",
+    "parse_zeek_dns_line",
     "infer_stage_hint",
     "validate_record",
 ]
@@ -631,14 +632,21 @@ def parse_zeek_dns_line(line, trace_id, asset_id, fields=None, dest_ip=None, des
     dest = _clean(obj.get("id.resp_h"))
     sport = _to_int(obj.get("id.orig_p"))
     dport = _to_int(obj.get("id.resp_p")) or 53
-    qtype = _clean(obj.get("qtype_name")) or _clean(obj.get("qtype"))
-    query = _clean(obj.get("query"))
-    answers = _clean(obj.get("answers"))
-    payload = None
-    if qtype or query:
-        payload = "qtype=%s;query=%s" % (qtype or "-", query or "-")
-        if answers:
-            payload += ";answers=%s" % answers
+    # NOERROR 也可能没有答案。返回码与条数分开保存，TXT 等应答正文仅保留在原始抓包。
+    qtype = _clean(obj.get("qtype_name")) or _clean(obj.get("qtype")) or "unknown"
+    query = _clean(obj.get("query")) or "-"
+    status = _clean(obj.get("rcode_name")) or _clean(obj.get("rcode")) or "unknown"
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", str(qtype)) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", str(status)):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_.*-]{1,254}", query):
+        query = "[redacted]"
+    count = _to_int(obj.get("answer_count"))
+    if count is None:
+        answers = obj.get("answers")
+        count = len(answers) if isinstance(answers, list) else int(bool(_clean(answers)))
+    if count < 0:
+        return None
+    payload = f"qtype={qtype};query={query};rcode={status};answer_count={count}"
 
     return new_record(
         trace_id=trace_id,
@@ -986,7 +994,7 @@ def _selftest():
         src_ip="10.0.0.15", src_port=53120, dest_ip="91.219.236.7", dest_port=53,
         session_id="Cd9f2a4b6e8c1d35", action_or_method="DNS",
         uri_or_target="91.219.236.7:53",
-        payload_summary="qtype=TXT;query=awjhb3BsYWMudC5iYWQtY2RuLmV4YW1wbGU;answers=1.2.3.4",
+        payload_summary="qtype=TXT;query=awjhb3BsYWMudC5iYWQtY2RuLmV4YW1wbGU;rcode=NOERROR;answer_count=1",
         bytes_out=182,
     )
 

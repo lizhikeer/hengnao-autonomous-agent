@@ -10,7 +10,7 @@
     python3 pcap_capture.py --iface lo --port 18080 --output out.pcap --duration 40
 
 限制：
-    - 过滤只做到 TCP 端口粒度，不做完整 BPF；
+    - 默认按 TCP 端口过滤；DNS 演练只允许在独立断网容器的回环接口采集 UDP 53；
     - 固定 linktype=1 (Ethernet)，回环网卡在 Linux 上同样是 Ethernet 帧，Zeek 可直接解析。
 """
 
@@ -27,30 +27,35 @@ LINKTYPE_ETHERNET = 1
 ETH_P_ALL = 0x0003
 
 
-def _tcp_ports(frame: bytes) -> tuple[int, int] | None:
-    """从 Ethernet 帧里取出 (src_port, dst_port)，非 IPv4/TCP 返回 None。"""
+def _ports(frame: bytes, *, dns: bool = False) -> tuple[int, int] | None:
+    """只读 IPv4 首片中的端口，排除截断帧、异常头长和其他协议。"""
     if len(frame) < 34:
         return None
     # Ethernet: 12 字节 MAC + 2 字节 EtherType
     if frame[12:14] != b"\x08\x00":
         return None
     ihl = (frame[14] & 0x0F) * 4
-    if frame[14 + 9] != 6:  # protocol == TCP
+    if frame[14] >> 4 != 4 or ihl < 20 or int.from_bytes(frame[20:22], "big") & 0x1FFF:
         return None
-    tcp_off = 14 + ihl
-    if len(frame) < tcp_off + 4:
+    if frame[14 + 9] != (socket.IPPROTO_UDP if dns else socket.IPPROTO_TCP):
         return None
-    return struct.unpack("!HH", frame[tcp_off : tcp_off + 4])
+    offset = 14 + ihl
+    if len(frame) < offset + (8 if dns else 20):
+        return None
+    return struct.unpack("!HH", frame[offset : offset + 4])
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--iface", default="lo")
-    ap.add_argument("--port", type=int, required=True, help="只保留该 TCP 端口的流量")
+    ap.add_argument("--port", type=int, required=True, help="只保留指定端口的流量")
+    ap.add_argument("--dns", action="store_true", help="断网回环 DNS 演练专用")
     ap.add_argument("--output", required=True)
     ap.add_argument("--duration", type=float, default=40.0)
     ap.add_argument("--snap", type=int, default=65535)
     args = ap.parse_args()
+    if args.dns and (args.iface != "lo" or args.port != 53 or {name for _, name in socket.if_nameindex()} != {"lo"}):
+        ap.error("DNS 演练需要独立断网容器、回环接口和 53 端口")
 
     try:
         sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(ETH_P_ALL))
@@ -79,7 +84,7 @@ def main() -> int:
             # Linux 回环同时可见发送和接收副本，只计一次请求和响应。
             if args.iface == "lo" and _addr[2] == socket.PACKET_OUTGOING:
                 continue
-            ports = _tcp_ports(frame)
+            ports = _ports(frame, dns=args.dns)
             if ports is None or args.port not in ports:
                 continue
             seconds, micros = divmod(time.time_ns() // 1000, 1_000_000)

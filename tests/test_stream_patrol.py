@@ -59,6 +59,23 @@ def test_selects_multiple_log_sources_without_exporting_raw_values(tmp_path):
     assert not any(value in job["result"] for value in ("sensitive", "truth", "account"))
 
 
+@pytest.mark.parametrize("other,margin", [("a" * 64, 1), ("b" * 64, 900), ("", 900)])
+def test_capture_scope_only_applies_to_one_recording(tmp_path, other, margin):
+    start = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=2)
+    end = start + timedelta(seconds=20)
+    rows = [
+        row(1, log_source="zeek_conn", capture_id=other, timestamp=start.isoformat()),
+        row(2, log_source="zeek_dns", capture_id="a" * 64, timestamp=end.isoformat()),
+    ]
+    patrol.schedule(tmp_path, rows, set())
+    job, = queue.active(tmp_path)
+    seed = json.loads(job["result"])["input"]
+    assert "zeek_dns" in seed["alert_summary"]
+    assert ("capture_log_id" in seed["alert_summary"]) == (margin == 1)
+    assert datetime.fromisoformat(seed["time_start"]) == start - timedelta(seconds=margin)
+    assert datetime.fromisoformat(seed["time_end"]) == end + timedelta(seconds=margin)
+
+
 @pytest.mark.parametrize("result", ["clear", "unregistered", "foreign", "malicious"])
 def test_poll_without_alert_checks_queries_and_persists_budget(tmp_path, monkeypatch, result):
     rows = [row(1), row(2, "127.0.0.6")]

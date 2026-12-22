@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
@@ -83,6 +83,20 @@ def schedule(directory, rows, excluded, *, now=None):
         "先判断是否存在异常，再决定是否需要补查。普通访问可判正常，证据不足时说明缺口。"
         "公网地址按网段脱敏，不能仅凭同网段认定同一访客。只引用本次查询返回的日志编号。"
     ))
+    # 若整次抽查来自同一份抓包，围绕采集时段查证，避免引入前后半小时内其他访客的请求。
+    # 相邻一秒用于兼容秒级时间戳与查询结束边界。混合来源沿用完整调查时间窗。
+    capture = sample[0].get("capture_id")
+    if capture and all(row.get("capture_id") == capture for row in sample):
+        stamps = [datetime.fromisoformat(row["timestamp"]) for row in sample]
+        seed["time_start"] = (min(stamps) - timedelta(seconds=1)).isoformat()
+        seed["time_end"] = (max(stamps) + timedelta(seconds=1)).isoformat()
+        seed["alert_summary"] = (
+            "定时抽查同一份网络抓包。使用本案 case_id、src_ip 和给定时间窗查询网络日志，"
+            "以返回的日志编号作为 capture_log_id 补查 zeek_conn，按会话关联，避免重复计数。"
+            "核对资产用途和授权，判断是否异常，证据不足时说明缺口。仅引用本来源、本时段的查询结果。"
+        )
+    if any(row["log_source"] == "zeek_dns" for row in sample):
+        seed["alert_summary"] += "查询 zeek_dns，结合查询类型、返回码、应答数量和频次判断。"
     if any(row["log_source"] == "auth_log" for row in sample):
         seed["alert_summary"] += "查询认证日志后，使用本案 case_id 和 login_log_id 补查登录历史。"
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,

@@ -58,6 +58,40 @@ filebeat.inputs:
     exclude_lines: ['^#']
     prospector.scanner.check_interval: 2s
     backoff.max: 2s
+    processors:
+      # 独立上报的 Zeek 日志与归档抓包走相同的字段白名单。解析失败时不发送原文。
+      - script:
+          when:
+            regexp:
+              log.file.path: '/dns\.log$'
+          lang: javascript
+          source: >
+            function process(event) {
+              var raw = event.Get("message");
+              event.Delete("event.original");
+              event.Put("message", "redacted-invalid");
+              var dns;
+              try { dns = JSON.parse(raw); } catch (e) { return; }
+              if (!dns || typeof dns !== "object" || Array.isArray(dns)) { return; }
+              var out = {};
+              var keys = ["ts","uid","id.orig_h","id.orig_p","id.resp_h","id.resp_p",
+                          "query","qtype","qtype_name","rcode","rcode_name","resp_bytes"];
+              keys.forEach(function(k) {
+                if (typeof dns[k] === "string" || typeof dns[k] === "number") { out[k] = dns[k]; }
+              });
+              out.answer_count = Array.isArray(dns.answers) ? dns.answers.length :
+                (dns.answers ? 1 : (typeof dns.answer_count === "number" ? dns.answer_count : 0));
+              event.Put("message", JSON.stringify(out));
+              event.Put("fields.dns_filtered", true);
+            }
+      - drop_event:
+          when:
+            and:
+              - regexp:
+                  log.file.path: '/dns\.log$'
+              - not:
+                  equals:
+                    fields.dns_filtered: true
 
   # 靶机保留历史访问台账。只跟进启用后的新增行，不把旧处置回放成新告警。
   - type: filestream
