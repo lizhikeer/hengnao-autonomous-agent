@@ -7,13 +7,45 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from threading import Barrier
+from unittest.mock import Mock
 
 import pytest
 
 from api import datasource
 
 pytest.importorskip("clickhouse_connect", reason="未安装 clickhouse-connect")
+
+
+def test_parallel_readers_share_pool_without_server_session(monkeypatch):
+    client = Mock()
+    build = Mock(return_value=client)
+    monkeypatch.setattr("clickhouse_connect.get_client", build)
+    source = datasource.ClickHouseLogSource()
+    gate = Barrier(6)
+
+    def reader(_):
+        gate.wait(timeout=3)
+        return source._connect()
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert all(c is client for c in pool.map(reader, range(6)))
+    build.assert_called_once_with(dsn=source.dsn, autogenerate_session_id=False)
+    client.query.assert_called_once_with("SELECT 1")
+
+
+def test_failed_probe_is_not_cached(monkeypatch):
+    faulty, fresh = Mock(), Mock()
+    faulty.query.side_effect = OSError("test")
+    build = Mock(side_effect=[faulty, fresh])
+    monkeypatch.setattr("clickhouse_connect.get_client", build)
+    source = datasource.ClickHouseLogSource()
+    with pytest.raises(datasource.BackendUnavailable):
+        source._connect()
+    faulty.close.assert_called_once()
+    assert source._connect() is fresh and build.call_count == 2
 
 
 class _Result:

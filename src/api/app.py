@@ -269,6 +269,13 @@ def _safe_notify(event: str, payload: dict[str, Any]) -> dict[str, Any]:
         return {"status": "skipped", "reason": f"{type(exc).__name__}: {exc}"}
 
 
+def _expiry_changed():
+    """通知服务重新计算最近截止时间，调用方无需持有事件循环。"""
+    wake = getattr(app.state, "expiry_changed", None)
+    if wake:
+        wake()
+
+
 def _request_response_enforced(req: RequestResponseRequest, *, authenticated=False) -> RequestResponseResponse:
     """enforced 模式：证据校验 → ABAC/状态机 → 返回真实生命周期。"""
     if req.action == "none":
@@ -340,6 +347,7 @@ def _request_response_enforced(req: RequestResponseRequest, *, authenticated=Fal
         )
 
     if state == response_executor.EXECUTED:
+        _expiry_changed()
         _audit("request_response:executed", {**payload, "mode": "enforced"})
         _safe_notify("executed", payload)
         expires_at = result.get("expires_at")
@@ -357,6 +365,7 @@ def _request_response_enforced(req: RequestResponseRequest, *, authenticated=Fal
         )
 
     # 其余一律是待审批：高危动作、风险未知、auto_execute=false
+    _expiry_changed()
     _audit("request_response:approval_required", {**payload, "mode": "enforced"})
     _safe_notify("approval_required", payload)
     return RequestResponseResponse(
@@ -374,19 +383,22 @@ def _request_response_enforced(req: RequestResponseRequest, *, authenticated=Fal
 
 # 数据源按模式缓存：数据集回放只在首次查询时读盘，后续复用内存索引。
 _SOURCE_CACHE: dict[str, Any] = {}
+_source_lock = threading.Lock()
 
 
 def _log_source() -> Any:
     """按 ``SECLOG_DATA_SOURCE`` 解析日志数据源（auto / clickhouse / dataset_replay / mock）。"""
     mode = datasource.resolve_mode()
-    if mode not in _SOURCE_CACHE:
-        _SOURCE_CACHE[mode] = datasource.get_log_source(mode)
-    return _SOURCE_CACHE[mode]
+    with _source_lock:
+        if mode not in _SOURCE_CACHE:
+            _SOURCE_CACHE[mode] = datasource.get_log_source(mode)
+        return _SOURCE_CACHE[mode]
 
 
 def reset_source_cache() -> None:
     """清空数据源缓存。测试或运行时切换 ``SECLOG_DATA_SOURCE`` 后需要调用。"""
-    _SOURCE_CACHE.clear()
+    with _source_lock:
+        _SOURCE_CACHE.clear()
 
 
 def _asset_context_label() -> str:
@@ -1179,6 +1191,7 @@ def approve_response(
         )
 
     event = "executed" if result.get("status") == response_executor.EXECUTED else "rejected"
+    _expiry_changed()
     payload = {
         "case_id": pending.get("case_id"),
         "action": pending.get("action"),

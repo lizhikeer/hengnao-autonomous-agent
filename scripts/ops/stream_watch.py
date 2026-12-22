@@ -39,6 +39,8 @@ STATE = ROOT / "work/stream"
 LOCAL_REVIEW_DELAY = 3
 # 独立线程执行只读取证，不占用两条恒脑调查线程，也没有处置提交入口。
 _local_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="local-review")
+# 先行限速仍走完整核验流程。单独留一个执行位置，防止两条只读取证或恒脑请求耗尽时效。
+_guard_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="queued-guard")
 MEMORY_INSTRUCTION = (
     " memory 仅供参考。逐条核对适用条件，采用时请在 unknown_items 写明"
     "“已采用[卡号@v版本号]”及本案核对依据。未采用时不加标记。结论只引用本次实际查到的日志。"
@@ -448,8 +450,44 @@ def _review_while_waiting(done, started, directory, seed, records, attempt, *, q
     return review
 
 
+def _guard_ready(directory, case, state, local, early):
+    """先行核查结束后归还给模型队列，同一事务保留执行单，不增加恒脑调用次数。"""
+    ready = {**state, "phase": "ready", "guard_checked": True, "local_review": local, "early": early}
+    with queue.connect(directory) as db:
+        db.execute(
+            """UPDATE investigations SET result=?,updated=?,action_id=coalesce(?,action_id)
+               WHERE case_id=? AND state='investigating' AND json_extract(result,'$.phase')='prechecking'""",
+            (json.dumps(ready, ensure_ascii=False), time.time(), (early or {}).get("action_id"), case),
+        )
+
+
+def _guard_while_queued(directory, job, records):
+    case = job["case_id"]
+    state = json.loads(job["result"])
+    seed, folder = state["input"], directory / case
+    folder.mkdir(exist_ok=True)
+    write(folder / "seed.json", seed)
+    local, early = _early_check(seed, records, folder, 1)
+    if local:
+        local.update(before_dispatch=True, prepared_seconds=round(max(0, time.time() - job["started"]), 3))
+        write(folder / "local_review.json", local)
+    _guard_ready(directory, case, state, local, early)
+
+
+def _resume_guard(directory, case, state):
+    # 中断可能发生在后台已受理、调用方尚未取得回执时。只恢复已有文件，绝不重发。
+    folder = directory / case
+    record = {}
+    _restore_action(folder, record)
+    try:
+        local = json.loads((folder / "local_review.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        local = {"verified": False, "before_dispatch": True, "failures": ["interrupted"]}
+    _guard_ready(directory, case, state, local, record.get("disposition"))
+
+
 def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, query=None,
-         queued_review=None, previous_review=None, lead=None):
+         queued_review=None, previous_review=None, lead=None, queued_guard=None):
     case = seed["case_id"]
     folder = directory / case
     folder.mkdir(exist_ok=True)
@@ -462,7 +500,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     prompt_release.bind(seed, config)
     write(folder / "seed.json", seed)
     exercise = any(stream_evidence.is_audit_exercise(r) for r in triggers)
-    local, early = (None, None) if exercise else _early_check(seed, records, folder, attempt)
+    if queued_guard is not None:
+        local, early = previous_review, queued_guard.get("early")
+    else:
+        local, early = (None, None) if exercise else _early_check(seed, records, folder, attempt)
     local = local or previous_review
     if early:
         with queue.connect(directory) as db:
@@ -543,8 +584,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         record["local_review"] = local
     if early:
         record["disposition"] = early
-        if early["status"] == "executed":
+        if early["status"] in {"executed", "revoked"}:
             record["action"] = early
+            if early.get("post_check"):
+                record["post_check"] = early["post_check"]
             record["early_agreement"] = None if not verified else (
                 result["attack_type"] == "Scan" and result["is_malicious"] is True
                 and result["attacker_ip"] == seed["src_ip"] and result["recommended_action"] == "rate_limit"
@@ -635,6 +678,9 @@ def recover(directory):
     for job in queue.active(directory):
         case = job["case_id"]
         progress = json.loads(job["result"] or "{}")
+        if progress.get("phase") == "prechecking":
+            _resume_guard(directory, case, progress)
+            continue
         if progress.get("phase") in {"ready", "cooldown"}:
             continue
         folder = directory / case
@@ -652,6 +698,19 @@ def recover(directory):
 
 
 def _finish(directory, case, record):
+    # 先行处置可能已在排队或等待模型时解除。迟到的旧执行回执不能把处置重新标为生效。
+    receipt = record.get("early") or record.get("disposition") or {}
+    if receipt.get("local_case_id") and receipt.get("status") == "executed":
+        with queue.connect(directory) as db:
+            snapshot = db.execute("SELECT result FROM investigations WHERE case_id=?", (case,)).fetchone()
+        current = (json.loads(snapshot[0] or "{}").get("early") or {}) if snapshot else {}
+        if (current.get("status") == "revoked" and current.get("action_id") == receipt.get("action_id")
+                and current.get("local_case_id") == receipt["local_case_id"]):
+            if record.get("phase") == "cooldown":
+                record["early"] = current
+            else:
+                record.update(disposition=current, action=current, post_check=current.get("post_check"))
+                write(directory / case / "result.json", record)
     if record.get("phase") == "cooldown":
         with queue.connect(directory) as db:
             db.execute(
@@ -671,9 +730,11 @@ class Scheduler:
         self.workers = workers
         self.running = {}
         self.queued_reviews = {}
+        self.guards = {}
         self.effect = None
 
     def collect(self, directory):
+        self._collect_guards(directory)
         for case, future in list(self.running.items()):
             if not future.done():
                 continue
@@ -689,7 +750,17 @@ class Scheduler:
             _finish(directory, case, result)
             del self.running[case]
 
+    def _collect_guards(self, directory):
+        for case, (future, state) in list(self.guards.items()):
+            if not future.done():
+                continue
+            if future.cancelled() or future.exception() is not None:
+                print(case, "guard_interrupted", flush=True)
+                _resume_guard(directory, case, state)
+            del self.guards[case]
+
     def dispatch(self, directory, rows, config, kb, *, query=None):
+        self._collect_guards(directory)
         jobs = sorted(queue.active(directory), key=investigation_order.queue_order)
         active = {job["case_id"] for job in jobs}
         for case in self.queued_reviews.keys() - active:
@@ -704,16 +775,41 @@ class Scheduler:
             seed = state["input"]
             busy = len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2
             if busy and (seed.get("patrol") or state.get("local_review") or case in self.queued_reviews
-                         or state["phase"] != "ready" or sum(not f.done() for f in self.queued_reviews.values()) >= 2):
+                         or state["phase"] != "ready" or state.get("guard_checked")):
                 continue
             records = [row for row in rows if row["asset_id"] == seed["asset_id"]]
             if not set(seed["evidence_log_ids"]) <= {row["log_id"] for row in records}:
-                _finish(directory, case, {
+                missed = {
                     "case_id": case, "input": seed, "status": "needs_review", "error": "window_elapsed",
-                })
+                    "lead": state.get("lead"), "local_review": state.get("local_review"),
+                }
+                if state.get("early"):
+                    missed["disposition"] = state["early"]
+                    if state["early"]["status"] in {"executed", "revoked"}:
+                        missed["action"] = state["early"]
+                        missed["post_check"] = state["early"].get("post_check")
+                    write(directory / case / "result.json", missed)
+                _finish(directory, case, missed)
                 continue
             if busy:
-                # 两个恒脑请求均在途时，新告警先独立查证。后台查证无提交权限，不能绕过原授权流程。
+                # 只有符合先行规则的任务可进入专用线程。原子认领后，调度器和模型均不能重复提交。
+                if (not state["attempts"] and not state.get("early")
+                        and stream_investigation.early_candidate(seed, records)
+                        and not any(stream_evidence.is_audit_exercise(r) for r in records
+                                    if r["log_id"] in seed["evidence_log_ids"])):
+                    if self.guards:
+                        continue
+                    with queue.connect(directory) as db:
+                        claimed = db.execute(
+                            """UPDATE investigations SET updated=?,result=json_set(result,'$.phase','prechecking')
+                               WHERE case_id=? AND state='investigating' AND result=?""",
+                            (time.time(), case, job["result"]),
+                        ).rowcount
+                    if claimed:
+                        self.guards[case] = (_guard_worker.submit(_guard_while_queued, directory, job, records), state)
+                    continue
+                if sum(not f.done() for f in self.queued_reviews.values()) >= 2:
+                    continue
                 started = time.monotonic() - max(0, time.time() - job["started"])
                 self.queued_reviews[case] = _local_workers.submit(
                     _review_while_waiting, threading.Event(), started, directory, seed, records, 1, queued=True,
@@ -736,6 +832,7 @@ class Scheduler:
                     _run, seed, records, config, directory, None, attempt=attempt, can_defer=True, query=query,
                     queued_review=self.queued_reviews.pop(case, None), previous_review=state.get("local_review"),
                     lead=state.get("lead"),
+                    queued_guard=state if state.get("guard_checked") or state.get("early") else None,
                 )
 
 
@@ -835,11 +932,26 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
 def reconcile(directory):
     """即使没有新日志，也继续追踪已有处置结果，凭据不写入调查记录。"""
     with queue.connect(directory) as db:
+        pending = db.execute(
+            """SELECT case_id,result FROM investigations WHERE state='investigating'
+               AND json_extract(result,'$.early.status')='executed'"""
+        ).fetchall()
         cases = db.execute(
             """SELECT case_id,result FROM investigations WHERE json_extract(result,'$.disposition.status')
                IN ('approval_required','executed') OR (json_extract(result,'$.disposition.status')='revoked'
                AND coalesce(json_extract(result,'$.post_check.recovery.state'),'waiting')='waiting')"""
         ).fetchall()
+    for item in pending:
+        state = json.loads(item["result"])
+        check = {"case_id": item["case_id"], "input": state["input"], "disposition": state["early"]}
+        if stream_response.refresh(check) and check["disposition"].get("status") == "revoked":
+            # 只更新当前任务的先行回执，保留恒脑进度和独立证据。尚无最终调查文件。
+            with queue.connect(directory) as db:
+                db.execute(
+                    """UPDATE investigations SET result=json_set(result,'$.early',json(?)),updated=?
+                       WHERE case_id=? AND state='investigating' AND result=?""",
+                    (json.dumps(check["disposition"]), time.time(), item["case_id"], item["result"]),
+                )
     for item in cases:
         case = item["case_id"]
         folder = directory / case

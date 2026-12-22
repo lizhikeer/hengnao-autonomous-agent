@@ -14,6 +14,7 @@ const labels = {
   shared_source:"共享入口，仅供调查",
   profile_only:"仅有画像偏离，待核查",new_source_ip:"新来源",outside_active_hours:"非常用时段",
   manual_only:"仅供复核",ready:"排队中",running:"恒脑调查中",cooldown:"等待重新提交",
+  prechecking:"排队期间核验先行限速条件",
   patrol_clear:"抽查未见异常",
   baseline:"原版",timeline:"时间线核查版",bounded:"限定补查版",corroborated:"分阶段核验版",policy:"资产授权版",
   unconfirmed_scan:"引用记录不足以确认多路径探测",unconfirmed_auth_pattern:"认证失败模式缺少佐证",

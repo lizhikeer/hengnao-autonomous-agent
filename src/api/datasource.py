@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -392,10 +394,18 @@ class ClickHouseLogSource:
     def __init__(self, dsn: Optional[str] = None) -> None:
         self.dsn = dsn or os.getenv("CLICKHOUSE_DSN", "http://127.0.0.1:8123")
         self._client: Any = None
+        self._connect_lock = threading.Lock()
 
     def _connect(self) -> Any:
         if self._client is not None:
             return self._client
+        # 仅串行化首次建连。探活成功前不能让其他线程拿到半初始化的客户端。
+        with self._connect_lock:
+            if self._client is None:
+                self._client = self._new_client()
+            return self._client
+
+    def _new_client(self) -> Any:
         try:
             import clickhouse_connect  # noqa: PLC0415
         except Exception as exc:
@@ -404,16 +414,21 @@ class ClickHouseLogSource:
                 "缺少 clickhouse_connect 驱动",
                 details={"stage": "import", "hint": "pip install clickhouse-connect", "error": type(exc).__name__},
             ) from exc
+        client = None
         try:
-            self._client = clickhouse_connect.get_client(dsn=self.dsn)
-            self._client.query("SELECT 1")
+            # 查询不依赖临时表或会话变量。复用连接池，避免并发调查争用同一 ClickHouse 会话。
+            client = clickhouse_connect.get_client(dsn=self.dsn, autogenerate_session_id=False)
+            client.query("SELECT 1")
         except Exception as exc:
+            if client is not None:
+                with suppress(Exception):
+                    client.close()
             raise BackendUnavailable(
                 self.name,
                 redact_text(f"连接 ClickHouse 失败：{type(exc).__name__}: {exc}"),
                 details={"stage": "connect", "dsn": redact_text(self.dsn), "hint": "确认 log_ai.full_chain_logs 已建表并导入数据"},
             ) from exc
-        return self._client
+        return client
 
     def login_history(self, anchor) -> dict[str, Any] | None:
         """复查已登记的登录记录。仅返回同账号、同资产的聚合统计，历史行为不赋予访问权限。"""

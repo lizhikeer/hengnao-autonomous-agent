@@ -10,7 +10,7 @@ import struct
 import threading
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -238,6 +238,63 @@ def test_service_reconciles_expired_actions_once_on_start(monkeypatch):
     assert api_app.settle_expired().count == 0
     assert rx.list_actions()[0]["action_id"] == action
     assert rx.list_actions()[0]["lifecycle"] == rx.REVOKED
+
+
+def test_sweep_deadline_uses_earliest_live_order(monkeypatch):
+    from api import service
+
+    def stamp(seconds):
+        return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
+
+    monkeypatch.setattr(rx, "list_actions", lambda: [
+        {"lifecycle": rx.REVOKED, "expires_at": stamp(-1)},
+        {"lifecycle": rx.EXECUTED, "expires_at": stamp(90)},
+    ])
+    monkeypatch.setattr(rx, "list_pending", lambda: [{"deadline": stamp(22)}])
+    assert 20 < service._next_check(300) <= 22
+    assert service._next_check(10) == 10
+    monkeypatch.setattr(rx, "list_pending", list)
+    assert 88 < service._next_check(300) <= 90
+
+
+def test_new_order_interrupts_idle_timer(monkeypatch):
+    from api import app as api_app
+    from api import service
+
+    ready = threading.Event()
+    deadline = []
+    settled = threading.Event()
+
+    def pending():
+        ready.set()
+        return list(deadline)
+
+    def settle():
+        if deadline and datetime.now(UTC) >= datetime.fromisoformat(deadline[0]["deadline"]):
+            deadline.clear()
+            settled.set()
+
+    monkeypatch.setattr(rx, "list_actions", list)
+    monkeypatch.setattr(rx, "list_pending", pending)
+    monkeypatch.setattr(service, "settle_expired", settle)
+
+    async def run():
+        stop, changed = asyncio.Event(), asyncio.Event()
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(api_app.app.state, "expiry_changed", lambda: loop.call_soon_threadsafe(changed.set), raising=False)
+        task = asyncio.create_task(service._sweep_loop(stop, 300, changed))
+        try:
+            assert await asyncio.to_thread(ready.wait, 2)
+            deadline.append({"deadline": (datetime.now(UTC) + timedelta(seconds=0.3)).isoformat()})
+            await asyncio.to_thread(api_app._expiry_changed)
+            assert not settled.is_set()
+            assert await asyncio.to_thread(settled.wait, 2)
+        finally:
+            stop.set()
+            changed.set()
+            await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
 
 
 def test_post_check_fails_if_target_bypasses_enforcement(tmp_path):

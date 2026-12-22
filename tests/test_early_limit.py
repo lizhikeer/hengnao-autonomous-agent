@@ -1,6 +1,8 @@
 """验证先行限速的独立证据、授权时长、重复提交和故障恢复。"""
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -97,6 +99,133 @@ def test_maintenance_keeps_local_review_read_only(sample, monkeypatch):
     requests = wire(monkeypatch, rows, maintenance=True)
     assert "proposal" not in local.examine(seed, rows, for_response=True)
     assert not requests
+
+
+def enqueue(root, seed, rows, phase="ready"):
+    queue.register(root, {"case_id": seed["case_id"], "source": seed["src_ip"], "diagnosis": "unknown"}, rows,
+                   job={"input": seed, "phase": phase, "attempts": 0})
+
+
+@pytest.mark.parametrize("outcome", ["finished", "maintenance", "restart", "window_elapsed"])
+def test_queue_saturation_does_not_delay_local_protection(sample, tmp_path, monkeypatch, outcome):
+    seed, rows = sample
+    case = seed["case_id"]
+    calls = wire(monkeypatch, rows, maintenance=outcome == "maintenance")
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", lambda *_: {"status": "failed", "error": "TimeoutError"})
+    release = threading.Event()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        scheduler = stream.Scheduler(pool)
+        scheduler.running = {str(n): pool.submit(release.wait, 10) for n in range(2)}
+        enqueue(tmp_path, seed, rows)
+        try:
+            scheduler.dispatch(tmp_path, rows, {}, None)
+            scheduler.guards[case][0].result(timeout=4)
+            assert not any(f.done() for f in scheduler.running.values())
+            assert len(calls) == int(outcome != "maintenance")
+            state = json.loads(queue.active(tmp_path)[0]["result"])
+            assert state["guard_checked"] and state["phase"] == "ready" and state["attempts"] == 0
+            assert state["local_review"]["before_dispatch"]
+            if outcome == "restart":
+                stream.recover(tmp_path)
+            scheduler.dispatch(tmp_path, rows, {}, None)
+            assert not scheduler.guards and not scheduler.queued_reviews
+        finally:
+            release.set()
+            wait(list(scheduler.running.values()))
+            scheduler.running.clear()
+        scheduler.dispatch(tmp_path, [] if outcome == "window_elapsed" else rows, {}, None)
+        wait(list(scheduler.running.values()))
+        scheduler.collect(tmp_path)
+        assert not queue.active(tmp_path)
+        stream.reconcile(tmp_path)
+    actual = json.loads((tmp_path / (case + ".json")).read_bytes())
+    assert actual["error"] == ("window_elapsed" if outcome == "window_elapsed" else "TimeoutError")
+    if outcome == "maintenance":
+        assert not calls and "action" not in actual
+    else:
+        assert len(calls) == 1
+        assert actual["disposition"]["status"] == "revoked"
+        assert actual["disposition"]["local_case_id"] == calls[0]["case_id"]
+        assert actual["local_review"]["before_dispatch"]
+
+
+def test_guard_recovery_preserves_uncertain_submission(sample, tmp_path, monkeypatch):
+    seed, rows = sample
+    case = seed["case_id"]
+    folder = tmp_path / case
+    folder.mkdir()
+    enqueue(tmp_path, seed, rows, "prechecking")
+    stream.write(folder / "seed.json", seed)
+    stream.write(folder / "disposition.json", {"status": "unknown"})
+    monkeypatch.setattr(stream, "_early_check", lambda *_: pytest.fail("不能重复调用"))
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", lambda *_: {"status": "failed", "error": "TimeoutError"})
+    stream.recover(tmp_path)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        scheduler = stream.Scheduler(pool)
+        scheduler.dispatch(tmp_path, rows, {}, None)
+        scheduler.running[case].result(timeout=4)
+        scheduler.collect(tmp_path)
+    actual = json.loads((folder / "result.json").read_bytes())
+    assert actual["disposition"] == {"status": "unknown"}
+
+
+def test_revocation_while_waiting_survives_late_result(sample, tmp_path, monkeypatch):
+    seed, rows = sample
+    case = seed["case_id"]
+    enqueue(tmp_path, seed, rows)
+    calls = wire(monkeypatch, rows)
+    waiting, release = threading.Event(), threading.Event()
+
+    def delayed(*_):
+        waiting.set()
+        release.wait(6)
+        return {"status": "failed", "error": "TimeoutError"}
+
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", delayed)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        scheduler = stream.Scheduler(pool)
+        scheduler.dispatch(tmp_path, rows, {}, None)
+        try:
+            assert waiting.wait(3)
+            stream.reconcile(tmp_path)
+            progress = json.loads(queue.active(tmp_path)[0]["result"])
+            assert progress["phase"] == "running" and progress["early"]["status"] == "revoked"
+            assert not (tmp_path / case / "result.json").exists()
+        finally:
+            release.set()
+        scheduler.running[case].result(timeout=3)
+        scheduler.collect(tmp_path)
+    assert len(calls) == 1
+    for path in (tmp_path / case / "result.json", tmp_path / (case + ".json")):
+        actual = json.loads(path.read_bytes())
+        assert actual["disposition"]["status"] == "revoked"
+        assert actual["action"]["action_id"] == "ACT-1" and actual["post_check"]["passed"]
+
+
+def test_model_cannot_claim_during_check(sample, tmp_path, monkeypatch):
+    seed, rows = sample
+    case = seed["case_id"]
+    started, release = threading.Event(), threading.Event()
+    enqueue(tmp_path, seed, rows)
+
+    def checking(*_):
+        started.set()
+        release.wait(5)
+        return {"verified": False}, None
+
+    monkeypatch.setattr(stream, "_early_check", checking)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        scheduler = stream.Scheduler(pool)
+        scheduler.running = {str(i): pool.submit(release.wait, 6) for i in range(2)}
+        try:
+            scheduler.dispatch(tmp_path, rows, {}, None)
+            assert started.wait(2)
+            other = stream.Scheduler(pool)
+            other.dispatch(tmp_path, rows, {}, None)
+            assert not other.running and not other.guards
+        finally:
+            release.set()
+            scheduler.guards[case][0].result(timeout=4)
 
 
 def test_late_network_rows_must_match_case_and_be_registered(sample, tmp_path, monkeypatch):

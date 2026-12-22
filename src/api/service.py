@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 from api import knowledge_adapter
 from api.app import _response_mode, app as rest_app, response_executor, settle_expired
@@ -50,17 +51,51 @@ mcp.settings.streamable_http_path = "/"
 mcp.settings.stateless_http = True
 
 
-async def _sweep_loop(stop: asyncio.Event, interval: int) -> None:
-    """启动时补结算停机期间到期的动作。文件读写和通知在工作线程中完成。"""
-    while not stop.is_set():
+def _next_check(interval):
+    """策略周期是最迟检查时间，短期限速和待审单按各自的截止时间提前唤醒。"""
+    deadlines = [r.get("expires_at") for r in response_executor.list_actions()
+                 if r["lifecycle"] == response_executor.EXECUTED]
+    deadlines.extend(r.get("deadline") for r in response_executor.list_pending())
+    now = datetime.now(UTC)
+    delay = interval
+    for value in deadlines:
+        if not value:
+            continue
         try:
-            await asyncio.to_thread(settle_expired)
+            remaining = (datetime.fromisoformat(value) - now).total_seconds()
+        except (ValueError, TypeError):
+            continue
+        delay = min(delay, max(0.0, remaining))
+    return delay
+
+
+async def _sweep_loop(stop: asyncio.Event, interval: int, changed: asyncio.Event | None = None) -> None:
+    """启动时补结算，收到新处置时调整计时。实际解除始终由台账独立核对到期时间。"""
+    due = True
+    while not stop.is_set():
+        if changed:
+            changed.clear()
+        try:
+            if due:
+                await asyncio.to_thread(settle_expired)
+            delay = await asyncio.to_thread(_next_check, interval)
         except Exception:
             logging.getLogger(__name__).exception("处置到期结算失败，下轮重试")
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=interval)
-        except asyncio.TimeoutError:
+            delay = min(interval, 5)
+        if stop.is_set():
+            break
+        if delay <= 0:
+            # 即使有新单持续唤醒，已到期的动作也要立即结算。
+            if due:
+                # 已检查但仍有过期记录时限制重试频率。
+                await asyncio.sleep(0.5)
+            due = True
             continue
+        try:
+            await asyncio.wait_for((changed or stop).wait(), timeout=delay)
+            due = False
+        except asyncio.TimeoutError:
+            due = True
 
 
 async def _notification_loop(stop):
@@ -101,7 +136,11 @@ async def lifespan(app):
                 if _response_mode() == "enforced" else 0
             )
             stop = asyncio.Event()
-            task = asyncio.create_task(_sweep_loop(stop, interval)) if interval else None
+            changed = asyncio.Event()
+            if interval:
+                loop = asyncio.get_running_loop()
+                rest_app.state.expiry_changed = lambda: loop.call_soon_threadsafe(changed.set)
+            task = asyncio.create_task(_sweep_loop(stop, interval, changed)) if interval else None
             delivery = None
             if mail_queue.enabled() and os.getenv("SECLOG_SMTP_ENABLED") == "1":
                 delivery = asyncio.create_task(_notification_loop(stop))
@@ -109,7 +148,10 @@ async def lifespan(app):
                 await asyncio.to_thread(preload_knowledge)
                 yield
             finally:
+                if task:
+                    rest_app.state.expiry_changed = None
                 stop.set()
+                changed.set()
                 if task:
                     await task
                 if delivery:
