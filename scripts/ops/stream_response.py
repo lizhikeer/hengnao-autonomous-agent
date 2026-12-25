@@ -67,6 +67,8 @@ def proposal(seed, verdict, rows, *, now):
     """有授权的单一目标才可提交。高危动作只能申请审批，自动限速需核实实时扫描事实。"""
     target = verdict["attacker_ip"]
     decision = verdict["recommended_action"]
+    if seed.get("network_support"):
+        return None, "network_review_only"
     if seed.get("profile_only"):
         return None, "profile_only"
     if not verdict["is_malicious"] or verdict["attack_type"] == "insufficient_evidence" or decision == "none":

@@ -243,6 +243,81 @@ def _scan_refs(direct):
     return ids
 
 
+def linked_authentication(seed, rows, registry):
+    """核对另一个采集点的连接，保留本案认证编号，不传递异地连接的原始引用。"""
+    asset, source = seed["asset_id"], seed["src_ip"]
+    host = registry.get(asset)
+    shared = {s.strip() for s in os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1").split(",")}
+    if (not host or source in shared or list(registry.values()).count(host) != 1
+            or seed.get("patrol") or seed.get("profile_only")):
+        return None
+    start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    anchors = set(seed["evidence_log_ids"])
+    relevant = []
+    for row in rows:
+        if row.get("src_ip") != source or row.get("asset_id") not in registry:
+            continue
+        stamp = parse_ts(row.get("timestamp"))
+        if not stamp or not start <= stamp < end:
+            continue
+        flow = row.get("log_source") == "zeek_conn" and row.get("dest_ip") == host
+        failure = (row.get("asset_id") == asset and row.get("log_source") == "auth_log"
+                   and row.get("action_or_method") == "login_failure" and row.get("log_id") in anchors)
+        if flow or failure:
+            relevant.append(row)
+    by_id = {r["log_id"]: r for r in relevant}
+    candidates = []
+    for trail in authentication_trails(relevant, {asset: host}):
+        observers = {by_id[k]["asset_id"] for k in trail["flow_ids"] + trail["probe_ids"]}
+        if len(observers) != 1 or asset in observers:
+            continue
+        stamps = [parse_ts(by_id[k]["timestamp"]) for k in trail["failure_ids"]]
+        keys = sorted(trail["failure_ids"] + trail["flow_ids"] + trail["probe_ids"])
+        if len(keys) > 200:
+            continue
+        # 仅保存服务端回读索引和摘要。账号、连接内容和外部编号不进入模型输入。
+        fields = ("log_id", "trace_id", "timestamp", "log_source", "asset_id", "src_ip", "src_port",
+                  "dest_ip", "dest_port", "user", "action_or_method", "payload_summary")
+        facts = [[by_id[key].get(field) for field in fields] for key in keys]
+        candidates.append({
+            "port": trail["port"], "accounts": trail["users"], "pairs": len(trail["flow_ids"]),
+            "elapsed_seconds": int((max(stamps) - min(stamps)).total_seconds()),
+            "probed_ports": len(trail["probe_ids"]), "failure_ids": trail["failure_ids"],
+            "references": keys, "digest": hashlib.sha256(json.dumps(facts).encode()).hexdigest(),
+            "start": seed["time_start"], "end": seed["time_end"],
+        })
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def network_review(seed, evidence, verdict, *, rechecked=False):
+    """模型只可引用服务端失败记录，外部连接仅用于单独的只读研判。"""
+    summary = seed.get("network_support")
+    if not summary:
+        return None
+    expected = set(summary["failure_ids"]) & set(seed["evidence_log_ids"])
+    cited = set(verdict.get("evidence_log_ids") or ())
+    accepted = expected & cited
+    confirmed = {
+        r["log_id"]: r["user"] for r in evidence
+        if r["log_id"] in accepted and r.get("asset_id") == seed["asset_id"]
+        and r.get("src_ip") == seed["src_ip"] and r.get("user")
+        and r.get("log_source") == "auth_log" and r.get("action_or_method") == "login_failure"
+        and (r.get("dest_port") or (22 if r.get("uri_or_target") == "sshd" else None)) == summary["port"]
+    }
+    minimum = 3 if summary["probed_ports"] >= 4 else 6
+    aligned = (
+        verdict.get("attacker_ip") == seed["src_ip"] and verdict.get("victim_asset") == seed["asset_id"]
+        and verdict.get("is_malicious") is True and "Brute_Force" in verdict["attack_type"].split("_After_")
+        and len(set(confirmed.values())) >= minimum
+    )
+    return {
+        "port": summary["port"], "accounts": summary["accounts"], "pairs": summary["pairs"],
+        "probed_ports": summary["probed_ports"], "elapsed_seconds": summary["elapsed_seconds"],
+        "cited_failures": len(confirmed), "aligned": aligned and rechecked, "rechecked": rechecked,
+        "finding": ("Brute_Force_After_Scan" if summary["probed_ports"] else "Brute_Force") if rechecked else None,
+    }
+
+
 def _auth_support(rows):
     from scripts.ops.stream_ingest import asset_registry
 

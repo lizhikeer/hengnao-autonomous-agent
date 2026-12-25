@@ -133,6 +133,7 @@ def investigations(*, stream=False):
             recommendation=model.get("recommended_action"),
             model_diagnosis=model.get("attack_type") if stream else None,
             stage_review=result.get("stage_review") if stream else None,
+            network_review=result.get("network_review") if stream else None,
             audit_violation_ids=result.get("audit_violation_ids") if stream else None,
             audit_exercise=result.get("audit_exercise") if stream else None,
             disposition=disposition.get("status"),

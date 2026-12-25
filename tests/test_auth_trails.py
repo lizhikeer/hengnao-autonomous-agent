@@ -1,5 +1,6 @@
 """核对网络连接与登录失败的时间、端点和授权边界，测试不向任何主机发起登录。"""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -102,7 +103,84 @@ def test_cross_asset_probe_links_timeline_without_granting_execution(monkeypatch
     seed, logs = next((s, rs) for s, rs in stream_watch.cases(rows) if s["asset_id"] == ASSET)
     assert all(r["asset_id"] == ASSET for r in logs)
     assert set(seed["evidence_log_ids"]).isdisjoint(r["log_id"] for r in network)
+    assert seed["network_support"]["probed_ports"] == 4
+    assert seed["network_support"]["accounts"] == 3
     assert not authentication_trails([*network[1:], *attempts], REGISTRY)
+
+
+def cross_asset_batch():
+    rows = series()
+    for flow in rows[::2]:
+        flow["asset_id"] = "web-prod-01"
+    return rows
+
+
+def test_history_retains_only_flows_addressed_to_auth_asset(monkeypatch):
+    rows = cross_asset_batch()
+    snapshots = rows[:-2] + [{**rows[0], "log_id": "LOG-20261224-5001", "dest_ip": "10.0.0.99"}]
+    prior = stream_watch.prior_failures(lambda _: "\n".join(map(json.dumps, snapshots)), rows[-2:])
+    assert prior == rows[:-2]
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *a, **kw: [])
+    (seed, records), = stream_watch.cases(rows[-2:], failures=prior)
+    assert len(seed["evidence_log_ids"]) == len(records) == 6
+    assert all(r["asset_id"] == ASSET for r in records)
+    assert seed["network_support"]["pairs"] == 6
+    assert not stream_evidence.linked_authentication(seed, rows, REGISTRY)
+    monkeypatch.setenv("SECLOG_SHARED_SOURCES", seed["src_ip"])
+    assert not stream_evidence.linked_authentication(seed, rows, stream_watch.stream_ingest.asset_registry())
+
+
+@pytest.mark.parametrize("mode", ["aligned", "abstain", "timeout", "missing", "changed", "unavailable", "partial"])
+def test_external_connections_only_support_read_only_investigation(mode, tmp_path, monkeypatch):
+    rows = cross_asset_batch()
+    outside = {r["log_id"] for r in rows[::2]}
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *a, **kw: [])
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("不能自动学习"))
+    monkeypatch.setattr(stream_watch.stream_response, "submit", lambda *_: pytest.fail("不能据此处置"))
+    monkeypatch.setattr(stream_watch, "_read_only_review", lambda *_: {})
+    stream_watch.queue.initialize(tmp_path)
+    (seed, records), = stream_watch.cases(rows)
+
+    def verify(name, body):
+        assert name == "verify_results" and outside.isdisjoint(body["results"]["evidence_log_ids"])
+        return {"verified": True}
+
+    def model(item, _):
+        assert "network_support" not in item
+        assert all(key not in json.dumps(item) for key in outside)
+        if mode == "timeout":
+            return {"status": "failed", "error": "TimeoutError"}
+        verdict = {**investigate(records), "case_id": seed["case_id"], "attacker_ip": seed["src_ip"],
+                   "victim_asset": ASSET, "evidence_log_ids": item["evidence_log_ids"]}
+        if mode != "abstain":
+            verdict.update(attack_type="Brute_Force", is_malicious=True, recommended_action="block_ip_short_term",
+                           requires_human_approval=True)
+        if mode == "partial":
+            verdict["evidence_log_ids"] = verdict["evidence_log_ids"][:1]
+        return {"status": "sent", "result": verdict}
+
+    def query(sql):
+        assert all(r["log_id"] in sql for r in rows)
+        if mode == "unavailable":
+            raise RuntimeError
+        readback = list(reversed(rows))
+        if mode == "changed":
+            readback[0] = {**readback[0], "user": "replacement"}
+        if mode == "missing":
+            readback.pop()
+        return "\n".join(map(json.dumps, readback))
+
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", model)
+    monkeypatch.setattr(stream_watch.stream_response, "call_api", verify)
+    item = stream_watch._run(seed, records, {}, tmp_path, None, query=query)
+    summary = item["network_review"]
+    assert summary["rechecked"] == (mode not in {"missing", "changed", "unavailable"})
+    assert summary["aligned"] == (mode == "aligned")
+    assert item["diagnosis"] == ("Brute_Force" if summary["rechecked"] else "insufficient_evidence")
+    assert not item.get("action") and not item.get("candidate")
+    assert item["disposition"]["status"] == "manual_only"
+    assert "member-" not in json.dumps(summary)
+    assert all(key not in json.dumps(summary) for key in outside)
 
 
 def test_dns_evidence_reconstructs_window_with_repeated_tail():

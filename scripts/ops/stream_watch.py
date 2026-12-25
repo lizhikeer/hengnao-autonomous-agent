@@ -88,9 +88,16 @@ def prior_failures(query, current):
     if len(rows) > 10000:
         return []
     known = {r["log_id"] for r in current}
-    return [r for r in rows if r["log_id"] not in known and (r["asset_id"], r["src_ip"]) in subjects
-            and ((r.get("action_or_method") == "login_failure" and r.get("log_source") == "auth_log")
-                 or (r.get("log_source") == "zeek_conn" and r.get("dest_port") == 22))]
+    registry = stream_ingest.asset_registry()
+    destinations = {(registry[asset], src) for asset, src in subjects if asset in registry}
+    return [
+        r for r in rows if r["log_id"] not in known and (
+            ((r["asset_id"], r["src_ip"]) in subjects and r.get("action_or_method") == "login_failure"
+             and r.get("log_source") == "auth_log")
+            or (r.get("log_source") == "zeek_conn" and r.get("dest_port") == 22
+                and r["asset_id"] in registry and (r.get("dest_ip"), r["src_ip"]) in destinations)
+        )
+    ]
 
 
 def prior_uploads(query, current):
@@ -302,6 +309,13 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 "该资产出现异常活动。请按证据编号核对访问、认证、网络日志与授权。"
                 "公网地址已按网段脱敏，同网段记录未必来自同一主体。" + context
             )
+            # 本地先查触发记录前后的独立旁证。恒脑仍只查询收窄后的单一资产范围。
+            if auth_ids:
+                summary = stream_evidence.linked_authentication(
+                    seed, [*rows, *failures], stream_ingest.asset_registry(),
+                )
+                if summary:
+                    seed["network_support"] = summary
             stream_evidence.bind_scope(seed, rows + extra)
             stream_recheck.focus_audit(seed, rows + extra)
             yield seed, records + extra
@@ -440,6 +454,22 @@ def _supplement(seed, relevant, result, query):
         return []
 
 
+def _recheck_network(seed, query):
+    """按已存编号回读两端记录，原始字段、配对或资产台账变化时停留在未核实状态。"""
+    support = seed.get("network_support")
+    if not query or not support:
+        return False
+    try:
+        keys = support["references"]
+        rows = recent(query, references=set(keys))
+        if len(rows) != len(keys) or {r["log_id"] for r in rows} != set(keys):
+            return False
+        original = {**seed, "time_start": support["start"], "time_end": support["end"]}
+        return stream_evidence.linked_authentication(original, rows, stream_ingest.asset_registry()) == support
+    except (KeyError, OSError, TypeError, ValueError, RuntimeError):
+        return False
+
+
 def _evidence_gap(seed, result, known, valid):
     """只登记拒绝原因，不把未经核验的模型内容存入回执或案例。"""
     if result.get("case_id") != seed["case_id"]:
@@ -560,8 +590,11 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     pending = queued_review if not local else None
     if can_defer and not local and not early and pending is None:
         pending = _local_workers.submit(_review_while_waiting, done, started, directory, seed, records, attempt)
+    parallel_check = _local_workers.submit(_recheck_network, seed, query) if seed.get("network_support") else None
     try:
-        response = watch.post_to_hengnao({k: v for k, v in seed.items() if k != "request_prompt"}, config)
+        response = watch.post_to_hengnao({
+            k: v for k, v in seed.items() if k not in {"request_prompt", "network_support"}
+        }, config)
     finally:
         done.set()
     elapsed = round(time.monotonic() - started, 3)
@@ -613,6 +646,13 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 and stream_evidence.audit_fact(r) == "denied_completed"}
     if exercise:
         record["audit_exercise"] = True
+    link = None
+    if parallel_check:
+        link = stream_evidence.network_review(seed, relevant, result if verified else {},
+                                              rechecked=parallel_check.result())
+        record["network_review"] = link
+        if link.get("finding"):
+            record["diagnosis"] = link["finding"]
     if breaches:
         record["audit_violation_ids"] = sorted(breaches)
         record["diagnosis"] = "Path_Traversal_Privilege"
@@ -647,6 +687,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
         conflict, record["stage_review"] = stream_evidence.review(result, evidence, patrol=clear)
+        # 关联能帮助判断口令尝试，不能让未登记在本案下的连接成为处置或自动学习的依据。
+        if link and conflict in {None, "unconfirmed_auth_pattern", "unverified_chain"}:
+            conflict = "network_review_only" if link["aligned"] else "network_pending"
         exercise = exercise or any(stream_evidence.is_audit_exercise(r) for r in evidence)
         if exercise:
             record["audit_exercise"] = True
@@ -661,6 +704,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
+            if link and link.get("finding") and conflict in {"network_review_only", "network_pending"}:
+                record["diagnosis"] = link["finding"]
             if breaches:
                 record["diagnosis"] = "Path_Traversal_Privilege"
             if (conflict == "dns_peer_only" and local and local.get("verified")
