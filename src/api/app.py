@@ -602,6 +602,7 @@ def query_logs(req: QueryLogsRequest):
                 capture_asset=anchor.asset_id if anchor else None,
                 scope_asset=scope.asset if scope else None,
                 scope_source=scope.source if scope else None,
+                subject_only=bool(scope and scope.subject_only),
                 scope_host=host,
                 scope_end=scope.end if scope else None,
                 log_source=req.log_source,

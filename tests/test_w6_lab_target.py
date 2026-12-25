@@ -160,6 +160,28 @@ def test_healthz_probe_is_silent_and_returns_ok(tmp_path):
     assert len(access_log.read_text(encoding="utf-8").splitlines()) == 1
 
 
+@pytest.mark.parametrize(("marker", "expected"), [("same", 1), ("wrong", 0), ("missing", 0), ("guard", 0)])
+def test_same_second_requires_server_action_receipt(tmp_path, marker, expected):
+    import json
+
+    base = datetime(2026, 12, 17, 10, 0, 0, tzinfo=UTC)
+    rate = rx.evaluate_action("rate_limit", target_type="web", target_ip=RATE_ATTACKER,
+                              evidence_log_ids=EVIDENCE, case_id=CASE, now=base)
+    path = tmp_path / "access.log"
+    event = {"time_iso8601": base.isoformat(), "request": "GET /reports HTTP/1.1", "remote_addr": RATE_ATTACKER,
+             "status": 429, "asset_id": "web-prod-01", "action_id": rate["action_id"]}
+    if marker == "wrong":
+        event["action_id"] = "OTHER"
+    elif marker == "missing":
+        event.pop("action_id")
+    elif marker == "guard":
+        event["guard_id"] = "GUARD"
+    path.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    result = post_check.run_target_post_check(rate["action_id"], log_path=path, now=base + timedelta(seconds=1))
+    assert result["blocked_retries"] == expected
+    assert not result["passed"]  # 同秒拦截也不能替代正常访客的对照证据。
+
+
 def test_rate_limit_action_post_check_passes(tmp_path):
     base = datetime(2026, 12, 17, 10, 0, 0, tzinfo=timezone.utc)
     rate = rx.evaluate_action(

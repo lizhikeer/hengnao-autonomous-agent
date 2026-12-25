@@ -517,6 +517,9 @@ def post_to_hengnao(
             investigation_scope.bind(alert)
         except (OSError, sqlite3.Error, KeyError, TypeError, ValueError):
             return {"status": "failed", "error": "scope_unavailable"}
+    # 单来源约束在服务端强制执行，不作为模型可修改的输入。
+    if "subject_only" in alert:
+        alert = {k: v for k, v in alert.items() if k != "subject_only"}
     timestamp = str(int(time.time() * 1000))
     headers = {
         "appKey": config["app_key"],

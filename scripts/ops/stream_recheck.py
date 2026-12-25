@@ -49,6 +49,8 @@ def prepare(original, rows):
         ),
     }
     targets = {r.get("dest_ip") for r in scope}
+    if seed.get("subject_only"):
+        request["subject_only"] = True
     if any(stream_evidence.audit_fact(r) for r in scope):
         request["alert_summary"] += stream_evidence.AUDIT_PROMPT
     if len(targets) == 1 and None not in targets:
@@ -123,7 +125,9 @@ def _pending(db, now):
            AND json_extract(result,'$.approval_id') IS NULL AND json_extract(result,'$.action') IS NULL
            AND (json_extract(result,'$.platform_code')=-504 OR json_extract(result,'$.error')='TimeoutError'
                 OR (json_extract(result,'$.error')='invalid_evidence'
-                    AND json_extract(result,'$.out_of_scope_count')>0))
+                    AND (json_extract(result,'$.out_of_scope_count')>0 OR
+                         (json_extract(result,'$.input.patrol')=1 AND
+                          json_extract(result,'$.evidence_gap') IN ('missing_trigger','patrol_source_mismatch')))))
            AND NOT EXISTS (SELECT 1 FROM timeout_reviews t WHERE t.case_id=i.case_id)
            ORDER BY updated DESC LIMIT 20""", (now - 1800, now - 60),
     ).fetchall()

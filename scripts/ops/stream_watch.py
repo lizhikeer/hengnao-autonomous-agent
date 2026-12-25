@@ -413,10 +413,30 @@ def _supplement(seed, relevant, result, query):
         return [
             row for row in recent(query, references=missing)
             if row["log_id"] in missing and row["asset_id"] == seed["asset_id"] and row["src_ip"] == seed["src_ip"]
-            and start <= datetime.fromisoformat(row["timestamp"]) <= end
+            and start <= datetime.fromisoformat(row["timestamp"]) < end
         ]
     except (OSError, RuntimeError, ValueError, KeyError):
         return []
+
+
+def _evidence_gap(seed, result, known, valid):
+    """只登记拒绝原因，不把未经核验的模型内容存入回执或案例。"""
+    if result.get("case_id") != seed["case_id"]:
+        return "case_mismatch"
+    if result.get("victim_asset") != seed["asset_id"]:
+        return "asset_mismatch"
+    if len(set(known)) != len(known):
+        return "duplicate_snapshot"
+    ids = result.get("evidence_log_ids")
+    if not isinstance(ids, list) or not all(isinstance(key, str) for key in ids):
+        return "invalid_verdict"
+    if set(ids) - set(known):
+        return "outside_snapshot"
+    if not set(ids).intersection(seed["evidence_log_ids"]):
+        return "missing_trigger"
+    if seed.get("patrol") and result.get("attacker_ip") != seed["src_ip"]:
+        return "patrol_source_mismatch"
+    return None if valid else "invalid_verdict"
 
 
 def _read_only_review(seed, records):
@@ -541,19 +561,15 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     result = response.get("result", {})
     start, end = (datetime.fromisoformat(seed[key]) for key in ("time_start", "time_end"))
     relevant = [
-        r for r in records if start <= datetime.fromisoformat(r["timestamp"]) <= end
+        r for r in records if start <= datetime.fromisoformat(r["timestamp"]) < end
         and (not seed.get("patrol") or r["src_ip"] == seed["src_ip"])
     ]
     supplemental = _supplement(seed, relevant, result, query)
     relevant.extend(supplemental)
     known = [r["log_id"] for r in relevant]
     check = verify_triage(result, evidence_log_ids=known, case_id=case)
-    in_scope = (
-        response.get("status") == "sent" and check.ok and result["victim_asset"] == seed["asset_id"]
-        and len(set(known)) == len(known)
-        and bool(set(result["evidence_log_ids"]) & set(seed["evidence_log_ids"]))
-        and (not seed.get("patrol") or result["attacker_ip"] == seed["src_ip"])
-    )
+    gap = _evidence_gap(seed, result, known, check.ok) if response.get("status") == "sent" else None
+    in_scope = response.get("status") == "sent" and gap is None
     verified = in_scope and stream_response.call_api(
         "verify_results", {"case_id": case, "results": result}
     ).get("verified") is True
@@ -566,6 +582,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         "result": result if verified else None, "registry_verified": verified,
         "supplemental_ids": [r["log_id"] for r in supplemental] if verified else [],
         "error": None if verified else response.get("error", "unregistered" if in_scope else "invalid_evidence"),
+        "evidence_gap": gap,
         "out_of_scope_count": len(set(result.get("evidence_log_ids", [])) - set(known)),
     }
     # 仅依赖服务端已验签且属于本次触发范围的事务。即使模型超时或未引用，也保留独立告警。

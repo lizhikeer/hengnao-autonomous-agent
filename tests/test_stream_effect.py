@@ -30,7 +30,7 @@ def record():
         "case_id": CASE, "registry_verified": True,
         "input": {"asset_id": ASSET, "src_ip": SOURCE, "time_start": stamp(-2100),
                   "evidence_log_ids": [f"LOG-20261222-{i:04}" for i in range(5)]},
-        "disposition": {"action_id": "A1", "status": "revoked", "target": SOURCE,
+        "disposition": {"action_id": "A1", "status": "revoked", "target": SOURCE, "asset_id": ASSET,
                         "action": "rate_limit", "executed_at": stamp(-1800), "expires_at": stamp(0),
                         "post_check": {"passed": True, "recovery": {"state": "restored", "ended_at": stamp(0)}}},
     }
@@ -43,6 +43,7 @@ def rows():
         "src_ip": CONTROL if i in (6, 8) else SOURCE, "dest_ip": HOST, "action_or_method": "GET",
         "uri_or_target": f"/fictional/page-{i}" if i < 5 else "/",
         "status_code": 404 if i < 5 else 429 if i == 5 else 200,
+        "payload_summary": "action_id=A1" if i == 5 else None,
     } for i in range(9)]
 
 
@@ -78,6 +79,7 @@ def test_read_only_effect_review(monkeypatch, scenario):
     logs = rows()
     if scenario == "inconsistent":
         logs[5]["status_code"] = 200
+        logs[5]["payload_summary"] = None
     wire(monkeypatch, logs, label="EFFECT_ADJUST" if scenario == "adjust" else "EFFECT_OK",
          registered=scenario != "unregistered", skip=scenario == "omitted")
     result = effect.review(record(), CONTROL, {})
@@ -91,6 +93,49 @@ def test_incomplete_controls_do_not_call_model(monkeypatch):
     with pytest.raises(ValueError, match="缺少"):
         effect.review(record(), CONTROL, {})
     assert not calls
+
+
+def test_other_paths_use_the_same_action_and_visitor_pair(monkeypatch):
+    logs = rows()
+    for row in logs[5:]:
+        row["uri_or_target"] = "/orders/summary"
+    logs[5]["timestamp"] = stamp(-1800)
+    wire(monkeypatch, logs)
+    seed, effective, _ = effect.prepare(record(), CONTROL)
+    assert effective and len(seed["evidence_log_ids"]) == 9
+    assert "/orders/summary" not in seed["alert_summary"] and "首页" not in seed["alert_summary"]
+
+
+@pytest.mark.parametrize(("index", "changed"), [
+    (5, {"payload_summary": None}), (5, {"payload_summary": "action_id=OTHER"}),
+    (5, {"payload_summary": "guard=query;id=OTHER"}), (6, {"timestamp": stamp(-1800)}),
+    (7, {"timestamp": stamp(0)}), (7, {"uri_or_target": "/other"}),
+    (8, {"dest_ip": "192.0.2.3"}), (8, {"action_or_method": "POST"}),
+])
+def test_incomplete_or_unrelated_pairs_skip_model(monkeypatch, index, changed):
+    logs = rows()
+    logs[index].update(changed)
+    calls = wire(monkeypatch, logs)
+    with pytest.raises(effect.EffectGap):
+        effect.review(record(), CONTROL, {})
+    assert not calls
+
+
+def test_adverse_response_cannot_be_hidden_by_later_success(monkeypatch):
+    logs = rows()
+    logs.append({**logs[5], "timestamp": stamp(-25), "status_code": 200,
+                 "payload_summary": None, "log_id": "LOG-20261222-9987"})
+    wire(monkeypatch, logs[::-1])
+    seed, passed, _ = effect.prepare(record(), CONTROL)
+    assert not passed and logs[-1]["log_id"] in seed["evidence_log_ids"]
+
+
+def test_other_asset_in_receipt_skips_queries(monkeypatch):
+    item = record()
+    item["disposition"]["asset_id"] = "other"
+    monkeypatch.setattr(effect.stream_response, "call_api", lambda *_: pytest.fail("不应查询"))
+    with pytest.raises(effect.EffectGap, match="资产"):
+        effect.prepare(item, CONTROL)
 
 
 def test_restart_does_not_resubmit_or_mutate_pending_case(tmp_path, monkeypatch):

@@ -153,3 +153,16 @@ def test_refresh_only_original_ids_before_claim(incident, tmp_path, monkeypatch,
 def test_review_rejects_exclusive_end_boundary(incident):
     event, log = incident
     assert recheck.prepare(event, [{**log, "timestamp": event["input"]["time_end"]}]) is None
+
+
+@pytest.mark.parametrize(("gap", "patrol", "eligible"), [
+    ("missing_trigger", True, True), ("patrol_source_mismatch", True, True),
+    ("missing_trigger", False, False), ("case_mismatch", True, False), ("duplicate_snapshot", True, False),
+])
+def test_read_only_retry_requires_recoverable_patrol_gap(incident, tmp_path, gap, patrol, eligible):
+    event, _ = incident
+    event.update(error="invalid_evidence", evidence_gap=gap, platform_code=None, out_of_scope_count=0)
+    event["input"]["patrol"] = patrol
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET updated=?, result=?", (time.time() - 65, json.dumps(event)))
+        assert bool(recheck._pending(db, time.time())) is eligible

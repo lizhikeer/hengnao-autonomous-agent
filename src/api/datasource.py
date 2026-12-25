@@ -87,6 +87,7 @@ class LogQuery:
     capture_asset: Optional[str] = None
     scope_asset: str | None = None
     scope_source: str | None = None
+    subject_only: bool = False
     scope_host: str | None = None
     scope_end: datetime | None = None
 
@@ -485,6 +486,8 @@ class ClickHouseLogSource:
         if stream:
             where.extend(["startsWith(trace_id,'STREAM-')", "startsWith(source_file,'stream/')"])
         # 与恒脑证据复核节点相同，只返回本资产上关联来源或资产地址的记录。先过滤再排序分页。
+        if q.subject_only and not q.scope_asset:
+            raise ValueError("单来源抽查缺少登记范围")
         if q.scope_asset:
             if not (q.scope_source and q.scope_host and q.scope_end and q.start_time):
                 raise ValueError("调查边界不完整")
@@ -496,6 +499,9 @@ class ClickHouseLogSource:
             ])
             params["audit_prefix"] = '{"object_audit_v1":'
             params.update(scope_asset=q.scope_asset, scope_source=q.scope_source, scope_host=q.scope_host)
+            if q.subject_only:
+                # 模型可能反向查服务端发起的连接。取请求与已登记来源的交集，空结果不打断其余调查。
+                where.append("src_ip = {scope_source:String}")
         # 只提取归档摘要，避免把采集路径或日志原文交给模型。
         capture = "extract(source_file, '^stream/[a-f0-9]{64}/pcap/([a-f0-9]{64})$')"
         network = "log_source IN ('zeek_conn','zeek_http','zeek_dns')"

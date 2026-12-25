@@ -32,6 +32,22 @@ def _select(rows):
     return sorted(picked.values(), key=lambda r: (r["timestamp"], r["log_id"]))
 
 
+def bound_web_sample(seed, records):
+    """以最后一条已采集访问的下一秒为开区间端点，保留原有历史窗口。"""
+    if (not seed.get("patrol") or not records or seed.get("related_asset_count")
+            or any(r.get("log_source") != "nginx_access" or stream_evidence.audit_fact(r)
+                   or r.get("src_ip") != seed["src_ip"] or r.get("asset_id") != seed["asset_id"] for r in records)):
+        return
+    last = max(datetime.fromisoformat(r["timestamp"]) for r in records)
+    upper = last.replace(microsecond=0) + timedelta(seconds=1)
+    seed["time_end"] = min(datetime.fromisoformat(seed["time_end"]), upper).isoformat()
+    seed["subject_only"] = True
+    seed["alert_summary"] += (
+        "以给定样本为起点，首查使用 case_id、src_ip 和指定起止时间。至少引用一条已核对的样本编号，"
+        "attacker_ip 填本次核查的来源地址。没有更多证据时列明缺口，避免重复查询。"
+    )
+
+
 def schedule(directory, rows, excluded, *, now=None):
     """每轮最多抽查一个来源。重启后从调查台账读取上次时间，不重置调用预算。"""
     asset = os.getenv("SECLOG_STREAM_PATROL_ASSET", "").strip()
@@ -103,6 +119,7 @@ def schedule(directory, rows, excluded, *, now=None):
     if any(stream_evidence.audit_fact(row) for row in sample):
         seed["alert_summary"] += stream_evidence.AUDIT_PROMPT
     stream_evidence.bind_scope(seed, rows)
+    bound_web_sample(seed, groups[source])
     stream_recheck.focus_audit(seed, rows)
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,
                    job={"phase": "ready", "input": seed, "attempts": 0})

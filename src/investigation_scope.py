@@ -24,9 +24,12 @@ class Scope:
     source: str
     start: datetime
     end: datetime
+    subject_only: bool = False
 
     def contains(self, item, host):
         stamp = datetime.fromisoformat(item.timestamp)
+        if self.subject_only and item.src_ip != self.source:
+            return False
         # 同一网站可能同时处理多个账号的事务。其他来源的授权记录不得进入当前会话。
         if (getattr(item, "payload_summary", None) or "").startswith('{"object_audit_v1":') and item.src_ip != self.source:
             return False
@@ -45,6 +48,8 @@ def initialize(db):
     db.execute("CREATE TABLE IF NOT EXISTS scopes (case_id TEXT PRIMARY KEY, asset TEXT NOT NULL,"
                " source TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, created INTEGER NOT NULL)")
     db.execute("CREATE INDEX IF NOT EXISTS scope_age ON scopes(created)")
+    # 保留原表列数，兼容仍在运行的采集进程。只给单来源抽查附加约束。
+    db.execute("CREATE TABLE IF NOT EXISTS direct_queries (case_id TEXT PRIMARY KEY)")
 
 
 def bind(seed):
@@ -60,13 +65,19 @@ def bind(seed):
     if end <= start or not asset or asset == "unknown":
         raise ValueError("调查范围不完整")
     fields = (asset, source, start.isoformat(), end.isoformat())
+    direct = seed.get("subject_only") is True
     with _writer, closing(sqlite3.connect(path, timeout=3)) as db, db:
         initialize(db)
         now = int(time.time())
+        db.execute("DELETE FROM direct_queries WHERE case_id IN (SELECT case_id FROM scopes WHERE created < ?)",
+                   (now - 7 * 86400,))
         db.execute("DELETE FROM scopes WHERE created < ?", (now - 7 * 86400,))
-        db.execute("INSERT OR IGNORE INTO scopes VALUES (?,?,?,?,?,?)", (case, *fields, now))
+        added = db.execute("INSERT OR IGNORE INTO scopes VALUES (?,?,?,?,?,?)", (case, *fields, now)).rowcount
+        if added and direct:
+            db.execute("INSERT INTO direct_queries VALUES (?)", (case,))
         current = db.execute("SELECT asset,source,start,end FROM scopes WHERE case_id=?", (case,)).fetchone()
-        if current != fields:
+        bound = db.execute("SELECT 1 FROM direct_queries WHERE case_id=?", (case,)).fetchone()
+        if current != fields or bool(bound) != direct:
             raise ValueError("调查编号已经绑定其他范围")
 
 
@@ -77,10 +88,13 @@ def lookup(case):
     if not path or not case or not case.startswith("INV-"):
         return None
     with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
-        row = db.execute("SELECT asset,source,start,end FROM scopes WHERE case_id=?", (case,)).fetchone()
+        row = db.execute(
+            """SELECT asset,source,start,end,d.case_id IS NOT NULL
+               FROM scopes s LEFT JOIN direct_queries d USING(case_id) WHERE s.case_id=?""", (case,)
+        ).fetchone()
     if not row:
         return None
-    return Scope(row[0], row[1], _utc(row[2]), _utc(row[3]))
+    return Scope(row[0], row[1], _utc(row[2]), _utc(row[3]), bool(row[4]))
 
 
 if __name__ == "__main__":

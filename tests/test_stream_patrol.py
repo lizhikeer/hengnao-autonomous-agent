@@ -47,6 +47,35 @@ def test_requires_explicit_asset_new_data_and_idle_queue(tmp_path, monkeypatch):
     assert active["case_id"] == "other"
 
 
+def test_site_patrol_keeps_history_and_excludes_later_arrivals(tmp_path):
+    last = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=20)
+    first = last - timedelta(minutes=2)
+    sample = [row(1, timestamp=last.isoformat()), row(2, timestamp=first.isoformat())]
+    patrol.schedule(tmp_path, sample, set())
+    seed = json.loads(queue.active(tmp_path)[0]["result"])["input"]
+    assert datetime.fromisoformat(seed["time_start"]) == first - timedelta(minutes=15)
+    assert seed["subject_only"] is True
+    assert datetime.fromisoformat(seed["time_end"]) == last + timedelta(seconds=1)
+    subsequent = row(3, timestamp=seed["time_end"])
+    verdict = {"evidence_log_ids": [subsequent["log_id"]]}
+    assert not stream_watch._supplement(seed, sample, verdict, lambda _: json.dumps(subsequent))
+
+
+@pytest.mark.parametrize(("change", "expected"), [
+    ({"evidence_log_ids": []}, "missing_trigger"),
+    ({"evidence_log_ids": ["outside"]}, "outside_snapshot"),
+    ({"attacker_ip": "192.0.2.8"}, "patrol_source_mismatch"),
+    ({"victim_asset": "other"}, "asset_mismatch"),
+    ({"case_id": "other"}, "case_mismatch"),
+])
+def test_patrol_gap_does_not_retain_unverified_response(change, expected):
+    seed = {"patrol": True, "src_ip": "192.0.2.1", "asset_id": ASSET, "case_id": "original",
+            "evidence_log_ids": ["anchor"]}
+    result = {"attacker_ip": seed["src_ip"], "victim_asset": ASSET, "case_id": seed["case_id"],
+              "evidence_log_ids": ["anchor"], **change}
+    assert stream_watch._evidence_gap(seed, result, ["anchor"], True) == expected
+
+
 def test_selects_multiple_log_sources_without_exporting_raw_values(tmp_path):
     rows = [row(i, raw_log="sensitive", user="account", attack_stage_hint="truth") for i in range(1, 19)]
     rows += [row(19, log_source="zeek_http"), row(20, "127.0.0.6", status_code=404)]
@@ -54,6 +83,7 @@ def test_selects_multiple_log_sources_without_exporting_raw_values(tmp_path):
     job, = queue.active(tmp_path)
     seed = json.loads(job["result"])["input"]
     assert seed["patrol"] and seed["run_mode"] == "evaluation"
+    assert "subject_only" not in seed
     assert len(seed["evidence_log_ids"]) == 12 and rows[-2]["log_id"] in seed["evidence_log_ids"]
     assert rows[-1]["log_id"] not in seed["evidence_log_ids"]
     assert not any(value in job["result"] for value in ("sensitive", "truth", "account"))

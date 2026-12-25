@@ -140,7 +140,11 @@ def run_target_post_check(
     for row in records:
         stamp = _parse_ts(row.get("timestamp"))
         # 到期后的 200 属于恢复证据，不能算作处置期间绕过。
-        if stamp is None or stamp <= executed_at or stamp >= end or stamp > moment:
+        if stamp is None or stamp < executed_at or stamp >= end or stamp > moment:
+            continue
+        # 同秒的其他访问可能早于执行。仅接纳靶机为本次动作写入的同源回执。
+        if stamp == executed_at and (row.get("action_id") != action_id or row.get("src_ip") != target
+                                     or row.get("guard_id")):
             continue
         recent.append(row)
 

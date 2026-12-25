@@ -126,6 +126,27 @@ def test_replay_does_not_read_live_scope_database(source, monkeypatch, tmp_path)
     assert scope.lookup(other["case_id"]) is None
 
 
+def test_direct_patrol_filters_destination_queries_and_rechecks_returned_rows(client, source):
+    case = "INV-STREAM-" + "5" * 18
+    s = {**SEED, "case_id": case, "subject_only": True}
+    scope.bind(s)
+    assert scope.lookup(case).subject_only
+    with pytest.raises(ValueError, match="绑定"):
+        scope.bind({**s, "subject_only": False})
+    args = {"case_id": case, "dest_ip": ROW["dest_ip"]}
+    result = client.post("/tools/query_logs", json=args)
+    query = source[1].call_args.args[0]
+    assert result.status_code == 200 and query.scope_source == SEED["src_ip"] and query.subject_only
+    source[0].clear()
+    empty = client.post("/tools/query_logs", json={**args, "src_ip": "192.0.2.81"})
+    assert empty.status_code == 200 and empty.json()["items"] == []
+    query = source[1].call_args.args[0]
+    assert query.subject_only and query.scope_source == SEED["src_ip"] and query.src_ip == "192.0.2.81"
+    source[0].append({**ROW, "src_ip": "192.0.2.81", "log_id": "LOG-20261222-1109"})
+    assert client.post("/tools/query_logs", json=args).status_code == 503
+    assert app.registry.known_log_ids(case_id=case) == {ROW["log_id"]}
+
+
 def test_foreign_audit_in_same_asset_is_rejected(client, source):
     source[0].append({**ROW, "log_source": "nginx_access", "log_id": "LOG-20261222-1103",
                       "src_ip": "192.0.2.77", "payload_summary": '{"object_audit_v1":{}}'})
@@ -134,14 +155,15 @@ def test_foreign_audit_in_same_asset_is_rejected(client, source):
     assert not app.registry.known_log_ids(case_id=SEED["case_id"])
 
 
-def test_scope_sql_is_bound_before_limit(source, monkeypatch):
+@pytest.mark.parametrize("direct", [True, False])
+def test_scope_sql_is_bound_before_limit(source, monkeypatch, direct):
     backend = datasource.ClickHouseLogSource()
     db = Mock()
     monkeypatch.setattr(backend, "_connect", lambda: db)
     db.query.return_value.named_results.return_value = []
     db.query.return_value.first_row = (0,)
     s = scope.lookup(SEED["case_id"])
-    backend.query(datasource.LogQuery(case_id=SEED["case_id"], start_time=s.start, end_time=s.end,
+    backend.query(datasource.LogQuery(case_id=SEED["case_id"], start_time=s.start, end_time=s.end, subject_only=direct,
                                        scope_asset=s.asset, scope_source=s.source, scope_host=ROW["dest_ip"], scope_end=s.end))
     assert db.query.call_count == 2
     for call in db.query.call_args_list:
@@ -149,6 +171,7 @@ def test_scope_sql_is_bound_before_limit(source, monkeypatch):
         assert "asset_id = {scope_asset:String}" in statement and "timestamp < {scope_end:" in statement
         assert "src_ip = {scope_source:String}" in statement and "dest_ip = {scope_host:String}" in statement
         assert "{audit_prefix:String}" in statement
+        assert (" AND src_ip = {scope_source:String}" in statement) == direct
         assert call.kwargs["parameters"]["audit_prefix"] == '{"object_audit_v1":'
         assert s.source not in statement and s.asset not in statement
         assert call.kwargs["parameters"]["scope_source"] == s.source
