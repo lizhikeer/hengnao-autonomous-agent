@@ -26,7 +26,8 @@ import ipaddress
 import json
 import re
 import statistics
-from collections import Counter, defaultdict
+from bisect import bisect_left, bisect_right
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
@@ -246,6 +247,152 @@ def _matched_failures(entries, seconds, minimum, accounts=0):
     users = sorted({r["user"] for item in entries[left:right + 1] for r in item["logs"] if r.get("user")})
     span = int((entries[right]["stamp"] - entries[left]["stamp"]).total_seconds())
     return {"attempts": count, "window_seconds": span, "users": users}, matched
+
+
+def network_probes(rows):
+    """同源到同一目标的短时多端口失败连接。成功连接、重复重试不计入。"""
+    groups = defaultdict(OrderedDict)
+    for row in sorted(rows, key=lambda r: r.get("timestamp") or ""):
+        if row.get("log_source") != "zeek_conn" or not row.get("src_ip") or not row.get("dest_ip"):
+            continue
+        fields = dict(p.split("=", 1) for p in (row.get("payload_summary") or "").split(";") if "=" in p)
+        port = row.get("dest_port")
+        if fields.get("conn_state") not in {"S0", "REJ", "RSTOS0"} or not isinstance(port, int) or not 0 < port < 65536:
+            continue
+        stamp = parse_ts(row.get("timestamp"))
+        if not stamp or not row.get("log_id"):
+            continue
+        recent = groups[row["asset_id"], row["src_ip"], row["dest_ip"]]
+        while recent and stamp - next(iter(recent.values()))[0] > timedelta(minutes=1):
+            recent.popitem(last=False)
+        crossed = len(recent) == 3 and port not in recent
+        recent[port] = stamp, row["log_id"]
+        recent.move_to_end(port)
+        if crossed:
+            yield {
+                "src_ip": row["src_ip"], "attack_type": "Port_Probe",
+                "related_event_ids": [key for _, key in recent.values()],
+                "rule_hits": ["同一目标多个端口连接失败"], "risk_level": "medium",
+            }
+
+
+def authentication_trails(logs, registry):
+    """按网络端点、时间和台账匹配认证失败。连接只作旁证，认证结果以服务端记录为准。"""
+    by_id = {r["log_id"]: r for r in logs if r.get("log_id")}
+    if len(by_id) != len(logs) or not registry:
+        return []
+    flows, failures, probes = defaultdict(list), defaultdict(list), defaultdict(list)
+    for row in by_id.values():
+        kind = row.get("log_source")
+        if kind not in {"auth_log", "zeek_conn"}:
+            continue
+        source, dest = row.get("src_ip"), row.get("dest_ip")
+        local, remote = row.get("src_port"), row.get("dest_port")
+        if kind == "auth_log" and not remote and row.get("uri_or_target") == "sshd":
+            # 标准 sshd 文本只给出客户端端口，仅允许与明确到达 22 端口的连接核对。
+            remote = 22
+        stamp = parse_ts(row.get("timestamp"))
+        if not stamp or not source or not dest or not all(type(p) is int and 0 < p < 65536 for p in (local, remote)):
+            continue
+        try:
+            ip = ipaddress.ip_address(source)
+        except ValueError:
+            continue
+        if ip.is_unspecified or ip.is_multicast or ip.is_loopback or ip.is_link_local:
+            continue
+        if ip.is_global and ip == ipaddress.ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address:
+            continue
+        if kind == "zeek_conn":
+            if (str(row.get("action_or_method") or "").lower() == "tcp"
+                    and row.get("asset_id") not in (None, "", "unknown")
+                    and _conn_state(row) in {"S0", "SF", "S1", "S2", "S3", "RSTO", "RSTR"}):
+                flows[source, dest, local, remote].append((stamp, row["log_id"]))
+        elif row.get("action_or_method") == "login_failure" and row.get("user"):
+            asset = row.get("asset_id")
+            host = registry.get(asset)
+            if host and asset and asset != "unknown" and host != source and dest in (host, asset):
+                failures[asset, source, host, remote].append((stamp, row["log_id"], local, row["user"]))
+    for group in network_probes(by_id.values()):
+        ids = group["related_event_ids"]
+        observations = [by_id[k] for k in ids]
+        if not all(str(r.get("action_or_method")).lower() == "tcp" for r in observations):
+            continue
+        end = max(parse_ts(r["timestamp"]) for r in observations)
+        for r in observations:
+            probes[r["src_ip"], r["dest_ip"], r["dest_port"]].append((end, ids))
+    for sequence in flows.values():
+        sequence.sort()
+    trails = []
+    for (asset, source, host, service), entries in failures.items():
+        paired, used = [], set()
+        for stamp, key, port, user in sorted(entries):
+            # 一条连接不能同时为多个账号背书。多个候选连接无法区分时保留待查。
+            candidates = flows.get((source, host, port, service), ())
+            left = bisect_left(candidates, stamp - timedelta(seconds=10), key=lambda row: row[0])
+            right = bisect_right(candidates, stamp, key=lambda row: row[0])
+            if right - left != 1 or candidates[left][1] in used:
+                continue
+            start, flow = candidates[left]
+            used.add(flow)
+            paired.append((stamp, key, user, start, flow))
+        if len(paired) < 3:
+            continue
+        # 先找探测后紧接着出现的多账号失败，再看一天内分散出现的多账号尝试。
+        burst = None
+        for end, ids in sorted(probes.get((source, host, service), ()), reverse=True):
+            lo = bisect_right(paired, end, key=lambda row: row[0])
+            hi = bisect_right(paired, end + timedelta(minutes=5), key=lambda row: row[0])
+            after = [p for p in paired[lo:hi] if end < p[3]]
+            if len({p[2] for p in after}) >= 3:
+                burst = (after, ids)
+                break
+        if burst:
+            selected, probe_ids = burst
+        else:
+            selected = [p for p in paired if paired[-1][0] - p[0] <= timedelta(hours=24)]
+            if len({p[2] for p in selected}) < 6:
+                continue
+            probe_ids = []
+        # 后续成功记录只说明同源活动。账号可能不同，不能由此声称口令猜中。
+        last = selected[-1][0]
+        ports = {service, *(by_id[k]["dest_port"] for k in probe_ids)}
+        later = []
+        for key, row in by_id.items():
+            if row.get("src_ip") != source or row.get("dest_port") not in ports:
+                continue
+            stamp = parse_ts(row.get("timestamp"))
+            if not stamp or not last < stamp <= last + timedelta(minutes=15):
+                continue
+            login = (row.get("log_source") == "auth_log" and row.get("asset_id") == asset
+                     and row.get("dest_ip") in {host, asset} and row.get("action_or_method") == "login_success")
+            connected = (row.get("log_source") == "zeek_conn" and row.get("dest_ip") == host
+                         and _conn_state(row) == "SF")
+            if login or connected:
+                later.append((stamp, key))
+        trails.append({
+            "asset": asset, "source": source, "port": service, "users": len({p[2] for p in selected}),
+            "probe_ids": probe_ids, "failure_ids": [p[1] for p in selected], "flow_ids": [p[4] for p in selected],
+            "followup_ids": [key for _, key in sorted(later)[:12]],
+        })
+    return trails
+
+
+def unsupported_multi_user_failures(auth, trails):
+    """多个账号各自少量输错只触发调查。缺少其他来源、成功登录或同账号密集失败时保留疑点。"""
+    linked = {key for trail in trails for key in trail["failure_ids"]}
+    matched = set(auth.evidence_ids)
+    groups = defaultdict(list)
+    for row in auth.failure_logs:
+        if row.get("log_id") in matched:
+            groups[row.get("asset_id"), row.get("src_ip")].append(row)
+    insufficient = set()
+    for subject, rows in groups.items():
+        users = Counter(r.get("user") for r in rows if r.get("user"))
+        if (len(users) >= 3 and max(users.values()) < 5
+                and all(r.get("log_source") == "auth_log" and r["log_id"] not in linked for r in rows)
+                and not any((r.get("asset_id"), r.get("src_ip")) == subject for r in auth.success_logs)):
+            insufficient.update(r["log_id"] for r in rows)
+    return insufficient
 
 
 def assess_authentication(logs: list[dict[str, Any]]) -> AuthAssessment:
@@ -608,7 +755,8 @@ def dns_channels(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         findings.append({
             "dest_ip": key[2], "interval": interval, "distinct": len(distinct), "connections": len(flows),
-            "query_ids": [r["log_id"] for _, r in distinct], "flow_ids": [r["log_id"] for r in flows],
+            # 重复查询不增加独立标签数，但可能界定最后一个会话的结束时间。复核须能重建原观察窗。
+            "query_ids": [r["log_id"] for _, _, r in observations], "flow_ids": [r["log_id"] for r in flows],
         })
     return findings
 

@@ -79,7 +79,8 @@ def prior_failures(query, current):
         "SELECT * EXCEPT(ingest_time,source_file,raw_log,user_name,timestamp),user_name AS user,"
         "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
         "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
-        "AND log_source='auth_log' AND action_or_method='login_failure' AND src_ip!='' AND user_name!='' "
+        "AND src_ip!='' AND ((log_source='auth_log' AND action_or_method='login_failure' AND user_name!='') "
+        "OR (log_source='zeek_conn' AND lower(action_or_method)='tcp' AND dest_port=22)) "
         "AND ingest_time < now() - INTERVAL 30 MINUTE AND facts.timestamp >= now() - INTERVAL 25 HOUR "
         "ORDER BY facts.timestamp DESC LIMIT 10001 FORMAT JSONEachRow"
     )
@@ -88,7 +89,8 @@ def prior_failures(query, current):
         return []
     known = {r["log_id"] for r in current}
     return [r for r in rows if r["log_id"] not in known and (r["asset_id"], r["src_ip"]) in subjects
-            and r.get("action_or_method") == "login_failure" and r.get("log_source") == "auth_log"]
+            and ((r.get("action_or_method") == "login_failure" and r.get("log_source") == "auth_log")
+                 or (r.get("log_source") == "zeek_conn" and r.get("dest_port") == 22))]
 
 
 def prior_uploads(query, current):
@@ -173,8 +175,21 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 "related_event_ids": [upload["log_id"], visit["log_id"]],
                 "rule_hits": ["上传后访问同名脚本"], "risk_level": "medium",
             })
-        for clue in stream_evidence.authentication_leads(records, previous):
+        auth_clues = list(stream_evidence.authentication_leads(records, previous))
+        for clue in auth_clues:
             groups[clue["src_ip"]].append(clue)
+        if auth_clues:
+            # 仅合并本资产的证据，不能把另一台主机上看到的连接当作本案的处置授权。
+            current = {r["log_id"] for r in records}
+            for trail in stream_evidence.authentication_trails(records + previous, stream_ingest.asset_registry()):
+                if not current.intersection(trail["failure_ids"]):
+                    continue
+                groups[trail["source"]].append({
+                    "src_ip": trail["source"], "attack_type": "Paired_Authentication",
+                    "related_event_ids": trail["failure_ids"] + trail["flow_ids"] + trail["probe_ids"],
+                    "users": trail["users"], "pairs": len(trail["failure_ids"]),
+                    "rule_hits": ["多个账号失败可与同一服务连接逐条匹配"], "risk_level": "high",
+                })
         for clue in stream_evidence.dns_leads(records):
             groups[clue["src_ip"]].append(clue)
         for clue in stream_evidence.network_probes(records):
@@ -196,7 +211,7 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             related = [r for r in records if r["src_ip"] == source]
             if not related:
                 continue
-            auth_ids = {key for clue in clues if clue.get("attack_type") == "Multiple_Account_Failures"
+            auth_ids = {key for clue in clues if clue.get("attack_type") in {"Multiple_Account_Failures", "Paired_Authentication"}
                         for key in clue["related_event_ids"]}
             extra = [r for r in previous if r["log_id"] in auth_ids and r.get("src_ip") == source]
             upload_ids = {key for clue in clues if clue.get("attack_type") == "Upload_Access"
@@ -228,6 +243,12 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 if attempts:
                     ids = sorted(set(ids) | {r["log_id"] for r in attempts})
                     context += "请按账号、来源和事件时间核对认证失败、后续成功及会话活动，排除正常重试。"
+            for item in clues:
+                if item["attack_type"] == "Paired_Authentication":
+                    context += (
+                        f"本资产有{item['pairs']}条认证失败与连接端点、端口和时间匹配，涉及{item['users']}个账号。"
+                        "按编号复核，连接状态不能证明登录成功。"
+                    )
             if any(clue["attack_type"] == "Scanning_Probe" for clue in clues):
                 end = max(datetime.fromisoformat(r["timestamp"]) for r in related if r["log_id"] in ids)
                 misses = [

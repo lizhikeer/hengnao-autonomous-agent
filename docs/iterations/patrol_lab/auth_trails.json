@@ -1,0 +1,173 @@
+{
+  "at": "2026-12-25T05:32:11.849937+00:00",
+  "source": "local investigator, dataset_replay; NAS hybrid knowledge search",
+  "detector": "local",
+  "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+  "base": "3ba2942",
+  "hybrid": {
+    "before": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 13,
+        "false_positive": 0,
+        "abstained": 6,
+        "diagnosed": 12,
+        "exact_chain": 3,
+        "action_matches": 12,
+        "review_conflicts": 5,
+        "key_hits": 66,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 3,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 3,
+        "exact_chain": 2,
+        "action_matches": 2,
+        "review_conflicts": 2,
+        "key_hits": 15,
+        "key_total": 26
+      }
+    },
+    "after": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 4,
+        "action_matches": 14,
+        "review_conflicts": 4,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "previous_queries": {
+      "queries": 30,
+      "hits": 30
+    },
+    "current_queries": {
+      "queries": 30,
+      "hits": 30
+    }
+  },
+  "same_as_offline": {
+    "before": false,
+    "after": true,
+    "difference": "Original case 18 had 1 key citation with hybrid retrieval, 3 with offline retrieval. Attack totals unchanged."
+  },
+  "before": {
+    "total": 30,
+    "attacks": 20,
+    "detected": 16,
+    "abstained": 11,
+    "diagnosed": 15,
+    "exact_chain": 5,
+    "action_matches": 14,
+    "review_conflicts": 7,
+    "key_hits": 81,
+    "key_total": 98,
+    "false_positive": 0
+  },
+  "after": {
+    "total": 30,
+    "attacks": 20,
+    "detected": 19,
+    "abstained": 8,
+    "diagnosed": 19,
+    "exact_chain": 7,
+    "action_matches": 17,
+    "review_conflicts": 5,
+    "key_hits": 96,
+    "key_total": 98,
+    "false_positive": 0
+  },
+  "results": [
+    {"scene":"CHAIN-CASE-01","split":"dev","expected":"SQL_Injection_After_Brute_Force","diagnosis":"SQL_Injection_After_Brute_Force_After_Scan","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":6,"key_total":6,"review_conflict":null},
+    {"scene":"CHAIN-CASE-02","split":"dev","expected":"Webshell_Upload_And_C2_Callback","diagnosis":"C2_Exfiltration_After_Malicious_Upload","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":6,"key_total":6,"review_conflict":"unconfirmed_remote_endpoint"},
+    {"scene":"CHAIN-CASE-03","split":"dev","expected":"Normal_Maintenance_Operation","diagnosis":"none","label":"TN","asset":true,"source":true,"action":"none","action_match":true,"key_hits":5,"key_total":5,"review_conflict":null},
+    {"scene":"CHAIN-CASE-04","split":"dev","expected":"Stored_XSS_Session_Hijacking","diagnosis":"XSS","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":6,"key_total":6,"review_conflict":null},
+    {"scene":"CHAIN-CASE-05","split":"dev","expected":"Path_Traversal_And_IDOR","diagnosis":"Path_Traversal_Privilege","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":5,"key_total":5,"review_conflict":null},
+    {"scene":"CHAIN-CASE-06","split":"dev","expected":"SSH_Brute_Force_Then_Compromise","diagnosis":"Brute_Force","label":"TP","asset":true,"source":true,"action":"block_ip_short_term","action_match":true,"key_hits":5,"key_total":5,"review_conflict":null},
+    {"scene":"CHAIN-CASE-07","split":"dev","expected":"Vulnerability_Scanning_Attempt","diagnosis":"Scan","label":"TP","asset":true,"source":true,"action":"rate_limit","action_match":true,"key_hits":5,"key_total":5,"review_conflict":null},
+    {"scene":"CHAIN-CASE-08","split":"dev","expected":"C2_Beacon_And_Data_Exfiltration","diagnosis":"C2_Exfiltration","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":4,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-09","split":"dev","expected":"Authorized_Security_Scan","diagnosis":"none","label":"TN","asset":true,"source":true,"action":"none","action_match":true,"key_hits":5,"key_total":5,"review_conflict":null},
+    {"scene":"CHAIN-CASE-10","split":"dev","expected":"Normal_User_Login_Retry","diagnosis":"none","label":"TN","asset":true,"source":true,"action":"none","action_match":true,"key_hits":5,"key_total":5,"review_conflict":null},
+    {"scene":"CHAIN-CASE-11","split":"dev","expected":"Brute_Force","diagnosis":"Brute_Force","label":"TP","asset":true,"source":true,"action":"block_ip_short_term","action_match":true,"key_hits":6,"key_total":6,"review_conflict":"unconfirmed_auth_pattern"},
+    {"scene":"CHAIN-CASE-12","split":"dev","expected":"SQL_Injection_After_Scan","diagnosis":"SQL_Injection","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":4,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-13","split":"holdout_test","expected":"Brute_Force_After_Scan","diagnosis":"Brute_Force_After_Scan","label":"TP","asset":true,"source":true,"action":"none","action_match":false,"key_hits":7,"key_total":7,"review_conflict":"unconfirmed_auth_pattern"},
+    {"scene":"CHAIN-CASE-14","split":"holdout_test","expected":"Malicious_Upload_After_Scan","diagnosis":"Malicious_Upload","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":6,"key_total":6,"review_conflict":null},
+    {"scene":"CHAIN-CASE-15","split":"holdout_test","expected":"C2_Exfiltration","diagnosis":"C2_Exfiltration","label":"TP","asset":true,"source":true,"action":"none","action_match":false,"key_hits":5,"key_total":5,"review_conflict":null},
+    {"scene":"CHAIN-CASE-16","split":"holdout_test","expected":"SQL_Injection","diagnosis":"SQL_Injection","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":4,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-17","split":"holdout_test","expected":"Malicious_Upload_After_Scan","diagnosis":"Malicious_Upload","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":3,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-18","split":"holdout_test","expected":"none","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":true,"action":"none","action_match":true,"key_hits":4,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-19","split":"holdout_test","expected":"none","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":true,"action":"none","action_match":true,"key_hits":1,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-20","split":"holdout_test","expected":"insufficient_evidence","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":true,"action":"none","action_match":true,"key_hits":3,"key_total":3,"review_conflict":null},
+    {"scene":"CHAIN-CASE-21","split":"dev","expected":"Malicious_Upload_After_SQL_Injection_After_Brute_Force","diagnosis":"Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":5,"key_total":6,"review_conflict":"unverified_chain"},
+    {"scene":"CHAIN-CASE-22","split":"dev","expected":"Path_Traversal_Privilege_After_XSS","diagnosis":"Path_Traversal_Privilege_After_XSS","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":4,"key_total":4,"review_conflict":"object_permission_unknown"},
+    {"scene":"CHAIN-CASE-23","split":"dev","expected":"Path_Traversal_Privilege","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":true,"action":"none","action_match":false,"key_hits":4,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-24","split":"dev","expected":"Path_Traversal_Privilege_After_Scan","diagnosis":"Path_Traversal_Privilege","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":3,"key_total":3,"review_conflict":null},
+    {"scene":"CHAIN-CASE-25","split":"dev","expected":"Brute_Force","diagnosis":"Brute_Force","label":"TP","asset":true,"source":true,"action":"block_ip_short_term","action_match":true,"key_hits":4,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-26","split":"dev","expected":"none","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":true,"action":"none","action_match":true,"key_hits":2,"key_total":3,"review_conflict":null},
+    {"scene":"CHAIN-CASE-27","split":"dev","expected":"none","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":true,"action":"none","action_match":true,"key_hits":0,"key_total":3,"review_conflict":null},
+    {"scene":"CHAIN-CASE-28","split":"dev","expected":"none","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":false,"action":"none","action_match":true,"key_hits":1,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-29","split":"dev","expected":"Scan","diagnosis":"Scan","label":"TP","asset":true,"source":true,"action":"rate_limit","action_match":true,"key_hits":4,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-30","split":"dev","expected":"insufficient_evidence","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":true,"action":"none","action_match":true,"key_hits":3,"key_total":3,"review_conflict":null}
+  ],
+  "isolated_clickhouse": [
+    {
+      "logs": 12,
+      "diagnosis": "Brute_Force",
+      "proposal": "block_ip_short_term",
+      "manual": true,
+      "gap": null,
+      "historical": 10
+    },
+    {
+      "logs": 6,
+      "diagnosis": "insufficient_evidence",
+      "proposal": "none",
+      "manual": true,
+      "gap": null,
+      "historical": 10
+    }
+  ],
+  "submitted_actions": 0,
+  "independent_hengnao": [
+    {"scene":"CHAIN-CASE-11","session":"INV-78bc0ab1b5cd448f","verified":true,"error":null,"code":null,"citations":9,"source_match":true,"model":"insufficient_evidence","recommendation":"none","warning":null,"seconds":40.22},
+    {"scene":"CHAIN-CASE-14","session":"INV-b31ab31bded14b24","verified":true,"error":null,"code":null,"citations":9,"source_match":true,"model":"Malicious_Upload","recommendation":"block_ip_short_term","warning":null,"seconds":35.33},
+    {"scene":"CHAIN-CASE-30","session":"INV-2d552c6414624d14","verified":true,"error":null,"code":null,"citations":6,"source_match":true,"model":"insufficient_evidence","recommendation":"none","warning":null,"seconds":22.07}
+  ],
+  "model_calls_local_benchmark": 0,
+  "read_only_model_calls": 3,
+  "previous_changed_cases": [
+    {"scene":"CHAIN-CASE-11","split":"dev","expected":"Brute_Force","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":false,"source":true,"action":"none","action_match":false,"key_hits":1,"key_total":6,"review_conflict":null},
+    {"scene":"CHAIN-CASE-13","split":"holdout_test","expected":"Brute_Force_After_Scan","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":false,"source":true,"action":"none","action_match":false,"key_hits":3,"key_total":7,"review_conflict":null},
+    {"scene":"CHAIN-CASE-14","split":"holdout_test","expected":"Malicious_Upload_After_Scan","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":false,"action":"none","action_match":false,"key_hits":0,"key_total":6,"review_conflict":null},
+    {"scene":"CHAIN-CASE-15","split":"holdout_test","expected":"C2_Exfiltration","diagnosis":"C2_Exfiltration","label":"TP","asset":true,"source":true,"action":"none","action_match":false,"key_hits":5,"key_total":5,"review_conflict":"unverified_chain"},
+    {"scene":"CHAIN-CASE-17","split":"holdout_test","expected":"Malicious_Upload_After_Scan","diagnosis":"Path_Traversal_Privilege_After_Malicious_Upload","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":3,"key_total":4,"review_conflict":"unconfirmed_web_signal"},
+    {"scene":"CHAIN-CASE-18","split":"holdout_test","expected":"none","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":false,"action":"none","action_match":true,"key_hits":1,"key_total":4,"review_conflict":null},
+    {"scene":"CHAIN-CASE-24","split":"dev","expected":"Path_Traversal_Privilege_After_Scan","diagnosis":"Path_Traversal_Privilege_After_Scan","label":"TP","asset":true,"source":true,"action":"block_ip","action_match":true,"key_hits":3,"key_total":3,"review_conflict":"unverified_chain"},
+    {"scene":"CHAIN-CASE-29","split":"dev","expected":"Scan","diagnosis":"Scan","label":"TP","asset":true,"source":false,"action":"none","action_match":false,"key_hits":4,"key_total":4,"review_conflict":"unconfirmed_scan"},
+    {"scene":"CHAIN-CASE-30","split":"dev","expected":"insufficient_evidence","diagnosis":"insufficient_evidence","label":"ABSTAIN","asset":true,"source":false,"action":"none","action_match":true,"key_hits":0,"key_total":3,"review_conflict":null}
+  ]
+}

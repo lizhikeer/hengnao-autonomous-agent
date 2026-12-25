@@ -15,9 +15,12 @@ from urllib.parse import unquote_plus
 from src.ai_engine.behavior_rules import (
     assess_authentication,
     assess_outbound,
+    authentication_trails,
     detect_parameter_enumeration,
     dns_channels,
+    network_probes,
     parse_ts,
+    unsupported_multi_user_failures,
 )
 from src.web_signals import (
     SIGNAL_TYPES,
@@ -80,33 +83,6 @@ def bind_scope(seed, rows):
         "同一来源还出现在其他资产上，本案单独核查指定资产。" + focus
         + "只引用本资产的记录，核对授权与事件先后。缺少必要证据时说明局限，避免重复查询。"
     )
-
-
-def network_probes(rows):
-    """同源到同一目标的短时多端口失败连接。成功连接、重复重试不计入。"""
-    groups = defaultdict(OrderedDict)
-    for row in sorted(rows, key=lambda r: r.get("timestamp") or ""):
-        if row.get("log_source") != "zeek_conn" or not row.get("src_ip") or not row.get("dest_ip"):
-            continue
-        fields = dict(p.split("=", 1) for p in (row.get("payload_summary") or "").split(";") if "=" in p)
-        port = row.get("dest_port")
-        if fields.get("conn_state") not in {"S0", "REJ", "RSTOS0"} or not isinstance(port, int) or not 0 < port < 65536:
-            continue
-        stamp = parse_ts(row.get("timestamp"))
-        if not stamp or not row.get("log_id"):
-            continue
-        recent = groups[row["asset_id"], row["src_ip"], row["dest_ip"]]
-        while recent and stamp - next(iter(recent.values()))[0] > timedelta(minutes=1):
-            recent.popitem(last=False)
-        crossed = len(recent) == 3 and port not in recent
-        recent[port] = stamp, row["log_id"]
-        recent.move_to_end(port)
-        if crossed:
-            yield {
-                "src_ip": row["src_ip"], "attack_type": "Port_Probe",
-                "related_event_ids": [key for _, key in recent.values()],
-                "rule_hits": ["同一目标多个端口连接失败"], "risk_level": "medium",
-            }
 
 
 def link_signals(seed, rows, registry):
@@ -267,6 +243,19 @@ def _scan_refs(direct):
     return ids
 
 
+def _auth_support(rows):
+    from scripts.ops.stream_ingest import asset_registry
+
+    auth = assess_authentication(rows)
+    trails = authentication_trails(rows, asset_registry()) if auth.attempts >= 3 else []
+    unsupported = unsupported_multi_user_failures(auth, trails)
+    failures = set(auth.evidence_ids) - unsupported
+    for trail in trails:
+        failures.update(trail["failure_ids"])
+        failures.update(trail["flow_ids"])
+    return auth, failures
+
+
 def stage_review(verdict, rows):
     """对本案已核验的引用分段取证。只展示有直接依据的阶段，不把同一资产的不同访客串成一人。"""
     cited = set(verdict["evidence_log_ids"])
@@ -288,9 +277,9 @@ def stage_review(verdict, rows):
     add("Scan", _scan_refs(direct), "distinct_probes")
     audits = {r["log_id"]: fact for r in direct if (fact := audit_fact(r))}
     add("Path_Traversal_Privilege", [k for k, v in audits.items() if v == "denied_completed"], "denied_completed")
-    auth = assess_authentication(direct)
-    if auth.brute_force:
-        add("Brute_Force", auth.evidence_ids + [r["log_id"] for r in auth.success_logs],
+    auth, failures = _auth_support(direct)
+    if failures:
+        add("Brute_Force", list(failures) + [r["log_id"] for r in auth.success_logs],
             "login_after_failures" if auth.success_logs else "failed_logins")
     pairs = list(upload_pairs(web))
     batches = [
@@ -385,7 +374,7 @@ def conflict(verdict, rows):
                         return None
                     return "object_permission_unknown"
             return "unconfirmed_web_signal"
-    if final == "Brute_Force" and source not in assess_authentication(direct).brute_sources:
+    if final == "Brute_Force" and not _auth_support(direct)[1]:
         return "unconfirmed_auth_pattern"
     if final == "C2_Exfiltration":
         endpoints = [r for r in cited if r.get("dest_ip") == source
