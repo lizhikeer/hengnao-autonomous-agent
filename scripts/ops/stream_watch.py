@@ -465,9 +465,36 @@ def _recheck_network(seed, query):
         if len(rows) != len(keys) or {r["log_id"] for r in rows} != set(keys):
             return False
         original = {**seed, "time_start": support["start"], "time_end": support["end"]}
-        return stream_evidence.linked_authentication(original, rows, stream_ingest.asset_registry()) == support
+        if stream_evidence.linked_authentication(original, rows, stream_ingest.asset_registry()) != support:
+            return False
+        if os.getenv("SECLOG_SCOPE_DATABASE"):
+            from src import investigation_scope
+
+            try:
+                investigation_scope.bind(seed, verified_rows=rows)
+            except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+                # 本地核查已完成。登记失败时仅保留本地结果，平台无法使用未登记的证据。
+                print(seed["case_id"], "login_receipt_unavailable", flush=True)
+        return True
     except (KeyError, OSError, TypeError, ValueError, RuntimeError):
         return False
+
+
+def _review_login(result, check):
+    """在 NAS 复用恒脑候选节点，仅记录核验通过的只读结论，原始模型结果独立保留。"""
+    from design.hengnao_workflows.platform_nodes import v3_code_login_review
+
+    def verify(value):
+        return stream_response.call_api("verify_results", {"case_id": value["case_id"], "results": value})
+
+    try:
+        corrected = v3_code_login_review.review(result, verify=verify)
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+    if (corrected is result or corrected["attack_type"] != check["finding"]
+            or corrected["recommended_action"] != "none" or not corrected["requires_human_approval"]):
+        return None
+    return corrected
 
 
 def _evidence_gap(seed, result, known, valid):
@@ -653,6 +680,11 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         record["network_review"] = link
         if link.get("finding"):
             record["diagnosis"] = link["finding"]
+            if verified:
+                corrected = _review_login(result, link)
+                if corrected:
+                    record["login_review"] = corrected
+                    link["receipt_verified"] = True
     if breaches:
         record["audit_violation_ids"] = sorted(breaches)
         record["diagnosis"] = "Path_Traversal_Privilege"

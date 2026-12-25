@@ -41,6 +41,7 @@ class EvidenceRecord:
     web_miss: tuple[str, str] | None = None
     # None 为普通查询，True 为本案初始来源，False 为已绑定资产的其他上下文记录。
     scope_anchor: bool | None = None
+    failure_tag: str | None = None
 
 
 @dataclass
@@ -79,6 +80,7 @@ class EvidenceRegistry:
         captures: dict[str, str] | None = None,
         web_misses: dict[str, tuple[str, str]] | None = None,
         scope_anchors: set[str] | None = None,
+        failure_tags: dict[str, str] | None = None,
     ) -> int:
         """登记一次查询返回的证据编号，返回新登记条数。"""
         if not case_id or not case_id.strip() or case_id == UNSCOPED_BUCKET:
@@ -110,6 +112,7 @@ class EvidenceRegistry:
                     capture_id=(captures or {}).get(log_id),
                     web_miss=(web_misses or {}).get(log_id),
                     scope_anchor=log_id in scope_anchors if scope_anchors is not None else None,
+                    failure_tag=(failure_tags or {}).get(log_id),
                 )
                 self._registered_ids.add(log_id)
                 added += 1

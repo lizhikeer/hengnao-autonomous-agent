@@ -147,6 +147,7 @@ services:
       OMP_NUM_THREADS: "2"
     volumes:
       - ../scripts:/app/scripts:ro
+      - ../design/hengnao_workflows/platform_nodes/v3_code_login_review.py:/app/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
       - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro

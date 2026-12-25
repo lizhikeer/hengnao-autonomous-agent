@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -50,9 +52,38 @@ def initialize(db):
     db.execute("CREATE INDEX IF NOT EXISTS scope_age ON scopes(created)")
     # 保留原表列数，兼容仍在运行的采集进程。只给单来源抽查附加约束。
     db.execute("CREATE TABLE IF NOT EXISTS direct_queries (case_id TEXT PRIMARY KEY)")
+    db.execute("CREATE TABLE IF NOT EXISTS login_checks (case_id TEXT PRIMARY KEY, summary TEXT NOT NULL)")
 
 
-def bind(seed):
+def failure_tag(row):
+    """两次读取必须命中同一条认证失败。摘要不包含网络采集点的原始引用。"""
+    if row.get("log_source") != "auth_log" or row.get("action_or_method") != "login_failure" or not row.get("user"):
+        return None
+    fields = [row[k] for k in ("log_id", "asset_id", "src_ip", "dest_ip", "user")]
+    fields.extend([row.get("src_port"), row.get("dest_port"), _utc(row["timestamp"]).isoformat()])
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
+def _login_summary(seed, observations):
+    # 只由巡检端独立回读并重新匹配后调用。单独传入模型字段不会生成核验回执。
+    support = seed["network_support"]
+    keys = set(support["failure_ids"])
+    start, end = (_utc(seed[k]) for k in ("time_start", "time_end"))
+    failures = [row for row in observations if row["log_id"] in keys]
+    tags = {row["log_id"]: failure_tag(row) for row in failures}
+    probed = support["probed_ports"]
+    users = len({row["user"] for row in failures})
+    if (not keys or len(failures) != len(keys) or set(tags) != keys or not all(tags.values())
+            or not keys.issubset(seed["evidence_log_ids"]) or len(keys) != support["pairs"]
+            or users != support["accounts"] or users < (3 if probed >= 4 else 6)
+            or any(row["src_ip"] != seed["src_ip"] or row["asset_id"] != seed["asset_id"]
+                   or not start <= _utc(row["timestamp"]) < end for row in failures)):
+        raise ValueError("认证记录与独立核对结果不一致")
+    return json.dumps({"tags": tags, "accounts": users, "paired": len(keys), "probed_ports": probed,
+                       "service_port": support["port"], "elapsed_seconds": support["elapsed_seconds"]}, sort_keys=True)
+
+
+def bind(seed, *, verified_rows=None):
     """固定同一编号的范围。重复受理只能复用原范围，禁止先查证据再扩大范围。"""
     path = os.getenv("SECLOG_SCOPE_DATABASE")
     if not path or seed.get("run_mode") != "evaluation" or seed.get("trace_id"):
@@ -65,10 +96,13 @@ def bind(seed):
     if end <= start or not asset or asset == "unknown":
         raise ValueError("调查范围不完整")
     fields = (asset, source, start.isoformat(), end.isoformat())
+    summary = _login_summary(seed, verified_rows) if verified_rows is not None else None
     direct = seed.get("subject_only") is True
     with _writer, closing(sqlite3.connect(path, timeout=3)) as db, db:
         initialize(db)
         now = int(time.time())
+        db.execute("DELETE FROM login_checks WHERE case_id IN (SELECT case_id FROM scopes WHERE created < ?)",
+                   (now - 7 * 86400,))
         db.execute("DELETE FROM direct_queries WHERE case_id IN (SELECT case_id FROM scopes WHERE created < ?)",
                    (now - 7 * 86400,))
         db.execute("DELETE FROM scopes WHERE created < ?", (now - 7 * 86400,))
@@ -79,6 +113,33 @@ def bind(seed):
         bound = db.execute("SELECT 1 FROM direct_queries WHERE case_id=?", (case,)).fetchone()
         if current != fields or bool(bound) != direct:
             raise ValueError("调查编号已经绑定其他范围")
+        if summary:
+            db.execute("INSERT OR IGNORE INTO login_checks VALUES (?,?)", (case, summary))
+            if db.execute("SELECT summary FROM login_checks WHERE case_id=?", (case,)).fetchone()[0] != summary:
+                raise ValueError("同一调查的登录核验结果不可替换")
+
+
+def login_receipt(case, asset, source, cited_tags):
+    """只读校验附加信息，必须由当前调查已登记、且本次实际引用的认证记录覆盖全部配对。"""
+    if not case or not cited_tags:
+        return None
+    channel = "SECLOG_SCOPE_DATABASE" if case.startswith("INV-STREAM-") else "SECLOG_EVAL_SCOPE_DATABASE"
+    path = os.getenv(channel)
+    if not path:
+        return None
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        row = db.execute(
+            """SELECT c.summary FROM login_checks c JOIN scopes s USING(case_id)
+               WHERE s.case_id=? AND s.asset=? AND s.source=? AND s.created>=?""",
+            (case, asset, source, int(time.time()) - 7 * 86400),
+        ).fetchone()
+    if not row:
+        return None
+    data = json.loads(row[0])
+    tags = data.pop("tags")
+    if not tags or not all(tag and cited_tags.get(key) == tag for key, tag in tags.items()):
+        return None
+    return {"case_id": case, "checked": True, "read_only": True, **data}
 
 
 def lookup(case):

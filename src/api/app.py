@@ -651,9 +651,15 @@ def query_logs(req: QueryLogsRequest):
         return _error(HTTP_503, "backend_unavailable", "日志后端返回无效记录", {"reason": str(exc)})
 
     anchors = None
+    failure_tags = {}
     notes = list(result.notes or [])
     if scope:
         anchors = {item.log_id for item in validated_items if item.src_ip == scope.source}
+        for item in validated_items:
+            if item.log_id in anchors and item.log_source == "auth_log":
+                tag = investigation_scope.failure_tag(item.model_dump())
+                if tag:
+                    failure_tags[item.log_id] = tag
         notes.append(
             f"本案绑定资产 {scope.asset}。引用证据时，victim_asset 须沿用该资产编号，"
             "并至少引用一条本案已查回的初始来源日志。其他访客记录只供对照。"
@@ -684,6 +690,7 @@ def query_logs(req: QueryLogsRequest):
         (row.log_id for row in validated_items),
         case_id=req.case_id,
         scope_anchors=anchors,
+        failure_tags=failure_tags,
         captures={
             row.log_id: row.capture_id for row in validated_items
             if row.capture_id and row.log_source in {"zeek_conn", "zeek_http", "zeek_dns"}
@@ -1338,7 +1345,19 @@ def verify_results(req: VerifyResultsRequest):
     except ValidationError as exc:
         result.ok = False
         result.problems.append(str(exc))
-    return {"verified": result.ok, "verify_msg": result.summary(), "triage": result.data}
+    reply = {"verified": result.ok, "verify_msg": result.summary(), "triage": result.data}
+    if result.ok and verdict.attack_type in {"insufficient_evidence", "Brute_Force", "Brute_Force_After_Scan"}:
+        from src import investigation_scope
+
+        tags = {r.log_id: r.failure_tag for r in records if r.scope_anchor and r.failure_tag
+                and r.query_params.get("data_source") == "clickhouse" and r.log_id in verdict.evidence_log_ids}
+        try:
+            receipt = investigation_scope.login_receipt(req.case_id, verdict.victim_asset, verdict.attacker_ip, tags)
+        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+            receipt = None
+        if receipt:
+            reply["login_review"] = receipt
+    return reply
 
 
 def main() -> None:  # pragma: no cover - 手动启动用
