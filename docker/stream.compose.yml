@@ -161,6 +161,9 @@ services:
       - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
       - ../src/knowledge/text.py:/app/src/knowledge/text.py:ro
+      - ../src/knowledge/search.py:/app/src/knowledge/search.py:ro
+      - ../src/knowledge/qdrant_client.py:/app/src/knowledge/qdrant_client.py:ro
+      - ../src/memory/knowledge_store.py:/app/src/memory/knowledge_store.py:ro
       - ../src/api/config.py:/app/src/api/config.py:ro
       - ../src/api/schemas.py:/app/src/api/schemas.py:ro
       - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
