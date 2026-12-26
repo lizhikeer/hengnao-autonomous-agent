@@ -2050,6 +2050,19 @@ class InvestigationSession:
                 f"观测到 {group['distinct']} 个不同长标签，典型间隔 {group['interval']:.0f} 秒。"
                 f"{support}疑似 DNS 隧道通信，需核实进程和授权。"
             )
+        if set(per_kind) == {"C2_Exfiltration"}:
+            for group in facts["outbound"]:
+                exchange = group.signals.get("web_exchange")
+                transfer = group.signals.get("transfer")
+                if group.corroborated and transfer and group.dest_ip == attacker:
+                    return (f"{asset} 主动外连，先出现 {len(transfer['connections'])} 次周期性小流量通信，"
+                            f"随后一条连接外发 {transfer['sent']} 字节。需核对传输内容与任务授权。")
+                if group.corroborated and exchange and group.dest_ip == attacker:
+                    return (
+                        f"{asset} 主动外连，向同一接口发起 {len(exchange['reads'])} 次 GET，"
+                        f"间隔中位数 {exchange['interval']:.0f} 秒。同期有 {len(exchange['connections'])} 条长连接，"
+                        "随后向另一接口提交 POST。疑似控制通信，需核实业务用途。"
+                    )
         if facts.get("path_revisits") and set(per_kind) == {"Scan", "Path_Traversal_Privilege"}:
             return (f"{asset} 先记录了配置文件探测和两个不同目录外目标的访问失败。"
                     "同一来源随后回访被拒绝的路径，网站返回 200。已观察到目录遍历尝试，文件读取结果待核实。")
@@ -2168,6 +2181,9 @@ class InvestigationSession:
             missing.append("同时存在其他访客的异常请求，按来源分案核对后再处置。")
         if facts.get("dns_channels"):
             missing.append("目的地址仅标识 DNS 对端。需核实解析器授权、进程来源与实际传输内容，尚未确认数据泄露。")
+        if any(g.corroborated and (g.signals.get("web_exchange") or g.signals.get("transfer"))
+               for g in facts.get("outbound", [])):
+            missing.append("需核实发起进程、监控与备份任务授权及实际发送内容，尚未确认数据泄露。")
         if facts.get("tentative_probes") or (facts.get("probe_context") and "Scan" not in facts["kinds"]):
             missing.append("另有零散探测线索，未确认其构成独立阶段。")
         if facts.get("error_attempts"):

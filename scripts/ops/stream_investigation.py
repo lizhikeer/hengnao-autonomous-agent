@@ -135,7 +135,13 @@ def current_alert(seed, local, records):
         return notice if notice and {**notice, "key": proof["key"]} == proof else None
     if not proof.get("risk") or proof["risk"] != local.get("risk_level"):
         return None
-    return {k: proof[k] for k in ("diagnosis", "risk", "log_ids")}
+    alert = {k: proof[k] for k in ("diagnosis", "risk", "log_ids")}
+    if alert["diagnosis"] == "C2_Exfiltration":
+        confirmed = set(alert["log_ids"])
+        match = stream_evidence.outbound_sequence(seed, [r for r in rows if r["log_id"] in confirmed])
+        if match:
+            alert[match[1]] = match[2]
+    return alert
 
 
 def examine(seed, records, *, for_response=False, replay=False):

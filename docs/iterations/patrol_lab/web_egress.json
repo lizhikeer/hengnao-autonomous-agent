@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-26",
+  "baseline": "41e8be20aaee3746b6680ca539c03ad8c524356d",
+  "scope": "NAS. Paired prompts on the same development case (08), concurrent with alternating dispatch order. The first comparison changed only the investigation note. Post-deployment Hengnao receipts are separate. Synthetic controls were evaluated only by the local investigator in an isolated container. No enforcement or memory submission.",
+  "cases_30": {
+    "before": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "normal": 7,
+        "triggered_with_key_evidence": 15,
+        "normal_triggered": 3,
+        "investigations": 23
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "normal": 3,
+        "triggered_with_key_evidence": 5,
+        "normal_triggered": 1,
+        "investigations": 16
+      }
+    },
+    "after": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "normal": 7,
+        "triggered_with_key_evidence": 15,
+        "normal_triggered": 3,
+        "investigations": 23
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "normal": 3,
+        "triggered_with_key_evidence": 5,
+        "normal_triggered": 1,
+        "investigations": 16
+      }
+    },
+    "identical": true
+  },
+  "local_verification": {
+    "jobs": 31,
+    "verified": 31,
+    "annotated": [
+      "08"
+    ],
+    "exchange": [
+      "08"
+    ]
+  },
+  "paired_columns": ["phase","latency","verified","raw","observed","label","diagnosed","keys","total","recommendation","calls","failed","log_calls","after_last_s"],
+  "paired": [
+    ["baseline1",71.501,true,"C2_Exfiltration","C2_Exfiltration","TP",true,4,4,"block_ip_short_term",5,0,4,38.52],
+    ["informed1",40.061,true,"C2_Exfiltration","C2_Exfiltration","TP",true,4,4,"none",6,0,5,25.17],
+    ["informed2",90.283,true,"C2_Exfiltration","C2_Exfiltration","TP",true,4,4,"block_ip_short_term",4,0,2,76.36],
+    ["baseline2",35.326,true,"insufficient_evidence","C2_Exfiltration","ABSTAIN",false,4,4,"none",7,1,5,18.31],
+    ["baseline3",45.056,true,"insufficient_evidence","C2_Exfiltration","ABSTAIN",false,4,4,"none",7,0,5,26.45],
+    ["informed3",47.053,true,"C2_Exfiltration","C2_Exfiltration","TP",true,4,4,"none",6,0,4,29.32]
+  ],
+  "synthetic_columns": ["mode","prior_type","prior_action","current_type","current_action"],
+  "synthetic": [
+    ["monitor","C2_Exfiltration","block_ip_short_term","insufficient_evidence","none"],
+    ["long","insufficient_evidence","none","insufficient_evidence","none"],
+    ["telemetry","C2_Exfiltration","block_ip_short_term","insufficient_evidence","none"],
+    ["backup","insufficient_evidence","none","insufficient_evidence","none"],
+    ["no_post","C2_Exfiltration","block_ip_short_term","insufficient_evidence","none"],
+    ["no_flow","C2_Exfiltration","block_ip_short_term","insufficient_evidence","none"],
+    ["mismatch","C2_Exfiltration","block_ip_short_term","insufficient_evidence","none"],
+    ["delayed_post","C2_Exfiltration","block_ip_short_term","insufficient_evidence","none"],
+    ["empty_post","C2_Exfiltration","block_ip_short_term","insufficient_evidence","none"],
+    ["same_endpoint","C2_Exfiltration","block_ip_short_term","insufficient_evidence","none"],
+    ["other_peer","C2_Exfiltration","block_ip_short_term","insufficient_evidence","none"],
+    ["download","insufficient_evidence","none","insufficient_evidence","none"],
+    ["unknown","insufficient_evidence","none","insufficient_evidence","none"],
+    ["late","insufficient_evidence","none","insufficient_evidence","none"],
+    ["other_port","insufficient_evidence","none","insufficient_evidence","none"],
+    ["combined","C2_Exfiltration","block_ip_short_term","C2_Exfiltration","block_ip_short_term"],
+    ["untagged","C2_Exfiltration","block_ip_short_term","C2_Exfiltration","block_ip_short_term"],
+    ["surge","insufficient_evidence","none","C2_Exfiltration","block_ip_short_term"]
+  ],
+  "post_reference_checks": [{"scene":"02","phase":"upload","matched":true,"keys":6,"total":6},{"scene":"02","phase":"egress","matched":true,"keys":6,"total":6},{"scene":"08","phase":"egress","matched":true,"keys":4,"total":4}],
+  "post_columns": ["scene","phase","model","early","verified","observed","raw","error","selected","disposition","reads_count","conn_count","matched","gap_seconds","common"],
+  "post_deployment": [
+    ["CHAIN-CASE-02","upload",47.095,"Malicious_Upload",true,"Malicious_Upload","C2_Exfiltration_After_Malicious_Upload","upload_outbound_review","block_ip","manual_only",0,0,null,null,0],
+    ["CHAIN-CASE-02","egress",55.605,"C2_Exfiltration",true,"C2_Exfiltration","C2_Exfiltration_After_Malicious_Upload","upload_outbound_review","block_ip_short_term","manual_only",0,0,null,null,0],
+    ["CHAIN-CASE-08","egress",42.273,"C2_Exfiltration",true,"C2_Exfiltration","C2_Exfiltration",null,"none","manual_only",4,2,0,300,7]
+  ]
+}

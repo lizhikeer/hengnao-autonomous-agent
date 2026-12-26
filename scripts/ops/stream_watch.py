@@ -396,6 +396,7 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                     {**seed, "src_ip": source}, records + extra, stream_ingest.asset_registry(),
                 )
             seed["alert_summary"] += stream_response.source_policy_note(seed, records + extra)
+            seed["alert_summary"] += stream_evidence.outbound_note(seed, records + extra, stream_ingest.asset_registry())
             yield seed, records + extra
 
 

@@ -7,6 +7,7 @@ import json
 import os
 import re
 from collections import OrderedDict, defaultdict
+from dataclasses import replace
 from datetime import timedelta
 from ipaddress import ip_address, ip_network
 from itertools import pairwise
@@ -359,6 +360,54 @@ def _prior_login_note(prior, targets, earliest):
     )
 
 
+def outbound_sequence(seed, records):
+    """按本案来源和窗口重建外连顺序。多组同时触发时不选取其中一组代表整案。"""
+    host = seed["src_ip"]
+    start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    triggers = set(seed["evidence_log_ids"])
+    rows = [r for r in records if r["asset_id"] == seed["asset_id"] and r.get("src_ip") == host
+            and (not seed.get("dest_ip") or r.get("dest_ip") == seed["dest_ip"])
+            and (stamp := parse_ts(r["timestamp"])) and start <= stamp < end]
+    if len(rows) != len({r["log_id"] for r in rows}):
+        return None
+    matches = []
+    for group in assess_outbound(rows):
+        for name in ("web_exchange", "transfer"):
+            facts = group.signals.get(name)
+            if group.corroborated and facts and triggers.intersection(
+                [*facts.get("reads", []), *facts["connections"], facts.get("post") or facts.get("transfer")]
+            ):
+                matches.append((group.dest_ip, name, facts))
+    return matches[0] if len(matches) == 1 else None
+
+
+def outbound_note(seed, records, registry):
+    """提示恒脑核对同一对端的通信顺序。只传计数，不传路径、标签、原始地址或未查询编号。"""
+    host = registry.get(seed["asset_id"])
+    if (not host or host != seed["src_ip"] or seed.get("patrol") or seed.get("network_support")
+            or seed.get("profile_only") or seed.get("related_asset_count")):
+        return ""
+    match = outbound_sequence(seed, records)
+    if not match or match[0] in registry.values():
+        return ""
+    _, kind, facts = match
+    if kind == "transfer":
+        return (
+            f"本案 src_ip 是主动外连的业务主机。采集窗口内同一对端先有 {len(facts['connections'])} 次小流量通信，"
+            f"间隔中位数 {facts['interval']:.0f} 秒，随后一条连接外发 {facts['sent']} 字节。"
+            "请查询 zeek_conn，按时间引用连接编号，核对发起方字节、授权备份和业务基线。"
+            "传输内容与进程仍待核实。"
+        )
+    return (
+        f"本案 src_ip 是主动外连的业务主机。采集窗口内同一对端和端口出现 {len(facts['reads'])} 次同路径小响应 GET，"
+        f"间隔中位数 {facts['interval']:.0f} 秒，其间有 {len(facts['connections'])} 条已建立的长连接，随后向另一接口 POST。"
+        "用 case_id、src_ip 和给定时段查全来源，按时间引用 zeek_http 读取、提交及 zeek_conn 连接编号。"
+        "核对是否为授权监控或备份，区分普通心跳、可疑控制通信与已证实外传。"
+        "若多项证据支持可疑控制通信，按 C2_Exfiltration 告警，attacker_ip 填外连对端。"
+        "POST 成功不能证明泄露。缺少进程和传输内容时保留待查项，不封禁业务主机。"
+    )
+
+
 def inbound_note(seed, records, registry):
     """仅提示本案采集快照的入站记录数量。查询仍须在服务端核对原始证据和调查范围。"""
     if (seed.get("patrol") or seed.get("subject_only") or seed.get("profile_deviations")
@@ -563,14 +612,16 @@ def _independent_flows(rows, host, registry, excluded=()):
     """仅考虑台账主机主动建立的外连，排除 DNS、其他资产和重复会话。"""
     candidates = [
         r for r in rows
-        if r.get("src_ip") == host and r.get("log_source") == "zeek_conn"
+        if r.get("src_ip") == host and r.get("log_source") in {"zeek_conn", "zeek_http"}
         and r.get("dest_ip") not in excluded and r.get("dest_ip") not in registry.values()
         and type(r.get("dest_port")) is int and 0 < r["dest_port"] <= 65535 and r["dest_port"] != 53
-        and "conn_state=SF" in (r.get("payload_summary") or "").split(";")
+        and (r["log_source"] == "zeek_http" or "conn_state=SF" in (r.get("payload_summary") or "").split(";"))
     ]
     for group in assess_outbound(candidates):
         if not group.corroborated:
             continue
+        # HTTP 用于判断常用端口的行为模式。跨案匹配仍只比较独立的已建立连接。
+        group = replace(group, logs=[r for r in group.logs if r["log_source"] == "zeek_conn"])
         times = [parse_ts(row["timestamp"]) for row in group.logs]
         sessions = {row["session_id"] for row in group.logs if row.get("session_id")}
         if None in times or len(set(times)) < 3 or (sessions and len(sessions) != len(group.logs)):
@@ -752,6 +803,9 @@ def stage_review(verdict, rows):
     for channel in assess_outbound(outbound):
         if channel.corroborated and channel.dest_port != 53:
             add("C2_Exfiltration", [r["log_id"] for r in channel.logs], "outbound_pattern")
+            for name in ("web_exchange", "transfer"):
+                if channel.signals.get(name):
+                    stages[-1][name] = channel.signals[name]
     links = _upload_outbound(pairs, records, verdict["victim_asset"])
     for link in links:
         # 按网段脱敏后只能确认有外连，不能据此断言这些连接都指向同一服务器。

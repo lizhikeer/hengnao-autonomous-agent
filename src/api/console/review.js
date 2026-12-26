@@ -133,6 +133,8 @@ async function api(url,body) {
   return json;
 }
 function description(r) {
+  const exchange=r.local_alert?.web_exchange;
+  const transfer=r.local_alert?.transfer;
   const batch=r.local_alert?.observation==="object_followup" ? r.local_alert : null;
   const fields=[
     ["调查编号",r.case_id],["审批单",r.approval_id],["处置单",r.action_id],
@@ -150,6 +152,12 @@ function description(r) {
     ["独立核验的本地告警",r.local_alert && !batch?[
       label(r.local_alert.diagnosis),label(r.local_alert.risk),r.local_alert.log_ids.join("、")
     ].join(" · "):""],
+    ["周期读取",exchange?`${exchange.reads.length} 次 GET，间隔中位数 ${exchange.interval} 秒 · ${exchange.reads.join("、")}`:""],
+    ["同期长连接",exchange?exchange.connections.join("、")+" · "+
+      (exchange.matched_sessions?`匹配 ${exchange.matched_sessions} 个会话`:"仅按对端和时间关联"):""],
+    ["后续提交",exchange?"POST "+exchange.post+" · 需核对进程、备份授权及实际发送内容，尚未确认数据泄露。":""],
+    ["外发量突增",transfer?`小流量连接 ${transfer.connections.join("、")}，间隔中位数 ${transfer.interval} 秒。`+
+      `${transfer.transfer} 外发 ${transfer.sent} 字节。需核对备份任务和传输内容。`:""],
     ["补判阶段",r.stage_review?.supplement ? label(r.stage_review.supplement.added)+" · "+r.stage_review.supplement.log_ids.join("、") : ""],
     ["登录提交与认证失败",r.stage_review?.supplement?.login_pairs?.map(
       pair=>pair.request_id+" ↔ "+pair.failure_id).join("、")],

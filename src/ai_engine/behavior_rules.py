@@ -852,6 +852,84 @@ def outbound_peer(trace, destination, source, payload):
     return tag if isinstance(tag, str) and re.fullmatch("[0-9a-f]{32}", tag) else None
 
 
+def _web_exchange(events):
+    """常用 Web 端口需同时核对周期读取、独立长连接与随后提交。只输出核对编号和时间间隔。"""
+    reads, flows = defaultdict(list), []
+    for row in events:
+        stamp = parse_ts(row.get("timestamp"))
+        if not stamp or not row.get("log_id"):
+            continue
+        if row["log_source"] == "zeek_conn":
+            if _conn_state(row) == "SF" and (_duration(row) or 0) >= 120:
+                flows.append((stamp, row))
+            continue
+        path = (row.get("uri_or_target") or "").partition("?")[0]
+        method = row.get("action_or_method")
+        if not path or not 200 <= (row.get("status_code") or 0) < 300:
+            continue
+        if method == "GET" and type(row.get("bytes_out")) is int and 0 < row["bytes_out"] <= 512:
+            reads[path].append((stamp, row))
+        if method != "POST" or originator_bytes("zeek_http", row.get("payload_summary")) == 0:
+            continue
+        # 以事件时间为准，只关联提交前半小时内的访问，避免日常访问跨时段拼接。
+        cutoff = stamp - timedelta(minutes=30)
+        for resource, items in reads.items():
+            if path == resource or len(items) < 3:
+                continue
+            prior = [r for t, r in items if cutoff <= t < stamp]
+            if len(prior) < 3 or len({r["bytes_out"] for r in prior}) > 2:
+                continue
+            periodic, gap = _periodic(prior)
+            if not periodic or (stamp - parse_ts(prior[-1]["timestamp"])).total_seconds() > 2 * gap:
+                continue
+            first = parse_ts(prior[0]["timestamp"])
+            connections = [(t, r) for t, r in flows if cutoff <= t < stamp
+                           and (first - t).total_seconds() <= _duration(r)]
+            if len({t for t, _ in connections}) < 2:
+                continue
+            # 两类日志均有会话编号时，至少要能对应一条读取或提交。缺少编号只能说明时间相关。
+            requests = [*prior, row]
+            http_ids = {r["session_id"] for r in requests if r.get("session_id")}
+            conn_ids = {r["session_id"] for _, r in connections if r.get("session_id")}
+            pairs = {
+                req["session_id"] for req in requests if req.get("session_id")
+                for t, conn in connections if conn.get("session_id") == req["session_id"]
+                and 0 <= (parse_ts(req["timestamp"]) - t).total_seconds() <= _duration(conn)
+            }
+            if http_ids and conn_ids and not pairs:
+                continue
+            return {"reads": [r["log_id"] for r in prior], "interval": gap,
+                    "connections": [r["log_id"] for _, r in connections], "post": row["log_id"],
+                    "matched_sessions": len(pairs)}
+    return None
+
+
+def _outbound_transfer(events):
+    """无法读取 HTTP 时，按实际外发字节核对周期小流量之后的突增。接收字节不能代替发送量。"""
+    recent = []
+    for row in events:
+        if row["log_source"] != "zeek_conn" or _conn_state(row) != "SF":
+            continue
+        stamp = parse_ts(row.get("timestamp"))
+        size = originator_bytes("zeek_conn", row.get("payload_summary"))
+        if not stamp or size is None or not row.get("log_id"):
+            continue
+        recent = [(t, r) for t, r in recent if stamp - t <= timedelta(minutes=30)]
+        if size >= 1_000_000 and len(recent) >= 3:
+            prior = [r for t, r in recent if t < stamp]
+            periodic, gap = _periodic(prior)
+            if (periodic and sum((_duration(r) or 0) >= 120 for r in prior) >= 2
+                    and (stamp - parse_ts(prior[-1]["timestamp"])).total_seconds() <= 2 * gap):
+                return {"connections": [r["log_id"] for r in prior], "interval": gap,
+                        "transfer": row["log_id"], "sent": size}
+        # 遇到其他传输模式重新建立序列，连续大文件备份不构成小流量后的突增。
+        if 0 < size <= 4096:
+            recent.append((stamp, row))
+        else:
+            recent.clear()
+    return None
+
+
 def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
     """按目的地址聚合对外连接，并用多信号共同确认可疑外连。
 
@@ -861,8 +939,7 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
     * 只有字节量大 —— 备份、CDN 回源、软件更新都会产生大流量；
     * 只有一次长连接 —— 流媒体/长轮询同样如此。
 
-    因此要求"重复出现（>=3 次）"并且"周期性 / 长时保持"中至少一条，
-    再叠加"非常规端口 / 服务端主动外发上传 / 定长心跳"中至少一条。
+    非常规端口要求重复出现，且具有周期或长连接特征。常用 Web 端口另核对请求顺序。
     """
     candidates = [
         log
@@ -936,6 +1013,9 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
             and total_bytes >= 1_000_000
         )
         established = any((_conn_state(log) or "").lower() == "sf" for log in events)
+        web_service = group.dest_port in {80, 443, 8080}
+        exchange = _web_exchange(events) if web_service else None
+        transfer = _outbound_transfer(events) if web_service and not exchange else None
 
         group.signals = {
             "connections": count,
@@ -950,20 +1030,27 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
             "established": established,
             "total_bytes_out": total_bytes if sent else None,
             "volume_spike": volume_spike,
+            "web_exchange": exchange,
+            "transfer": transfer,
         }
 
         # 证据门槛：重复出现 + (周期性 或 长时保持) + 至少一条方向性信号
         directional = unusual_port or outbound_upload or fixed_beacon or (long_lived and long_lived_count >= 2)
-        if peer is not None and count >= 3 and (periodic or long_lived) and directional:
+        supported = bool(exchange or transfer) if web_service else (periodic or long_lived) and directional
+        if peer is not None and count >= 3 and supported:
             group.corroborated = True
+            if exchange:
+                group.reasons.append("同一对端周期读取后向其他路径提交，另有多次成功长连接，需核实进程和业务用途")
+            if transfer:
+                group.reasons.append(f"多次周期性小流量通信后外发 {transfer['sent']} 字节，传输内容待核实")
             if periodic:
                 group.reasons.append(f"{count} 次连接间隔中位 {median_gap:.0f}s，呈固定周期")
             if long_lived:
-                group.reasons.append(f"{long_lived_count or 1} 次连接持续 ≥240s（中位 {statistics.median(durations):.0f}s）")
+                group.reasons.append(f"连接时长中位数 {statistics.median(durations):.0f} 秒，其中 {long_lived_count} 次达到 240 秒")
             if fixed_beacon:
-                group.reasons.append("同一路径、定长响应、全部 2xx，符合心跳指令通道")
+                group.reasons.append("同一路径多次返回大小稳定的成功响应")
             if outbound_upload:
-                group.reasons.append("由资产侧主动向外部地址 POST 上传")
+                group.reasons.append("资产侧向外部地址发送 POST 并收到成功响应，传输内容待核实")
             if unusual_port:
                 group.reasons.append(f"目的端口 {group.dest_port} 非常规出网端口")
             if volume_spike:
