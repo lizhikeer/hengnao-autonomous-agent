@@ -29,7 +29,7 @@ def receive(request, config, directory, attempt, started):
     def send():
         if time.monotonic() >= deadline:
             return {"status": "failed", "error": "TimeoutError"}, time.monotonic()
-        response = watch.post_to_hengnao(request, config, receive_late=True)
+        response = watch.post_to_hengnao(request, config, receive_late=True, send_by=deadline)
         return response, time.monotonic()
 
     future = _receivers.submit(send)

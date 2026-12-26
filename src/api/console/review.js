@@ -62,6 +62,7 @@ const labels = {
   server_errors_only:"相关请求被拒或服务异常，待补证",
   effective:"处置有效",EFFECT_OK:"已恢复",EFFECT_ADJUST:"建议调整",EFFECT_UNKNOWN:"证据不足",
   window_elapsed:"线索已超出查询窗口",TimeoutError:"请求超时",http_error:"平台接口异常",
+  ResponseTooLarge:"平台回执超长，未采用截断结果",URLError:"平台连接失败",
   evidence_scope:"引用与本案范围不符",workflow_code:"工作流代码执行失败",remote_timeout:"恒脑服务超时",
   scope_unavailable:"调查范围登记失败",
   query_logs:"日志查询",get_context:"上下文核对",search_knowledge:"知识检索",

@@ -54,8 +54,8 @@ def test_live_progress_and_verified_original_never_trigger_second_request(incide
     calls = []
     release = threading.Event()
 
-    def invoke(req, cfg, *, receive_late):
-        assert receive_late and req["case_id"] == seed["case_id"]
+    def invoke(req, cfg, *, receive_late, send_by):
+        assert receive_late and req["case_id"] == seed["case_id"] and send_by > time.monotonic()
         calls.append(req["case_id"])
         release.wait(5)
         return {"status": "sent", "result": verdict}
@@ -181,7 +181,8 @@ def test_fast_response_keeps_original_flow_and_timeout_setting(incident, tmp_pat
     captured = []
     monkeypatch.setattr(watch.watch, "INVESTIGATION_TIMEOUT_SECONDS", 240)
 
-    def immediate(request, cfg, *, receive_late):
+    def immediate(request, cfg, *, receive_late, send_by):
+        assert 0 < send_by - time.monotonic() <= 240
         captured.append(receive_late)
         return {"status": "sent", "result": verdict}
 

@@ -458,22 +458,26 @@ def _platform_error(payload):
     return None
 
 
-def _stream_results(response):
+class _StreamResult:
     """只拼接结束节点的输出。忽略中间节点和心跳，拒绝跨消息拼接或截断结果。"""
-    chunks = []
-    message_id = None
-    finished = False
-    size = 0
-    for line in response:
+
+    def __init__(self):
+        self.chunks = []
+        self.structured = None
+        self.message_id = None
+        self.finished = False
+        self.size = 0
+
+    def feed(self, line):
         text = line.decode("utf-8").strip()
         if not text.startswith("data:"):
-            continue
+            return None
         value = text[5:].strip()
         if not value:
-            continue
+            return None
         if value == "[DONE]":
-            finished = True
-            break
+            self.finished = True
+            return self.finish()
         event = json.loads(value)
         if not isinstance(event, dict):
             raise TypeError("流式回执格式错误")
@@ -482,34 +486,71 @@ def _stream_results(response):
             return {"code": event.get("code"), **({"category": reason} if reason else {})}
         data = event.get("data")
         if not isinstance(data, dict) or data.get("from") != "execute_result":
-            continue
+            return None
         current_id = data.get("message_id")
-        if not current_id or (message_id and message_id != current_id):
+        if not current_id or (self.message_id and self.message_id != current_id):
             raise ValueError("结束消息编号不一致")
-        message_id = current_id
+        self.message_id = current_id
         content = data.get("content")
+        # 开放服务接口手册第 9 页将展示文本与执行参数分开。平台可能重复发送同一份
+        # 结束参数；矛盾时拒绝整份回执，不能从展示文本猜测或改写已返回的结构化结果。
+        results = data.get("results")
+        if results is not None:
+            if not isinstance(results, dict) or not results:
+                raise ValueError("结束节点结果格式错误")
+            if self.structured is not None and self.structured != results:
+                raise ValueError("结束节点结果不一致")
+            self.structured = results
+            self.chunks.clear()
+            if not content:
+                self.finished = True
+                return None
+        if data.get("reasoning_content") is not None and not content:
+            return None
         if content is None:
-            finished = True
-            continue
-        if not isinstance(content, str) or finished:
+            self.finished = True
+            return None
+        if not isinstance(content, str) or self.finished:
             raise ValueError("无效的结束节点片段")
-        size += len(content)
-        if size > 128_000:
+        self.size += len(content)
+        if self.size > 128_000:
             raise ValueError("结束节点输出超长")
-        chunks.append(content)
-    if not finished or not chunks:
-        raise ValueError("流式回执不完整")
-    return {"code": 0, "data": {"results": json.loads("".join(chunks))}}
+        self.chunks.append(content)
+        return None
+
+    def finish(self):
+        if not self.finished:
+            raise ValueError("流式回执不完整")
+        if self.structured is not None:
+            return {"code": 0, "data": {"results": self.structured}}
+        # 兼容只输出 JSON 文本的旧节点。只接受完整 JSON，后续仍校验字段和本案编号。
+        if not self.chunks:
+            raise ValueError("流式回执没有结果")
+        return {"code": 0, "data": {"results": json.loads("".join(self.chunks))}}
+
+
+def _stream_results(response):
+    decoder = _StreamResult()
+    for line in response:
+        result = decoder.feed(line)
+        if result is not None:
+            return result
+    return decoder.finish()
 
 
 def post_to_hengnao(
     alert: dict[str, Any],
     config: dict[str, str],
     *,
-    opener: Callable[..., Any] = urllib.request.urlopen,
+    opener: Callable[..., Any] | None = None,
     stream: bool = False,
     receive_late: bool = False,
+    send_by: float | None = None,
 ) -> dict[str, Any]:
+    timeout = INVESTIGATION_TIMEOUT_SECONDS if alert.get("run_mode") == "evaluation" else OPENAPI_TIMEOUT_SECONDS
+    cutoff = time.monotonic() + timeout
+    if send_by is not None:
+        cutoff = min(cutoff, send_by)
     if receive_late and (stream or alert.get("run_mode") != "evaluation"
                          or not re.fullmatch(r"INV-(?:STREAM-[a-f0-9]{18}|[a-f0-9]{16})", alert.get("case_id") or "")):
         raise ValueError("仅允许在原始只读调查连接上接收迟到回执")
@@ -535,6 +576,7 @@ def post_to_hengnao(
     }
     if stream:
         headers["Accept"] = "text/event-stream"
+        headers["ext"] = "reason:1"
     body = json.dumps(
         {
             "sid": str(uuid.uuid4()),
@@ -551,15 +593,24 @@ def post_to_hengnao(
         method="POST",
     )
     try:
-        # 画布多轮查证可超过一分钟，等待完整结果后再判断是否转待办。
-        timeout = INVESTIGATION_TIMEOUT_SECONDS if alert.get("run_mode") == "evaluation" else OPENAPI_TIMEOUT_SECONDS
-        if receive_late:
-            timeout += LATE_RECEIVE_SECONDS
-        with opener(request, timeout=timeout) as response:
-            if stream and "text/event-stream" in response.headers.get("Content-Type", ""):
-                payload = _stream_results(response)
-            else:
-                payload = json.loads(response.read().decode("utf-8", "replace"))
+        grace = LATE_RECEIVE_SECONDS if receive_late else 0
+        if time.monotonic() >= cutoff:
+            raise TimeoutError
+        if opener is None:
+            from scripts.ops import hengnao_transport
+
+            payload = hengnao_transport.receive(
+                request, decoder=_StreamResult() if stream else None, send_by=cutoff, deadline=cutoff + grace,
+            )
+        else:
+            # 显式注入的回放适配器保留同步接口。
+            with opener(request, timeout=timeout + grace) as response:
+                if stream and "text/event-stream" in response.headers.get("Content-Type", ""):
+                    payload = _stream_results(response)
+                else:
+                    payload = json.loads(response.read().decode("utf-8", "replace"))
+        if time.monotonic() >= cutoff + grace:
+            raise TimeoutError
     except urllib.error.HTTPError as exc:
         return {"status": "failed", "error": "http_error", "http_status": exc.code}
     except urllib.error.URLError as exc:
@@ -640,7 +691,7 @@ def dispatch_alert(
     env: Optional[dict[str, str]] = None,
     state_dir: Optional[Path] = None,
     now: Optional[datetime] = None,
-    opener: Callable[..., Any] = urllib.request.urlopen,
+    opener: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """优先 OpenAPI；未配置或调用失败则走工单 + 邮件/outbox + 终端高亮回退。"""
     config = openapi_config(env)
