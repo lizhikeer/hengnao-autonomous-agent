@@ -39,7 +39,8 @@ const labels = {
   object_permission_unknown:"同一接口访问多个对象，需核实账号权限与对象归属",
   denied_completed:"授权拒绝但已执行",allowed_completed:"授权允许且已执行",
   denied_blocked:"授权拒绝并已拦截",audit_uncertain:"授权或执行结果待核实",
-  audit_ip_action:"按请求号核查事务，缺少封禁地址的依据",audit_missed:"恒脑漏判或漏引越权执行记录",
+  audit_ip_action:"按请求号核查事务，缺少封禁地址的依据",audit_missed:"恒脑漏判或漏引越权操作记录",
+  denied_attempts:"针对多个他人对象的写入尝试已拦截",
   audit_mismatch:"审计记录不支持该攻击判断",
   session_object_access:"会话切换来源后访问多个对象，疑似越权",
   object_operation:"批量访问后提交对象",object_followup:"提交后回查关联对象",
@@ -144,6 +145,7 @@ function description(r) {
     ].filter(Boolean).join(" · "):""],
     ["授权限制",label(r.policy_restriction)],
     ["越权执行记录",r.audit_violation_ids?.join("、")],
+    ["已拦截的越权尝试",r.audit_attempt_ids?.join("、")],
     ["DNS 独立复核",r.dns_review?[
       r.dns_review.distinct+" 个不同 TXT 标签",r.dns_review.connections+" 条连接",
       "间隔中位数 "+r.dns_review.interval+" 秒",r.dns_review.model_peer_match?"双方对端一致":"恒脑未指向该对端",

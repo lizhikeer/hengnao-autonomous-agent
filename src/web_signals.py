@@ -630,6 +630,51 @@ def script_before_view(records, batch):
     return selected[1] if selected else None
 
 
+def blocked_object_attempts(rows):
+    """同一账号对多个他人对象的写操作被拒。仅接受已验签、明确归属和实际拦截的应用记录。"""
+    entries = {}
+    ambiguous = set()
+    for row in rows:
+        if (row.get("status_code") != 403 or not row.get("log_id") or not row.get("src_ip")
+                or not row.get("dest_ip") or row.get("asset_id") in (None, "", "unknown")
+                or row.get("action_or_method") not in {"POST", "PUT", "PATCH", "DELETE"}
+                or not re.fullmatch("/api/[a-z][a-z0-9_]{0,31}", row.get("uri_or_target") or "")
+                or audit_fact(row) != "denied_blocked"):
+            continue
+        data = json.loads(row["payload_summary"])["object_audit_v1"]
+        if data["ownership"] != "other" or type(data.get("exercise")) is not bool:
+            continue
+        try:
+            stamp = datetime.fromisoformat(row["timestamp"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if not stamp.tzinfo:
+            continue
+        scope = (row["asset_id"], row["src_ip"], row["dest_ip"], row.get("dest_port"),
+                 row["uri_or_target"], row["action_or_method"], data["actor"], data["exercise"])
+        request = row["trace_id"]
+        entry = (stamp, row["log_id"], scope, data["object"])
+        if entries.setdefault(request, entry) != entry:
+            ambiguous.add(request)
+
+    # 每次请求、每个对象只计一次。首次达到五个对象时固定证据，持续重试不再重复发起调查。
+    active = defaultdict(OrderedDict)
+    batches = []
+    for stamp, key, scope, obj in sorted((v for k, v in entries.items() if k not in ambiguous),
+                                          key=lambda v: (v[0], v[1])):
+        recent = active[scope]
+        while recent and stamp - next(iter(recent.values()))[0] > timedelta(minutes=5):
+            recent.popitem(last=False)
+        crossed = obj not in recent and len(recent) == 4
+        recent[obj] = stamp, key
+        recent.move_to_end(obj)
+        if crossed:
+            ids = list(dict.fromkeys(k for _, k in recent.values()))
+            if len(ids) == 5:
+                batches.append({"src_ip": scope[1], "log_ids": ids})
+    return batches
+
+
 def audit_fact(row):
     """解析采集端验签后生成的访问事实。核对请求号与事件标识，拒绝跨资产和普通请求正文。"""
     payload = row.get("payload_summary") or ""

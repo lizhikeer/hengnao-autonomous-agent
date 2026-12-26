@@ -2,7 +2,9 @@
 
 import json
 import secrets
-from datetime import UTC, datetime
+import sqlite3
+from concurrent.futures import Future
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -16,7 +18,7 @@ from scripts.ops import (
     stream_watch,
 )
 from src.ai_engine.investigation import InvestigationSession
-from src.web_signals import audit_fact
+from src.web_signals import audit_fact, blocked_object_attempts
 
 
 @pytest.fixture
@@ -52,6 +54,135 @@ def investigate(rows):
     session.logs = rows
     session.evidence_ids = [r["log_id"] for r in rows]
     return session.build_results().model_dump()
+
+
+def denied(access, n=5, **last):
+    first = datetime(2026, 12, 26, 8, tzinfo=UTC)
+    rows = []
+    for i in range(n):
+        fields = {"object_id": f"item-{i}", "status": 403, "outcome": "blocked",
+                  "at": first + timedelta(seconds=10 * i)}
+        rows.append(access(i, **(fields | (last if i == n - 1 else {})))[2])
+    return rows
+
+
+@pytest.mark.parametrize("last", [
+    {"actor": "other"}, {"object_id": "item-0"}, {"request_id": "private-request-0"},
+    {"source": "192.0.2.88"}, {"method": "GET"}, {"method": "DELETE"}, {"resource": "coupon"},
+    {"exercise": True}, {"owner": None}, {"owner": "test_customer"}, {"permission": "allow"},
+    {"permission": "unknown"}, {"outcome": "failed"}, {"status": 401},
+    {"at": datetime(2026, 12, 26, 8, 5, 1, tzinfo=UTC)},
+])
+def test_denied_writes_require_the_same_actor_and_five_distinct_other_objects(access, last):
+    rows = denied(access, **last)
+    assert not blocked_object_attempts(rows + rows)
+    assert not investigate(rows)["is_malicious"]
+
+
+def test_blocked_attempts_remain_distinct_from_executed_writes(access):
+    rows = denied(access, at=datetime(2026, 12, 26, 8, 5, tzinfo=UTC))
+    ids = [r["log_id"] for r in rows]
+    batch, = blocked_object_attempts(rows[::-1] + rows)
+    assert batch["log_ids"] == ids
+    assert not blocked_object_attempts(rows[:-1])
+    result = investigate(rows)
+    assert result["is_malicious"] and result["risk_level"] == "MEDIUM"
+    assert result["recommended_action"] == "none" and "应用已拦截" in result["attack_chain_summary"]
+    assert "执行完成" not in result["attack_chain_summary"]
+    reason, timeline = stream_evidence.review(result, rows)
+    assert not reason and timeline["stages"][0]["observation"] == "denied_attempts"
+    assert stream_evidence.conflict({**result, "recommended_action": "block_ip"}, rows) == "audit_ip_action"
+    escalated = investigate([*rows, access(9, at=datetime(2026, 12, 26, 8, 6, tzinfo=UTC))[2]])
+    assert escalated["risk_level"] == "HIGH" and len(escalated["evidence_log_ids"]) == 6
+    assert "1 次操作" in escalated["attack_chain_summary"] and escalated["recommended_action"] == "none"
+
+
+@pytest.mark.parametrize("mode", ["ok", "timeout", "omit", "miss", "block", "cooldown"])
+def test_blocked_attempts_survive_disagreement_without_enforcement_or_learning(access, tmp_path, monkeypatch, mode):
+    rows = denied(access)
+    root = tmp_path / "audit"
+    root.mkdir()
+    stream_watch.queue.initialize(root)
+    seed, _, lead = next(iter(investigation_order.rank(stream_watch.cases(rows), {})))
+    assert lead == "denied_attempts"
+    signal = stream_watch._audit_signal(seed, rows)
+    assert signal["audit_attempt_ids"] == [r["log_id"] for r in rows]
+    assert not stream_watch._audit_signal({**seed, "src_ip": "192.0.2.8"}, rows)
+    verdict = {**investigate(rows), "case_id": seed["case_id"]}
+    response = {"status": "sent", "result": verdict}
+    if mode == "timeout":
+        response = {"status": "failed", "error": "TimeoutError"}
+    if mode == "cooldown":
+        response = {"status": "failed", "error": "platform_rejected", "code": -301}
+    if mode == "omit":
+        verdict["evidence_log_ids"] = verdict["evidence_log_ids"][:-1]
+    if mode == "miss":
+        verdict.update(is_malicious=False, attack_type="none", requires_human_approval=False)
+    if mode == "block":
+        verdict["recommended_action"] = "block_ip"
+    monkeypatch.delenv("SECLOG_LATE_REVIEW", raising=False)
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: response)
+    monkeypatch.setattr(stream_watch, "_read_only_review", lambda *_: {})
+    monkeypatch.setattr(stream_response, "call_api", lambda tool, *_: {"verified": tool == "verify_results"})
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("已拦截，不能再次处置"))
+    record = stream_watch._run(seed, rows, {}, root, None, can_defer=mode == "cooldown")
+    assert record["diagnosis"] == "Path_Traversal_Privilege" and record["audit_attempt_ids"] == signal["audit_attempt_ids"]
+    assert not any(record.get(k) for k in ("action", "candidate", "audit_violation_ids", "correction_digest"))
+    if mode == "cooldown":
+        assert record["phase"] == "cooldown"
+    else:
+        assert record["disposition"]["status"] == "manual_only"
+        assert record.get("error") == {"timeout": "TimeoutError", "omit": "audit_missed", "miss": "audit_missed",
+                                      "block": "audit_ip_action"}.get(mode)
+
+
+def test_guarded_write_and_journal_share_one_transaction():
+    db = sqlite3.connect(":memory:")
+    db.executescript("CREATE TABLE orders (id TEXT,done INTEGER); INSERT INTO orders VALUES ('abc',0);"
+                     "CREATE TABLE journal (receipt TEXT UNIQUE);")
+    key = secrets.token_bytes(32)
+    details = {"asset": "web-prod-01", "at": datetime.now(UTC), "resource": "order", "method": "POST",
+               "source": "192.0.2.45", "actor": "delegate", "owner": "buyer", "object_id": "abc"}
+
+    def write(obj):
+        return db.execute("UPDATE orders SET done=done+1 WHERE id=?", (obj,)).rowcount == 1
+
+    def run(permission):
+        with db:
+            return object_audit.guarded_write(
+                key, permission=permission, request_id=permission, **details, write=write,
+                journal=lambda receipt: db.execute("INSERT INTO journal VALUES (?)", (receipt,)),
+            )
+
+    assert [run(p) for p in ("deny", "unknown", "allow")] == [403, 503, 200]
+    with pytest.raises(sqlite3.IntegrityError):
+        run("allow")
+    assert db.execute("SELECT done FROM orders").fetchone()[0] == 1
+    receipts = [json.loads(row[0])["access"] for row in db.execute("SELECT receipt FROM journal")]
+    assert [r["outcome"] for r in receipts] == ["blocked", "blocked", "completed"]
+    db.close()
+
+
+def test_blocked_attempt_ids_visible_during_model_wait_and_on_worker_error(access, tmp_path):
+    rows = denied(access)
+    seed, _, lead = next(iter(investigation_order.rank(stream_watch.cases(rows), {})))
+    stream_watch.queue.initialize(tmp_path)
+    audit = stream_watch._audit_signal(seed, rows)
+    case = seed["case_id"]
+    stream_watch.queue.register(
+        tmp_path, {"case_id": case, "source": seed["src_ip"], "diagnosis": audit["diagnosis"]}, rows,
+        job={"phase": "ready", "input": seed, "attempts": 0, "lead": lead, **audit},
+    )
+    future = Future()
+    pool = type("Pool", (), {"submit": lambda *_args, **_kwargs: future})()
+    scheduler = stream_watch.Scheduler(pool)
+    scheduler.dispatch(tmp_path, rows, {}, None)
+    running = json.loads(stream_watch.queue.active(tmp_path)[0]["result"])
+    assert running["phase"] == "running" and running["audit_attempt_ids"] == audit["audit_attempt_ids"]
+    future.set_exception(RuntimeError("worker stopped"))
+    scheduler.collect(tmp_path)
+    result = json.loads((tmp_path / (case + ".json")).read_text("utf-8"))
+    assert result["audit_attempt_ids"] == audit["audit_attempt_ids"] and result["error"] == "RuntimeError"
 
 
 def test_signed_records_and_rotation(access, monkeypatch):

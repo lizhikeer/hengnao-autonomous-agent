@@ -182,6 +182,12 @@ def cases(rows, *, history=(), failures=(), uploads=()):
         prior = [r for r in history if r["asset_id"] == asset]
         previous = [r for r in failures if r["asset_id"] == asset]
         submitted = [r for r in uploads if r["asset_id"] == asset]
+        for batch in stream_evidence.blocked_object_attempts(records):
+            groups[batch["src_ip"]].append({
+                "attack_type": "Path_Traversal_Privilege", "src_ip": batch["src_ip"],
+                "related_event_ids": batch["log_ids"], "rule_hits": ["针对他人对象的连续写操作被拦截"],
+                "reason_codes": ["denied_attempts"], "risk_level": "medium",
+            })
         for row in records:
             if stream_evidence.audit_fact(row) == "denied_completed":
                 groups[row["src_ip"]].append({
@@ -366,6 +372,13 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             # 冻结日志保留原地址，现场日志已脱敏。只在本地用当前分组的来源核对，提示里不写入地址。
             seed["alert_summary"] += stream_evidence.web_stage_note(related, {**seed, "src_ip": source})
             stream_recheck.focus_audit(seed, rows + extra)
+            if any("denied_attempts" in c.get("reason_codes", []) for c in clues):
+                seed["alert_summary"] += (
+                    "按请求号去重后核对以下条件。5 分钟内同一账号对同一资源接口的至少 5 个不同对象"
+                    "使用同一写方法，且 ownership=other、permission=deny、outcome=blocked、HTTP 403。"
+                    "全部满足时按 Path_Traversal_Privilege 记录连续越权尝试，说明已拦截，引用全部对应编号。"
+                    "授权允许的代办、同一对象重试和不同账号的访问排除在计数外。仅有应用审计时 recommended_action 填 none。"
+                )
             yield seed, records + extra
 
 
@@ -651,7 +664,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     folder = directory / case
     folder.mkdir(exist_ok=True)
     triggers = [r for r in records if r["log_id"] in seed["evidence_log_ids"]]
-    queue.register(directory, {"case_id": case, "source": seed["src_ip"], "diagnosis": "unknown"}, triggers)
+    audit = _audit_signal(seed, triggers)
+    queue.register(directory, {"case_id": case, "source": seed["src_ip"],
+                               "diagnosis": audit.get("diagnosis", "unknown")}, triggers)
     if (folder / "result.json").exists():
         return json.loads((folder / "result.json").read_text(encoding="utf-8"))
     if kb is not None:
@@ -706,6 +721,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             local = pending.result()
         return {
             "phase": "cooldown", "input": seed, "attempts": attempt, "platform_code": code, "lead": lead,
+            **audit,
             "retry_at": time.time() + 30 * 2 ** (attempt - 1),
             "early": early, "local_review": local,
             "model_wait_seconds": elapsed, "transport": response.get("transport"),
@@ -753,10 +769,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         record.update(error="TimeoutError", model_wait_seconds=watch.INVESTIGATION_TIMEOUT_SECONDS,
                       result=None, registry_verified=False, disposition=early or {"status": "manual_only"})
     # 仅依赖服务端已验签且属于本次触发范围的事务。即使模型超时或未引用，也保留独立告警。
-    trigger_ids = set(seed["evidence_log_ids"])
-    breaches = {r["log_id"] for r in relevant if r["log_id"] in trigger_ids
-                and r["asset_id"] == seed["asset_id"] and r["src_ip"] == seed["src_ip"]
-                and stream_evidence.audit_fact(r) == "denied_completed"}
+    attempts = audit.get("audit_attempt_ids", [])
+    breaches = set(audit.get("audit_violation_ids", []))
     if exercise:
         record["audit_exercise"] = True
     fallback = not verified and not early and (can_defer or response.get("status") == "failed")
@@ -784,9 +798,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 if corrected:
                     record["login_review"] = corrected
                     link["receipt_verified"] = True
-    if breaches:
-        record["audit_violation_ids"] = sorted(breaches)
-        record["diagnosis"] = "Path_Traversal_Privilege"
+    record.update(audit)
     if early:
         record["disposition"] = early
         if early["status"] in {"executed", "revoked"}:
@@ -832,10 +844,13 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         exercise = exercise or any(stream_evidence.is_audit_exercise(r) for r in evidence)
         if exercise:
             record["audit_exercise"] = True
-        if breaches and (not breaches.issubset(result["evidence_log_ids"])
+        required = breaches.union(attempts)
+        if required and (not required.issubset(result["evidence_log_ids"])
                          or result["attacker_ip"] != seed["src_ip"] or not result["is_malicious"]
                          or "Path_Traversal_Privilege" not in result["attack_type"].split("_After_")):
             conflict = "audit_missed"
+        elif attempts and result["recommended_action"] != "none":
+            conflict = "audit_ip_action"
         restriction = stream_response.restriction(result)
         if restriction:
             record["policy_restriction"] = restriction
@@ -855,7 +870,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
             if link and link.get("finding") and conflict in {"network_review_only", "network_pending"}:
                 record["diagnosis"] = link["finding"]
-            if breaches:
+            if required:
                 record["diagnosis"] = "Path_Traversal_Privilege"
             if dns and conflict in {"dns_peer_only", "dns_source_only", "dns_risk_review", "unconfirmed_remote_endpoint"}:
                 # 两次查询共同支持通信异常。保留模型原判，不把解析器当成封禁目标或确认已泄露。
@@ -881,7 +896,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         elif clear:
             record["status"] = "patrol_clear"
             disposition = {"status": "no_action"}
-        elif exercise:
+        elif exercise or attempts:
             disposition = {"status": "manual_only", "action": "none"}
         else:
             disposition = stream_response.submit(folder, seed, result, evidence)
@@ -894,8 +909,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         if disposition["status"] == "approval_required":
             record["approval_id"] = disposition["approval_id"]
         try:
-            if exercise or disposition["status"] in stream_response.BLOCK_DUPLICATES:
-                # 重复申请仍保存原判供核查，不把重复处置当作新的正确经验或错误修订。
+            if exercise or attempts or disposition["status"] in stream_response.BLOCK_DUPLICATES:
+                # 已拦截的尝试、重复申请和演练仅保留原始调查，不能直接当作成功处置经验。
                 write(folder / "evidence.json", evidence)
                 write(folder / "hengnao.json", result)
             else:
@@ -904,6 +919,37 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             record["error"] = type(exc).__name__
     write(folder / "result.json", record)
     return record
+
+
+def _audit_signal(seed, rows):
+    """先于恒脑回执登记应用侧事实。只采信本案触发记录中已经验签的请求。"""
+    keys = set(seed["evidence_log_ids"])
+    scoped = [r for r in rows if r["log_id"] in keys and r["src_ip"] == seed["src_ip"]
+              and r["asset_id"] == seed["asset_id"] and (not seed.get("dest_ip") or r.get("dest_ip") == seed["dest_ip"])
+              and stream_evidence.audit_fact(r)]
+    if not scoped:
+        return {}
+    start, end = (datetime.fromisoformat(seed[k]) for k in ("time_start", "time_end"))
+    scoped = [r for r in scoped if start <= datetime.fromisoformat(r["timestamp"]) < end]
+    breaches = {r["log_id"] for r in scoped if stream_evidence.audit_fact(r) == "denied_completed"}
+    attempts = {key for batch in stream_evidence.blocked_object_attempts(scoped) for key in batch["log_ids"]}
+    result = {}
+    if attempts:
+        result["audit_attempt_ids"] = sorted(attempts)
+    if breaches:
+        result["audit_violation_ids"] = sorted(breaches)
+    if result:
+        result["diagnosis"] = "Path_Traversal_Privilege"
+        if any(stream_evidence.is_audit_exercise(r) for r in scoped):
+            result["audit_exercise"] = True
+    return result
+
+
+def _prior_audit(state):
+    """排队状态变化或调查进程中断时，保留原先登记的应用侧证据，避免覆盖为未知。"""
+    if not (state.get("audit_attempt_ids") or state.get("audit_violation_ids")):
+        return {}
+    return {k: state[k] for k in ("diagnosis", "audit_attempt_ids", "audit_violation_ids", "audit_exercise") if k in state}
 
 
 def recover(directory):
@@ -993,6 +1039,10 @@ class Scheduler:
                 result = future.result()
             except Exception as exc:  # noqa: BLE001 - 单件任务失败不能使其他调查丢失
                 result = {"case_id": case, "status": "needs_review", "error": type(exc).__name__}
+                with queue.connect(directory) as db:
+                    saved = db.execute("SELECT result FROM investigations WHERE case_id=?", (case,)).fetchone()
+                if saved:
+                    result.update(_prior_audit(json.loads(saved[0] or "{}")))
                 folder = directory / case
                 _restore_action(folder, result)
                 if folder.exists():
@@ -1072,6 +1122,7 @@ class Scheduler:
                 missed = {
                     "case_id": case, "input": seed, "status": "needs_review", "error": "window_elapsed",
                     "lead": state.get("lead"), "local_review": state.get("local_review"),
+                    **_prior_audit(state),
                 }
                 if state.get("early"):
                     missed["disposition"] = state["early"]
@@ -1114,7 +1165,7 @@ class Scheduler:
                 _context(kb, seed, records)
             attempt = state["attempts"] + 1
             progress = {"phase": "running", "input": seed, "attempts": attempt, "lead": state.get("lead"),
-                        "early": state.get("early"), "local_review": state.get("local_review")}
+                        "early": state.get("early"), "local_review": state.get("local_review"), **_prior_audit(state)}
             with queue.connect(directory) as db:
                 claimed = db.execute(
                     """UPDATE investigations SET result=?,updated=?
@@ -1209,7 +1260,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
             continue
         if scheduler:
             triggers = [r for r in records if r["log_id"] in seed["evidence_log_ids"]]
-            job = {"phase": "ready", "input": seed, "attempts": 0, "lead": reason}
+            job = {"phase": "ready", "input": seed, "attempts": 0, "lead": reason, **_audit_signal(seed, triggers)}
             if reason == "periodic_dns" and not seed.get("profile_deviations") and not seed.get("network_support"):
                 # 只有全部触发记录都属于同一条已交叉核对的通道，才能接续此前等待中的任务。
                 channels = stream_evidence.dns_channels(triggers)
@@ -1220,7 +1271,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
             elif series := investigation_order.pending_series(seed, triggers, reason):
                 job["pending_series"] = series
             queue.register(directory, {"case_id": seed["case_id"], "source": seed["src_ip"],
-                                       "diagnosis": "unknown"}, triggers,
+                                       "diagnosis": job.get("diagnosis", "unknown")}, triggers,
                            job=job)
         else:
             _finish(directory, seed["case_id"], _run(seed, records, config, directory, kb, lead=reason))

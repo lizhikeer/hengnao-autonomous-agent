@@ -91,6 +91,25 @@ def encode_access(key, *, asset, at, source, resource, method, status, actor, ow
     return _json({"access": data, "mac": _tag(key, "object-audit-v1", data)})
 
 
+def guarded_write(key, *, permission, write, journal, **context):
+    """在业务方事务内执行一次写入。授权结果由服务端提供，写入和回执在同一事务提交。
+
+    write 接收已核对的对象编号，恰好更新一条记录时返回 True。journal 在本事务保存签名回执，
+    提交后由业务端投递。任一回调失败时异常上抛，由事务管理器整体回滚。
+    """
+    if context.get("method") not in {"POST", "PUT", "PATCH", "DELETE"}:
+        raise ValueError("仅支持写操作")
+    # 先检查审计字段与签名配置。授权服务没有给出明确许可时不调用写入函数。
+    allowed = permission == "allow"
+    status = 200 if allowed else 403 if permission == "deny" else 503
+    receipt = encode_access(key, permission=permission, status=status,
+                            outcome="completed" if allowed else "blocked", **context)
+    if allowed and write(context["object_id"]) is not True:
+        raise RuntimeError("业务写入未确认，回滚本次操作")
+    journal(receipt)
+    return status
+
+
 def decode_access(key, message, asset):
     if len(message) > 2048:
         raise ValueError("对象审计记录过长")

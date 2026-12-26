@@ -26,6 +26,7 @@ from src.ai_engine.behavior_rules import (
 from src.operations import web_evidence
 from src.web_signals import (
     audit_fact,
+    blocked_object_attempts,
     path_revisits,
     probe_windows,
     upload_links,
@@ -606,6 +607,8 @@ def stage_review(verdict, rows):
         add("Scan", [key for item in sequences for key in item["probe_ids"]], "protected_path_probe")
     audits = {r["log_id"]: fact for r in direct if (fact := audit_fact(r))}
     add("Path_Traversal_Privilege", [k for k, v in audits.items() if v == "denied_completed"], "denied_completed")
+    for batch in blocked_object_attempts(direct):
+        add("Path_Traversal_Privilege", batch["log_ids"], "denied_attempts")
     auth, failures = _auth_support(direct)
     if failures:
         add("Brute_Force", list(failures) + [r["log_id"] for r in auth.success_logs],
@@ -843,12 +846,12 @@ def conflict(verdict, rows):
     direct = [r for r in cited if r.get("src_ip") == source]
     final = verdict["attack_type"].split("_After_")[0]
     if not verdict.get("is_malicious"):
-        if any(audit_fact(r) == "denied_completed" for r in cited):
+        if any(audit_fact(r) == "denied_completed" for r in cited) or blocked_object_attempts(direct):
             return "audit_missed"
         return None
     facts = [audit_fact(r) for r in direct]
     if facts and all(facts):
-        if "denied_completed" not in facts or final != "Path_Traversal_Privilege":
+        if final != "Path_Traversal_Privilege" or ("denied_completed" not in facts and not blocked_object_attempts(direct)):
             return "audit_mismatch"
         return None if verdict.get("recommended_action") == "none" else "audit_ip_action"
     if final == "Scan" and not _scan_refs(direct):

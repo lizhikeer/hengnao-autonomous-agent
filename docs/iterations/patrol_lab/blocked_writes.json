@@ -1,0 +1,180 @@
+{
+  "date": "2026-12-26",
+  "baseline": "80aab6f44b8f2e1b27470579c4ab19c8fa165b76",
+  "scope": "NAS temporary SQLite application, signed exercises through the resident pipeline and Hengnao. No external attack.",
+  "first_prompt": {
+    "state": "needs_review",
+    "started": 1798292192.1778028,
+    "diagnosis": "Path_Traversal_Privilege",
+    "lead": "denied_attempts",
+    "phase": null,
+    "attempt_ids": 5,
+    "breaches": 0,
+    "model_time": 33.074,
+    "verified": true,
+    "raw": "insufficient_evidence",
+    "model_cites": 5,
+    "exercise": true,
+    "candidate": false,
+    "action": false,
+    "error": "audit_missed",
+    "disposition": "manual_only",
+    "stored": 6,
+    "denied": 5,
+    "allowed": 1,
+    "matches": true,
+    "model_action": "none",
+    "start": "2026-12-26T13:36:22.442689+00:00",
+    "statuses": [403,403,403,403,403,200],
+    "mutations": [0,0,0,0,0,1],
+    "receipts": 6,
+    "replays": 1,
+    "duplicate_rolled_back": true,
+    "alert_delay_seconds": 9.736
+  },
+  "revised_prompt": {
+    "state": "needs_review",
+    "started": 1798292369.2429883,
+    "diagnosis": "Path_Traversal_Privilege",
+    "lead": "denied_attempts",
+    "phase": null,
+    "attempt_ids": 5,
+    "breaches": 0,
+    "model_time": 32.781,
+    "verified": true,
+    "raw": "Path_Traversal_Privilege",
+    "model_cites": 5,
+    "exercise": true,
+    "candidate": false,
+    "action": false,
+    "error": null,
+    "disposition": "manual_only",
+    "stored": 6,
+    "denied": 5,
+    "allowed": 1,
+    "matches": true,
+    "model_action": "none",
+    "start": "2026-12-26T13:39:22.160569+00:00",
+    "statuses": [403,403,403,403,403,200],
+    "mutations": [0,0,0,0,0,1],
+    "receipts": 6,
+    "replays": 1,
+    "duplicate_rolled_back": true,
+    "alert_delay_seconds": 7.083
+  },
+  "isolated_controls": {
+    "before": {
+      "denied": {
+        "diagnosis": "insufficient_evidence",
+        "risk": "LOW",
+        "recommendation": "none",
+        "leads": [],
+        "citations": 5
+      },
+      "mixed": {
+        "diagnosis": "Path_Traversal_Privilege",
+        "risk": "HIGH",
+        "recommendation": "none",
+        "leads": [
+          "denied_completed"
+        ],
+        "citations": 1
+      },
+      "retries": {
+        "diagnosis": "insufficient_evidence",
+        "risk": "LOW",
+        "recommendation": "none",
+        "leads": [],
+        "citations": 6
+      },
+      "authorized": {
+        "diagnosis": "none",
+        "risk": "LOW",
+        "recommendation": "none",
+        "leads": [],
+        "citations": 6
+      },
+      "different_actors": {
+        "diagnosis": "insufficient_evidence",
+        "risk": "LOW",
+        "recommendation": "none",
+        "leads": [],
+        "citations": 6
+      }
+    },
+    "after": {
+      "denied": {
+        "diagnosis": "Path_Traversal_Privilege",
+        "risk": "MEDIUM",
+        "recommendation": "none",
+        "leads": [
+          "denied_attempts"
+        ],
+        "citations": 5
+      },
+      "mixed": {
+        "diagnosis": "Path_Traversal_Privilege",
+        "risk": "HIGH",
+        "recommendation": "none",
+        "leads": [
+          "denied_completed"
+        ],
+        "citations": 6
+      },
+      "retries": {
+        "diagnosis": "insufficient_evidence",
+        "risk": "LOW",
+        "recommendation": "none",
+        "leads": [],
+        "citations": 6
+      },
+      "authorized": {
+        "diagnosis": "none",
+        "risk": "LOW",
+        "recommendation": "none",
+        "leads": [],
+        "citations": 6
+      },
+      "different_actors": {
+        "diagnosis": "insufficient_evidence",
+        "risk": "LOW",
+        "recommendation": "none",
+        "leads": [],
+        "citations": 6
+      }
+    }
+  },
+  "offline_30": {
+    "changed_scores": 0,
+    "dev": {
+      "total": 22,
+      "attacks": 15,
+      "detected": 14,
+      "false_positive": 0,
+      "abstained": 5,
+      "diagnosed": 14,
+      "exact_chain": 7,
+      "action_matches": 13,
+      "review_conflicts": 3,
+      "reference_conflicts": 1,
+      "policy_conflicts": 0,
+      "key_hits": 71,
+      "key_total": 72
+    },
+    "holdout_test": {
+      "total": 8,
+      "attacks": 5,
+      "detected": 5,
+      "false_positive": 0,
+      "abstained": 3,
+      "diagnosed": 5,
+      "exact_chain": 3,
+      "action_matches": 3,
+      "review_conflicts": 1,
+      "reference_conflicts": 2,
+      "policy_conflicts": 0,
+      "key_hits": 25,
+      "key_total": 26
+    }
+  }
+}

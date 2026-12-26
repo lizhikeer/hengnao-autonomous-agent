@@ -39,6 +39,7 @@ from ai_engine.results_schema import AgentResults, build_insufficient_evidence  
 from web_signals import (
     SQLI_PATTERN,
     audit_fact,
+    blocked_object_attempts,
     confirmed_types,
     object_evidence,
     path_revisits,
@@ -669,6 +670,7 @@ class InvestigationSession:
         #: 每条日志各自命中的类别，供分类/摘要/证据回溯
         log_kinds: dict[str, list[str]] = {}
         audits = {}
+        denied_attempts = {key for batch in blocked_object_attempts(self.logs) for key in batch["log_ids"]}
         error_attempts = []
 
         prior_requests = {}
@@ -676,10 +678,11 @@ class InvestigationSession:
             log_id = str(log.get("log_id") or "")
             if fact := audit_fact(log):
                 audits[log_id] = fact
-                if fact == "denied_completed":
+                if fact == "denied_completed" or log_id in denied_attempts:
                     attack.append(log)
                     log_kinds[log_id] = ["Path_Traversal_Privilege"]
-                    responded.append(log)
+                    if fact == "denied_completed":
+                        responded.append(log)
                 elif fact == "allowed_completed":
                     leads.append(log)
                 else:
@@ -817,6 +820,7 @@ class InvestigationSession:
             "web_followups": followups,
             "enumerations": enumerations,
             "object_audits": audits,
+            "denied_attempts": denied_attempts,
             "benign_pattern": benign_pattern,
         }
 
@@ -1702,8 +1706,6 @@ class InvestigationSession:
                 action = "none"
         attack_type = self._attack_type(facts)
         summary = self._chain_summary(facts, attacker_ip, victim_asset)
-        if audit_only:
-            summary = "应用授权结果为拒绝，事务却已完成且返回成功。按请求编号核对影响对象、撤销未授权变更。"
         self._record_conclusion_basis(
             facts,
             attack_type=attack_type,
@@ -1970,6 +1972,16 @@ class InvestigationSession:
         if not seg:
             seg.append("观察到未解释的行为")
 
+        if facts["attack"] and all(r["log_id"] in facts["object_audits"] for r in facts["attack"]):
+            rejected = len(facts["denied_attempts"])
+            executed = sum(f == "denied_completed" for f in facts["object_audits"].values())
+            parts = []
+            if rejected:
+                parts.append(f"检测到针对他人对象的连续越权写入尝试，应用已拦截所列 {rejected} 次操作。")
+            if executed:
+                parts.append(f"授权拒绝后仍有 {executed} 次操作执行完成，需按请求编号核实并撤销未授权变更。")
+            return "".join(parts)
+
         if facts.get("dns_channels") and set(per_kind) == {"C2_Exfiltration"}:
             group = facts["dns_channels"][0]
             matches = len(group["session_pairs"])
@@ -2023,7 +2035,9 @@ class InvestigationSession:
             risk_pool = facts["c2"] or facts["impact"] or facts["responded"] or (
                 facts["auth"].success_logs if compromise else []
             )
-            if facts["c2"]:
+            if facts.get("object_audits") and all(r["log_id"] in facts["object_audits"] for r in facts["attack"]):
+                risk_rule = "应用拒绝授权后仍执行完成"
+            elif facts["c2"]:
                 risk_rule = "已建立对外连接"
             elif facts["impact"]:
                 risk_rule = "出现会话复用或攻击源批量导出等影响迹象"
@@ -2033,7 +2047,8 @@ class InvestigationSession:
                 risk_rule = "强特征请求得到响应（未确认利用成功）"
         elif risk == "MEDIUM":
             risk_pool = facts["attack"]
-            risk_rule = "存在强攻击特征但请求未被受理/无响应"
+            risk_rule = ("应用已拦截针对多个他人对象的写入尝试" if facts.get("denied_attempts")
+                         else "存在强攻击特征但请求未被受理/无响应")
         else:
             risk_pool = []
             risk_rule = "未确认攻击"
@@ -2080,6 +2095,8 @@ class InvestigationSession:
             missing.append("登录结果无法证明账号归属，需核对本人授权和登录后的操作。")
         if facts.get("sessions"):
             missing.append("核对页面实际渲染内容、会话签发记录和设备变化，确认是否发生会话劫持。")
+        if facts.get("denied_attempts"):
+            missing.append("按请求编号核对发起账号、会话及批量操作授权，检查同期是否有其他操作成功。")
         if (facts.get("web_followups") or {}).get("exports"):
             missing.append("核对导出任务、访问授权和响应内容，确认是否包含敏感数据。")
         if facts.get("authentication_trails"):

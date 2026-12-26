@@ -21,7 +21,7 @@ from src.web_signals import object_evidence, upload_pairs
 # 优先级只抵扣排队时间，最多提前一分钟。后到的高优先级任务无法一直挤占老任务。
 CREDIT = {
     "followup_login": 60, "login_after_failures": 60, "same_file_accessed": 60,
-    "denied_completed": 60,
+    "denied_completed": 60, "denied_attempts": 45,
     "periodic_dns": 45, "outbound_pattern": 45, "response_only": 30,
     "object_followup": 35, "object_operation": 20, "failed_logins": 20, "distinct_probes": 10, "activity": 0,
 }
@@ -102,6 +102,8 @@ def pending_series(seed, rows, lead):
 def _reason(rows, ids):
     if any(r["log_id"] in ids and evidence.audit_fact(r) == "denied_completed" for r in rows):
         return "denied_completed"
+    if evidence.blocked_object_attempts(r for r in rows if r["log_id"] in ids):
+        return "denied_attempts"
     if any(a["log_id"] in ids and b["log_id"] in ids for a, b in upload_pairs(rows)):
         return "same_file_accessed"
     auth = assess_authentication(rows)
