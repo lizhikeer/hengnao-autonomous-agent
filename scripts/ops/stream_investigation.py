@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from uuid import uuid4
 
@@ -202,18 +203,75 @@ def examine(seed, records, *, for_response=False, replay=False):
     return review
 
 
-def early_candidate(seed, records, *, now=None):
-    """仅在授权演练资产上查证多路径探测或双端确认的登录失败。"""
+def _login_window(seed, records, now):
+    """恒脑保留完整调查。先行限速的独立会话只登记当前窗口，写端仍须回读全部近期访问。"""
+    if os.getenv("SECLOG_EARLY_LOGIN_LIMIT") != "1":
+        return None
+    ids = set(seed["evidence_log_ids"])
+    if len(ids) != len(seed["evidence_log_ids"]) or len(ids) < 16:
+        return None
+    triggers = [r for r in records if r.get("log_id") in ids]
+    if len(triggers) != len(ids) or {r["log_id"] for r in triggers} != ids:
+        return None
+    cutoff = now - timedelta(seconds=30)
+    recent = {r["log_id"] for r in triggers if (stamp := stream_evidence.parse_ts(r.get("timestamp"))) and stamp >= cutoff}
+    if recent != ids:
+        # 仅允许移出同一批中已过时的完整失败对，不丢弃登录成功、切换账号或其他类型的触发证据。
+        pairs = web_evidence.failure_pairs(triggers, ids)
+        if (not pairs or {r["log_id"] for pair in pairs for r in pair} != ids
+                or any(r.get("payload_summary") for r in triggers)):
+            return None
+        start = stream_evidence.parse_ts(seed.get("time_start"))
+        if not start or start > cutoff:
+            return None
+        seed = {**seed, "time_start": cutoff.isoformat(),
+                "evidence_log_ids": [key for key in seed["evidence_log_ids"] if key in recent]}
+    return seed if web_evidence.early_login_ids(seed, records, now=now) else None
+
+
+def early_scope(seed, records, *, now=None):
+    """返回本次可供独立取证的范围。保留原案中的其他证据和权限限制。"""
     if (os.getenv("SECLOG_EARLY_RATE_LIMIT") != "1" or seed.get("patrol") or seed.get("profile_deviations")
             or seed["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET")
             or seed["src_ip"] == os.getenv("SECLOG_STREAM_CONTROL_IP")):
-        return False
+        return None
     ip = ip_address(seed["src_ip"])
     if not ip.is_loopback or str(ip) in {"127.0.0.1", "::1"}:
-        return False
+        return None
     moment = now or datetime.now(UTC)
-    if web_evidence.early_login_ids(seed, records, now=moment):
-        return True
+    if login := _login_window(seed, records, moment):
+        return login
+    return seed if _early_scan(seed, records, moment) else None
+
+
+def early_candidate(seed, records, *, now=None):
+    return early_scope(seed, records, now=now) is not None
+
+
+def awaiting_login_logs(rows, *, now=None):
+    """近期连续失败时提前再读一轮，等待另一端的日志。此处只决定轮询间隔。"""
+    asset = os.getenv("SECLOG_STREAM_RESPONSE_ASSET")
+    if (not asset or asset == "unknown" or os.getenv("SECLOG_EARLY_RATE_LIMIT") != "1"
+            or os.getenv("SECLOG_EARLY_LOGIN_LIMIT") != "1"):
+        return False
+    now = now or datetime.now(UTC)
+    times = defaultdict(set)
+    for row in rows:
+        if (row.get("asset_id") != asset or row.get("log_source") != "auth_log"
+                or row.get("action_or_method") != "login_failure" or not row.get("user")):
+            continue
+        stamp = stream_evidence.parse_ts(row.get("timestamp"))
+        if not stamp or not 0 <= (now - stamp).total_seconds() <= 30:
+            continue
+        source = rate_evidence.address(row.get("src_ip"))
+        if not source or not source.is_loopback or rate_evidence.protected_source(source):
+            continue
+        key = (source, row.get("dest_ip"), row.get("dest_port"), row.get("uri_or_target"), row["user"])
+        times[key].add(stamp.replace(microsecond=0))
+    return any(len(group) >= 5 and (now - max(group)).total_seconds() < 8 for group in times.values())
+
+
+def _early_scan(seed, records, moment):
     window = scan_window(records, seed)
     if not window:
         return False

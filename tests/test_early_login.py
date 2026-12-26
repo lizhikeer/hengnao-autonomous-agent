@@ -2,7 +2,9 @@
 
 import json
 import secrets
+from concurrent.futures import Future
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -49,6 +51,145 @@ def attempt(tmp_path, monkeypatch):
 
 def changed(rows, **values):
     return {**rows[-1], "log_id": "LOG-20261226-6500", "trace_id": "STREAM-" + "e" * 24, **values}
+
+
+def older_pair(rows):
+    stamp = (datetime.now(UTC) - timedelta(seconds=100)).isoformat()
+    return [{**r, "timestamp": stamp, "log_id": f"LOG-20261226-6{i}55", "trace_id": f"STREAM-{100+i:024x}"}
+            for i, r in enumerate(rows[:2])]
+
+
+def test_early_window_keeps_historical_pairs_in_the_main_case(attempt):
+    seed, rows = attempt
+    old = older_pair(rows)
+    complete = old + rows
+    seed["evidence_log_ids"] = [r["log_id"] for r in complete]
+    now = datetime.now(UTC)
+    window = stream_investigation.early_scope(seed, complete, now=now)
+    assert window["time_start"] == (now - timedelta(seconds=30)).isoformat()
+    assert window["evidence_log_ids"] == [r["log_id"] for r in rows]
+    assert len(seed["evidence_log_ids"]) == 18 and seed["time_start"] != window["time_start"]
+    assert early_login_ids(window, complete, now=now) == set(window["evidence_log_ids"])
+    assert not early_login_ids(seed, complete, now=now)
+    assert not stream_investigation.early_candidate(seed, [*complete, changed(rows, action_or_method="login_success")])
+
+
+@pytest.mark.parametrize("fields", [
+    {"user": "different"}, {"dest_port": 22}, {"src_ip": "127.0.0.6"},
+    {"action_or_method": "login_success"}, {"payload_summary": "different"}, {"asset_id": "other"},
+])
+def test_cannot_trim_conflicting_triggers(attempt, fields):
+    seed, rows = attempt
+    old = older_pair(rows)
+    old[1].update(fields)
+    seed["evidence_log_ids"] = [r["log_id"] for r in old + rows]
+    assert not stream_investigation.early_scope(seed, old + rows)
+    assert not stream_investigation.early_scope(seed, rows)
+
+
+def test_waiting_for_paired_logs_is_bounded_and_service_specific(attempt, monkeypatch, tmp_path):
+    _, rows = attempt
+    now = datetime.now(UTC)
+    assert stream_investigation.awaiting_login_logs(rows[:10], now=now)
+    assert not stream_investigation.awaiting_login_logs(rows[:9], now=now)
+    assert not stream_investigation.awaiting_login_logs(rows[:10], now=now + timedelta(seconds=10))
+    assert not stream_investigation.awaiting_login_logs([*rows[:9], {**rows[9], "dest_port": 80}], now=now)
+    assert not stream_investigation.awaiting_login_logs([dict(r, src_ip="127.0.0.8") for r in rows], now=now)
+    stream_watch.queue.initialize(tmp_path)
+    scheduler = stream_watch.Scheduler(None)
+    times = []
+    monkeypatch.setattr(stream_watch.time, "sleep", times.append)
+    scheduler.dispatch(tmp_path, rows[:14], {}, None)
+    scheduler.wait_for_poll(tmp_path)
+    monkeypatch.delenv("SECLOG_EARLY_LOGIN_LIMIT")
+    scheduler.dispatch(tmp_path, rows, {}, None)
+    scheduler.wait_for_poll(tmp_path)
+    assert 1.5 < times[0] <= 2 and 9 < times[1] <= 10
+
+
+def test_waiting_guard_wakes_before_the_model_slots_are_free(attempt, tmp_path, monkeypatch):
+    seed, rows = attempt
+    stream_watch.queue.initialize(tmp_path)
+    other_rows = [dict(r, log_id=r["log_id"].replace("-6", "-7"), src_ip="127.0.0.5") for r in rows]
+    other = {**seed, "src_ip": "127.0.0.5", "case_id": "INV-STREAM-" + uuid4().hex[:18],
+             "evidence_log_ids": [r["log_id"] for r in other_rows]}
+    for batch, records in ((seed, rows), (other, other_rows)):
+        stream_watch.queue.register(
+            tmp_path, {"case_id": batch["case_id"], "source": batch["src_ip"], "diagnosis": "unknown"},
+            records, job={"phase": "ready", "input": batch, "attempts": 0, "lead": "failed_logins"},
+        )
+    monkeypatch.setattr(stream_watch, "_early_check", lambda *_: (None, None))
+    scheduler = stream_watch.Scheduler(None)
+    scheduler.running = {"one": Future(), "two": Future()}
+    scheduler.dispatch(tmp_path, rows + other_rows, {}, None)
+    assert scheduler.guard_waiting and len(scheduler.guards) == 1
+    first = next(iter(scheduler.guards))
+    scheduler.guards[first][0].result(timeout=3)
+    wait = Mock(wraps=stream_watch.wait)
+    monkeypatch.setattr(stream_watch, "wait", wait)
+    scheduler.wait_for_poll(tmp_path, interval=0.5)
+    wait.assert_called_once()
+    assert not scheduler.guards and not any(f.done() for f in scheduler.running.values())
+    scheduler.dispatch(tmp_path, rows + other_rows, {}, None)
+    second, = scheduler.guards
+    assert first != second and not scheduler.guard_waiting
+    scheduler.guards[second][0].result(timeout=3)
+
+
+@pytest.mark.parametrize("late", [0, 1])
+@pytest.mark.parametrize("started", [False, True])
+def test_delayed_pair_only_replaces_unsent_login_batch(attempt, tmp_path, late, started):
+    _, rows = attempt
+    for row in rows[::2]:
+        row["status_code"] = 401
+    paused = Mock()
+
+    def poll(items):
+        batch = "\n".join(json.dumps(r) for r in items)
+        stream_watch.poll(lambda sql: batch if "ingest_time >=" in sql else "", {}, tmp_path, scheduler=paused)
+
+    poll(rows[:-2] + [rows[-1 - late]])
+    pending, = stream_watch.queue.active(tmp_path)
+    assert json.loads(pending["result"])["pending_series"] == "waiting_login_pair"
+    if started:
+        with stream_watch.queue.connect(tmp_path) as db:
+            db.execute("UPDATE investigations SET result=json_set(result,'$.phase','running','$.attempts',1)")
+    poll(rows)
+    active = stream_watch.queue.active(tmp_path)
+    assert len(active) == (2 if started else 1)
+    assert set(json.loads(active[-1]["evidence"])) == {r["log_id"] for r in rows}
+    if not started:
+        assert json.loads(active[0]["result"])["queued_since"] == pytest.approx(pending["started"], abs=0.0001)
+
+
+def test_partial_updates_and_success_cannot_replace_each_other(attempt, tmp_path):
+    _, rows = attempt
+    for row in rows[::2]:
+        row["status_code"] = 401
+    for items in (rows[:13], rows[:15], [*rows, changed(rows, action_or_method="login_success")]):
+        data = "\n".join(json.dumps(r) for r in items)
+        stream_watch.poll(lambda sql, batch=data: batch if "ingest_time >=" in sql else "", {}, tmp_path, scheduler=Mock())
+    assert len(stream_watch.queue.active(tmp_path)) == 3
+
+
+def test_one_success_receipt_keeps_only_latest_queued_update(attempt, tmp_path):
+    _, rows = attempt
+    for row in rows[::2]:
+        row["status_code"] = 401
+    success = changed(rows, action_or_method="login_success", src_port=33001)
+
+    def stage(events):
+        batch = "\n".join(json.dumps(r) for r in events)
+        stream_watch.poll(lambda sql: batch if "ingest_time >=" in sql else "", {}, tmp_path, scheduler=Mock())
+        return stream_watch.queue.active(tmp_path)
+
+    first, = stage([*rows[:-2], rows[-1], success])
+    later, = stage([*rows, success])
+    assert json.loads(later["result"])["pending_series"] == "login_result"
+    assert set(json.loads(first["evidence"])) < set(json.loads(later["evidence"]))
+    assert not stream_investigation.early_candidate(json.loads(later["result"])["input"], [*rows, success])
+    second = {**success, "log_id": "LOG-20261226-6800", "trace_id": "STREAM-" + "d" * 24}
+    assert len(stage([*rows, success, second])) == 2
 
 
 @pytest.mark.parametrize("code", [401, 200])

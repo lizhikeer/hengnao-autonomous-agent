@@ -7,6 +7,7 @@ from time import sleep
 import pytest
 
 from src.knowledge import search
+from src.knowledge.tests.conftest import FakeEncoder, source_files
 
 
 @pytest.fixture(autouse=True)
@@ -68,3 +69,49 @@ def test_retries_failed_load_and_invalidates_replaced_files(tmp_path, monkeypatc
     model.write_bytes(b"replacement")
     assert first is not search._shared_encoder(str(tmp_path))
     assert len(loads) == 3
+
+
+def test_concurrent_local_reads_release_the_index_even_after_error(tmp_path, card, monkeypatch):
+    monkeypatch.setenv("KNOWLEDGE_SQLITE_PATH", str(tmp_path / "cards.sqlite3"))
+    monkeypatch.setenv("QDRANT_LOCAL_PATH", str(tmp_path / "vectors"))
+    monkeypatch.setattr(search, "_shared_encoder", lambda _: FakeEncoder())
+    paths, manifest = source_files(tmp_path, [card])
+    service = search.KnowledgeService(search.KnowledgeConfig.from_env(), encoder=FakeEncoder())
+    try:
+        service.ingest_files(paths, manifest=manifest, reviewed_by="fixture")
+    finally:
+        service.close()
+    original = search.KnowledgeService.search
+    start = Barrier(6)
+
+    def hold(self, query, **kwargs):
+        # 用真实客户端持有目录，其他线程同时打开相同路径将触发 Qdrant 文件锁冲突。
+        self.vectors.initialize()
+        sleep(0.025)
+        if query == "failed":
+            raise ValueError("测试中断")
+        return original(self, query, **kwargs)
+
+    monkeypatch.setattr(search.KnowledgeService, "search", hold)
+
+    def query(i):
+        start.wait(timeout=4)
+        if i == 0:
+            with pytest.raises(ValueError, match="测试中断"):
+                search.hybrid_search("failed")
+            return None
+        return search.hybrid_search("登录失败", filters={"knowledge_only": True})[0]["card_id"]
+
+    with ThreadPoolExecutor(max_workers=6) as workers:
+        assert list(workers.map(query, range(6))) == [None, *([card["card_id"]] * 5)]
+    assert search.hybrid_search("登录失败")[0]["card_id"] == card["card_id"]
+
+
+def test_only_equivalent_local_paths_share_one_lock(tmp_path):
+    with search._local_access(tmp_path / "vectors") as acquired:
+        assert acquired
+        lock = search._local_access(tmp_path / "data" / ".." / "vectors")
+        assert not lock.acquire(blocking=False)
+        with search._local_access(tmp_path / "separate"):
+            with search._local_access(None):
+                assert lock.locked()

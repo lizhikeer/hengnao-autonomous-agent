@@ -443,16 +443,17 @@ def _early_check(seed, records, folder, attempt):
     local = folder / "local_review.json"
     if not receipt.exists() and attempt == 1:
         try:
-            if not stream_investigation.early_candidate(seed, records):
+            scope = stream_investigation.early_scope(seed, records)
+            if not scope:
                 return None, None
-            review = stream_investigation.examine(seed, records, for_response=True)
+            review = stream_investigation.examine(scope, records, for_response=True)
             verdict = review.pop("proposal", None)
             write(local, review)
             if verdict:
                 # 不向恒脑的调查编号登记本地查到的证据。执行端按本地会话校验和追踪。
-                local_seed = {**seed, "case_id": review["case_id"]}
+                local_seed = {**scope, "case_id": review["case_id"]}
                 evidence = [r for r in records if r["log_id"] in verdict["evidence_log_ids"]]
-                if stream_investigation.early_candidate(seed, records):
+                if stream_investigation.early_candidate(scope, records):
                     stream_response.submit(folder, local_seed, verdict, evidence, provisional=True)
         except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
             print(seed["case_id"], "local_check_error", type(exc).__name__, flush=True)
@@ -963,6 +964,8 @@ class Scheduler:
         self.running = {}
         self.queued_reviews = {}
         self.guards = {}
+        self.guard_waiting = False
+        self.awaiting_logs = False
         self.effect = None
 
     def collect(self, directory):
@@ -993,7 +996,7 @@ class Scheduler:
 
     def wait_for_poll(self, directory, interval=10):
         """有空位且存在可派发的积压任务时提前唤醒。无积压时维持原采集频率。"""
-        until = time.monotonic() + interval
+        until = time.monotonic() + (min(interval, 2) if self.awaiting_logs else interval)
         while (remaining := until - time.monotonic()) > 0:
             tasks = [*self.running.values(), *(future for future, _ in self.guards.values())]
             if self.effect is not None:
@@ -1004,6 +1007,9 @@ class Scheduler:
             if not wait(tasks, timeout=remaining, return_when=FIRST_COMPLETED).done:
                 return
             self.collect(directory)
+            # 恒脑名额仍满时，先行核验线程也能独立接手下一个来源。先回读，再决定是否限速。
+            if self.guard_waiting and not self.guards:
+                return
             if self.effect is not None and self.effect.done():
                 self.effect = None
             if len(self.running) + int(self.effect is not None) >= 2:
@@ -1017,6 +1023,8 @@ class Scheduler:
 
     def dispatch(self, directory, rows, config, kb, *, query=None):
         self._collect_guards(directory)
+        self.guard_waiting = False
+        self.awaiting_logs = stream_investigation.awaiting_login_logs(rows)
         jobs = sorted(queue.active(directory), key=investigation_order.queue_order)
         active = {job["case_id"] for job in jobs}
         for case in self.queued_reviews.keys() - active:
@@ -1054,6 +1062,7 @@ class Scheduler:
                         and not any(stream_evidence.is_audit_exercise(r) for r in records
                                     if r["log_id"] in seed["evidence_log_ids"])):
                     if self.guards:
+                        self.guard_waiting = True
                         continue
                     with queue.connect(directory) as db:
                         claimed = db.execute(

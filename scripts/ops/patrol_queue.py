@@ -102,7 +102,7 @@ def _merge_pending(db, job, ids, now):
     if (not selected or selected != set(seed["evidence_log_ids"]) or len(selected) != len(ids)
             or seed.get("patrol") or job["phase"] != "ready" or job["attempts"] != 0
             or job.get("early") or job.get("guard_checked")
-            or not dns and series not in {"login_failures", "object_access"}):
+            or not dns and series not in {"login_failures", "login_result", "object_access"}):
         return
     candidates = db.execute(
         """SELECT case_id,started,evidence,result FROM investigations
@@ -110,9 +110,10 @@ def _merge_pending(db, job, ids, now):
            AND json_extract(result,'$.phase')='ready' AND json_extract(result,'$.attempts')=0
            AND json_extract(result,'$.input.asset_id')=? AND json_extract(result,'$.early') IS NULL
            AND coalesce(json_extract(result,'$.guard_checked'),0)=0
-           AND (json_extract(result,'$.pending_series')=? OR
+           AND (json_extract(result,'$.pending_series') IN (?,?) OR
                 (json_extract(result,'$.lead')='periodic_dns' AND json_extract(result,'$.dns_peer')=?))""",
-        (seed["src_ip"], seed["case_id"], seed["asset_id"], None if dns else series, job.get("dns_peer") if dns else None),
+        (seed["src_ip"], seed["case_id"], seed["asset_id"], None if dns else series,
+         "waiting_login_pair" if not dns and series == "login_failures" else None, job.get("dns_peer") if dns else None),
     ).fetchall()
     earliest = now
     for row in candidates:

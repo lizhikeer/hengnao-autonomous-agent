@@ -14,6 +14,7 @@ from src.ai_engine.behavior_rules import (
     dns_channels,
     parse_ts,
 )
+from src.operations import web_evidence
 from src.operations.rate_evidence import protected_source
 from src.web_signals import object_evidence, upload_pairs
 
@@ -32,6 +33,30 @@ def queue_order(job):
     return started - CREDIT.get(state.get("lead"), 0), started
 
 
+def _single_login_result(rows):
+    """同一成功回执的配套请求可能晚到。新成功、其他账号或成功后的新尝试须单独调查。"""
+    successes = [r for r in rows if r.get("log_source") == "auth_log" and r.get("action_or_method") == "login_success"]
+    if len(successes) != 1 or any(r.get("payload_summary") for r in rows):
+        return False
+    result = successes[0]
+    end = parse_ts(result.get("timestamp"))
+    if not end or not all(result.get(k) for k in ("user", "dest_ip", "dest_port", "uri_or_target")):
+        return False
+    failures = [r for r in rows if r.get("log_source") == "auth_log" and r.get("action_or_method") == "login_failure"]
+    if len(failures) < 5 or any(
+        any(row.get(k) != result[k] for k in ("user", "dest_ip", "dest_port", "uri_or_target"))
+        or not (stamp := parse_ts(row.get("timestamp"))) or not timedelta() <= end - stamp <= timedelta(minutes=5)
+        for row in failures
+    ):
+        return False
+    # 只有能对应这些失败记录的请求才可追加。仍由完整调查核对成功登录的授权。
+    related = [r for r in rows if r is not result]
+    posts = web_evidence.login_posts(related)
+    return len(failures) + len(posts) == len(related) and all(
+        row.get("status_code") in {200, 401} for row in posts.values()
+    )
+
+
 def pending_series(seed, rows, lead):
     """只标记能够由整组触发日志独立重建的单一事件。标记仅用于排队，不交给模型。"""
     ids = set(seed["evidence_log_ids"])
@@ -40,8 +65,23 @@ def pending_series(seed, rows, lead):
             or seed.get("related_asset_count") or seed.get("upload_followup")
             or any(r["asset_id"] != seed["asset_id"] or r.get("src_ip") != seed["src_ip"] for r in rows)):
         return None
+    if lead == "login_after_failures" and not protected_source(seed["src_ip"]) and _single_login_result(rows):
+        # 新旧证据严格包含且各自只有一条成功回执，因而引用的一定是同一条成功记录。
+        return "login_result"
     if lead == "failed_logins" and not protected_source(seed["src_ip"]):
         # 限定一个账号、一个服务和五分钟内的失败。出现登录成功或多账号尝试时重新调查。
+        if any(r.get("log_source") == "nginx_access" for r in rows):
+            if any(r.get("payload_summary") for r in rows):
+                return None
+            pairs = web_evidence.failure_pairs(rows, ids)
+            if pairs and {r["log_id"] for pair in pairs for r in pair} == ids:
+                return "login_failures"
+            # 两个采集文件可能分批送达。只有后续配对齐全且覆盖所有原编号时才能接续。
+            if all((r.get("log_source"), r.get("action_or_method")) in {
+                ("auth_log", "login_failure"), ("nginx_access", "POST"),
+            } for r in rows):
+                return "waiting_login_pair"
+            return None
         if not all(r.get("log_source") == "auth_log" and r.get("action_or_method") == "login_failure"
                    and r.get("user") and r.get("dest_ip") for r in rows):
             return None

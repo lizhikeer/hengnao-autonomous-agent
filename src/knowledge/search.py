@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Iterator
+from contextlib import nullcontext
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
+from weakref import WeakValueDictionary
 
 from src.memory.knowledge_store import KnowledgeStore
 
@@ -396,6 +398,18 @@ class KnowledgeService:
 
 
 _model_lock = Lock()
+_directories = WeakValueDictionary()
+_directory_lock = Lock()
+
+
+def _local_access(path):
+    """本地 Qdrant 独占存储目录。仅同一进程内使用同一目录的请求需要排队。"""
+    if not path:
+        return nullcontext()
+    resolved = Path(path).resolve()
+    with _directory_lock:
+        # 请求在等待、读取和关闭客户端期间持有强引用，闲置目录无需永久保留。
+        return _directories.setdefault(resolved, Lock())
 
 
 class _QueryEncoder(BGEEncoder):
@@ -431,9 +445,11 @@ def _shared_encoder(model_path: str) -> _QueryEncoder:
 def hybrid_search(query: str, *, top_k: int = 5, filters: dict | None = None) -> list[dict]:
     """保留基础设施约定的函数签名，供接口负责人封装到 FastAPI/MCP。"""
     config = KnowledgeConfig.from_env()
-    # 各请求仍独立持有 SQLite、Qdrant 客户端和租户过滤条件。
-    service = KnowledgeService(config, encoder=_shared_encoder(config.model_path))
-    try:
-        return service.search(query, top_k=top_k, filters=filters)
-    finally:
-        service.close()
+    encoder = _shared_encoder(config.model_path)
+    with _local_access(config.qdrant_path):
+        # 每次请求都使用独立的 SQLite、Qdrant 客户端与租户条件，关闭后才释放本地目录。
+        service = KnowledgeService(config, encoder=encoder)
+        try:
+            return service.search(query, top_k=top_k, filters=filters)
+        finally:
+            service.close()
