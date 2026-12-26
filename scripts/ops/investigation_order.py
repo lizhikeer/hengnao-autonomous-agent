@@ -27,7 +27,8 @@ CREDIT = {
 
 def queue_order(job):
     state = json.loads(job["result"] or "{}")
-    return job["started"] - CREDIT.get(state.get("lead"), 0), job["started"]
+    started = state.get("queued_since", job["started"])
+    return started - CREDIT.get(state.get("lead"), 0), started
 
 
 def _reason(rows, ids):

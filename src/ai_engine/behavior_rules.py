@@ -697,6 +697,24 @@ def _sent_counts(logs):
     )]
 
 
+def _dns_windows(observations):
+    """从最近的查询往前检查半小时窗口，窗口重叠 15 分钟，避免同一串查询被整点切断。"""
+    observations.sort(key=lambda item: (item[0], item[2]["log_id"]))
+    times = [stamp for stamp, _, _ in observations]
+    right = len(times)
+    while right >= 6:
+        end = times[right - 1]
+        left = bisect_left(times, end - timedelta(minutes=30), 0, right)
+        if right - left >= 6:
+            yield observations[left:right]
+        if not left:
+            break
+        # 从已有事件定位下一窗。跳过空白时段，密集日志也不逐事件重复扫描整窗。
+        right = bisect_right(times, end - timedelta(minutes=15), 0, right)
+        if right and times[right - 1] < times[0] + timedelta(minutes=30):
+            right = bisect_right(times, times[0] + timedelta(minutes=30))
+
+
 def dns_channels(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """在同一资产与通信双方内，交叉核对变化的 TXT 标签、查询节奏和已建立的连接。
 
@@ -704,6 +722,7 @@ def dns_channels(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     queries = defaultdict(list)
     connections = defaultdict(dict)
+    seen_ids = set()
     for log in logs:
         source = log.get("log_source")
         if source not in {"zeek_dns", "zeek_conn"} or _dest_port(log) != 53:
@@ -713,6 +732,9 @@ def dns_channels(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if (not stamp or not all(key) or key[0] == "unknown" or not log.get("log_id")
                 or is_external_ip(key[1]) or not is_external_ip(key[2])):
             continue
+        if log["log_id"] in seen_ids:
+            continue
+        seen_ids.add(log["log_id"])
         if source == "zeek_conn":
             if _conn_state(log) == "SF" and log.get("session_id"):
                 connections[key][log["session_id"]] = (stamp, log)
@@ -727,37 +749,37 @@ def dns_channels(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         queries[key, suffix].append((stamp, label, log))
 
     findings = []
-    for (key, _suffix), observations in queries.items():
+    for (key, _suffix), records in queries.items():
         if len(connections[key]) < 3:
             continue
-        observations.sort(key=lambda item: item[0])
-        # 只用不同查询构成节奏，重复解析同一名称不会提高置信度。
-        first = {}
-        for stamp, label, row in observations:
-            first.setdefault(label, (stamp, row))
-        distinct = list(first.values())
-        if len(distinct) < 6 or len(distinct) * 2 < len(observations):
-            continue
-        start, end = distinct[0][0], observations[-1][0]
-        if end - start > timedelta(minutes=30):
-            continue
-        regular, interval = _periodic([row for _, row in distinct])
-        if not regular:
-            continue
-        flows = [r for ts, r in connections[key].values() if start <= ts <= end]
         peer = ipaddress.ip_address(key[2])
         prefix = 24 if peer.version == 4 else 64
-        if peer == ipaddress.ip_network((peer, prefix), strict=False).network_address:
-            # 公网地址已按网段脱敏。缺少同一会话编号时，不能把同网段不同服务器的记录合在一起。
-            sessions = {r.get("session_id") for _, _, r in observations if r.get("session_id")}
-            flows = [r for r in flows if r.get("session_id") in sessions]
-        if len(flows) < 3 or not _periodic(flows)[0]:
-            continue
-        findings.append({
-            "dest_ip": key[2], "interval": interval, "distinct": len(distinct), "connections": len(flows),
-            # 重复查询不增加独立标签数，但可能界定最后一个会话的结束时间。复核须能重建原观察窗。
-            "query_ids": [r["log_id"] for _, _, r in observations], "flow_ids": [r["log_id"] for r in flows],
-        })
+        masked = peer == ipaddress.ip_network((peer, prefix), strict=False).network_address
+        for observations in _dns_windows(records):
+            first = {}
+            for stamp, label, row in observations:
+                first.setdefault(label, (stamp, row))
+            # 同秒批量查询不能捏造多个周期。重复名称也不能增加独立采样时刻。
+            if len({t for t, _ in first.values()}) < 6 or len(first) * 2 < len(observations):
+                continue
+            regular, interval = _periodic([r for _, r in first.values()])
+            if not regular:
+                continue
+            start, end = observations[0][0], observations[-1][0]
+            flows = [r for ts, r in connections[key].values() if start <= ts <= end]
+            if masked:
+                # 脱敏后只保留同一会话的连接，不能拼接相邻服务器的记录。
+                sessions = {r.get("session_id") for _, _, r in observations if r.get("session_id")}
+                flows = [r for r in flows if r["session_id"] in sessions]
+            if len(flows) < 3 or not _periodic(flows)[0]:
+                continue
+            flows.sort(key=lambda row: (parse_ts(row["timestamp"]), row["log_id"]))
+            findings.append({
+                "dest_ip": key[2], "interval": interval, "distinct": len(first), "connections": len(flows),
+                # 重复查询可能界定最后一次连接，保留原始编号供第二路完整重建。
+                "query_ids": [r["log_id"] for _, _, r in observations], "flow_ids": [r["log_id"] for r in flows],
+            })
+            break
     return findings
 
 

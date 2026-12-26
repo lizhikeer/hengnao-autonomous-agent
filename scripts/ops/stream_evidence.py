@@ -8,7 +8,7 @@ import os
 import re
 from collections import OrderedDict, defaultdict
 from datetime import timedelta
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from itertools import pairwise
 from urllib.parse import unquote_plus
 
@@ -146,7 +146,10 @@ def dns_leads(rows):
     """同一主机向同一解析器反复查询一个域下的大量不同 TXT 名称，仅触发调查。"""
     windows = defaultdict(OrderedDict)
     channels = {key: group for group in dns_channels(rows) for key in group["query_ids"]}
-    for row in sorted(rows, key=lambda r: r.get("timestamp") or ""):
+    clues = {}
+    events = [(stamp, r) for r in rows if r.get("log_source") == "zeek_dns"
+              and (stamp := parse_ts(r.get("timestamp"))) and r.get("log_id")]
+    for stamp, row in sorted(events, key=lambda item: (item[0], item[1]["log_id"])):
         if row.get("log_source") != "zeek_dns" or not row.get("src_ip") or not row.get("dest_ip"):
             continue
         fields = dict(p.split("=", 1) for p in (row.get("payload_summary") or "").split(";") if "=" in p)
@@ -159,10 +162,13 @@ def dns_leads(rows):
         # 部分日志只给出单个标签。没有域名归属时，仅接受字符多样的长标签并提高数量门槛。
         if (suffix and "." not in suffix) or (not suffix and len(set(label)) < 7):
             continue
-        stamp = parse_ts(row.get("timestamp"))
-        if not stamp or not row.get("log_id"):
+        scope = row.get("asset_id"), row["src_ip"], row["dest_ip"], suffix
+        # 一组查询与连接已经相互佐证时直接触发，不再要求六次查询都落在五分钟内。
+        # 同一轮保留一个调查入口，后续达标的连接证据优先于较早的纯查询线索。
+        group = channels.get(row["log_id"])
+        if scope in clues and (not group or clues[scope]["dns_statistics"]):
             continue
-        recent = windows[row.get("asset_id"), row["src_ip"], row["dest_ip"], suffix]
+        recent = windows[scope]
         while recent and stamp - next(iter(recent.values()))[0] > timedelta(minutes=30):
             recent.popitem(last=False)
         fast = [key for key, (t, _) in recent.items() if stamp - t <= timedelta(minutes=5)]
@@ -177,19 +183,19 @@ def dns_leads(rows):
         )
         recent[label] = stamp, row["log_id"]
         recent.move_to_end(label)
-        if crossed:
+        if crossed or group:
             ids = [key for _, key in recent.values()]
-            group = channels.get(row["log_id"])
             stats = None
             if group:
                 # 告警只送编号和计数。保留原始查询用于本地审计，连接与查询按各自类型计数。
-                ids = list(dict.fromkeys(ids + group["query_ids"][:12] + group["flow_ids"][:6]))
+                ids = group["query_ids"][-64:] + group["flow_ids"][-36:]
                 stats = {k: group[k] for k in ("distinct", "connections", "interval")}
-            yield {
+            clues[scope] = {
                 "src_ip": row["src_ip"], "attack_type": "DNS_Query_Burst",
                 "related_event_ids": ids, "dns_statistics": stats,
                 "rule_hits": ["同一解析器出现多个不同长标签的 TXT 查询"], "risk_level": "medium",
             }
+    yield from clues.values()
 
 
 def review_dns(seed, verdict, local, evidence):
@@ -428,6 +434,65 @@ def _upload_steps(web):
     return steps
 
 
+def _upload_outbound(pairs, records, asset):
+    """按台账地址核对访问后的外连。只陈述时间和方向，不能由此认定上传文件已执行。"""
+    from scripts.ops.stream_ingest import asset_registry
+
+    if not pairs:
+        return []
+    registry = asset_registry()
+    host = registry.get(asset)
+    if not host:
+        return []
+    visits = [step for step in pairs if all(records[step[key]].get("dest_ip") == host
+                                            for key in ("upload", "access"))]
+    if not visits:
+        return []
+    uploads = {records[step["upload"]]["src_ip"] for step in visits}
+    if host in uploads:
+        return []
+    candidates = [
+        r for r in records.values()
+        if r.get("src_ip") == host and r.get("log_source") == "zeek_conn"
+        and r.get("dest_ip") not in uploads and r.get("dest_ip") not in registry.values()
+        and type(r.get("dest_port")) is int and 0 < r["dest_port"] <= 65535 and r["dest_port"] != 53
+        and "conn_state=SF" in (r.get("payload_summary") or "").split(";")
+    ]
+    links = []
+    for group in assess_outbound(candidates):
+        if not group.corroborated or group.signals.get("corroborated_via"):
+            continue
+        times = [parse_ts(row["timestamp"]) for row in group.logs]
+        sessions = {row["session_id"] for row in group.logs if row.get("session_id")}
+        # 同一会话的重复上报不计为多条连接。历史样本缺少会话编号时仍须有独立时刻。
+        if len(set(times)) < 3 or (sessions and len(sessions) != len(group.logs)):
+            continue
+        eligible = [v for v in visits if parse_ts(records[v["access"]]["timestamp"]) < min(times)
+                    and max(times) - parse_ts(records[v["access"]]["timestamp"]) <= timedelta(minutes=15)]
+        if len({v["upload"] for v in eligible}) != 1:
+            continue
+        step = max(eligible, key=lambda v: parse_ts(records[v["access"]]["timestamp"]))
+        peer = ip_address(group.dest_ip)
+        network = ip_network((peer, 24 if peer.version == 4 else 64), strict=False)
+        links.append({"upload": step["upload"], "access": step["access"],
+                      "flow_ids": [r["log_id"] for r in group.logs], "port": group.dest_port,
+                      "masked": peer == network.network_address})
+    return links
+
+
+def upload_followup(seed, source, rows):
+    """只根据本轮实际出现的记录提示补查。外连编号必须由恒脑查询后独立引用。"""
+    if seed.get("dest_ip") or seed.get("subject_only") or seed.get("related_asset_count"):
+        return False
+    start, end = (parse_ts(seed[key]) for key in ("time_start", "time_end"))
+    records = {r["log_id"]: r for r in rows if r.get("asset_id") == seed["asset_id"]
+               and (stamp := parse_ts(r.get("timestamp"))) and start <= stamp < end}
+    triggers = set(seed["evidence_log_ids"])
+    direct = [r for key, r in records.items() if key in triggers and r.get("src_ip") == source]
+    pairs = [step for step in _upload_steps(direct) if not step["gap"]]
+    return bool(_upload_outbound(pairs, records, seed["asset_id"]))
+
+
 def stage_review(verdict, rows):
     """对本案已核验的引用分段取证。只展示有直接依据的阶段，不把同一资产的不同访客串成一人。"""
     cited = set(verdict["evidence_log_ids"])
@@ -478,6 +543,11 @@ def stage_review(verdict, rows):
     for channel in assess_outbound(outbound):
         if channel.corroborated and channel.dest_port != 53:
             add("C2_Exfiltration", [r["log_id"] for r in channel.logs], "outbound_pattern")
+    links = _upload_outbound(pairs, records, verdict["victim_asset"])
+    for link in links:
+        # 按网段脱敏后只能确认有外连，不能据此断言这些连接都指向同一服务器。
+        if not link["masked"]:
+            add("C2_Exfiltration", link["flow_ids"], "outbound_after_access")
     stages.sort(key=lambda stage: (parse_ts(stage["first"]), stage["kind"]))
     claimed = list(reversed(verdict["attack_type"].split("_After_"))) if verdict.get("is_malicious") else []
     observed = {step["kind"] for step in stages}
@@ -494,6 +564,7 @@ def stage_review(verdict, rows):
     return {
         "stages": stages, "unsupported": missing,
         "upload_steps": steps,
+        "upload_outbound": links,
         "object_access": batches,
         "object_audits": audits,
         "omitted": sorted(observed - set(claimed)),
@@ -514,6 +585,12 @@ def review(verdict, rows, *, patrol=False, triggers=()):
         reason = trigger_gap or cited_gap or reason
         if not reason and verdict["attack_type"] == "none" and (links or timeline["upload_steps"]):
             reason = "unexplained_activity"
+    if (reason == "unconfirmed_remote_endpoint"
+            and verdict["attack_type"].split("_After_")[:2] == ["C2_Exfiltration", "Malicious_Upload"]
+            and timeline["upload_outbound"] and not timeline["unsupported"] and not timeline["order_conflict"]):
+        # 上传来源不是外连对端，授权仍按两段分别核查。仅保留有直接证据的上传判断。
+        reason = "upload_outbound_review"
+        timeline["supported_primary"] = "Malicious_Upload"
     if not reason and patrol and verdict["attack_type"] == "none" and (timeline["omitted"] or timeline["object_access"]):
         reason = "unexplained_activity"
     if not reason and verdict.get("is_malicious") and (timeline["unsupported"] or timeline["order_conflict"]):

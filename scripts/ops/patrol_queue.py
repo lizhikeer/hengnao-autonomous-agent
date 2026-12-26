@@ -6,6 +6,7 @@ import json
 import sqlite3
 import time
 from contextlib import closing, contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from src.operations import mail_queue
@@ -87,6 +88,47 @@ def record_blocks(root, receipts):
                 })
 
 
+def _merge_dns(db, job, ids, now):
+    """新任务和旧任务的接续关系同事务写入。已发给恒脑的调查、重试和先行处置保持原样。"""
+    seed = job["input"]
+    selected = set(ids)
+    if (not selected or selected != set(seed["evidence_log_ids"]) or seed.get("patrol")
+            or job["phase"] != "ready" or job["attempts"] != 0):
+        return
+    candidates = db.execute(
+        """SELECT case_id,started,evidence,result FROM investigations
+           WHERE source=? AND state='investigating' AND action_id IS NULL AND case_id<>?
+           AND json_extract(result,'$.phase')='ready' AND json_extract(result,'$.attempts')=0
+           AND json_extract(result,'$.lead')='periodic_dns' AND json_extract(result,'$.dns_peer')=?
+           AND json_extract(result,'$.input.asset_id')=? AND json_extract(result,'$.early') IS NULL""",
+        (seed["src_ip"], seed["case_id"], job["dns_peer"], seed["asset_id"]),
+    ).fetchall()
+    earliest = now
+    for row in candidates:
+        prior = json.loads(row["result"])
+        old = prior["input"]
+        # 窗口滑动丢失一条旧证据、查询端点变化或收缩时间范围时，都保留原任务分别调查。
+        if (not set(json.loads(row["evidence"])) < selected
+                or old.get("dest_ip") != seed.get("dest_ip") or old.get("subject_only") != seed.get("subject_only")
+                or datetime.fromisoformat(old["time_start"]) < datetime.fromisoformat(seed["time_start"])
+                or datetime.fromisoformat(old["time_end"]) > datetime.fromisoformat(seed["time_end"])):
+            continue
+        earliest = min(earliest, prior.get("queued_since", row["started"]))
+        db.execute(
+            """UPDATE investigations SET state='merged',updated=?,result=json_set(result,
+                   '$.phase','merged','$.merged_into',?) WHERE case_id=?""",
+            (now, seed["case_id"], row["case_id"]),
+        )
+        # 新任务已有包含全部旧编号的告警。已投递、正在投递或重试中的通知保留原始记录。
+        db.execute(
+            """UPDATE notifications SET status='cancelled'
+               WHERE case_id=? AND event='alert' AND status='queued' AND attempts=0""", (row["case_id"],),
+        )
+    if earliest < now:
+        db.execute("UPDATE investigations SET result=json_set(result,'$.queued_since',?) WHERE case_id=?",
+                   (earliest, seed["case_id"]))
+
+
 def register(root, report, rows, *, job=None):
     now = time.time()
     case = report["case_id"]
@@ -108,6 +150,9 @@ def register(root, report, rows, *, job=None):
             "asset_id": rows[0]["asset_id"], "evidence_log_ids": ids,
         }
         _event(db, case, "alert", now, payload)
+        if (job and job.get("lead") == "periodic_dns" and job.get("dns_peer")
+                and job["input"]["case_id"] == case and not action):
+            _merge_dns(db, job, ids, now)
         if action.get("record", {}).get("event") == "executed":
             _event(db, case, "executed", now, {**payload, **action["record"]})
 

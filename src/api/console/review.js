@@ -15,6 +15,7 @@ const labels = {
   profile_only:"仅有画像偏离，待核查",new_source_ip:"新来源",outside_active_hours:"非常用时段",
   manual_only:"仅供复核",ready:"排队中",running:"恒脑调查中",cooldown:"等待重新提交",
   receiving_late:"首查超时，仍在接收原回执",late_expired:"接收期限内未收到完整回执",
+  merged:"已合并到后续调查",
   late_source_mismatch:"迟到回执的来源与本案不符",
   prechecking:"排队期间核验先行限速条件",
   effect_missing_pair:"同一接口缺少限速期间或解除后的目标与对照重访",
@@ -39,6 +40,8 @@ const labels = {
   audit_mismatch:"审计记录不支持该攻击判断",
   session_object_access:"会话切换来源后访问多个对象，疑似越权",
   unconfirmed_remote_endpoint:"无法核实外连对端",
+  upload_outbound_review:"上传来源与外连对端不同，需核实外连进程与文件执行记录",
+  outbound_after_access:"同名文件访问后主机出现异常外连",
   dns_peer_only:"仅能定位 DNS 对端，需核实解析器授权",
   dns_source_only:"只有 DNS 流量，缺少针对该地址的独立处置依据",
   dns_risk_review:"本地核实 DNS 通信异常，数据泄露待查",
@@ -111,6 +114,7 @@ function description(r) {
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["初查结论",label(r.diagnosis)],["恒脑原判",label(r.model_diagnosis)],
     ["调查排序依据",label(r.lead)],
+    ["接续调查编号",r.merged_into],
     ["跨采集点核对",r.network_review?[
       r.network_review.rechecked?"后台已复核":"回读未通过",
       r.network_review.finding?label(r.network_review.finding):"",
@@ -136,6 +140,10 @@ function description(r) {
       v.entry?"读取上传入口 "+v.entry:"","提交 "+v.upload,"访问同名文件 "+v.access,
       v.gap?label(v.gap):"执行结果待查"
     ].filter(Boolean).join(" · ")).join("；")],
+    ["访问后外连",r.stage_review?.upload_outbound?.map(v=>[
+      "提交 "+v.upload,"访问 "+v.access,"目的端口 "+v.port,v.flow_ids.join("、"),
+      v.masked?"仅能定位网段，外连归属待查":"需核实发起连接的进程"
+    ].join(" · ")).join("；")],
     ["批量访问待核实",r.stage_review?.object_access?.map(v=>[
       v.script_id?"此前脚本提交 "+v.script_id:"",
       v.pivot_id?"同一会话此前的来源记录 "+v.pivot_id:"",v.log_ids.length+" 个对象",v.log_ids.join("、"),

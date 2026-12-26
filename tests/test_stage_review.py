@@ -73,6 +73,100 @@ def test_same_file_requires_both_refs():
     assert not stream_evidence.stage_review(result, [upload])["stages"]
 
 
+def upload_then_outbound():
+    submit = event(1, status_code=200, trace_id="historical", action_or_method="POST",
+                   payload_summary="filename=sample.jsp")
+    visit = event(5, status_code=200, uri_or_target="/uploads/sample.jsp")
+    connections = [
+        event(second, src_ip=submit["dest_ip"], dest_ip="192.0.2.78", dest_port=8447, session_id=f"s{second}",
+              status_code=None, log_source="zeek_conn", payload_summary="conn_state=SF;duration=270")
+        for second in (60, 120, 180)
+    ]
+    return [submit, visit, *connections]
+
+
+def test_later_egress_opens_one_new_investigation_without_adding_unqueried_ids(tmp_path, monkeypatch):
+    rows = upload_then_outbound()
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *a, **kw: [])
+    stream_watch.queue.initialize(tmp_path)
+
+    def select(facts):
+        return next(seed for seed, _ in stream_watch.cases(facts) if seed["src_ip"] == rows[0]["src_ip"])
+
+    first = select(rows[:2])
+    assert select(rows[:4]) == first
+    linked = select(rows)
+    assert linked["upload_followup"] and linked["case_id"] != first["case_id"]
+    assert linked["alert_summary"] == first["alert_summary"]
+    assert first["evidence_log_ids"] == linked["evidence_log_ids"]
+    assert not any(r["log_id"] in json.dumps(linked) or r["dest_ip"] in json.dumps(linked) for r in rows[2:])
+    more = {**rows[-1], "timestamp": event(240)["timestamp"], "log_id": "LOG-20261222-0240", "session_id": "later"}
+    assert select([*rows, more]) == linked
+    stream_watch.queue.register(tmp_path, {"case_id": first["case_id"], "source": first["src_ip"],
+                                          "diagnosis": "unknown"}, rows[:2], job={"input": first})
+    stream_watch.queue.complete(tmp_path, first["case_id"], {
+        "case_id": first["case_id"], "input": first, "registry_verified": True, "status": "needs_review",
+        "result": {"evidence_log_ids": [*first["evidence_log_ids"], "LOG-20261222-0999"]},
+    })
+    assert not stream_watch.covered_by_previous(tmp_path, linked)
+    assert stream_watch.covered_by_previous(tmp_path, first)
+
+
+def test_uploader_and_outbound_peer_remain_separate_in_review(tmp_path, monkeypatch):
+    rows = upload_then_outbound()
+    answer = verdict(rows, "C2_Exfiltration_After_Malicious_Upload")
+    answer.update(recommended_action="block_ip", requires_human_approval=True)
+    reason, audit = stream_evidence.review(answer, rows)
+    assert reason == "upload_outbound_review" and not audit["unsupported"]
+    assert [s["observation"] for s in audit["stages"]] == ["same_file_accessed", "outbound_after_access"]
+    link, = audit["upload_outbound"]
+    assert link["flow_ids"] == answer["evidence_log_ids"][2:]
+    assert not link["masked"] and link["port"] == 8447
+    seed = stream_watch.watch.investigation_input(answer, rows)
+    stream_watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": answer})
+    monkeypatch.setattr(stream_response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("禁止按外连对端处置上传者"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("待查因果关系不可入库"))
+    result = stream_watch._run(seed, rows, {}, tmp_path, None)
+    assert result["diagnosis"] == "Malicious_Upload" and result["error"] == reason
+    assert result["result"] == answer and result["disposition"] == {"status": "manual_only"}
+
+
+@pytest.mark.parametrize("mode", ["missing", "prior", "late", "same_session", "dns", "other_asset", "host", "failed"])
+def test_outbound_requires_independent_cited_connections_to_same_peer(mode):
+    rows = upload_then_outbound()
+    answer = verdict(rows, "C2_Exfiltration_After_Malicious_Upload")
+    if mode == "missing":
+        answer["evidence_log_ids"].pop()
+    if mode == "prior":
+        rows[2]["timestamp"] = event(2)["timestamp"]
+    if mode == "late":
+        rows[-1]["timestamp"] = event(906)["timestamp"]
+    if mode == "same_session":
+        rows[2]["session_id"] = rows[3]["session_id"]
+    if mode == "dns":
+        for item in rows[2:]:
+            item["dest_port"] = 53
+    if mode == "other_asset":
+        rows[2]["asset_id"] = "other"
+    if mode == "host":
+        rows[0]["dest_ip"] = rows[1]["dest_ip"] = "10.0.0.86"
+    if mode == "failed":
+        rows[2]["payload_summary"] = "conn_state=S0"
+    reason, audit = stream_evidence.review(answer, rows)
+    assert reason == "unconfirmed_remote_endpoint" and not audit["upload_outbound"]
+
+
+def test_masked_outbound_is_a_lead_only():
+    rows = upload_then_outbound()
+    for entry in rows[2:]:
+        entry["dest_ip"] = "192.0.2.0"
+    reason, audit = stream_evidence.review(verdict(rows, "C2_Exfiltration_After_Malicious_Upload"), rows)
+    assert reason == "unconfirmed_remote_endpoint" and audit["upload_outbound"][0]["masked"]
+    assert audit["unsupported"] == ["C2_Exfiltration"]
+
+
 def test_controlled_login_failure_and_unrelated_success_are_separate():
     attempts = [event(i, log_source="auth_log", action_or_method="login_failure", user="one") for i in range(6)]
     attempts.append(event(7, log_source="auth_log", user="other", action_or_method="login_success"))

@@ -151,6 +151,7 @@ def investigations(*, stream=False):
             stream_error=result.get("error") if stream else None,
             evidence_gap=result.get("evidence_gap") if stream else None,
             phase=result.get("phase"), platform_code=result.get("platform_code"),
+            merged_into=result.get("merged_into") if stream else None,
             platform_category=result.get("platform_category"), http_status=result.get("http_status"),
             model_attempts=result.get("attempts"), retry_at=result.get("retry_at"),
             model_wait_seconds=result.get("model_wait_seconds"), local_ready_seconds=local.get("prepared_seconds"),

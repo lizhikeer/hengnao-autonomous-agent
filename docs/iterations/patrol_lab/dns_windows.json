@@ -1,0 +1,449 @@
+{
+  "date": "2026-12-26",
+  "scope": "DNS 规则样本在断网容器和常驻进程同镜像中使用内存事件核验，未产生外部请求。恒脑使用不同会话只读回放。排队实验暂停派发，保留真实初筛和 SQLite 台账。",
+  "samples": [
+    {
+      "sample": "six_observations",
+      "expected_periodic": true,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "C2_Exfiltration"
+      },
+      "after": {
+        "leads": 1,
+        "corroborated": 1,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "seven_observations",
+      "expected_periodic": true,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "C2_Exfiltration"
+      },
+      "after": {
+        "leads": 1,
+        "corroborated": 1,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "long_window",
+      "expected_periodic": true,
+      "before": {
+        "leads": 29,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence"
+      },
+      "after": {
+        "leads": 1,
+        "corroborated": 1,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "separated_tail",
+      "expected_periodic": true,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence"
+      },
+      "after": {
+        "leads": 1,
+        "corroborated": 1,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "masked_peer",
+      "expected_periodic": true,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "C2_Exfiltration"
+      },
+      "after": {
+        "leads": 1,
+        "corroborated": 1,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "batch",
+      "expected_periodic": false,
+      "before": {
+        "leads": 1,
+        "corroborated": 1,
+        "diagnosis": "C2_Exfiltration"
+      },
+      "after": {
+        "leads": 1,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "retries",
+      "expected_periodic": false,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence"
+      },
+      "after": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "unrelated_sessions",
+      "expected_periodic": false,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence"
+      },
+      "after": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "failed_connections",
+      "expected_periodic": false,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence"
+      },
+      "after": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "insufficient_times",
+      "expected_periodic": false,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence"
+      },
+      "after": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "irregular",
+      "expected_periodic": false,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence"
+      },
+      "after": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "queries_only",
+      "expected_periodic": false,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence"
+      },
+      "after": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence",
+        "action": "none"
+      }
+    },
+    {
+      "sample": "other_asset",
+      "expected_periodic": false,
+      "before": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence"
+      },
+      "after": {
+        "leads": 0,
+        "corroborated": 0,
+        "diagnosis": "insufficient_evidence",
+        "action": "none"
+      }
+    }
+  ],
+  "queued": {
+    "active": [
+      [
+        {
+          "case": "INV-STREAM-80a25b20b64b33b0bf",
+          "lead": "periodic_dns",
+          "age": 1798272829.7102342,
+          "size": 9
+        }
+      ],
+      [
+        {
+          "case": "INV-STREAM-aa34bd5871f2e5d4ba",
+          "lead": "periodic_dns",
+          "age": 1798272829.71023,
+          "size": 11
+        }
+      ],
+      [
+        {
+          "case": "INV-STREAM-2110e2c4fee2de6304",
+          "lead": "periodic_dns",
+          "age": 1798272829.71023,
+          "size": 12
+        }
+      ]
+    ],
+    "history": {
+      "investigating": 1,
+      "merged": 2
+    },
+    "notifications": {
+      "cancelled": 2,
+      "queued": 1
+    }
+  },
+  "dns_replay": {
+    "scene": "CHAIN-CASE-15",
+    "lead": "periodic_dns",
+    "session": "INV-80fbce723dfc4acf",
+    "local_session": "INV-0014524188a044c2",
+    "local": "C2_Exfiltration",
+    "local_seconds": 0.352,
+    "status": "needs_review",
+    "error": "dns_risk_review",
+    "platform": null,
+    "category": null,
+    "seconds": 46.6,
+    "verified": true,
+    "attack": "insufficient_evidence",
+    "action": "none",
+    "citations": 18,
+    "dns": {
+      "distinct": 7,
+      "connections": 3,
+      "interval": 60,
+      "common_ids": [
+        "LOG-20261119-1501",
+        "LOG-20261119-1502",
+        "LOG-20261119-1503",
+        "LOG-20261119-1504",
+        "LOG-20261119-1505",
+        "LOG-20261119-1506",
+        "LOG-20261119-1507",
+        "LOG-20261119-1508",
+        "LOG-20261119-1509",
+        "LOG-20261119-1510",
+        "LOG-20261119-1511",
+        "LOG-20261119-1512",
+        "LOG-20261119-1515"
+      ],
+      "model_peer_match": false
+    },
+    "dns_policy": null,
+    "diagnosis": "C2_Exfiltration",
+    "disposition": "manual_only",
+    "calls": 1,
+    "submitted": 0,
+    "candidate": 0
+  },
+  "upload_replay": [
+    {
+      "case": "INV-a0c4c07c7bf142f2",
+      "scene": "CHAIN-CASE-02",
+      "lead": "same_file_accessed",
+      "seconds": 38.49,
+      "code": null,
+      "error": null,
+      "registered": true,
+      "in_scope": true,
+      "attack": "C2_Exfiltration_After_Malicious_Upload",
+      "role_match": true,
+      "action": "block_ip_short_term",
+      "ids": [
+        "LOG-20261028-0201",
+        "LOG-20261028-0204",
+        "LOG-20261028-0206",
+        "LOG-20261028-0207",
+        "LOG-20261028-0208",
+        "LOG-20261028-0209",
+        "LOG-20261028-0210",
+        "LOG-20261028-0211",
+        "LOG-20261028-0212",
+        "LOG-20261028-0213",
+        "LOG-20261028-0214",
+        "LOG-20261028-0215"
+      ],
+      "supplemental_prompt": false,
+      "adopted": true,
+      "review": {
+        "session": "INV-a0c4c07c7bf142f2",
+        "reason": "upload_outbound_review",
+        "order_conflict": false,
+        "extra": [],
+        "missing": [],
+        "links": [
+          {
+            "upload": "LOG-20261028-0206",
+            "access": "LOG-20261028-0210",
+            "flow_ids": [
+              "LOG-20261028-0211",
+              "LOG-20261028-0214",
+              "LOG-20261028-0215"
+            ],
+            "port": 4444,
+            "masked": false
+          }
+        ]
+      }
+    },
+    {
+      "case": "INV-dadf8ac3a84a4863",
+      "scene": "CHAIN-CASE-02",
+      "lead": "same_file_accessed",
+      "seconds": 36.87,
+      "code": null,
+      "error": null,
+      "registered": true,
+      "in_scope": true,
+      "attack": "Malicious_Upload",
+      "role_match": true,
+      "action": "block_ip_short_term",
+      "ids": [
+        "LOG-20261028-0201",
+        "LOG-20261028-0204",
+        "LOG-20261028-0206",
+        "LOG-20261028-0207",
+        "LOG-20261028-0208",
+        "LOG-20261028-0209",
+        "LOG-20261028-0210",
+        "LOG-20261028-0211",
+        "LOG-20261028-0212",
+        "LOG-20261028-0213",
+        "LOG-20261028-0214",
+        "LOG-20261028-0215"
+      ],
+      "supplemental_prompt": true,
+      "adopted": false,
+      "review": {
+        "session": "INV-dadf8ac3a84a4863",
+        "reason": null,
+        "order_conflict": false,
+        "extra": [
+          "C2_Exfiltration"
+        ],
+        "missing": [],
+        "links": [
+          {
+            "upload": "LOG-20261028-0206",
+            "access": "LOG-20261028-0210",
+            "flow_ids": [
+              "LOG-20261028-0211",
+              "LOG-20261028-0214",
+              "LOG-20261028-0215"
+            ],
+            "port": 4444,
+            "masked": false
+          }
+        ]
+      }
+    }
+  ],
+  "local_replay": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "prior": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 4,
+        "action_matches": 14,
+        "review_conflicts": 4,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "current": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 4,
+        "action_matches": 14,
+        "review_conflicts": 4,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "changed": [
+      {
+        "scene": "CHAIN-CASE-02",
+        "prior": "unconfirmed_remote_endpoint",
+        "current": "upload_outbound_review"
+      }
+    ]
+  }
+}

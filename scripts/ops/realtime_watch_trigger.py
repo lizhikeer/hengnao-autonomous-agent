@@ -525,8 +525,8 @@ def post_to_hengnao(
         except (OSError, sqlite3.Error, KeyError, TypeError, ValueError):
             return {"status": "failed", "error": "scope_unavailable"}
     # 单来源约束在服务端强制执行，不作为模型可修改的输入。
-    if "subject_only" in alert or "network_support" in alert:
-        alert = {k: v for k, v in alert.items() if k not in {"subject_only", "network_support"}}
+    if "subject_only" in alert or "network_support" in alert or "upload_followup" in alert:
+        alert = {k: v for k, v in alert.items() if k not in {"subject_only", "network_support", "upload_followup"}}
     timestamp = str(int(time.time() * 1000))
     headers = {
         "appKey": config["app_key"],
