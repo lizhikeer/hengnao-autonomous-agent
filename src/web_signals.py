@@ -49,8 +49,25 @@ SIGNAL_TYPES = {
 }
 
 
+def probe_subject(row):
+    """同一访客、服务和身份才累加失败路径。Zeek 的连接编号不能当作网站会话。"""
+    origin = web_origin(row)
+    if not origin:
+        return None
+    client = row.get("log_source") == "nginx_access"
+    return (origin, row.get("dest_ip") or "", row.get("dest_port") or 0,
+            (row.get("user") or "") if client else "", (row.get("session_id") or "") if client else "")
+
+
+def same_web_client(left, right):
+    """探测与后续请求必须指向同一服务。缺失身份不能覆盖明确的账号或会话冲突。"""
+    a, b = probe_subject(left), probe_subject(right)
+    return bool(a and b and left.get("asset_id") == right.get("asset_id") and a[:3] == b[:3]
+                and all(not x or not y or x == y for x, y in zip(a[3:], b[3:], strict=True)))
+
+
 def probe_windows(
-    events: Iterable[tuple[datetime, str, str, str, str]],
+    events: Iterable[tuple[datetime, str, str | tuple | None, str, str]],
     window: timedelta = timedelta(minutes=5),
     threshold: int = 5,
 ) -> dict[str, list[str]]:

@@ -37,6 +37,7 @@ from src.web_signals import (
     access_key,
     object_evidence,
     path_revisits,
+    probe_subject,
     upload_key,
     upload_links,
 )
@@ -274,11 +275,16 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                         f"本资产有{item['pairs']}条认证失败与连接端点、端口和时间匹配，涉及{item['users']}个账号。"
                         "按编号复核，连接状态不能证明登录成功。"
                     )
-            if any(clue["attack_type"] == "Scanning_Probe" for clue in clues):
-                end = max(datetime.fromisoformat(r["timestamp"]) for r in related if r["log_id"] in ids)
+            scan_keys = {key for clue in clues if clue["attack_type"] == "Scanning_Probe"
+                         for key in clue.get("related_event_ids", [])}
+            if scan_keys:
+                probes = [r for r in related if r["log_id"] in scan_keys]
+                visitors = {probe_subject(r) for r in probes}
+                end = max(datetime.fromisoformat(r["timestamp"]) for r in probes) if probes else None
                 misses = [
                     r for r in related
                     if r["log_source"] == "nginx_access" and r["status_code"] in {403, 404}
+                    and end and len(visitors) == 1 and None not in visitors and probe_subject(r) in visitors
                     and 0 <= (end - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 30
                 ]
                 if misses:

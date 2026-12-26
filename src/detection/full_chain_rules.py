@@ -37,6 +37,7 @@ from src.web_signals import (
     XSS_PATTERN,
     object_evidence,
     object_windows,
+    probe_subject,
     probe_windows,
 )
 from src.web_signals import read as read_web_signals
@@ -179,7 +180,11 @@ def detect_supplementary(
     outbound = _outbound_signals(logs)
 
     probes = probe_windows((
-        (log.event_time, log.host or "", log.src_ip or "", log.resource or "", log.event_id)
+        (log.event_time, log.host or "", probe_subject({
+            "src_ip": log.src_ip, "dest_ip": log.dst_ip, "dest_port": log.dst_port,
+            "log_source": log.log_type, "trace_id": log.trace_id, "user": log.user_id,
+            "session_id": log.session_id, "payload_summary": getattr(log, "payload_summary", None),
+        }), log.resource or "", log.event_id)
         for log in logs if log.log_type in {"nginx_access", "zeek_http"}
         and str(getattr(log, "status_code", "")) in {"403", "404"}
     ), timedelta(minutes=scan_window_minutes), scan_error_threshold)

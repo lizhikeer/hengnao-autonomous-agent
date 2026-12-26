@@ -56,7 +56,7 @@ def _block_triggers(verdict, rows, direct):
         return []
     final = verdict["attack_type"].split("_After_")[0]
     timeline = stream_evidence.stage_review(verdict, rows)
-    if timeline["unsupported"] or timeline["order_conflict"]:
+    if timeline["unsupported"] or timeline["order_conflict"] or timeline["web_client_conflict"]:
         return []
     basis = {key for stage in timeline["stages"] if stage["kind"] == final
              and stage["observation"] not in {"session_object_access", "denied_attempts", "denied_completed"}

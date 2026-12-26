@@ -54,6 +54,7 @@ const labels = {
   dns_pending:"周期性 DNS 通信待核对来源、解析器和共同引用",
   unexplained_activity:"正常判定仍有异常线索待核实",unverified_chain:"部分阶段或先后顺序缺少证据",
   authorized_scan_conflict:"攻击判定与已核实的扫描授权冲突，暂停处置",
+  web_client_conflict:"多个网站攻击阶段缺少同一访客、同一服务的关联证据",
   distinct_probes:"多路径或多端口探测",login_after_failures:"失败后登录成功，需核实身份",
   protected_path_probe:"异常请求前出现多路径访问和敏感文件探测",
   denied_path_revisited:"多个敏感路径访问失败，随后回访其中一个路径",
@@ -161,6 +162,8 @@ function description(r) {
     ["分阶段证据",r.stage_review?.stages?.map(s=>[date(s.first),label(s.kind),label(s.observation),s.log_ids.join("、")].join(" · ")).join("；")],
     ["独立核实的阶段",r.stage_review?.supported_primary?.split("_After_").reverse().map(label).join(" → ")],
     ["待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
+    ["需单独核查的探测",r.stage_review?.independent_probes?.length?
+      "访客或服务未匹配 · "+r.stage_review.independent_probes.join("、"):""],
     ["扫描授权覆盖",r.stage_review?.authorized_scan_ids?.join("、")],
     ["正常结论待核查",r.stage_review?.unresolved_signals?.map(s=>[
       s.channel==="trigger"?"触发记录":"本地复核",s.kind==="object_access"?"批量对象访问":label(s.kind),

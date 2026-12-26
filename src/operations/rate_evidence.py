@@ -43,6 +43,7 @@ class RateEvent:
     port: int | None
     category: str
     value: str
+    identity: tuple[str, str] = ("", "")
 
 
 def event(row):
@@ -67,7 +68,10 @@ def event(row):
     else:
         return None
     # 初筛允许仅有资产编号的记录独立计数，实际提交与写入还要核实目标地址。
-    return RateEvent(row["log_id"], row.get("timestamp"), row["src_ip"], row.get("dest_ip") or "", port, category, value)
+    # 认证失败允许跨账号核查。网站路径按实际账号和会话计数，避免共享出口下相互累加。
+    identity = (row.get("user") or "", row.get("session_id") or "") if category == "Scan" else ("", "")
+    return RateEvent(row["log_id"], row.get("timestamp"), row["src_ip"], row.get("dest_ip") or "",
+                     port, category, value, identity)
 
 
 def _paths(events):
@@ -116,8 +120,8 @@ def select(events, *, now, category=None, max_age=300):
         if not 0 <= age <= max_age:
             continue
         seen.add(item.log_id)
-        groups[item.source, item.destination, item.port, item.category].append((stamp, item))
-    for key in sorted(groups, key=lambda x: (x[0], x[1], x[2] or 0, x[3])):
+        groups[item.source, item.destination, item.port, item.identity, item.category].append((stamp, item))
+    for key in sorted(groups, key=lambda x: (x[0], x[1], x[2] or 0, x[3], x[4])):
         entries = groups[key]
         entries.sort(key=lambda x: (x[0], x[1].log_id))
         ids = _paths(entries) if key[-1] == "Scan" else _failures(entries)

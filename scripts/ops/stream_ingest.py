@@ -88,7 +88,7 @@ def _web_summary(message, row, file=None):
     return summary
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=4)
 def _object_config(filename, since, purpose=b"web-object-origin-v1"):
     key = Path(filename).read_bytes()
     start = datetime.fromisoformat(since)
@@ -126,9 +126,12 @@ def _bind_object_origin(row, source):
 
 
 def _bind_web_visit(row, source, message):
-    """只关联启用后的服务端回执、特征请求和大文件下载。旧日志重投保持原内容。"""
-    since = os.getenv("SECLOG_WEB_FOLLOWUP_SINCE")
-    if not since or row["asset_id"] == "unknown" or row.get("status_code") not in {200, 206}:
+    """失败路径与后续访问使用相同来源摘要，按各自生效时间兼容历史重投。"""
+    probe = row.get("status_code") in {403, 404}
+    since = os.getenv("SECLOG_PROBE_LINK_SINCE" if probe else "SECLOG_WEB_FOLLOWUP_SINCE")
+    if not since or row["asset_id"] == "unknown" or row.get("status_code") not in {200, 206, 403, 404}:
+        return
+    if probe and (not source or not ipaddress.ip_address(source).is_global):
         return
     stamp = datetime.fromisoformat(row["timestamp"])
     filename = os.environ["SECLOG_OBJECT_KEY"]
@@ -136,9 +139,16 @@ def _bind_web_visit(row, source, message):
     if stamp < start:
         return
     payload = row.get("payload_summary") or ""
-    data = json.loads(payload)["web_v1"] if payload.startswith('{"web_v1":') else {}
-    signed = message.startswith("{") and '"web_visit_v1":' in message
-    if not (signed or data.get("结构") or
+    if payload.startswith('{"web_v1":'):
+        data = json.loads(payload)["web_v1"]
+    elif probe and row["log_source"] == "zeek_http" and re.fullmatch(r"request_body_len=\d{1,20}", payload):
+        data = {"request_body_len": int(payload.partition("=")[2])}
+    elif payload:
+        return
+    else:
+        data = {}
+    signed = row["log_source"] == "nginx_access" and message.startswith("{") and '"web_visit_v1":' in message
+    if not (probe or signed or data.get("结构") or
             ((row.get("bytes_out") or 0) >= 50_000 and export_path(row.get("uri_or_target")))):
         return
     if signed:
@@ -302,7 +312,7 @@ def parse_event(event):
     if source in {"nginx_access", "zeek_http"}:
         row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
         row["payload_summary"] = _web_summary(message, row, file)
-        if file == "/logs/access.log":
+        if file == "/logs/access.log" or row.get("status_code") in {403, 404}:
             _bind_web_visit(row, original_source, message)
         _bind_object_origin(row, original_source)
         _bind_path_origin(row, original_source)
@@ -422,6 +432,8 @@ def flink():
     if since := os.getenv("SECLOG_PATH_LINK_SINCE"):
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-path-origin-v1")
     if since := os.getenv("SECLOG_WEB_FOLLOWUP_SINCE"):
+        _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-visit-origin-v1")
+    if since := os.getenv("SECLOG_PROBE_LINK_SINCE"):
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-visit-origin-v1")
     if key_path := os.getenv("SECLOG_UPLOAD_KEY"):
         _upload_config(key_path, os.environ["SECLOG_UPLOAD_SINCE"])

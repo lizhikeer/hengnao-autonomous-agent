@@ -28,7 +28,9 @@ from src.web_signals import (
     audit_fact,
     blocked_object_attempts,
     path_revisits,
+    probe_subject,
     probe_windows,
+    same_web_client,
     upload_links,
     upload_pairs,
     upload_subject_gap,
@@ -317,7 +319,7 @@ def web_failure_note(rows, ids):
 
 def _scan_refs(direct):
     probes = probe_windows(
-        (parse_ts(r["timestamp"]), r["asset_id"], r["src_ip"], r.get("uri_or_target") or "", r["log_id"])
+        (parse_ts(r["timestamp"]), r["asset_id"], probe_subject(r), r.get("uri_or_target") or "", r["log_id"])
         for r in direct if r["log_source"] in {"nginx_access", "zeek_http"}
         and r.get("status_code") in {403, 404} and parse_ts(r.get("timestamp"))
     )
@@ -389,6 +391,7 @@ def web_stage_note(rows, seed):
                 "随后已访问的接口出现带异常输入的请求。请先核对这些请求的编号、先后顺序和授权，"
                 "再分别判断前置探测与后续请求。客户端标识只作为线索。"
             )
+    prior = [r for r in prior if any(same_web_client(r, hit) for hit in hits)]
     paths = {(r["uri_or_target"] or "").partition("?")[0].partition("#")[0] for r in prior
              if r.get("log_source") in {"nginx_access", "zeek_http"} and r.get("status_code") in {403, 404}
              and r.get("uri_or_target")}
@@ -650,8 +653,27 @@ def stage_review(verdict, rows):
         # 按网段脱敏后只能确认有外连，不能据此断言这些连接都指向同一服务器。
         if not link["masked"]:
             add("C2_Exfiltration", link["flow_ids"], "outbound_after_access")
-    stages.sort(key=lambda stage: (parse_ts(stage["first"]), stage["kind"]))
     claimed = list(reversed(verdict["attack_type"].split("_After_"))) if verdict.get("is_malicious") else []
+    # 先后顺序只描述时间。仅在出现真实的同源扫描窗口时，才把它和网站异常请求合为一案。
+    detached = []
+    if scan_ids and set(claimed) & WEB_TYPES:
+        targets = [records[k] for step in stages if step["kind"] in WEB_TYPES and step["kind"] in claimed
+                   for k in step["log_ids"] if records[k]["log_source"] in {"nginx_access", "zeek_http"}]
+        if targets:
+            detached = sorted(k for k in scan_ids if not any(same_web_client(records[k], r) for r in targets))
+            stages = [step for step in stages if step["observation"] != "distinct_probes"]
+            scan_ids -= set(detached)
+            add("Scan", scan_ids, "distinct_probes")
+    stages.sort(key=lambda stage: (parse_ts(stage["first"]), stage["kind"]))
+    # 同一网段可能有多个访客。多个已声明的网站阶段须在同一服务中有共同的访客依据。
+    web_stages = [s for s in stages if s["kind"] in claimed and (
+        (s["kind"] in WEB_TYPES and s["observation"] in {"response_only", "attempt_only", "same_file_accessed"})
+        or s["kind"] == "Brute_Force"
+    )]
+    client_conflict = any(
+        not any(same_web_client(records[a], records[b]) for a in before["log_ids"] for b in after["log_ids"])
+        for before, after in pairwise(web_stages)
+    )
     observed = {step["kind"] for step in stages}
     missing = [kind for kind in claimed if kind not in observed]
     times = [(kind, min(parse_ts(s["first"]) for s in stages if s["kind"] == kind))
@@ -662,7 +684,8 @@ def stage_review(verdict, rows):
         if start >= following:
             order_conflict = True
             break
-        if kind != "Scan" or _scan_refs([r for r in direct if parse_ts(r["timestamp"]) < following]):
+        if kind != "Scan" or _scan_refs([r for r in direct if r["log_id"] in scan_ids
+                                        and parse_ts(r["timestamp"]) < following]):
             continue
         next_ids = {key for s in stages if s["kind"] == next_kind for key in s["log_ids"]}
         if not any(step["probe_ids"] and step["followup_id"] in next_ids
@@ -672,6 +695,8 @@ def stage_review(verdict, rows):
             break
     return {
         "stages": stages, "unsupported": missing,
+        "independent_probes": detached,
+        "web_client_conflict": client_conflict,
         "upload_steps": steps,
         "probe_context": sequences,
         "upload_outbound": links,
@@ -852,6 +877,8 @@ def review(verdict, rows, *, patrol=False, triggers=(), seed=None, local=None):
     """线上与离线采用相同的证据检查。检测到矛盾时保留原判供复核。"""
     reason = conflict(verdict, rows)
     timeline = stage_review(verdict, rows)
+    if timeline["web_client_conflict"]:
+        reason = "web_client_conflict"
     if reason in {"unconfirmed_web_signal", "unconfirmed_remote_endpoint"} and (
         supported := _supported_web_prefix(verdict, timeline, rows, reason, triggers)
     ):
