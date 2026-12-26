@@ -47,9 +47,50 @@ def scenarios():
     yield "other_asset", [{**r, "asset_id": "other"} if r["log_source"] == "zeek_conn" else r for r in rows], False
 
 
+def session_scenarios():
+    """固定 TXT 查询序列，只改变连接归属、采样时刻或应答，检查是否会拼接无关记录。"""
+    queries = [dict(r, src_port=40000 + i) for i, r in enumerate(
+        row for row in observations(range(0, 480, 60)) if row["log_source"] == "zeek_dns"
+    )]
+
+    def flow(i):
+        return {**queries[i], "log_source": "zeek_conn", "action_or_method": "udp",
+                "log_id": f"LOG-20261226-{1000 + i:04d}", "payload_summary": "conn_state=SF;duration=0.03"}
+
+    flows = [flow(i) for i in (0, 2, 4, 6)]
+    other = [dict(r, session_id=f"other{i}") for i, r in enumerate(flows)]
+    extra = [{**r, "log_id": f"LOG-20261226-{3000 + i:04d}", "log_source": "zeek_dns",
+              "action_or_method": "DNS", "payload_summary": "qtype=A;query=status.lab.test;rcode=NOERROR;answer_count=1"}
+             for i, r in enumerate(other)]
+    yield "matched", queries + flows, True
+    yield "sparse_matches", queries + [flow(i) for i in (0, 1, 6)], True
+    background = [dict(r, session_id="bg" + r["session_id"]) for r in (flow(1), flow(3), flow(5))]
+    yield "mixed_connections", queries + flows[:3] + background, True
+    yield "same_capture", [dict(r, capture_id="a" * 64) for r in queries + flows], True
+    yield "other_query_type", queries + other + extra, False
+    yield "other_domain", queries + other + [
+        dict(r, payload_summary="qtype=TXT;query=stable.other.test;rcode=NOERROR") for r in extra
+    ], False
+    yield "port_conflict", queries + [dict(r, src_port=41111) for r in flows], False
+    yield "time_conflict", queries + [
+        dict(r, timestamp=(datetime.fromisoformat(r["timestamp"]) + timedelta(seconds=15)).isoformat()) for r in flows
+    ], False
+    yield "capture_conflict", ([dict(r, capture_id="a" * 64) for r in queries]
+                               + [dict(r, capture_id="b" * 64) for r in flows]), False
+    yield "unrelated_in_capture", [dict(r, capture_id="a" * 64) for r in queries + other], False
+    yield "ambiguous_connection", queries + flows + [
+        dict(r, log_id=f"LOG-20261226-{5000+i:04d}", src_port=40900 + i) for i, r in enumerate(flows)
+    ], False
+    yield "shared_masked_service", [dict(r, dest_ip="192.0.2.0") for r in queries + other], False
+    yield "fixed_service_name", [dict(r, payload_summary="qtype=TXT;query=same-service-name.lab.test;rcode=NOERROR")
+                                 for r in queries] + flows, False
+    yield "unanswered_txt", [dict(r, payload_summary=r["payload_summary"].replace("NOERROR", "NXDOMAIN"))
+                             for r in queries] + flows, False
+
+
 def report():
     results = []
-    for name, rows, expected in scenarios():
+    for name, rows, expected in (*scenarios(), *session_scenarios()):
         events = list(stream_evidence.dns_leads(rows))
         channels = dns_channels(rows)
         session = InvestigationSession(case_id="fixture", tools={}, seed_asset_id=rows[0]["asset_id"])
@@ -59,6 +100,7 @@ def report():
         results.append({
             "sample": name, "expected_periodic": expected, "leads": len(events),
             "corroborated_leads": sum(bool(item.get("dns_statistics")) for item in events),
+            "matched_sessions": sum(len(group["session_pairs"]) for group in channels),
             "channels": len(channels), "diagnosis": verdict.attack_type, "action": verdict.recommended_action,
         })
     return results

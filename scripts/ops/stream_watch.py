@@ -310,13 +310,19 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             if any(clue.get("attack_type") == "Port_Probe" for clue in clues):
                 context += "按目标地址和不同端口核对 zeek_conn 连接状态，查明是否有授权探测和后续成功连接。"
             if any(clue.get("attack_type") == "DNS_Query_Burst" for clue in clues):
-                stats = next((c["dns_statistics"] for c in clues if c.get("dns_statistics")), None)
-                if stats:
+                channels = [c for c in clues if c.get("dns_statistics")]
+                if len(channels) == 1:
+                    stats = channels[0]["dns_statistics"]
                     context += (
                         f"采集端统计同一组 TXT 查询包含 {stats['distinct']} 个不同长标签，"
                         f"查询间隔中位数 {stats['interval']:.0f} 秒，"
-                        f"同期有 {stats['connections']} 条周期性 DNS 连接。请核对编号、方向和授权。"
                     )
+                    if matched := channels[0].get("dns_matches"):
+                        context += f"有 {matched} 条连接与查询的会话和时间匹配。请核对编号、方向和授权。"
+                    else:
+                        context += f"同期有 {stats['connections']} 条周期性 DNS 连接。请核对编号、方向和授权。"
+                elif channels:
+                    context += "本案有多组周期性查询，请按采集记录、解析器和域名分别核查。"
                 context += (
                     "核对 zeek_dns 的查询类型、域名变化及频次，按会话关联 zeek_conn。"
                     "区分解析器、业务主机和外部通信方。仅见域名异常时需补证，不封禁解析器或业务主机。"
@@ -789,13 +795,15 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
         direct = [r for r in evidence if r["log_id"] not in context_ids] if context_ids else evidence
-        conflict, record["stage_review"] = stream_evidence.review(result, direct, patrol=clear, triggers=triggers)
+        # 复核仍只采信引用。保留同窗口内其他日志用于排除已归属其他会话的连接。
+        scope = [r for r in relevant if r["log_id"] not in context_ids] if context_ids else relevant
+        conflict, record["stage_review"] = stream_evidence.review(result, scope, patrol=clear, triggers=triggers)
         # 只信任本次服务端回读。即使工作流仍返回校正前动作，也不进入执行、审批或正向案例流程。
         dns_policy = verification.get("dns_policy")
         if dns_policy:
             record["dns_policy"] = dns_policy
             conflict = dns_policy["reason"]
-        dns = stream_evidence.review_dns(seed, result, local, evidence)
+        dns = stream_evidence.review_dns(seed, result, local, scope)
         if dns:
             record["dns_review"] = dns
             conflict = conflict or "dns_risk_review"

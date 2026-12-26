@@ -9,11 +9,11 @@ from api import review_console
 from scripts.ops import investigation_order, stream_evidence
 from scripts.ops import patrol_queue as queue
 from scripts.ops import stream_watch as watch
-from scripts.ops.verify_dns_windows import observations, scenarios
+from scripts.ops.verify_dns_windows import observations, scenarios, session_scenarios
 from src.ai_engine.behavior_rules import dns_channels
 
 
-@pytest.mark.parametrize("name,rows,expected", list(scenarios()))
+@pytest.mark.parametrize("name,rows,expected", [*scenarios(), *session_scenarios()])
 def test_periodic_risk_requires_both_sources_and_real_intervals(name, rows, expected):
     findings = dns_channels(rows)
     assert bool(findings) == expected
@@ -31,6 +31,70 @@ def test_periodic_risk_requires_both_sources_and_real_intervals(name, rows, expe
         # 六个不同名称仍是查询突增线索，不能算成六个采样时刻。
         burst, = stream_evidence.dns_leads(rows)
         assert burst["dns_statistics"] is None
+
+
+def sample(name):
+    return next(rows for key, rows, _ in session_scenarios() if key == name)
+
+
+def test_unrelated_connections_never_increase_counts_or_enter_citations(monkeypatch):
+    rows = sample("mixed_connections")
+    group, = dns_channels(rows)
+    assert len(group["session_pairs"]) == group["connections"] == 3
+    paired = {key for p in group["session_pairs"] for key in p.values()}
+    assert not any(r["log_id"] in paired for r in rows if r["session_id"].startswith("bg"))
+    monkeypatch.setattr(watch.watch, "run_detection", lambda *a, **kw: [])
+    (seed, _), = watch.cases(rows)
+    assert "3 条连接与查询的会话和时间匹配" in seed["alert_summary"]
+    assert "sampledata" not in seed["alert_summary"] and paired <= set(seed["evidence_log_ids"])
+
+
+def test_independent_citations_cannot_hide_a_connection_belonging_to_another_query():
+    rows = sample("other_query_type")
+    citations = [r for r in rows if not r["payload_summary"].startswith("qtype=A;")]
+    inferred, = dns_channels(citations)
+    assert not inferred["session_pairs"] and not dns_channels(citations, context=rows)
+    ids = [r["log_id"] for r in citations]
+    seed = {"case_id": "initial", "asset_id": rows[0]["asset_id"], "src_ip": rows[0]["src_ip"],
+            "evidence_log_ids": ids}
+    verdict = {"case_id": "initial", "is_malicious": True, "attack_type": "C2_Exfiltration",
+               "victim_asset": seed["asset_id"], "attacker_ip": rows[0]["dest_ip"],
+               "evidence_log_ids": ids, "recommended_action": "none"}
+    local = {"case_id": "independent", "verified": True, "diagnosis": "C2_Exfiltration",
+             "recommendation": "none", "retrieval": "ok", "dns_peer": rows[0]["dest_ip"], "evidence_log_ids": ids}
+    assert stream_evidence.review_dns(seed, verdict, local, rows) is None
+    assert stream_evidence.review(verdict, rows)[0] == "unverified_chain"
+    # 上下文只能排除矛盾，不能把缺失的连接当成模型已经查到的证据。
+    valid = sample("matched")
+    assert not dns_channels([r for r in valid if r["log_source"] == "zeek_dns"], context=valid)
+
+
+def test_already_open_sessions_can_support_later_queries():
+    from datetime import datetime, timedelta
+
+    rows = sample("sparse_matches")
+    for r in rows:
+        if r["log_source"] == "zeek_conn":
+            r["timestamp"] = (datetime.fromisoformat(r["timestamp"]) - timedelta(seconds=4)).isoformat()
+            r["payload_summary"] = "conn_state=SF;duration=5"
+    group, = dns_channels(rows)
+    assert len(group["session_pairs"]) == 3
+    rows[-1]["payload_summary"] = "prev_conn_state=SF;conn_state=S0;duration=5"
+    assert not dns_channels(rows)
+
+
+def test_large_repeated_window_retains_pairs_and_recomputes_the_displayed_count():
+    rows = observations(range(0, 1801, 30))
+    rows.extend([dict(row, log_id=f"LOG-20261226-{5000 + i:04d}") for i, row in enumerate(rows)
+                 if row["log_source"] == "zeek_dns"])
+    lead, = stream_evidence.dns_leads(rows)
+    ids = set(lead["related_event_ids"])
+    assert len(ids) <= 100 < len(rows)
+    selected = [r for r in rows if r["log_id"] in ids]
+    group, = dns_channels(selected)
+    assert lead["dns_statistics"]["distinct"] == group["distinct"]
+    assert lead["dns_matches"] == len(group["session_pairs"]) == 31
+    assert all(set(p.values()) <= ids for p in group["session_pairs"])
 
 
 def test_complete_window_is_not_lost_at_page_boundary():

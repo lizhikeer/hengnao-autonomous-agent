@@ -62,6 +62,8 @@ def test_dns_summary_recomputes_only_common_citations():
     seed, records, verdict, local = evidence_pair()
     check = stream_evidence.review_dns(seed, verdict, local, records)
     assert (check["distinct"], check["connections"], check["interval"]) == (8, 3, 60)
+    assert len(check["session_pairs"]) == 3
+    assert all(set(p.values()) <= set(check["common_ids"]) for p in check["session_pairs"])
     assert not check["model_peer_match"] and "sampledata" not in str(check)
     verdict["evidence_log_ids"] = verdict["evidence_log_ids"][:-1]
     assert stream_evidence.review_dns(seed, verdict, local, records) is None

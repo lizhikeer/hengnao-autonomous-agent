@@ -715,30 +715,67 @@ def _dns_windows(observations):
             right = bisect_right(times, times[0] + timedelta(minutes=30))
 
 
-def dns_channels(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _dns_pairs(observations, flows):
+    """按 Zeek 会话核对查询时刻、源端口和连接持续时间。每条连接只保留一个匹配编号。"""
+    by_session = defaultdict(list)
+    for timestamp, _, query in observations:
+        if query.get("session_id"):
+            by_session[query["session_id"]].append((timestamp, query))
+    pairs = []
+    for flow in flows:
+        start = parse_ts(flow["timestamp"])
+        duration = _duration(flow) or 0
+        for timestamp, query in by_session.get(flow["session_id"], ()):
+            if (query.get("src_port") and flow.get("src_port") and query["src_port"] != flow["src_port"]):
+                continue
+            # 日志归一化到秒，容许一个时间刻度的误差。
+            if -1 <= (timestamp - start).total_seconds() <= duration + 1:
+                pairs.append({"query_id": query["log_id"], "flow_id": flow["log_id"]})
+                break
+    return pairs
+
+
+def _dns_scope(log):
+    return log.get("asset_id"), log.get("src_ip"), log.get("dest_ip"), log.get("capture_id") or ""
+
+
+def dns_channels(logs: list[dict[str, Any]], *, context=()) -> list[dict[str, Any]]:
     """在同一资产与通信双方内，交叉核对变化的 TXT 标签、查询节奏和已建立的连接。
 
     多条连接仅佐证观察时段内有持续通信。没有会话对应关系时不声称某个应答包含数据。
     """
     queries = defaultdict(list)
     connections = defaultdict(dict)
+    dns_sessions = defaultdict(set)
     seen_ids = set()
     for log in logs:
         source = log.get("log_source")
         if source not in {"zeek_dns", "zeek_conn"} or _dest_port(log) != 53:
             continue
         stamp = parse_ts(log.get("timestamp"))
-        key = (log.get("asset_id"), log.get("src_ip"), log.get("dest_ip"))
-        if (not stamp or not all(key) or key[0] == "unknown" or not log.get("log_id")
+        key = _dns_scope(log)
+        if (not stamp or not all(key[:3]) or key[0] == "unknown" or not log.get("log_id")
                 or is_external_ip(key[1]) or not is_external_ip(key[2])):
+            continue
+        try:
+            client = ipaddress.ip_address(key[1])
+        except ValueError:
+            continue
+        if client.is_unspecified or client.is_multicast:
             continue
         if log["log_id"] in seen_ids:
             continue
         seen_ids.add(log["log_id"])
+        uid = log.get("session_id")
         if source == "zeek_conn":
-            if _conn_state(log) == "SF" and log.get("session_id"):
-                connections[key][log["session_id"]] = (stamp, log)
+            if uid:
+                # 同一会话有多条不同的连接记录时，不能靠输入顺序决定采信哪条。
+                good = re.search(r"(?:^|;)\s*conn_state=SF(?:;|$)", log.get("payload_summary") or "")
+                connections[key][uid] = (stamp, log) if good and uid not in connections[key] else None
             continue
+        if uid:
+            # 普通 A 记录、其他域名和失败查询也能证明某条连接已另有归属。
+            dns_sessions[key].add(uid)
         fields = dict(part.split("=", 1) for part in str(log.get("payload_summary") or "").split(";") if "=" in part)
         if fields.get("qtype") not in {"TXT", "16"} or fields.get("rcode") not in {None, "NOERROR", "0", "unknown"}:
             continue
@@ -748,8 +785,22 @@ def dns_channels(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         queries[key, suffix].append((stamp, label, log))
 
+    # 其他记录只用于排除矛盾。例如模型漏引了同一会话的 A 查询，不能再用该连接佐证 TXT。
+    # 未引用的事件不会参与构造查询序列、补充连接或增加匹配数。
+    for row in context:
+        uid = row.get("session_id")
+        key = _dns_scope(row)
+        if (not uid or not row.get("log_id") or row["log_id"] in seen_ids or _dest_port(row) != 53
+                or uid not in connections.get(key, {})):
+            continue
+        if row.get("log_source") == "zeek_dns":
+            dns_sessions[key].add(uid)
+        elif row.get("log_source") == "zeek_conn":
+            connections[key][uid] = None
+
     findings = []
-    for (key, _suffix), records in queries.items():
+    for key, _suffix in sorted(queries):
+        records = queries[key, _suffix]
         if len(connections[key]) < 3:
             continue
         peer = ipaddress.ip_address(key[2])
@@ -766,16 +817,32 @@ def dns_channels(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if not regular:
                 continue
             start, end = observations[0][0], observations[-1][0]
-            flows = [r for ts, r in connections[key].values() if start <= ts <= end]
-            if masked:
-                # 脱敏后只保留同一会话的连接，不能拼接相邻服务器的记录。
-                sessions = {r.get("session_id") for _, _, r in observations if r.get("session_id")}
-                flows = [r for r in flows if r["session_id"] in sessions]
-            if len(flows) < 3 or not _periodic(flows)[0]:
-                continue
+            flows = []
+            for item in connections[key].values():
+                if not item:
+                    continue
+                ts, flow = item
+                # 连接建立可能稍早于首条查询。只有会话明确对应时才允许按持续时间向前核对。
+                if start <= ts <= end or (flow["session_id"] in dns_sessions[key]
+                        and ts <= end + timedelta(seconds=1)
+                        and (start - ts).total_seconds() <= (_duration(flow) or 0) + 1):
+                    flows.append(flow)
             flows.sort(key=lambda row: (parse_ts(row["timestamp"]), row["log_id"]))
+            pairs = _dns_pairs(observations, flows)
+            # 抓包、脱敏网段和已知会话归属的解析器都要求直接配对。只在没有会话交集的
+            # 完整地址历史日志中保留同期旁证，且连接本身也必须独立满足周期要求。
+            if masked or key[3] or any(r["session_id"] in dns_sessions[key] for r in flows):
+                matched = {pair["flow_id"] for pair in pairs}
+                flows = [r for r in flows if r["log_id"] in matched]
+                # 连接采样可能缺失。查询已经具有周期，至少三个不同时间的会话可直接佐证。
+                times = {parse_ts(r["timestamp"]).replace(microsecond=0) for r in flows}
+                if len(times) < 3 or (max(times) - min(times)).total_seconds() < 1.5 * interval:
+                    continue
+            elif len(flows) < 3 or not _periodic(flows)[0]:
+                continue
             findings.append({
                 "dest_ip": key[2], "interval": interval, "distinct": len(first), "connections": len(flows),
+                "session_pairs": pairs,
                 # 重复查询可能界定最后一次连接，保留原始编号供第二路完整重建。
                 "query_ids": [r["log_id"] for _, _, r in observations], "flow_ids": [r["log_id"] for r in flows],
             })

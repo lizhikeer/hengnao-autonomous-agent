@@ -1911,10 +1911,13 @@ class InvestigationSession:
 
         if facts.get("dns_channels") and set(per_kind) == {"C2_Exfiltration"}:
             group = facts["dns_channels"][0]
+            matches = len(group["session_pairs"])
+            support = (f"{matches} 条连接与 TXT 查询的会话和时间匹配。" if matches else
+                       f"同期有 {group['connections']} 条周期性 DNS 连接，缺少逐条会话匹配。")
             return (
                 f"{asset} 向 {group['dest_ip']} 周期性发送 TXT 查询，"
                 f"观测到 {group['distinct']} 个不同长标签，典型间隔 {group['interval']:.0f} 秒。"
-                f"同期有 {group['connections']} 条已建立的周期性 DNS 连接，疑似 DNS 隧道通信。"
+                f"{support}疑似 DNS 隧道通信，需核实进程和授权。"
             )
         text = f"攻击源 {attacker or '未确定'} 对 {asset} 实施：" + "，".join(seg)
         if facts.get("c2"):

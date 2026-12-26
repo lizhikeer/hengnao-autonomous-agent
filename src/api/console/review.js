@@ -142,6 +142,8 @@ function description(r) {
       "需核实进程与传输内容"
     ].join(" · "):""],
     ["DNS 共同引用",r.dns_review?.common_ids.join("、")],
+    ["DNS 会话对应",r.dns_review?.session_pairs?.length===0?"仅同一时段，缺少会话匹配":
+      r.dns_review?.session_pairs?.map(pair=>pair.query_id+" ↔ "+pair.flow_id).join("、")],
     ["审计演练",r.audit_exercise?"只读核查，不进入正式记忆库":""],
     ["应用授权与执行",Object.entries(r.stage_review?.object_audits || {}).map(([id,v])=>id+" "+label(v)).join("；")],
     ["分阶段证据",r.stage_review?.stages?.map(s=>[date(s.first),label(s.kind),label(s.observation),s.log_ids.join("、")].join(" · ")).join("；")],

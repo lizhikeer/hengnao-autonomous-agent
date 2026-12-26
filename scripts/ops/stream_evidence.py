@@ -143,10 +143,30 @@ def link_signals(seed, rows, registry):
     return list(signals.values())
 
 
+def _dns_trigger(group, rows):
+    """告警最多引用 100 条。超限时成对保留查询和连接，再从实际保留的编号重算统计。"""
+    queries, flows = group["query_ids"], group["flow_ids"]
+    if len(queries) + len(flows) <= 100:
+        return group
+    selected = set(flows[-36:])
+    selected.update(p["query_id"] for p in group["session_pairs"] if p["flow_id"] in selected)
+    selected.update(queries[:1])
+    for key in reversed(queries):
+        if len(selected) >= 100:
+            break
+        selected.add(key)
+    kept = [r for r in rows if r.get("log_id") in selected]
+    return next(iter(dns_channels(kept, context=rows)), None)
+
+
 def dns_leads(rows):
     """同一主机向同一解析器反复查询一个域下的大量不同 TXT 名称，仅触发调查。"""
     windows = defaultdict(OrderedDict)
-    channels = {key: group for group in dns_channels(rows) for key in group["query_ids"]}
+    channels = {}
+    for group in dns_channels(rows):
+        selected = _dns_trigger(group, rows)
+        if selected:
+            channels.update((key, selected) for key in selected["query_ids"])
     clues = {}
     events = [(stamp, r) for r in rows if r.get("log_source") == "zeek_dns"
               and (stamp := parse_ts(r.get("timestamp"))) and r.get("log_id")]
@@ -163,7 +183,7 @@ def dns_leads(rows):
         # 部分日志只给出单个标签。没有域名归属时，仅接受字符多样的长标签并提高数量门槛。
         if (suffix and "." not in suffix) or (not suffix and len(set(label)) < 7):
             continue
-        scope = row.get("asset_id"), row["src_ip"], row["dest_ip"], suffix
+        scope = row.get("asset_id"), row["src_ip"], row["dest_ip"], suffix, row.get("capture_id") or ""
         # 一组查询与连接已经相互佐证时直接触发，不再要求六次查询都落在五分钟内。
         # 同一轮保留一个调查入口，后续达标的连接证据优先于较早的纯查询线索。
         group = channels.get(row["log_id"])
@@ -189,11 +209,12 @@ def dns_leads(rows):
             stats = None
             if group:
                 # 告警只送编号和计数。保留原始查询用于本地审计，连接与查询按各自类型计数。
-                ids = group["query_ids"][-64:] + group["flow_ids"][-36:]
+                ids = group["query_ids"] + group["flow_ids"]
                 stats = {k: group[k] for k in ("distinct", "connections", "interval")}
             clues[scope] = {
                 "src_ip": row["src_ip"], "attack_type": "DNS_Query_Burst",
                 "related_event_ids": ids, "dns_statistics": stats,
+                "dns_matches": len(group["session_pairs"]) if group else 0,
                 "rule_hits": ["同一解析器出现多个不同长标签的 TXT 查询"], "risk_level": "medium",
             }
     yield from clues.values()
@@ -214,12 +235,13 @@ def review_dns(seed, verdict, local, evidence):
             and r.get("src_ip") == seed["src_ip"] and r.get("dest_ip") == local["dns_peer"]]
     if len({r["log_id"] for r in rows}) != len(rows):
         return None
-    matches = [g for g in dns_channels(rows) if triggers.intersection(g["query_ids"])]
+    matches = [g for g in dns_channels(rows, context=evidence) if triggers.intersection(g["query_ids"])]
     if len(matches) != 1:
         return None
     group = matches[0]
     return {
         "distinct": group["distinct"], "connections": group["connections"], "interval": group["interval"],
+        "session_pairs": group["session_pairs"],
         "common_ids": sorted(set(group["query_ids"] + group["flow_ids"])),
         "model_peer_match": verdict.get("attacker_ip") == group["dest_ip"],
     }
@@ -590,7 +612,7 @@ def stage_review(verdict, rows):
             add(kind, [r["log_id"] for r in hits], outcome)
     # 解析器或外连目的地址只能佐证通信活动。它与入站来源相同也不能证明是同一操作者。
     outbound = [r for r in records.values() if r.get("dest_ip") == actor]
-    for group in dns_channels(outbound):
+    for group in dns_channels(outbound, context=rows):
         add("C2_Exfiltration", group["query_ids"] + group["flow_ids"], "periodic_dns")
     for channel in assess_outbound(outbound):
         if channel.corroborated and channel.dest_port != 53:
