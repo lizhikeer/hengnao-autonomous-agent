@@ -145,8 +145,10 @@ def investigate(seed, rows, config, path, *, stream=False):
         "ids_in_trace": bool(ids) and len(set(ids)) == len(ids)
         and set(ids) <= {row["log_id"] for row in rows},
     }
-    if record["verified_by_registry"] and verification.get("dns_policy"):
-        record["dns_policy"] = verification["dns_policy"]
+    if record["verified_by_registry"]:
+        for key in ("dns_policy", "address_policy"):
+            if verification.get(key):
+                record[key] = verification[key]
     write(path, record)
     print(path.stem, receipt["status"], record["ids_in_trace"], record["verified_by_registry"], flush=True)
     return record

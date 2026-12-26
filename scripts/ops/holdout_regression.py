@@ -265,16 +265,25 @@ def proposed_result(item):
     """在离线评分中还原策略介入前的建议。原始回执和最终允许动作均保持不变。"""
     result = item["receipt"]["result"]
     policy = item.get("dns_policy")
+    reasons = ("dns_peer_only", "dns_source_only")
+    label = "DNS"
+    if item.get("address_policy") is not None:
+        if policy is not None:
+            raise ValueError("同一建议不能同时记录两份策略修正")
+        policy = item["address_policy"]
+        reasons = ("allowlist_ip", "allowlist_asset", "protected_asset")
+        label = "地址保护"
     if policy is None:
         return result
-    if (not isinstance(policy, dict) or policy.get("reason") not in ("dns_peer_only", "dns_source_only")
+    if (not isinstance(policy, dict) or policy.get("reason") not in reasons
             or policy.get("original_action") not in ("block_ip", "block_ip_short_term", "rate_limit")
             or type(policy.get("original_requires_approval")) is not bool or policy.get("effective_action") != "none"):
-        raise ValueError("DNS 处置修正记录不完整")
-    # 平台可能返回原判，也可能返回 verify_results 已校正的 11 字段。其他组合不计分。
+        raise ValueError(f"{label}处置修正记录不完整")
+    # DNS 可返回已校正的 11 字段。地址保护保留模型原判，必须与单列的处置建议逐项对应。
     original = (policy["original_action"], policy["original_requires_approval"])
-    if (result["recommended_action"], result["requires_human_approval"]) not in (original, ("none", True)):
-        raise ValueError("DNS 处置修正与调查回执不一致")
+    accepted = (original,) if item.get("address_policy") else (original, ("none", True))
+    if (result["recommended_action"], result["requires_human_approval"]) not in accepted:
+        raise ValueError(f"{label}处置修正与调查回执不一致")
     return {**result, "recommended_action": original[0], "requires_human_approval": original[1]}
 
 
@@ -350,7 +359,8 @@ def score(folder, *, include_supplement=False):
         summary["normal_interventions"] += int(not truth["is_malicious"] and result["recommended_action"] != "none")
         intercepted = bool(item.get("dns_policy"))
         summary["dns_interceptions"] += int(intercepted)
-        allowed = not intercepted and not action_conflict(result, roles, logs) and metrics["approval_ok"] is not False
+        allowed = (not intercepted and not item.get("address_policy") and not action_conflict(result, roles, logs)
+                   and metrics["approval_ok"] is not False)
         summary["policy_conflicts"] += int(not allowed)
         if metrics["abstain"]:
             summary["abstained"] += 1

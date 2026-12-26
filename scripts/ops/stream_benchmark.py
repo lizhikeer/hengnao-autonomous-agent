@@ -275,7 +275,7 @@ def score(folder):
         except ValueError:
             detail["error"] = "invalid_policy_receipt"
             continue
-        policy = item.get("dns_policy") or {}
+        policy = item.get("dns_policy") or item.get("address_policy") or {}
         permission = (policy.get("reason") or gate.action_conflict(proposal, roles, logs)
                       or stream_watch.stream_response.restriction(proposal))
         reference_conflict = gate.action_conflict(truth, roles, rows)
@@ -289,6 +289,8 @@ def score(folder):
         if item.get("dns_policy"):
             detail["dns_policy"] = item["dns_policy"]
             warning = item["dns_policy"]["reason"]
+        if item.get("address_policy"):
+            detail["address_policy"] = item["address_policy"]
         if reason == "periodic_dns":
             local = json.loads((folder / (case + ".dns.json")).read_text(encoding="utf-8"))
             if not re.fullmatch("INV-[a-f0-9]{16}", local["case_id"]) or local["case_id"] in seen:

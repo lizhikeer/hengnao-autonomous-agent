@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
-from scripts.ops import stream_evidence, stream_recheck
+from scripts.ops import stream_evidence, stream_recheck, stream_response
 
 # 轮询每十秒运行。抽查使用独立的时间预算，规则和画像触发的调查不受该预算影响。
 INTERVAL = 600
@@ -148,5 +148,6 @@ def schedule(directory, rows, excluded, *, now=None):
             "若返回结果完整、包含样本且所有记录均为首页 GET 200，无异常特征，不必再按单一日志源重复查询。"
             "核对资产用途后引用对应编号给出判断。出现其他活动、证据缺失或结果截断时继续调查。"
         )
+    seed["alert_summary"] += stream_response.source_policy_note(seed, sample)
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,
                    job={"phase": "ready", "input": seed, "attempts": 0})

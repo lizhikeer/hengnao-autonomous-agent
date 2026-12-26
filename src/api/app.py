@@ -1508,6 +1508,27 @@ def _review_dns_action(reply, verdict, records):
             _audit("verify_results:dns_review", {"case_id": verdict.case_id, **reply["dns_policy"]})
 
 
+def _review_address_action(reply, verdict, records):
+    """平台会复核 11 字段原判。地址限制单独返回，巡检器按本案已登记记录重新核对。"""
+    if (not verdict.case_id.startswith("INV-") or not verdict.is_malicious or "dns_policy" in reply
+            or verdict.recommended_action not in {"rate_limit", "block_ip_short_term", "block_ip"}):
+        return
+    actor = rate_evidence.address(verdict.attacker_ip)
+    if not actor or not any(
+        r.log_id in verdict.evidence_log_ids and r.asset_id == verdict.victim_asset
+        and r.query_params.get("data_source") == "clickhouse"
+        and any(rate_evidence.address(ip) == actor for ip in r.addresses) for r in records
+    ):
+        return
+    reason = response_executor.recommendation_restriction(
+        verdict.recommended_action, verdict.victim_asset, verdict.attacker_ip,
+        verdict.evidence_log_ids, requires_approval=verdict.requires_human_approval,
+    )
+    if reason in {"allowlist_ip", "allowlist_asset", "protected_asset"}:
+        reply["address_policy"] = {"reason": reason, "original_action": verdict.recommended_action,
+                                   "original_requires_approval": verdict.requires_human_approval, "effective_action": "none"}
+
+
 @app.post("/tools/verify_results", tags=["调查校验"])
 @_timed_tool
 def verify_results(req: VerifyResultsRequest):
@@ -1535,6 +1556,7 @@ def verify_results(req: VerifyResultsRequest):
     reply = {"verified": result.ok, "verify_msg": result.summary(), "triage": result.data}
     if result.ok and verdict.evidence_log_ids:
         _review_dns_action(reply, verdict, records)
+        _review_address_action(reply, verdict, records)
     if result.ok and verdict.attack_type in {"insufficient_evidence", "Brute_Force", "Brute_Force_After_Scan"}:
         from src import investigation_scope
 

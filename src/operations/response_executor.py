@@ -45,6 +45,7 @@ import json
 import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
@@ -57,6 +58,7 @@ __all__ = [
     "load_policy",
     "check_action",
     "recommendation_restriction",
+    "protected_address_actions",
     "reset_cache",
     "BLOCKED_BY_POLICY",
     "ALLOWED",
@@ -179,6 +181,16 @@ def _allowlist_entries(raw: Any, key: str, section: str) -> List[Dict[str, Any]]
     return entries
 
 
+def _address_key(value: str) -> str:
+    """保护范围按主机地址比对，兼容 IPv6 压缩写法和 IPv4 映射地址，保留原始台账字段。"""
+    text = str(value or "").strip()
+    try:
+        addr = ip_address(text)
+    except ValueError:
+        return text
+    return str(getattr(addr, "ipv4_mapped", None) or addr)
+
+
 def load_policy(config_dir: Optional[Path] = None) -> Dict[str, Any]:
     """解析并校验策略，返回归一化后的只读视图（每次调用都重新读盘，不走缓存）。
 
@@ -254,7 +266,10 @@ def load_policy(config_dir: Optional[Path] = None) -> Dict[str, Any]:
     assets_by_ip: Dict[str, Dict[str, Any]] = {}
     for asset in assets_raw:
         if isinstance(asset, dict) and asset.get("ip"):
-            assets_by_ip[str(asset["ip"]).strip()] = asset
+            key = _address_key(asset["ip"])
+            if key in assets_by_ip:
+                raise PolicyLoadError("资产台账存在重复地址，无法唯一确定授权对象")
+            assets_by_ip[key] = asset
 
     # --- 审批要求：状态机在 PENDING_APPROVAL 时按本节校验审批单 ---
     approval_raw = policy_doc.get("approval") or {}
@@ -376,10 +391,10 @@ def _match_allowlist(
     users 支持通配（``ops_*``），用 fnmatchcase 保证大小写敏感的确定性匹配。
     """
     allow = policy["allowlist"]
-    ip = str(target_ip or "").strip()
+    ip = _address_key(target_ip)
 
     for entry in allow["ips"]:
-        if ip and str(entry.get("ip", "")).strip() == ip and _scope_covers(entry.get("scope"), action):
+        if ip and _address_key(entry.get("ip", "")) == ip and _scope_covers(entry.get("scope"), action):
             detail = f"{ip}: {entry.get('reason') or ''}".rstrip(": ")
             return "allowlist_ip", detail
 
@@ -401,6 +416,13 @@ def _match_allowlist(
                 return "allowlist_user", detail
 
     return None
+
+
+def protected_address_actions(source: str) -> tuple[str, ...]:
+    """只列出该来源受保护的地址动作，不返回配置原因、地址或其他白名单成员。"""
+    policy = _load_cached()
+    return tuple(action for action in ("rate_limit", "block_ip_short_term", "block_ip")
+                 if _match_allowlist(policy, action, source, ""))
 
 
 def check_action(
@@ -463,7 +485,7 @@ def check_action(
         assets = [a for a in policy["assets_by_ip"].values() if a.get("asset_id") == asset_id]
         if len(assets) != 1 or assets[0].get("type") != target_type:
             return False, f"{BLOCKED_BY_POLICY}:asset_type_mismatch"
-        if target_ip and assets[0]["ip"] == target_ip:
+        if target_ip and _address_key(assets[0]["ip"]) == _address_key(target_ip):
             return False, f"{BLOCKED_BY_POLICY}:protected_asset"
     # 4) target_types 越界：防止误伤数据库/备份机等非授权类型资产
     allowed_types = rule["target_types"]

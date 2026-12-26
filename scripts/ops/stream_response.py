@@ -19,6 +19,33 @@ BLOCK_DUPLICATES = {"duplicate_pending_block", "duplicate_active_block"}
 BLOCK_ACTIONS = {"block_ip", "block_ip_short_term"}
 
 
+def source_policy_note(seed, records):
+    """只提示触发来源的处置限制。行为是否授权仍按日志发生时的资产、时段和操作核实。"""
+    source = seed.get("src_ip")
+    keys = set(seed.get("evidence_log_ids") or [])
+    if (not keys or len(keys) != len(seed["evidence_log_ids"]) or not seed.get("asset_id")
+            or seed["asset_id"] == "unknown" or rate_evidence.protected_source(source) in {"invalid_target", "masked_source"}):
+        return ""
+    try:
+        actions = response_executor.protected_address_actions(source)
+    except (response_executor.PolicyLoadError, OSError, ValueError, TypeError, KeyError):
+        # 读取失败不猜测授权，也不中断取证。提交处置时另行检查当前策略。
+        return ""
+    if not actions:
+        return ""
+    triggers = [row for row in records if row.get("log_id") in keys]
+    if (len(triggers) != len(keys) or {r["log_id"] for r in triggers} != keys
+            or any(r.get("src_ip") != source or r.get("asset_id") != seed["asset_id"] for r in triggers)):
+        return ""
+    choice = ("对该来源 recommended_action 填 none。" if len(actions) == 3
+              else "不得改用其他动作规避限制。")
+    return (
+        "本案 src_ip 受处置策略保护，禁止对该来源执行 " + "、".join(actions) + "。" + choice
+        + "请独立判断行为。按日志时间核对资产、授权来源、时段与允许操作，"
+        "时段外的异常仍须报告，明确授权范围内的扫描按正常活动处理。"
+    )
+
+
 def restriction(verdict):
     """解释处置建议与已登记资产、受保护目标或审批要求的冲突。通过预检仍须由 API 授权。"""
     return response_executor.recommendation_restriction(

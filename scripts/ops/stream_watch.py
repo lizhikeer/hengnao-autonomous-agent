@@ -395,6 +395,7 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 seed["alert_summary"] += stream_evidence.inbound_note(
                     {**seed, "src_ip": source}, records + extra, stream_ingest.asset_registry(),
                 )
+            seed["alert_summary"] += stream_response.source_policy_note(seed, records + extra)
             yield seed, records + extra
 
 
@@ -912,6 +913,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         elif attempts and result["recommended_action"] != "none":
             conflict = "audit_ip_action"
         restriction = stream_response.restriction(result)
+        if verification.get("address_policy"):
+            record["address_policy"] = verification["address_policy"]
+            restriction = record["address_policy"]["reason"]
         if restriction:
             record["policy_restriction"] = restriction
         if late:

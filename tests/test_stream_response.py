@@ -294,9 +294,14 @@ def test_denied_limit_preserves_scan_diagnosis_as_correction_only(fixture, clien
     queue.initialize(root)
     monkeypatch.setattr(response, "call_api", lambda tool, body: client.post("/tools/" + tool, json=body).json())
     monkeypatch.setattr(response, "submit", lambda *_: pytest.fail("白名单保护不允许申请限速"))
+    first = response.call_api("verify_results", {"case_id": case, "results": verdict})
+    assert first["triage"] == verdict and first["address_policy"]["effective_action"] == "none"
     record = stream._run(seed, rows, {}, root, None)
     assert record["diagnosis"] == "Scan" and record["policy_restriction"] == "allowlist_ip"
     assert record["disposition"]["status"] == "blocked_by_policy"
+    stream._finish(root, case, record)
+    visible, = client.get("/review/state", headers=reviewer).json()["stream"]
+    assert visible["recommendation"] == "none" and visible["address_policy"]["original_action"] == "rate_limit"
     url = "/review/cases/" + case
     snapshot = client.get(url, headers=reviewer).json()
     assert snapshot["blocked_proposal"] and not snapshot["executed"] and snapshot["recommended"] == "rate_limit"
