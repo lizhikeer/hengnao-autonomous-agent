@@ -48,6 +48,21 @@ def test_scan_requires_different_paths_across_collectors():
     assert evidence.conflict(result("Scan", rows), rows) is None
 
 
+def test_web_stage_counts_only_failed_paths_before_the_first_supported_request():
+    marker = json.dumps({"web_v1": {"结构": ["SQL 语句结构"], "参数": ["SQL 语句结构"]}}, separators=(",", ":"))
+    hit = row(12, status_code=200, payload_summary=marker)
+    seed = {"src_ip": hit["src_ip"], "asset_id": hit["asset_id"], "evidence_log_ids": [hit["log_id"]],
+            "time_start": row(2)["timestamp"], "time_end": row(15)["timestamp"]}
+    extras = [row(1), row(3, src_ip="192.0.2.12"), row(4, asset_id="other"), row(13)]
+    assert not evidence.web_stage_note([hit, *extras], seed)
+    earlier = [row(2, uri_or_target="/private?a=1"), row(5, log_source="zeek_http", uri_or_target="/private")]
+    note = evidence.web_stage_note([*extras, hit, *earlier], seed)
+    assert "1条不同路径" in note and "private" not in note
+    assert not evidence.web_stage_note([*earlier, {**hit, "status_code": 500}], seed)
+    assert not evidence.web_stage_note([*earlier, {**hit, "payload_summary": None}], seed)
+    assert not evidence.web_stage_note([hit, *[row(i) for i in range(3, 8)]], seed)
+
+
 def test_http_error_hint_only_uses_relevant_server_responses():
     marker = json.dumps({"web_v1": {"结构": ["SQL 语句结构"], "参数": ["SQL 语句结构"]}}, separators=(",", ":"))
     failure = row(1, status_code=500, payload_summary=marker)

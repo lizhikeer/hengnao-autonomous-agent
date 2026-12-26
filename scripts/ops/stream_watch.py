@@ -318,7 +318,12 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 )
                 if summary:
                     seed["network_support"] = summary
+                    seed["alert_summary"] += (
+                        "跨资产关联只用于调查。请独立判断本资产的认证风险，保留失败日志编号。"
+                        "本案无自动或审批封禁权限，recommended_action 填 none，转人工复核。"
+                    )
             stream_evidence.bind_scope(seed, rows + extra)
+            seed["alert_summary"] += stream_evidence.web_stage_note(related, seed)
             stream_recheck.focus_audit(seed, rows + extra)
             yield seed, records + extra
 
@@ -694,10 +699,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     if breaches:
         record["audit_violation_ids"] = sorted(breaches)
         record["diagnosis"] = "Path_Traversal_Privilege"
-    if verified and dns_check and pending is not None and not local:
-        # 优先使用核验回执期间已完成的结果。慢查询只等有限时间，不阻塞后续告警。
-        if wait([pending], timeout=DNS_REVIEW_WAIT).done:
-            local = pending.result()
+    # 优先使用核验回执期间已完成的结果。慢查询只等有限时间，不阻塞后续告警。
+    if (verified and dns_check and pending is not None and not local
+            and wait([pending], timeout=DNS_REVIEW_WAIT).done):
+        local = pending.result()
     if not verified and not early and not local and pending is not None:
         local = pending.result()
     if local:

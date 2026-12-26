@@ -291,6 +291,31 @@ def _scan_refs(direct):
     return ids
 
 
+def web_stage_note(rows, seed):
+    """已有明确请求特征时，单独核查前置探测。仅统计调查窗口内同一资产、来源的失败路径。"""
+    start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    triggers = set(seed["evidence_log_ids"])
+    direct = [r for r in rows if r.get("asset_id") == seed["asset_id"] and r.get("src_ip") == seed["src_ip"]
+              and (stamp := parse_ts(r.get("timestamp"))) and start <= stamp < end]
+    hits = [parse_ts(r["timestamp"]) for r in direct if r.get("log_id") in triggers
+            and r.get("log_source") in {"nginx_access", "zeek_http"} and 200 <= (r.get("status_code") or 0) < 300
+            and any(_supports_request(r, kind) for kind in WEB_TYPES)]
+    if not hits:
+        return ""
+    earliest = min(hits)
+    prior = [r for r in direct if parse_ts(r["timestamp"]) < earliest]
+    paths = {(r["uri_or_target"] or "").partition("?")[0].partition("#")[0] for r in prior
+             if r.get("log_source") in {"nginx_access", "zeek_http"} and r.get("status_code") in {403, 404}
+             and r.get("uri_or_target")}
+    if not paths or _scan_refs(prior):
+        return ""
+    return (
+        f"首条具有明确输入特征的成功响应前，采集窗口内同来源仅有{len(paths)}条不同路径返回403或404。"
+        "请区分失败访问与独立扫描。补查后仍缺少同来源多路径或端口探测证据时，"
+        "只报告有证据的请求类型，单独说明执行结果是否已核实。"
+    )
+
+
 def linked_authentication(seed, rows, registry):
     """核对另一个采集点的连接，保留本案认证编号，不传递异地连接的原始引用。"""
     asset, source = seed["asset_id"], seed["src_ip"]
