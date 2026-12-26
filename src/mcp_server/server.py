@@ -55,6 +55,15 @@ mcp = FastMCP(
 )
 
 
+def _read_tool(function, request):
+    """标记 MCP 工具入口，和同案的服务端复核分别计时。"""
+    token = api_app.tool_channel.set("mcp")
+    try:
+        return _unwrap(function(request))
+    finally:
+        api_app.tool_channel.reset(token)
+
+
 def _unwrap(result: Any) -> dict[str, Any]:
     """把 FastAPI 路由函数的返回值统一成 dict。
 
@@ -120,7 +129,7 @@ def seclog_query_logs(
         time_end=time_end,
         limit=limit,
     )
-    return _unwrap(api_app.query_logs(req))
+    return _read_tool(api_app.query_logs, req)
 
 
 @mcp.tool(
@@ -140,10 +149,8 @@ def seclog_get_context(
     case_id: str | None = None,
     login_log_id: str | None = None,
 ) -> dict[str, Any]:
-    return _unwrap(
-        api_app.get_context(GetContextRequest(user=user, asset_id=asset_id, at_time=at_time,
-                                             case_id=case_id, login_log_id=login_log_id))
-    )
+    req = GetContextRequest(user=user, asset_id=asset_id, at_time=at_time, case_id=case_id, login_log_id=login_log_id)
+    return _read_tool(api_app.get_context, req)
 
 
 @mcp.tool(
@@ -163,7 +170,7 @@ def seclog_search_knowledge(
     req = SearchKnowledgeRequest(
         query=query, attack_category=attack_category, limit=limit, case_id=case_id, trace_id=trace_id
     )
-    return _unwrap(api_app.search_knowledge(req))
+    return _read_tool(api_app.search_knowledge, req)
 
 
 @mcp.tool(

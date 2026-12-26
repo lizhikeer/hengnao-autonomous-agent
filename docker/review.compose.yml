@@ -4,6 +4,7 @@ services:
     environment:
       SECLOG_RESPONSE_OUTBOX: sqlite
       SECLOG_TOOL_TIMINGS: ${SECLOG_TOOL_TIMINGS:-0}
+      SECLOG_QUERY_PROGRESS: ${SECLOG_QUERY_PROGRESS:-off}
       SECLOG_SMTP_ENABLED: ${SECLOG_SMTP_ENABLED:-0}
       SECLOG_CONSOLE_URL: ${SECLOG_CONSOLE_URL:-https://seclog.91666.icu:18443/console}
       SECLOG_PATROL_DATABASE: /patrol/patrol/investigations.sqlite3

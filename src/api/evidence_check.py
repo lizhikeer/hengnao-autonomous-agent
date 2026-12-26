@@ -44,6 +44,8 @@ class EvidenceRecord:
     failure_tag: str | None = None
     # 仅从查询返回行标记 DNS 对端。保留原地址供查询溯源，但不能单凭解析流量对地址下发处置。
     dns_peer: str | None = None
+    log_source: str | None = None
+    replay_login_at: str | None = None
 
 
 @dataclass
@@ -69,6 +71,8 @@ class EvidenceRegistry:
         self._registered_ids: set[str] = set()
         self._traces: dict[str, set[str]] = {}
         self._action_reviews: dict[str, tuple[str, str, bool]] = {}
+        # 只记同案上次命中的卡片版本，不保存查询词、正文或向量。
+        self._last_cards: dict[str, frozenset[tuple[str, int | None]]] = {}
 
     # -- 写入 ---------------------------------------------------------------
 
@@ -85,6 +89,8 @@ class EvidenceRegistry:
         scope_anchors: set[str] | None = None,
         failure_tags: dict[str, str] | None = None,
         dns_peers: dict[str, str] | None = None,
+        log_sources: dict[str, str] | None = None,
+        replay_logins: dict[str, str] | None = None,
     ) -> int:
         """登记一次查询返回的证据编号，返回新登记条数。"""
         if not case_id or not case_id.strip() or case_id == UNSCOPED_BUCKET:
@@ -118,6 +124,8 @@ class EvidenceRegistry:
                     scope_anchor=log_id in scope_anchors if scope_anchors is not None else None,
                     failure_tag=(failure_tags or {}).get(log_id),
                     dns_peer=(dns_peers or {}).get(log_id),
+                    log_source=(log_sources or {}).get(log_id),
+                    replay_login_at=(replay_logins or {}).get(log_id),
                 )
                 self._registered_ids.add(log_id)
                 added += 1
@@ -183,6 +191,16 @@ class EvidenceRegistry:
         with self._lock:
             return self._traces.get(case_id.strip().casefold(), set()).copy()
 
+    def compare_cards(self, case_id, cards):
+        """并发请求按完成顺序比较。仅已登记真实日志的受限调查有检索进度。"""
+        current = frozenset((card.card_id, card.version) for card in cards)
+        with self._lock:
+            if not current or not any(r.scope_anchor is not None for r in self._buckets.get(case_id, {}).values()):
+                return None
+            previous = self._last_cards.get(case_id, frozenset())
+            self._last_cards[case_id] = current
+            return len(current - previous)
+
     def action_review(self, case_id, fingerprint, proposal=None):
         """同案只保存一份处置修正前的枚举。二次核对整份结论的摘要，禁止把旧建议附给新结论。"""
         with self._lock:
@@ -204,6 +222,7 @@ class EvidenceRegistry:
             self._registered_ids.clear()
             self._traces.clear()
             self._action_reviews.clear()
+            self._last_cards.clear()
 
     def stats(self) -> dict[str, int]:
         with self._lock:

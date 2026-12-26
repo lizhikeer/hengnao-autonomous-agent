@@ -38,10 +38,13 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import sys
 import threading
 import time
+from collections import Counter
+from contextvars import ContextVar
 from functools import wraps
 from typing import Any, Optional
 
@@ -54,6 +57,7 @@ from operations import approval_ledger, mail_queue
 
 from . import asset_context, datasource, knowledge_adapter, response_http, review_console
 from .config import (
+    ALLOWED_LOG_SOURCES,
     HIGH_RISK_ACTIONS,
     TIME_WINDOW_MIN_MINUTES,
     parse_time_window,
@@ -175,6 +179,24 @@ def _audit(event: str, payload: dict[str, Any]) -> None:
         )
 
 
+# 同一进程同时处理恒脑的 MCP 调用、平台校验和本地复核。请求结束即恢复上下文，避免线程复用串案。
+tool_channel = ContextVar("tool_channel", default="api")
+_tool_counts = ContextVar("tool_counts", default=None)
+
+
+def _progress_enabled(case):
+    mode = os.getenv("SECLOG_QUERY_PROGRESS")
+    return bool(case and case.startswith("INV-") and (
+        mode == "all" or (mode == "evaluation" and not case.startswith("INV-STREAM-"))
+    ))
+
+
+def _source_summary(items):
+    # 原始记录来自外部，只允许固定来源名和数量进入提示。
+    counts = Counter(row.log_source for row in items if row.log_source in ALLOWED_LOG_SOURCES and row.log_source != "all")
+    return "、".join(f"{name} {counts[name]} 条" for name in sorted(counts))
+
+
 def _timed_tool(function):
     """REST 和 MCP 直调共用的工具耗时。用案件摘要对照请求，不输出日志原文、查询参数或校验消息。"""
     @wraps(function)
@@ -182,13 +204,18 @@ def _timed_tool(function):
         if os.getenv("SECLOG_TOOL_TIMINGS") != "1":
             return function(req)
         start = time.monotonic()
+        counts = {}
+        token = _tool_counts.set(counts)
         result = None
         try:
             result = function(req)
             return result
         finally:
+            _tool_counts.reset(token)
             case = getattr(req, "case_id", None)
             record = {
+                **counts,
+                "channel": tool_channel.get(),
                 "case": hashlib.sha256(case.encode()).hexdigest()[:16] if case else None,
                 "tool": function.__name__,
                 "ms": round((time.monotonic() - start) * 1000, 2),
@@ -691,6 +718,12 @@ def query_logs(req: QueryLogsRequest):
         case_id=req.case_id,
         scope_anchors=anchors,
         failure_tags=failure_tags,
+        log_sources={row.log_id: row.log_source for row in validated_items} if scope else None,
+        replay_logins={
+            row.log_id: row.timestamp for row in validated_items
+            if row.log_source == "auth_log" and row.action_or_method in {"login_success", "login_failure"}
+            and not row.trace_id.startswith("STREAM-") and row.log_id in anchors
+        } if scope and re.fullmatch(r"INV-[0-9a-f]{16}", req.case_id or "") else None,
         dns_peers={
             row.log_id: row.dest_ip for row in validated_items
             if row.dest_ip and (row.log_source == "zeek_dns"
@@ -727,6 +760,26 @@ def query_logs(req: QueryLogsRequest):
         },
         trace_ids=[req.trace_id, *(row.trace_id for row in validated_items)],
     )
+    if scope:
+        remaining = max(0, result.total - len(validated_items))
+        if (counts := _tool_counts.get()) is not None:
+            counts.update(new_log_ids=registered, remaining=remaining)
+        if _progress_enabled(req.case_id):
+            summary = _source_summary(validated_items)
+            if summary:
+                response.meta.notes.append(f"本批返回{summary}，本案新增 {registered} 个日志编号。")
+            if remaining:
+                response.meta.notes.append(f"当前条件还有 {remaining} 条未返回，请按缺失来源或时段补查。")
+            elif result.total == len(validated_items):
+                if req.log_source == "all" and not req.capture_log_id:
+                    # 仅说明当前过滤条件和快照中的覆盖情况，不能推广到其他方向、端点或时间窗。
+                    missing = sorted(set(ALLOWED_LOG_SOURCES) - {"all"} - {r.log_source for r in validated_items})
+                    if missing:
+                        response.meta.notes.append("本次已查所有来源，当前条件下未命中 " + "、".join(missing)
+                                                   + "。同一时段和端点无需再逐个查询这些来源。")
+                if validated_items and registered == 0:
+                    response.meta.notes.append("本批编号已全部查回，请直接核对已有证据，仅补查缺失的来源或时段。")
+
     _audit(
         "query_logs",
         {
@@ -765,23 +818,32 @@ def query_logs(req: QueryLogsRequest):
 @_timed_tool
 def get_context(req: GetContextRequest):
     history = None
+    notes: list[str] = []
     if req.login_log_id:
         case = req.case_id or ""
         entry = next((e for e in registry.snapshot(case_id=case) if e.log_id == req.login_log_id), None)
-        if (not case.startswith("INV-STREAM-") or not entry or not entry.user or not entry.asset_id
+        if (not entry or not entry.user or not entry.asset_id
                 or entry.asset_id == "unknown" or entry.query_params.get("data_source") != "clickhouse"
                 or req.user not in (None, entry.user) or req.asset_id not in (None, entry.asset_id)):
-            return _error(HTTP_422, "invalid_params", "请先在本次流式调查中查到对应账号和资产的登录日志", {})
-        try:
-            source = _log_source()
-            if source.name != "clickhouse":
-                return _error(HTTP_503, "backend_unavailable", "登录画像需要 ClickHouse", {})
-            history = source.login_history(entry)
-        except (datasource.BackendUnavailable, ValueError):
-            return _error(HTTP_503, "backend_unavailable", "登录历史暂不可用", {})
-        if not history:
+            return _error(HTTP_422, "invalid_params", "请先在本案查到对应账号和资产的登录日志", {})
+        if case.startswith("INV-STREAM-"):
+            try:
+                source = _log_source()
+                if source.name != "clickhouse":
+                    return _error(HTTP_503, "backend_unavailable", "登录画像需要 ClickHouse", {})
+                history = source.login_history(entry)
+            except (datasource.BackendUnavailable, ValueError):
+                return _error(HTTP_503, "backend_unavailable", "登录历史暂不可用", {})
+            if not history:
+                return _error(HTTP_422, "invalid_params", "无法核对该登录记录", {})
+            event_time = history["event_time"]
+        elif entry.replay_login_at and entry.scope_anchor and entry.log_source == "auth_log":
+            # 冻结回放只核查台账。不能把现场的成功次数、来源或活动时间当作历史样本的行为基线。
+            event_time = entry.replay_login_at
+            notes.append("历史回放按已查回的登录时间核对账号和资产台账。未读取现场登录历史，行为基线未知。")
+        else:
             return _error(HTTP_422, "invalid_params", "无法核对该登录记录", {})
-        req = req.model_copy(update={"user": entry.user, "asset_id": entry.asset_id, "at_time": history["event_time"]})
+        req = req.model_copy(update={"user": entry.user, "asset_id": entry.asset_id, "at_time": event_time})
     if not req.user and not req.asset_id:
         return _error(
             HTTP_422,
@@ -808,7 +870,6 @@ def get_context(req: GetContextRequest):
         )
 
     found = sum(1 for x in (profile, context, history) if x)
-    notes: list[str] = []
     if history and history["sample_days"] < 3:
         notes.append("历史成功登录不足三个自然日，仅供核对，不能据此认定异常")
     if req.user and profile is None:
@@ -902,6 +963,18 @@ def search_knowledge(req: SearchKnowledgeRequest):
             + "）："
             + str(meta.get("degraded_reason") or "混合检索后端不可用")
         )
+    items = [KnowledgeCard(**c) for c in cards]
+    if case_id and not meta.get("mock") and not meta.get("degraded") and items:
+        added = registry.compare_cards(case_id, items)
+        if added is not None:
+            if (counts := _tool_counts.get()) is not None:
+                counts["new_card_versions"] = added
+            if _progress_enabled(case_id):
+                summary = _source_summary(r for r in registry.snapshot(case_id=case_id) if r.scope_anchor is not None)
+                if summary:
+                    notes.append(f"本案已查回{summary}。按卡片步骤核对已有记录，只查缺项。")
+                if added == 0:
+                    notes.append("本次卡片及版本均已在上次检索中返回，可直接引用。")
     return SearchKnowledgeResponse(
         meta=QueryMeta(
             total=len(cards),
@@ -913,7 +986,7 @@ def search_knowledge(req: SearchKnowledgeRequest):
             dataset=meta.get("backend"),
             notes=notes,
         ),
-        items=[KnowledgeCard(**c) for c in cards],
+        items=items,
     )
 
 
