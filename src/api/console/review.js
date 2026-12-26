@@ -11,7 +11,7 @@ const labels = {
   queued:"待投递",sending:"投递中",sent:"已投递",failed:"投递失败",cancelled:"已取消",
   no_action:"未申请动作",approval_required:"等待审批",executed:"已登记执行",revoked:"已解除",blocked_by_policy:"策略拒绝",
   stale:"已超出处置时间窗",masked_source:"仅有脱敏网段",outside_scope:"资产未授权",requires_review:"需人工核对",
-  shared_source:"共享入口，仅供调查",
+  shared_source:"共享入口，仅供调查",control_source:"对照访客，仅供核验",
   profile_only:"仅有画像偏离，待核查",new_source_ip:"新来源",outside_active_hours:"非常用时段",
   manual_only:"仅供复核",ready:"排队中",running:"恒脑调查中",cooldown:"等待重新提交",
   receiving_late:"首查超时，仍在接收原回执",late_expired:"接收期限内未收到完整回执",

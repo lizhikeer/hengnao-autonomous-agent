@@ -12,6 +12,7 @@ services:
       SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
     volumes:
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/app.py:/app/src/api/app.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/evidence_check.py:/app/src/api/evidence_check.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/response_http.py:/app/src/api/response_http.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/schemas.py:/app/src/api/schemas.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/service.py:/app/src/api/service.py:ro
@@ -22,6 +23,8 @@ services:
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/response_step.py:/app/src/operations/response_step.py:ro
       - review_patrol:/patrol:ro
       - case_feedback:/feedback

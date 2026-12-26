@@ -4,19 +4,18 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
-from ipaddress import ip_address, ip_network
+from ipaddress import ip_address
 from uuid import uuid4
 
 from scripts.ops import stream_evidence, stream_response
 from src import investigation_scope
 from src.ai_engine.investigation import InvestigationSession
+from src.operations import rate_evidence
 
 
 def scan_window(rows, seed):
     """只按实际查回的同源请求计数，排除脱敏网段和共享入口。"""
-    ip = ip_address(seed["src_ip"])
-    shared = {value.strip() for value in os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1").split(",")}
-    if str(ip) in shared or (ip.is_global and ip == ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address):
+    if rate_evidence.protected_source(seed["src_ip"]):
         return set()
     misses = [
         r for r in rows
@@ -27,10 +26,7 @@ def scan_window(rows, seed):
     if not misses:
         return set()
     end = max(datetime.fromisoformat(r["timestamp"]) for r in misses)
-    window = [r for r in misses if (end - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 30]
-    if len({r["uri_or_target"].split("?")[0] for r in window}) < 5:
-        return set()
-    return {r["log_id"] for r in window}
+    return set(rate_evidence.select((rate_evidence.event(r) for r in misses), now=end, category="Scan", max_age=30))
 
 
 def same_event(source, row):

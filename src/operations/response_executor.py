@@ -873,6 +873,11 @@ def approve(
 
 def _execute_approved(db, record_order, order, submitted_action, approved_by, moment, authenticated):
     # 审批、执行和撤销沿用申请的精确资产。禁止以同类型的其他站点替换原目标。
+    if record_order["case_id"].startswith("INV-STREAM-") and record_order.get("target_ip"):
+        from .rate_evidence import protected_source
+
+        if protected_source(record_order["target_ip"]):
+            raise ApprovalError("审批时目标已列入保护范围，禁止执行")
     if str(order.get("asset_id") or "").strip() != (record_order.get("asset_id") or ""):
         raise ApprovalError("审批单与原调查资产不一致")
     if str(order["case_id"]).strip() != record_order["case_id"]:

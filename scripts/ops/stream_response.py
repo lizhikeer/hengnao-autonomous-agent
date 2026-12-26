@@ -7,13 +7,10 @@ import os
 import time
 from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException
-from ipaddress import ip_address, ip_network
 from uuid import uuid4
 
 from scripts.ops.patrol_hengnao import write
-from src.ai_engine.behavior_rules import assess_authentication
-from src.config import settings
-from src.operations import response_executor
+from src.operations import rate_evidence, response_executor
 from src.web_signals import audit_fact
 
 SERVICE = "api:8000"
@@ -81,15 +78,8 @@ def proposal(seed, verdict, rows, *, now):
         return None, "scope_mismatch"
     if seed["asset_id"] == "unknown" or seed["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET"):
         return None, "outside_scope"
-    shared = os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1")
-    if target in {s.strip() for s in shared.split(",")}:
-        return None, "shared_source"
-    try:
-        ip = ip_address(target)
-    except ValueError:
-        return None, "invalid_target"
-    if ip.is_global and ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address == ip:
-        return None, "masked_source"
+    if reason := rate_evidence.protected_source(target):
+        return None, reason
     if (
         target != seed["src_ip"] or verdict["victim_asset"] != seed["asset_id"]
         or verdict["case_id"] != seed["case_id"]
@@ -100,42 +90,29 @@ def proposal(seed, verdict, rows, *, now):
         r for r in rows if r["src_ip"] == target and r["log_id"] in seed["evidence_log_ids"]
         and not audit_fact(r)
         and r["log_source"] not in {"nginx_error", "zeek_dns"}
-        and r["log_id"] in verdict["evidence_log_ids"] and r["dest_ip"] != target
+        and r["log_id"] in verdict["evidence_log_ids"] and r.get("dest_ip") and r["dest_ip"] != target
     ]
     if not direct:
         return None, "no_direct_evidence"
-    times = [datetime.fromisoformat(r["timestamp"]) for r in direct]
-    if not 0 <= (now - max(times)).total_seconds() <= 300:
+    try:
+        times = [datetime.fromisoformat(r["timestamp"]) for r in direct]
+        fresh = 0 <= (now - max(times)).total_seconds() <= 300
+    except (KeyError, ValueError, TypeError):
+        fresh = False
+    if not fresh:
         return None, "stale"
+    ids = verdict["evidence_log_ids"]
     if decision == "rate_limit":
-        if verdict["requires_human_approval"]:
+        if verdict["requires_human_approval"] or verdict["attack_type"] not in {"Scan", "Brute_Force"}:
             return None, "requires_review"
-        misses = {
-            r["uri_or_target"].split("?", 1)[0] for r in direct
-            if r["log_source"] == "nginx_access" and r["status_code"] == 404 and r["uri_or_target"]
-            and (max(times) - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 30
-        }
-        if verdict["attack_type"] == "Brute_Force":
-            # 响应限于同一来源近期认证失败，Web 侧重试不重复计数。来源不明时不得自动处置。
-            attempts = [
-                r for r in direct if r["log_source"] == "auth_log"
-                and r["action_or_method"] == "login_failure"
-                and 0 <= (now - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 300
-            ]
-            auth = assess_authentication(attempts)
-            if (
-                not auth.brute_force or target not in auth.brute_sources
-                or (auth.attempts < settings.threshold_ip_fail_5m
-                    and auth.distinct_users < settings.threshold_multi_user_fail_ip_5m)
-            ):
-                return None, "requires_review"
-        elif verdict["attack_type"] != "Scan" or len(misses) < 5:
+        ids = rate_evidence.select((rate_evidence.event(r) for r in direct), now=now, category=verdict["attack_type"])
+        if not ids:
             return None, "requires_review"
     elif decision not in {"block_ip", "block_ip_short_term"} or not verdict["requires_human_approval"]:
         return None, "requires_review"
     return {
         "case_id": seed["case_id"], "asset_id": seed["asset_id"], "action": decision,
-        "target_ip": target, "evidence_log_ids": verdict["evidence_log_ids"],
+        "target_ip": target, "evidence_log_ids": ids,
         "reason": "实时调查建议，引用已核实的本次日志，按资产处置策略处理。",
     }, None
 

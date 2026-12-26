@@ -21,6 +21,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
+from operations.rate_evidence import RateEvent
+
 #: 保留旧共享桶名称作为拒绝登记的保留值；无 case_id 的查询不登记证据。
 UNSCOPED_BUCKET = "__unscoped__"
 
@@ -38,7 +40,8 @@ class EvidenceRecord:
     addresses: tuple[str, ...] = ()
     user: str | None = None
     capture_id: str | None = None
-    web_miss: tuple[str, str] | None = None
+    rate_event: RateEvent | None = None
+    stream: bool = False
     # None 为普通查询，True 为本案初始来源，False 为已绑定资产的其他上下文记录。
     scope_anchor: bool | None = None
     failure_tag: str | None = None
@@ -85,7 +88,8 @@ class EvidenceRegistry:
         query_params: dict[str, Any] | None = None,
         facts: dict[str, tuple[str | None, tuple[str, ...], str | None]] | None = None,
         captures: dict[str, str] | None = None,
-        web_misses: dict[str, tuple[str, str]] | None = None,
+        rate_events: dict[str, RateEvent] | None = None,
+        stream_ids: set[str] | None = None,
         scope_anchors: set[str] | None = None,
         failure_tags: dict[str, str] | None = None,
         dns_peers: dict[str, str] | None = None,
@@ -120,7 +124,8 @@ class EvidenceRegistry:
                     addresses=addresses,
                     user=user,
                     capture_id=(captures or {}).get(log_id),
-                    web_miss=(web_misses or {}).get(log_id),
+                    rate_event=(rate_events or {}).get(log_id),
+                    stream=bool(stream_ids and log_id in stream_ids),
                     scope_anchor=log_id in scope_anchors if scope_anchors is not None else None,
                     failure_tag=(failure_tags or {}).get(log_id),
                     dns_peer=(dns_peers or {}).get(log_id),

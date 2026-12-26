@@ -53,7 +53,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from operations import approval_ledger, mail_queue
+from operations import approval_ledger, mail_queue, rate_evidence
 
 from . import asset_context, datasource, knowledge_adapter, response_http, review_console
 from .config import (
@@ -740,11 +740,10 @@ def query_logs(req: QueryLogsRequest):
             row.log_id: row.capture_id for row in validated_items
             if row.capture_id and row.log_source in {"zeek_conn", "zeek_http", "zeek_dns"}
         },
-        web_misses={
-            row.log_id: (row.timestamp, row.uri_or_target.partition("?")[0])
-            for row in validated_items if row.log_source == "nginx_access" and row.status_code == 404
-            and row.uri_or_target and row.trace_id.startswith("STREAM-")
-            and not (row.payload_summary or "").startswith('{"object_audit_v1":')
+        stream_ids={row.log_id for row in validated_items if row.trace_id.startswith("STREAM-")},
+        rate_events={
+            row.log_id: item for row in validated_items
+            if (item := rate_evidence.event(vars(row))) is not None
         },
         facts={
             # 应用事务能证明权限与执行结果，不能证明封禁某个网络地址合适。

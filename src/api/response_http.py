@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from operations import response_step
+from operations import rate_evidence, response_step
 
 from . import asset_context
 from .evidence_check import registry
@@ -165,27 +165,30 @@ def _expire_pending() -> None:
         _orders.pop(receipt.approval_id, None)
 
 
-def _provisional_allowed(req, asset, records, target_ip):
-    """在写入端重新核对同源、同资产的近期 404。只接受已登记的网站访问事实。"""
-    if (os.getenv("SECLOG_EARLY_RATE_LIMIT") != "1" or req.action != "rate_limit"
-            or not req.case_id.startswith("INV-STREAM-") or not target_ip or not ip_address(target_ip).is_loopback
-            or target_ip in {"127.0.0.1", "::1", os.getenv("SECLOG_STREAM_CONTROL_IP")}
-            or target_ip in {s.strip() for s in os.getenv("SECLOG_SHARED_SOURCES", "").split(",")}
-            or asset["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET") or asset.get("role") != "web"
-            or asset.get("whitelisted") is not False):
+def _stream_rate_allowed(req, asset, records, target_ip):
+    """写入时按已登记的同源入站记录重算。先行限速额外核对演练范围和维护时段。"""
+    if not target_ip or asset["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET"):
         return False
-    now = datetime.now(UTC)
-    paths = set()
+    if req.provisional and (
+        os.getenv("SECLOG_EARLY_RATE_LIMIT") != "1" or req.action != "rate_limit"
+        or not req.case_id.startswith("INV-STREAM-") or not ip_address(target_ip).is_loopback
+        or asset.get("role") != "web" or asset.get("whitelisted") is not False
+    ):
+        return False
+    events = []
     checked = set()
     for log_id in req.evidence_log_ids:
         entry = records.get(log_id)
-        if (not entry or entry.query_params.get("data_source") != "clickhouse" or not entry.web_miss
+        if (not entry or not entry.rate_event or entry.scope_anchor is False
                 or entry.addresses != (target_ip, asset.get("ip")) or entry.asset_id != asset["asset_id"]):
             return False
-        stamp, path = entry.web_miss
+        events.append(entry.rate_event)
+        if not req.provisional:
+            continue
+        if entry.query_params.get("data_source") != "clickhouse" or entry.rate_event.category != "Scan":
+            return False
+        stamp = entry.rate_event.timestamp
         try:
-            if not path or not 0 <= (now - datetime.fromisoformat(stamp)).total_seconds() <= 30:
-                return False
             if stamp not in checked:
                 context = asset_context.get_asset_context(asset["asset_id"], at_time=stamp)
                 if not context or context.get("in_maintenance_window") is not False:
@@ -193,8 +196,8 @@ def _provisional_allowed(req, asset, records, target_ip):
                 checked.add(stamp)
         except (ValueError, TypeError, asset_context.AssetContextUnavailable):
             return False
-        paths.add(path)
-    return len(paths) >= 5
+    matched = rate_evidence.select(events, now=datetime.now(UTC), max_age=30 if req.provisional else 300)
+    return bool(matched) and len(matched) == len(req.evidence_log_ids) and set(matched) == set(req.evidence_log_ids)
 
 
 def dns_restriction(records, asset_id, target, ids):
@@ -235,26 +238,28 @@ def bound_target(req: RequestResponseRequest):
         return None
     if not asset:
         return None
+    stream = req.case_id.startswith("INV-STREAM-") or any(
+        records[key].stream for key in req.evidence_log_ids if key in records
+    )
     target_ip = ""
     target_user = (req.target_user or "").strip()
     if req.target_ip:
-        try:
-            address = ip_address(req.target_ip.strip())
-        except ValueError:
-            return None
-        if address.is_unspecified or address.is_multicast or getattr(address, "scope_id", None):
+        address = rate_evidence.address(req.target_ip)
+        if not address or address.is_unspecified or address.is_multicast or getattr(address, "scope_id", None):
             return None
         target_ip = str(address)
+        if stream and rate_evidence.protected_source(target_ip):
+            return None
         if dns_restriction(records.values(), asset["asset_id"], target_ip, req.evidence_log_ids):
             return None
-        if target_ip == asset.get("ip"):
+        if address == rate_evidence.address(asset.get("ip")):
             return None
         network = ip_network((address, 24 if address.version == 4 else 64), strict=False)
         if address.is_global and network.network_address == address:
             return None
     elif not target_user:
         return None
-    if req.provisional and not _provisional_allowed(req, asset, records, target_ip):
+    if (req.provisional or (stream and req.action == "rate_limit")) and not _stream_rate_allowed(req, asset, records, target_ip):
         return None
     matched = False
     for log_id in req.evidence_log_ids:

@@ -11,10 +11,11 @@ from operations import response_executor
 from scripts.ops import patrol_queue as queue
 from scripts.ops import stream_response as response
 from scripts.ops import stream_watch as stream
+from src.config import settings
 from src.knowledge.config import KnowledgeConfig
 from src.knowledge.search import KnowledgeService
 from src.knowledge.tests.conftest import FakeEncoder
-from src.operations import case_feedback
+from src.operations import case_feedback, rate_evidence
 
 
 @pytest.fixture
@@ -150,6 +151,7 @@ def test_lost_receipt_recovers_only_original_submission(fixture, client, monkeyp
     if approval:
         verdict.update(recommended_action="block_ip_short_term", requires_human_approval=True)
     registry.register(seed["evidence_log_ids"], case_id=case, query_params={"data_source": "clickhouse"},
+                      rate_events={r["log_id"]: rate_evidence.event(r) for r in rows},
                       facts={r["log_id"]: (r["asset_id"], (r["src_ip"], r["dest_ip"]), None) for r in rows})
     sent = []
     headers = {"Authorization": "Bearer " + os.environ["SECLOG_RESPONSE_SUBMIT_TOKEN"]}
@@ -227,7 +229,7 @@ def test_auth_failure_without_http_status_requires_consistent_recent_evidence(fi
          "src_ip": "192.0.2.24", "log_id": f"LOG-20261221-70{i:02}", "trace_id": f"STREAM-{i:024x}",
          "log_source": "auth_log", "action_or_method": "login_failure", "user": "test-user",
          "status_code": None, "uri_or_target": "sshd"}
-        for i in reversed(range(response.settings.threshold_ip_fail_5m))
+        for i in reversed(range(settings.threshold_ip_fail_5m))
     ]
     assert to_normalized(rows[0]).result == "fail"
     assert to_normalized({**rows[0], "action_or_method": "login_success"}).result == "success"

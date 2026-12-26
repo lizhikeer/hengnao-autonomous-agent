@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operations import opa_policy
+from operations import opa_policy, rate_evidence
 from operations import response_executor as rx
 from scripts.ops import patrol_queue as queue
 from scripts.ops import stream_investigation as local
@@ -375,7 +375,7 @@ def test_backend_rechecks_evidence_instead_of_trusting_client(sample, monkeypatc
         monkeypatch.delenv("SECLOG_EARLY_RATE_LIMIT")
     registry.register(seed["evidence_log_ids"], case_id=seed["case_id"], query_params={"data_source": "clickhouse"},
                       facts={r["log_id"]: (r["asset_id"], (r["src_ip"], r["dest_ip"]), None) for r in rows},
-                      web_misses={r["log_id"]: (r["timestamp"], r["uri_or_target"]) for r in rows})
+                      rate_events={r["log_id"]: rate_evidence.event(r) for r in rows})
     request = RequestResponseRequest(
         case_id=seed["case_id"], asset_id=seed["asset_id"], action="rate_limit", target_ip=seed["src_ip"],
         evidence_log_ids=seed["evidence_log_ids"], reason="核对演练访问记录", provisional=True,
