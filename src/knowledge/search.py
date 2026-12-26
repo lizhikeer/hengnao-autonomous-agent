@@ -15,7 +15,7 @@ from src.memory.knowledge_store import KnowledgeStore
 
 from .categories import categories_for
 from .config import KnowledgeConfig
-from .embedding import BGEEncoder, Encoder
+from .embedding import QUERY_PREFIX, BGEEncoder, Encoder
 from .loader import SourceManifest, scenario_key
 from .qdrant_client import VectorStore
 from .schema import CardValidator, canonical_hash, normalize_card, utc_now
@@ -251,9 +251,20 @@ class KnowledgeService:
                 or any(not isinstance(value, str) for value in filters[name])
             ):
                 raise ValueError(f"{name} 必须是字符串数组")
-        self.vectors.initialize()
+        knowledge_only = filters.get("knowledge_only", False)
+        if not isinstance(knowledge_only, bool):
+            raise ValueError("knowledge_only 必须为布尔值")
+        self.vectors.initialize(knowledge_only=knowledge_only)
         if not baseline:
-            query = expand_query(query, category=category)
+            # 原问题优先，靠近输入上限时不再追加术语，避免挤掉末尾的关键条件。
+            expanded = expand_query(query, category=category)
+            if (
+                expanded != query
+                and len(expanded) <= 500
+                and self.encoder.count_tokens(QUERY_PREFIX + expanded)
+                <= getattr(self.encoder, "max_tokens", 512)
+            ):
+                query = expanded
         vector, now, profile = self.encoder.encode_query(query), utc_now(), self.encoder.profile
         # 旧点清理可能滞后；有限扩大候选池，补足被最终复核排除的结果。
         depth = max(20, top_k * 2)
@@ -265,6 +276,7 @@ class KnowledgeService:
                 now=now,
                 limit=depth,
                 categories=categories,
+                knowledge_only=knowledge_only,
             )
             lexical = self.store.keyword_search(
                 match_query(query),
@@ -273,6 +285,7 @@ class KnowledgeService:
                 now=now,
                 limit=depth * 2,
                 categories=categories,
+                knowledge_only=knowledge_only,
             )
             dense_ids, lexical_ids, candidates = [], [], {}
             for hit in dense:
@@ -338,7 +351,9 @@ class KnowledgeService:
 
     @staticmethod
     def _in_scope(card: dict[str, Any], filters: dict[str, Any]) -> bool:
-        if filters.get("knowledge_only") and card["card_type"] != "security_knowledge":
+        if filters.get("knowledge_only") and (
+            card["card_type"] != "security_knowledge" or card.get("dataset_split") != "knowledge"
+        ):
             return False
         sources = set(card["applicable_log_sources"])
         requested = set(filters.get("log_sources", []))
@@ -385,6 +400,10 @@ _model_lock = Lock()
 
 class _QueryEncoder(BGEEncoder):
     """仅供并发查询共享，避免分词器在不同请求间同时修改截断和填充设置。"""
+
+    def count_tokens(self, text: str) -> int:
+        with _model_lock:
+            return super().count_tokens(text)
 
     def encode_query(self, text: str) -> list[float]:
         with _model_lock:

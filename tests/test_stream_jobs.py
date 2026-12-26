@@ -38,6 +38,39 @@ def stage(root, n):
     return seed, row
 
 
+@pytest.mark.parametrize("failure", ["refresh", "search"])
+def test_memory_outage_does_not_block_dispatch_or_hide_review_state(tmp_path, monkeypatch, failure):
+    import sqlite3
+    from unittest.mock import Mock
+
+    from api import review_console
+
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    seed, row = stage(tmp_path, 1)
+    kb = Mock()
+    kb.search.side_effect = RuntimeError("private")
+    sent = []
+
+    def send(request, config):
+        sent.append(request)
+        return {"status": "failed", "error": "TimeoutError"}
+
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", send)
+    monkeypatch.setattr(stream, "_read_only_review", lambda *_: {"verified": False})
+    monkeypatch.setattr(review_console.case_feedback, "statuses", Mock(side_effect=sqlite3.OperationalError()))
+    with ThreadPoolExecutor(2) as pool:
+        scheduler = stream.Scheduler(pool)
+        active = stream.MEMORY_UNAVAILABLE if failure == "refresh" else kb
+        scheduler.dispatch(tmp_path, [row], {}, active)
+        scheduler.running[seed["case_id"]].result(timeout=4)
+        scheduler.collect(tmp_path)
+    assert sent == [seed]
+    visible, = review_console.investigations(stream=True)
+    assert visible["memory_unavailable"] and visible["feedback_unavailable"]
+    assert not visible["memory_reused"] and visible["state"] == "needs_review"
+    assert not stream.queue.active(tmp_path)
+
+
 def test_expiring_rows_do_not_reopen_subset_or_hide_new_evidence(tmp_path):
     seed, row = group(1)
     ids = [f"LOG-20261222-{i:04}" for i in range(1, 6)]

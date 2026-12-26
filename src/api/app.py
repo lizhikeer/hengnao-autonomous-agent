@@ -920,12 +920,17 @@ def search_knowledge(req: SearchKnowledgeRequest):
     # 当前案例的经验与答案必须留在评测或审核端。
     scope = {"knowledge_only": True}
     case_id = (req.case_id or "").strip()
+    live = case_id.upper().startswith("INV-STREAM-")
     if case_id:
         traces = registry.trace_ids(case_id)
         if req.trace_id and req.trace_id.strip():
             traces.add(req.trace_id.strip())
+        # 现场经验由巡检器从独立审核库注入。共享索引还含开发案例，改写查询参数不能解除现场范围。
+        live = live or any(trace.strip().upper().startswith("STREAM-") for trace in traces)
         if traces:
             scope = {"exclude_investigation_id": case_id, "exclude_scenario_ids": sorted(traces | {case_id})}
+            if live:
+                scope["knowledge_only"] = True
     try:
         cards, meta = knowledge_adapter.search(
             req.query, top_k=req.limit, attack_category=req.attack_category, filters=scope
@@ -943,6 +948,9 @@ def search_knowledge(req: SearchKnowledgeRequest):
             {"backend": "knowledge", "reason": exc.reason, "backend_available": False, **exc.details},
         )
 
+    if live:
+        # 降级路径或旧适配器未执行过滤时，也不能将开发案例送入现场工作流。
+        cards = [card for card in cards if card.get("card_type") == "security_knowledge"]
     _audit(
         "search_knowledge",
         {

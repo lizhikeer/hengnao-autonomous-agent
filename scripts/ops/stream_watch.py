@@ -36,6 +36,7 @@ from src.web_signals import access_key, upload_key, upload_links
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
+MEMORY_UNAVAILABLE = object()
 LOCAL_REVIEW_DELAY = 3
 DNS_REVIEW_WAIT = 2
 # 独立线程执行只读取证，不占用两条恒脑调查线程，也没有处置提交入口。
@@ -380,6 +381,9 @@ def _attach_memory(seed, cards):
 
 def _context(kb, seed, rows):
     """实时调查只接收人工核准的正式经验，排除同案以及同来源、同窗口的关联日志。"""
+    if kb is MEMORY_UNAVAILABLE:
+        seed["memory_unavailable"] = True
+        return
     selected = [r for r in rows if r["log_id"] in seed["evidence_log_ids"]]
     if not selected:
         return
@@ -389,13 +393,21 @@ def _context(kb, seed, rows):
         refs.update(r["trace_id"] for r in rows if r["src_ip"] == seed.get("src_ip")
                     and r["asset_id"] == seed.get("asset_id") and start <= datetime.fromisoformat(r["timestamp"]) <= end)
     sources = sorted({r["log_source"] for r in selected})
-    cards = kb.search(seed["alert_summary"], top_k=8, filters={
-        "exclude_investigation_id": seed["case_id"], "exclude_scenario_ids": sorted(refs), "log_sources": sources,
-    })
-    _attach_memory(seed, (
-        card for card in cards if card["dataset_split"] == "production"
-        and (card.get("case_details") or {}).get("verification", {}).get("method") == "human_evidence_review"
-    ))
+    # 多类告警合并后摘要可能超过 small 的输入上限。只缩短检索问题，恒脑仍收到完整告警和证据。
+    question = seed["alert_summary"]
+    if len(question) > 420:
+        question = question[:290] + "…" + question[-129:]
+    try:
+        cards = kb.search(question, top_k=8, filters={
+            "exclude_investigation_id": seed["case_id"], "exclude_scenario_ids": sorted(refs), "log_sources": sources,
+        })
+        _attach_memory(seed, (
+            card for card in cards if card["dataset_split"] == "production"
+            and (card.get("case_details") or {}).get("verification", {}).get("method") == "human_evidence_review"
+        ))
+    except Exception as exc:  # noqa: BLE001 - 案例为可选旁证，失败时保留原始告警继续取证
+        print(seed["case_id"], "memory_search_error", type(exc).__name__, flush=True)
+        seed["memory_unavailable"] = True
 
 
 def _cited_memory(seed, verdict):
@@ -640,7 +652,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             _review_while_waiting, done, started, directory, seed, records, attempt, required=dns_check,
         )
     parallel_check = _local_workers.submit(_recheck_network, seed, query) if seed.get("network_support") else None
-    request = {k: v for k, v in seed.items() if k not in {"request_prompt", "network_support"}}
+    request = {k: v for k, v in seed.items() if k not in {"request_prompt", "network_support", "memory_unavailable"}}
     late = False
     try:
         if can_defer and os.getenv("SECLOG_LATE_REVIEW") == "1" and request.get("run_mode") == "evaluation":
@@ -1163,6 +1175,25 @@ def memory():
     ))
 
 
+def refresh_memory(kb):
+    """审核库不可用时本轮不引用旧经验，保留连接供下轮恢复，独立运行日志巡检。"""
+    try:
+        reviews = case_feedback.statuses()
+        active = any(
+            name.startswith("INV-") and item["state"] in {"queued", "published"}
+            for name, item in reviews.items()
+        )
+        if not active:
+            return kb, None
+        if kb is None:
+            kb = memory()
+        case_feedback.process_one(STATE, ROOT, kb, stream=True)
+    except Exception as exc:  # noqa: BLE001 - 审核或索引故障不能阻断事件采集与处置回读
+        print("memory_refresh_error", type(exc).__name__, flush=True)
+        return kb, MEMORY_UNAVAILABLE
+    return kb, kb
+
+
 if __name__ == "__main__":
     STATE.mkdir(exist_ok=True, parents=True)
     config = watch.openapi_config()
@@ -1174,16 +1205,9 @@ if __name__ == "__main__":
     scheduler = Scheduler(ThreadPoolExecutor(max_workers=2))
     print("READY", flush=True)
     while True:
+        kb, available = refresh_memory(kb)
         try:
-            reviews = case_feedback.statuses()
-            if kb is None and any(
-                name.startswith("INV-") and item["state"] in {"queued", "published"}
-                for name, item in reviews.items()
-            ):
-                kb = memory()
-            if kb is not None:
-                case_feedback.process_one(STATE, ROOT, kb, stream=True)
-            poll(lambda sql: ch.ch_query(env, sql), config, STATE, kb, scheduler=scheduler)
+            poll(lambda sql: ch.ch_query(env, sql), config, STATE, available, scheduler=scheduler)
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             print("watch_error", type(exc).__name__, flush=True)
         time.sleep(10)

@@ -160,7 +160,8 @@ function description(r) {
     ["复查引用日志",r.effect_evidence?.join("、")],
     ["目标重访",observation(r.recovery?.target)],["对照重访",observation(r.recovery?.control)],
     ["请求方法",r.guard_method],["响应状态",r.guard_status],
-    ["调查异常",label(r.stream_error)],["提供的案例",r.suggested_cards?.join("、")],
+    ["调查异常",label(r.stream_error)],["提供的案例",r.memory_unavailable?"案例检索失败，未采用历史经验":r.suggested_cards?.join("、")],
+    ["案例审核",r.feedback_unavailable?"审核状态暂不可用，恢复后可继续复核":""],
     ["引用核查",label(r.evidence_gap)],
     ["行为偏离",r.profile_deviations?.map(label).join("、")],
     ["恒脑调用次数",r.model_attempts],["平台返回码",r.platform_code],["计划重试",date(r.retry_at)],
@@ -311,8 +312,10 @@ function render() {
     };
     if(tab==="pending" && !r.expired){option("reject","拒绝申请");option("approve","批准执行");}
     if(tab==="active" && r.case_id && !r.expired)option("revoke","提前解除");
-    if((tab==="patrol"||tab==="stream") && r.candidate && !r.feedback)option("feedback","复核案例");
-    if(tab==="stream" && r.correction_only && !r.feedback)option("feedback","复核疑似误报");
+    if(!r.feedback && !r.feedback_unavailable){
+      if((tab==="patrol"||tab==="stream") && r.candidate)option("feedback","复核案例");
+      if(tab==="stream" && r.correction_only)option("feedback","复核疑似误报");
+    }
     if(actions.childElementCount) d.append(actions);
     list.append(d);
   }

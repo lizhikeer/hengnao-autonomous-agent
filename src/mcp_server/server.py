@@ -40,8 +40,10 @@ from api import app as api_app  # noqa: E402
 from api.schemas import (  # noqa: E402
     GetContextRequest,
     QueryLogsRequest,
+    QueryLogsResponse,
     RequestResponseRequest,
     SearchKnowledgeRequest,
+    SearchKnowledgeResponse,
 )
 
 mcp = FastMCP(
@@ -59,7 +61,19 @@ def _read_tool(function, request):
     """标记 MCP 工具入口，和同案的服务端复核分别计时。"""
     token = api_app.tool_channel.set("mcp")
     try:
-        return _unwrap(function(request))
+        result = function(request)
+        data = _unwrap(result)
+        if (os.getenv("SECLOG_MCP_COMPACT") == "1" and (request.case_id or "").startswith("INV-STREAM-")
+                and isinstance(result, (QueryLogsResponse, SearchKnowledgeResponse))
+                and not result.meta.mock and result.meta.backend_available):
+            # 只省略可由响应契约原样还原的空字段，保留全部排名、编号、零值及规则中的嵌套数据。
+            for item, row in zip(result.items, data["items"], strict=True):
+                for name, field in type(item).model_fields.items():
+                    if field.is_required() or row.get(name) not in (None, []):
+                        continue
+                    if row.get(name) == field.get_default(call_default_factory=True):
+                        row.pop(name, None)
+        return data
     finally:
         api_app.tool_channel.reset(token)
 

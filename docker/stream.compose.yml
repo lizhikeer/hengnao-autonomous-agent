@@ -156,6 +156,8 @@ services:
       - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
       - ../src/knowledge/text.py:/app/src/knowledge/text.py:ro
+      - ../src/api/config.py:/app/src/api/config.py:ro
+      - ../src/api/schemas.py:/app/src/api/schemas.py:ro
       - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
       - ../src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
       - ../src/investigation_scope.py:/app/src/investigation_scope.py:ro

@@ -111,7 +111,11 @@ def investigations(*, stream=False):
                                           "(SELECT case_id FROM investigations ORDER BY updated DESC LIMIT 60)")}
     recent = []
     signals = {}
-    feedback = case_feedback.statuses()
+    try:
+        feedback = case_feedback.statuses()
+    except (OSError, sqlite3.Error):
+        # 审核库故障不影响查看取证和处置单。无法判定是否已复核时暂不提供重复提交入口。
+        feedback = None
     for row in rows:
         item = dict(row)
         result = json.loads(item.pop("result") or "{}")
@@ -171,8 +175,10 @@ def investigations(*, stream=False):
             guard_status=(result.get("guard") or {}).get("status_code"),
             guard_method=(result.get("guard") or {}).get("method"),
             suggested_cards=[m["card_id"] for m in (result.get("input") or {}).get("memory", [])],
+            memory_unavailable=(result.get("input") or {}).get("memory_unavailable") is True,
             memory_reused=result.get("model_reused"), memory_citations=result.get("memory_citations", []),
-            feedback=feedback.get(item["case_id"]),
+            feedback=None if feedback is None else feedback.get(item["case_id"]),
+            feedback_unavailable=feedback is None,
         )
         recent.append(item)
     if signals:

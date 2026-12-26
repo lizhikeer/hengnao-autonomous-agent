@@ -124,6 +124,20 @@ def test_replay_refuses_non_login_and_unrelated_anchors(source, monkeypatch, cli
     assert client.post("/tools/get_context", json=args).status_code == 422
 
 
+def test_compact_scoped_logs_keep_ids_and_zero_values(source, monkeypatch, client):
+    from api.schemas import LogItem
+
+    rows, _ = source
+    rows[0] = {**ROW, "bytes_out": 0, "status_code": 0, "user_agent": ""}
+    monkeypatch.setenv("SECLOG_MCP_COMPACT", "1")
+    args = {"case_id": SEED["case_id"], "src_ip": ROW["src_ip"]}
+    mcp = seclog_query_logs(**args)
+    full = client.post("/tools/query_logs", json=args).json()["items"]
+    assert mcp["items"][0]["bytes_out"] == 0 and "capture_id" not in mcp["items"][0]
+    assert [LogItem.model_validate(row).model_dump() for row in mcp["items"]] == full
+    assert app.registry.known_log_ids(case_id=SEED["case_id"]) == {ROW["log_id"]}
+
+
 def test_scope_binding_is_immutable_and_cannot_be_set_from_query(source):
     scope.bind(SEED)
     with pytest.raises(ValueError, match="绑定"):
