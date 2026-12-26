@@ -28,6 +28,44 @@ def submission(db, request_ref):
     return json.loads(records[0][0]) if records else None
 
 
+def block_conflict(db, order, now, *, approving=False):
+    """同一事务内检查同一资产、目标的实时封禁。申请编号不同也不能重复使用同一组触发证据。"""
+    if (order.get("action") not in {"block_ip", "block_ip_short_term"} or not order.get("asset_id")
+            or not order.get("target_ip") or not order.get("case_id", "").startswith("INV-STREAM-")):
+        return None
+    scope = (order["asset_id"], order["target_ip"])
+    basis = set(order.get("block_basis") or order["evidence_log_ids"])
+
+    def covers(previous):
+        if previous.get("action") not in {"block_ip", "block_ip_short_term"}:
+            return False
+        if not previous.get("case_id", "").startswith("INV-STREAM-"):
+            return False
+        # 按单张原单比较，不合并多案。新案含独立新证据时仍可申请审批。
+        prior = set(previous.get("block_basis") or previous["evidence_log_ids"])
+        return order["case_id"] == previous["case_id"] or bool(basis and basis <= prior)
+
+    active = db.execute(
+        """SELECT a.payload FROM action_events a WHERE a.event='executed'
+           AND json_extract(a.payload,'$.asset_id')=? AND json_extract(a.payload,'$.target')=?
+           AND NOT EXISTS (SELECT 1 FROM action_events r WHERE r.action_id=a.action_id AND r.event='revoked')""",
+        scope,
+    )
+    for (payload,) in active:
+        item = json.loads(payload)
+        if covers(item) and (not item.get("expires_at") or now < datetime.fromisoformat(item["expires_at"])):
+            return "duplicate_active_block"
+    if not approving:
+        pending = db.execute(
+            """SELECT payload,deadline FROM approvals WHERE status='PENDING_APPROVAL'
+               AND json_extract(payload,'$.asset_id')=? AND json_extract(payload,'$.target')=?""", scope,
+        )
+        for payload, deadline in pending:
+            if now < datetime.fromisoformat(deadline) and covers(json.loads(payload)):
+                return "duplicate_pending_block"
+    return None
+
+
 def save(db, order):
     fields = {k: v for k, v in order.items() if k != "deadline_at"}
     values = (
@@ -98,8 +136,12 @@ def _reconcile(db, audit):
             for order in orders(db, record["approval_id"]):
                 if order["status"] != "PENDING_APPROVAL":
                     continue
-                if any(order[k] != record.get(k) for k in ("case_id", "action", "target", "evidence_log_ids")):
+                if (any(order[k] != record.get(k) for k in ("case_id", "action", "target", "evidence_log_ids"))
+                        or (order.get("asset_id") or "") != (record.get("asset_id") or "")
+                        or order.get("block_basis") != record.get("block_basis")):
                     raise RuntimeError("执行记录与原审批单不一致")
+                if "max_duration_minutes" in record:
+                    order["duration_minutes"] = record["max_duration_minutes"]
                 order.update(
                     status="APPROVED", approved_by=record["approved_by"], resolved_at=record["ts"],
                     action_id=record["action_id"], expected_effect=record.get("expected_effect", ""),
@@ -124,6 +166,11 @@ def transaction(audit: Path):
                       WHERE json_extract(payload,'$.request_ref') IS NOT NULL""")
         db.execute("""CREATE INDEX IF NOT EXISTS execution_reference ON action_events(json_extract(payload,'$.request_ref'))
                       WHERE event='executed' AND json_extract(payload,'$.request_ref') IS NOT NULL""")
+        db.execute("""CREATE INDEX IF NOT EXISTS pending_scope ON approvals(
+                      json_extract(payload,'$.asset_id'),json_extract(payload,'$.target'))
+                      WHERE status='PENDING_APPROVAL'""")
+        db.execute("""CREATE INDEX IF NOT EXISTS execution_scope ON action_events(
+                      json_extract(payload,'$.asset_id'),json_extract(payload,'$.target')) WHERE event='executed'""")
         db.execute("CREATE TABLE IF NOT EXISTS audit_cursor(id INTEGER PRIMARY KEY, pos INTEGER NOT NULL)")
         if mail_queue.enabled():
             mail_queue.initialize(db)

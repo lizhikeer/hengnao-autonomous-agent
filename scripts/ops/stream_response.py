@@ -14,6 +14,7 @@ from src.operations import rate_evidence, response_executor, web_evidence
 from src.web_signals import audit_fact
 
 SERVICE = "api:8000"
+BLOCK_DUPLICATES = {"duplicate_pending_block", "duplicate_active_block"}
 
 
 def restriction(verdict):
@@ -145,6 +146,11 @@ def submit(folder, seed, verdict, rows, *, provisional=False):
         receipt = {"status": "approval_required", "approval_id": response["approval_id"]}
     elif response.get("status") in {"blocked_by_policy", "rejected"}:
         receipt = {"status": response["status"]}
+        reason = response.get("policy_reason")
+        if response["status"] == "blocked_by_policy" and isinstance(reason, str) and reason in {
+            "BLOCKED_BY_POLICY:" + key for key in BLOCK_DUPLICATES
+        }:
+            receipt["status"] = reason.split(":", 1)[1]
     else:
         return marker
     receipt["action"] = body["action"]

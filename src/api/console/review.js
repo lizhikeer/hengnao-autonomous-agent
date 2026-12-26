@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const dialog = document.querySelector("dialog");
 const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查"};
 const labels = {
-  rate_limit:"限速",block_ip_short_term:"短时封禁",block_ip:"封禁",isolate_account:"账号隔离",
+  rate_limit:"限速",block_ip_short_term:"短时封禁",block_ip:"长效封禁",isolate_account:"账号隔离",
   insufficient_evidence:"证据不足",Scan:"扫描探测",none:"无需处置",investigating:"调查中",
   needs_review:"待复核",verified:"已核验",PENDING_APPROVAL:"待审批",APPROVED:"已批准",
   REJECTED:"已拒批",EXECUTED:"生效中",REVOKED:"已解除",expired:"到期自动解除",SYSTEM_TIMEOUT:"系统",
@@ -16,6 +16,9 @@ const labels = {
   manual_only:"仅供复核",ready:"排队中",running:"恒脑调查中",cooldown:"等待重新提交",
   receiving_late:"首查超时，仍在接收原回执",late_expired:"接收期限内未收到完整回执",
   merged:"已合并到后续调查",
+  duplicate_pending_block:"同一证据的封禁申请正在审批",
+  duplicate_active_block:"同一证据的封禁已生效，未延长",
+  missing_block_basis:"缺少本案目标的触发证据",
   late_source_mismatch:"迟到回执的来源与本案不符",
   prechecking:"排队期间核验先行限速条件",
   effect_missing_pair:"同一接口缺少限速期间或解除后的目标与对照重访",
@@ -230,6 +233,10 @@ function description(r) {
     ["恒脑明确引用",r.memory_citations?.join("、") || (r.memory_reused?"已引用历史案例":"")],
     ["审核人",r.feedback?.reviewer],["收录编号",r.feedback?.card_id],
     ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
+    ["申请时长上限",r.requested_duration_minutes?r.requested_duration_minutes+" 分钟":""],
+    ["批准时长",r.duration_minutes?r.duration_minutes+" 分钟":""],
+    ["执行时长",r.max_duration_minutes?r.max_duration_minutes+" 分钟":""],
+    ["封禁依据",r.block_basis?.join("、")],
     ["到期时间",date(r.expires_at)],["解除时间",date(r.revoked_at)],["解除人",label(r.revoked_by)],
     ["解除原因",label(r.revoke_reason)],["审批人",label(r.approved_by || r.rejected_by)],
     ["通知类型",r.event_title],["入队时间",date(r.created)],["投递时间",date(r.sent)],
@@ -348,6 +355,11 @@ async function decide(r,decision,title) {
   $("dialogTitle").textContent=title;
   $("confirm").textContent="确认"+title;
   $("approval").hidden=$("approval").disabled=decision!=="approve";
+  const duration=$("review").elements.duration_minutes;
+  $("blockTime").hidden=duration.disabled=decision!=="approve" || !["block_ip","block_ip_short_term"].includes(r.action);
+  duration.max=r.requested_duration_minutes || "";
+  duration.placeholder=r.requested_duration_minutes ? "留空按策略执行，最多 "+r.requested_duration_minutes+" 分钟" : "留空按策略执行";
+  duration.value="";
   dialog.showModal();
 }
 function render() {
@@ -429,6 +441,8 @@ $("review").onsubmit=async e=>{
   if(busy || !current)return;
   const {r,decision}=current;
   const body=Object.fromEntries(new FormData($("review")));
+  if(body.duration_minutes) body.duration_minutes=Number(body.duration_minutes);
+  else delete body.duration_minutes;
   let path="/tools/approve_response";
   if(decision==="feedback"){
     path="/review/cases/"+encodeURIComponent(r.case_id);

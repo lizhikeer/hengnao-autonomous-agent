@@ -581,6 +581,10 @@ class ApproveResponseRequest(BaseModel):
     """人工审批请求：approve 放行 / reject 拒批（兼容 enforced 与 simulation 两种模式）。"""
 
     model_config = ConfigDict(extra="forbid")
+    duration_minutes: int | None = Field(
+        default=None, strict=True, ge=1,
+        description="审批人可缩短 IP 封禁时长。单位为分钟，上限为申请时长与当前策略允许时长中的较小值。",
+    )
     approval_id: str = Field(
         min_length=1,
         max_length=128,

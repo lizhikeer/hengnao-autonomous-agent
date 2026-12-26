@@ -277,6 +277,30 @@ def dns_restriction(records, asset_id, target, ids):
     return dns_policy.restriction(records, asset_id, target, ids)
 
 
+def block_basis(req, asset_id, target_ip):
+    """用本案实际引用的同源触发编号核对重复封禁，保留全部引用供审批人查阅。"""
+    if req.action not in {"block_ip", "block_ip_short_term"} or not req.case_id.startswith("INV-STREAM-"):
+        return None
+    from src import investigation_scope
+
+    try:
+        scope = investigation_scope.lookup(req.case_id)
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        return []
+    if not scope:
+        # 旧版未绑定触发范围的调用沿用整组已登记证据。有登记却无法读回的范围不能降级放行。
+        if any(r.scope_anchor is not None for r in registry.snapshot(case_id=req.case_id)):
+            return []
+        return None
+    if scope.asset != asset_id or scope.source != target_ip:
+        return []
+    if not scope.trigger_ids:
+        return None
+    eligible = set(scope.trigger_ids).intersection(req.evidence_log_ids)
+    return sorted(r.log_id for r in registry.snapshot(case_id=req.case_id)
+                  if r.log_id in eligible and r.scope_anchor and r.addresses and r.addresses[0] == target_ip)
+
+
 def bound_target(req: RequestResponseRequest):
     """核对请求与本次查回的事实，排除猜测的主机、脱敏网段、受保护资产自身及跨资产引用。"""
     records = {r.log_id: r for r in registry.snapshot(case_id=req.case_id)}

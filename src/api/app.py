@@ -395,6 +395,7 @@ def _request_response_enforced(req: RequestResponseRequest, *, authenticated=Fal
         authenticated=authenticated,
         provisional=req.provisional,
         request_ref=req.request_ref,
+        block_basis=response_http.block_basis(req, asset["asset_id"], target_ip),
     )
     state = result.get("status")
     payload = {
@@ -411,6 +412,14 @@ def _request_response_enforced(req: RequestResponseRequest, *, authenticated=Fal
 
     if state == response_executor.BLOCKED:
         _audit("request_response:blocked", {**payload, "mode": "enforced"})
+        if result.get("policy_reason") in {
+            "BLOCKED_BY_POLICY:duplicate_pending_block", "BLOCKED_BY_POLICY:duplicate_active_block",
+        }:
+            # 原申请已经通知审批人。重复回执仅返回状态，不泄露其他调查的单号或发送重复通知。
+            return RequestResponseResponse(
+                status="blocked_by_policy", policy_reason=result["policy_reason"],
+                detail="同一目标与证据已有待批或生效封禁，本次未新增处置。",
+            )
         _safe_notify("blocked", payload)
         return RequestResponseResponse(
             status="blocked_by_policy",
@@ -1261,6 +1270,8 @@ def approve_response(
     auth: HTTPAuthorizationCredentials | None = Depends(_response_bearer),
 ):
     bearer = _extract_bearer(auth)
+    if req.duration_minutes is not None and (req.decision != "approve" or _response_mode() != "enforced"):
+        return _error(HTTP_422, "invalid_params", "仅批准受控封禁时可填写时长", {"field": "duration_minutes"})
     if response_http.mode() == "simulation":
         if not (req.case_id and req.case_id.strip()):
             return _error(
@@ -1323,6 +1334,7 @@ def approve_response(
                 "expected_effect": req.expected_effect,
                 "rollback_plan": req.rollback_plan,
                 "reason": req.reason,
+                "duration_minutes": req.duration_minutes,
             }
             result = response_executor.approve(req.approval_id, order, reviewer, authenticated=bool(bound_reviewer))
         else:

@@ -701,6 +701,7 @@ def evaluate_action(
     authenticated: bool = False,
     provisional: bool = False,
     request_ref: str | None = None,
+    block_basis: list[str] | None = None,
 ) -> Dict[str, Any]:
     """处置决策入口：先过 ABAC 网关，再按风险/自动执行标记流转状态。
 
@@ -740,6 +741,9 @@ def evaluate_action(
 
     if canonical == "none":
         return {"status": NO_ACTION, **context}
+
+    if block_basis is not None and (not block_basis or not set(block_basis) <= set(evidence)):
+        return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:missing_block_basis"}
 
     try:
         rule = _load_cached()["actions"][canonical]
@@ -825,12 +829,17 @@ def evaluate_action(
         "deadline": _iso(deadline),
         "deadline_at": deadline,
         "required_fields": _required_fields(canonical),
+        "requested_duration_minutes": _max_duration_minutes(canonical),
     }
+    if block_basis is not None:
+        pending["block_basis"] = sorted(set(block_basis))
     with approval_ledger.transaction(enforcement_log_path()) as db:
         if request_ref:
             if approval_ledger.submission(db, request_ref):
                 return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:duplicate_request"}
             pending["request_ref"] = request_ref
+        if conflict := approval_ledger.block_conflict(db, pending, now or _now()):
+            return {**context, "status": BLOCKED, "policy_reason": f"{BLOCKED_BY_POLICY}:{conflict}"}
         approval_ledger.save(db, pending)
     return {
         "status": PENDING_APPROVAL,
@@ -931,14 +940,26 @@ def _execute_approved(db, record_order, order, submitted_action, approved_by, mo
     )
     if not allowed:
         raise ApprovalError(f"审批时策略已禁止该动作：{reason}")
-    duration = _max_duration_minutes(record_order["action"])
+    if approval_ledger.block_conflict(db, record_order, moment, approving=True):
+        raise ApprovalError("同一调查或同组证据已有生效封禁，不能重复执行")
+    # 审批等待期间策略可能调整。当前策略收紧时缩短期限，放宽时仍受原申请约束。
+    current_limit = _max_duration_minutes(record_order["action"])
+    requested = record_order.get("requested_duration_minutes", current_limit)
+    duration = min(current_limit, requested) if type(requested) is int else 0
     if duration <= 0:
         raise ApprovalError("审批动作缺少有效的解除期限")
+    selected = order.get("duration_minutes")
+    if selected is not None:
+        if record_order["action"] not in {"block_ip", "block_ip_short_term"}:
+            raise ApprovalError("仅 IP 封禁允许指定执行时长")
+        if type(selected) is not int or not 1 <= selected <= duration:
+            raise ApprovalError(f"封禁时长应为 1 至 {duration} 的整数，单位为分钟")
+        duration = selected
     if "SECLOG_OPA_BINARY" in os.environ:
         from .opa_policy import permit
 
         policy = _load_cached()["actions"][submitted_action]
-        if not permit(record_order, policy, "approve", authenticated=authenticated,
+        if not permit({**record_order, "duration_minutes": duration}, policy, "approve", authenticated=authenticated,
                       approval_bound=bool(record_order["approval_id"])):
             raise ApprovalError("OPA 未授权本次审批执行")
     action_id = _new_action_id(moment)
@@ -961,6 +982,9 @@ def _execute_approved(db, record_order, order, submitted_action, approved_by, mo
     )
     details = {field: str(order.get(field) or "").strip() for field in ("expected_effect", "rollback_plan", "reason")}
     record.update(details)
+    if "block_basis" in record_order:
+        record["block_basis"] = record_order["block_basis"]
+    record_order["duration_minutes"] = duration
     append_enforcement_record(record)
     approval_ledger.track(db, record)
     record_order.update(details, action_id=action_id)

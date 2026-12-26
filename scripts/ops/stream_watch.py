@@ -894,7 +894,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         if disposition["status"] == "approval_required":
             record["approval_id"] = disposition["approval_id"]
         try:
-            if exercise:
+            if exercise or disposition["status"] in stream_response.BLOCK_DUPLICATES:
+                # 重复申请仍保存原判供核查，不把重复处置当作新的正确经验或错误修订。
                 write(folder / "evidence.json", evidence)
                 write(folder / "hengnao.json", result)
             else:
