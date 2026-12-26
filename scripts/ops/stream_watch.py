@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from scripts import ingest_clickhouse as ch
 from scripts.ops import (
     investigation_order,
     prompt_release,
+    review_wait,
     stream_effect,
     stream_evidence,
     stream_ingest,
@@ -38,9 +39,11 @@ ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
 MEMORY_UNAVAILABLE = object()
 LOCAL_REVIEW_DELAY = 3
-DNS_REVIEW_WAIT = 2
-# 独立线程执行只读取证，不占用两条恒脑调查线程，也没有处置提交入口。
-_local_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="local-review")
+REVIEW_WAIT_SECONDS = 2
+DNS_REVIEW_WAIT = REVIEW_WAIT_SECONDS
+# 常规本地取证可能等待模型首答，认证记录回读不与它争用同一批线程。
+_local_workers = review_wait.ReviewPool("local-review", queued=2)
+_network_workers = review_wait.ReviewPool("network-review")
 # 先行限速仍走完整核验流程。单独留一个执行位置，防止两条只读取证或恒脑请求耗尽时效。
 _guard_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="queued-guard")
 MEMORY_INSTRUCTION = (
@@ -653,10 +656,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     # 周期性 DNS 的判断依赖独立查询。即使恒脑立即返回，也要核对通信方向和共同引用。
     dns_check = lead == "periodic_dns" and not exercise
     if can_defer and not local and not early and pending is None:
-        pending = _local_workers.submit(
+        pending = _local_workers.submit_check(
             _review_while_waiting, done, started, directory, seed, records, attempt, required=dns_check,
         )
-    parallel_check = _local_workers.submit(_recheck_network, seed, query) if seed.get("network_support") else None
+    parallel_check = _network_workers.submit_check(_recheck_network, seed, query) if seed.get("network_support") else None
     request = {k: v for k, v in seed.items() if k not in {"request_prompt", "network_support", "memory_unavailable"}}
     late = False
     try:
@@ -667,15 +670,17 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             duration = time.monotonic() - started
     finally:
         done.set()
+    # 注册核验与补查期间后台任务继续运行。两项核查不能在模型返回后分别再等待一整段时间。
+    deadline = time.monotonic() + (DNS_REVIEW_WAIT if dns_check else REVIEW_WAIT_SECONDS)
     elapsed = round(duration, 3)
-    if pending is not None and pending.done():
-        local = pending.result()
     # 平台明确未受理才重试。服务超时、结论不确定和证据冲突不重复请求或自动处置。
     code = response.get("code")
     if (
         can_defer and not late and attempt < 3 and response.get("status") == "failed" and "result" not in response
         and response.get("error") == "platform_rejected" and code in {-301, -303}
     ):
+        if pending is not None and pending.done() and not pending.cancelled() and pending.exception() is None:
+            local = pending.result()
         return {
             "phase": "cooldown", "input": seed, "attempts": attempt, "platform_code": code, "lead": lead,
             "retry_at": time.time() + 30 * 2 ** (attempt - 1),
@@ -731,10 +736,23 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 and stream_evidence.audit_fact(r) == "denied_completed"}
     if exercise:
         record["audit_exercise"] = True
+    fallback = not verified and not early and (can_defer or response.get("status") == "failed")
+    if not local and pending is not None and (pending.done() or fallback or dns_check):
+        local = review_wait.collect(pending, "local", deadline, directory, record)
+    if not local and "local" not in record.get("review_status", {}):
+        if fallback:
+            # 快速失败时，延迟启动的任务可能在实际查询前就退出。补查同样受截止点和并发上限约束。
+            task = _local_workers.submit_check(_read_only_review, seed, relevant)
+            local = review_wait.collect(task, "local", deadline, directory, record)
+        elif dns_check and pending is None and can_defer:
+            record.setdefault("review_status", {})["local"] = "busy"
+    if local:
+        record["local_review"] = local
     link = None
-    if parallel_check:
+    if seed.get("network_support"):
+        matched = review_wait.collect(parallel_check, "network", deadline, directory, record)
         link = stream_evidence.network_review(seed, relevant, result if verified else {},
-                                              rechecked=parallel_check.result())
+                                              rechecked=matched is True)
         record["network_review"] = link
         if link.get("finding"):
             record["diagnosis"] = link["finding"]
@@ -746,14 +764,6 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     if breaches:
         record["audit_violation_ids"] = sorted(breaches)
         record["diagnosis"] = "Path_Traversal_Privilege"
-    # 优先使用核验回执期间已完成的结果。慢查询只等有限时间，不阻塞后续告警。
-    if (verified and dns_check and pending is not None and not local
-            and wait([pending], timeout=DNS_REVIEW_WAIT).done):
-        local = pending.result()
-    if not verified and not early and not local and pending is not None:
-        local = pending.result()
-    if local:
-        record["local_review"] = local
     if early:
         record["disposition"] = early
         if early["status"] in {"executed", "revoked"}:
@@ -765,10 +775,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 and result["attacker_ip"] == seed["src_ip"] and result["recommended_action"] == "rate_limit"
                 and result["requires_human_approval"] is False
             )
-    elif not verified and (can_defer or response.get("status") == "failed"):
+    elif fallback:
         record["disposition"] = {"status": "manual_only"}
-        if not local:
-            record["local_review"] = _read_only_review(seed, relevant)
     if verified:
         record["memory_citations"] = _cited_memory(seed, result)
         record["model_reused"] = bool(record["memory_citations"])
@@ -970,6 +978,30 @@ class Scheduler:
                 _resume_guard(directory, case, state)
             del self.guards[case]
 
+    def wait_for_poll(self, directory, interval=10):
+        """有空位且存在可派发的积压任务时提前唤醒。无积压时维持原采集频率。"""
+        until = time.monotonic() + interval
+        while (remaining := until - time.monotonic()) > 0:
+            tasks = [*self.running.values(), *(future for future, _ in self.guards.values())]
+            if self.effect is not None:
+                tasks.append(self.effect)
+            if not tasks:
+                time.sleep(remaining)
+                return
+            if not wait(tasks, timeout=remaining, return_when=FIRST_COMPLETED).done:
+                return
+            self.collect(directory)
+            if self.effect is not None and self.effect.done():
+                self.effect = None
+            if len(self.running) + int(self.effect is not None) >= 2:
+                continue
+            # 重新读取最新窗口再派发。线程释放并不代表之前的触发证据仍在时效内。
+            for job in queue.active(directory):
+                state = json.loads(job["result"] or "{}")
+                if (job["case_id"] not in self.running and state.get("phase") in {"ready", "cooldown"}
+                        and state.get("retry_at", 0) <= time.time()):
+                    return
+
     def dispatch(self, directory, rows, config, kb, *, query=None):
         self._collect_guards(directory)
         jobs = sorted(queue.active(directory), key=investigation_order.queue_order)
@@ -1022,9 +1054,11 @@ class Scheduler:
                 if sum(not f.done() for f in self.queued_reviews.values()) >= 2:
                     continue
                 started = time.monotonic() - max(0, time.time() - job["started"])
-                self.queued_reviews[case] = _local_workers.submit(
+                task = _local_workers.submit_check(
                     _review_while_waiting, threading.Event(), started, directory, seed, records, 1, queued=True,
                 )
+                if task is not None:
+                    self.queued_reviews[case] = task
                 continue
             # Qdrant Local 和 SQLite 检索连接只在主线程访问。补交沿用首次输入。
             if kb is not None and state["phase"] == "ready":
@@ -1230,6 +1264,7 @@ if __name__ == "__main__":
         kb, available = refresh_memory(kb)
         try:
             poll(lambda sql: ch.ch_query(env, sql), config, STATE, available, scheduler=scheduler)
+            scheduler.wait_for_poll(STATE)
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             print("watch_error", type(exc).__name__, flush=True)
-        time.sleep(10)
+            time.sleep(10)

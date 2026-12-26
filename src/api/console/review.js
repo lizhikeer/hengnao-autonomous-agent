@@ -78,6 +78,13 @@ const label = x => Object.hasOwn(labels,x) ? labels[x] :
   typeof x==="string" && x.includes("_After_") ? x.split("_After_").reverse().map(label).join(" → ") : x;
 const date = x => x ? new Date(typeof x === "number" ? x*1000 : x).toLocaleString("zh-CN",{hour12:false}) : "";
 const check = x => x === true ? "通过" : x === false ? "未通过" : "";
+const checkStatus = {busy:"复核繁忙",deadline:"已停止等待",cancelled:"已取消",query_timeout:"查询超时",failed:"查询异常"};
+function reviewStatus(r,kind){
+  const status=r.review_status?.[kind], extra=r.late_checks?.[kind];
+  if(!extra)return checkStatus[status] || "";
+  return ["迟到回读"+check(extra.verified),date(extra.finished),label(extra.diagnosis),
+    extra.evidence_log_ids?.join("、"),"仅供查阅"].filter(Boolean).join(" · ");
+}
 const recoveryStates = {
   active:"处置生效中",waiting:"等待目标与对照访客重访",restored:"目标与对照访客均访问成功",
   denied:"目标仍被拒绝，需复核",impact:"访问异常，需复核",insufficient:"五分钟内缺少对照证据"
@@ -182,6 +189,7 @@ function description(r) {
     ["恒脑调用次数",r.model_attempts],["平台返回码",r.platform_code],["计划重试",date(r.retry_at)],
     ["平台失败原因",label(r.platform_category)],["平台 HTTP 状态",r.http_status],
     ["本次恒脑等待",r.model_wait_seconds!=null?r.model_wait_seconds+" 秒":""],
+    ["本地取证状态",reviewStatus(r,"local")],["跨采集点回读状态",reviewStatus(r,"network")],
     ["原请求超时后复核",r.late_review?[
       r.late_review.seconds!=null?"总等待 "+r.late_review.seconds+" 秒":"",
       label(r.late_review.status),label(r.late_review.diagnosis),label(r.late_review.error),

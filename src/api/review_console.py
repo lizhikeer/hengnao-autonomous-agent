@@ -98,6 +98,15 @@ def investigations(*, stream=False):
         ).fetchall()
         checks = {}
         rechecks = {}
+        late_checks = {}
+        if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='late_checks'").fetchone():
+            for r in db.execute(
+                "SELECT case_id,attempt,kind,finished,result FROM late_checks WHERE case_id IN "
+                "(SELECT case_id FROM investigations ORDER BY updated DESC LIMIT 60)"
+            ):
+                late_checks.setdefault((r["case_id"], r["attempt"]), {})[r["kind"]] = {
+                    **json.loads(r["result"]), "finished": r["finished"],
+                }
         if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='timeout_reviews'").fetchone():
             rechecks = {r["case_id"]: ({"case_id": r["review_id"]} | (
                 json.loads(r["result"]) if r["result"] else {"status": "running"}
@@ -155,6 +164,8 @@ def investigations(*, stream=False):
             platform_category=result.get("platform_category"), http_status=result.get("http_status"),
             model_attempts=result.get("attempts"), retry_at=result.get("retry_at"),
             model_wait_seconds=result.get("model_wait_seconds"), local_ready_seconds=local.get("prepared_seconds"),
+            review_status=result.get("review_status") if stream else None,
+            late_checks=late_checks.get((item["case_id"], result.get("attempts"))),
             local_verified=local.get("verified"), local_diagnosis=local.get("diagnosis"),
             local_before_dispatch=local.get("before_dispatch", False),
             timeout_review=rechecks.get(item["case_id"]),

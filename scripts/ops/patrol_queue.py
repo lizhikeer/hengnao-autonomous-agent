@@ -34,6 +34,11 @@ def initialize(root):
                 case_id TEXT PRIMARY KEY REFERENCES investigations(case_id), started REAL NOT NULL,
                 review_id TEXT NOT NULL UNIQUE, result TEXT
             );
+            CREATE TABLE IF NOT EXISTS late_checks (
+                case_id TEXT NOT NULL REFERENCES investigations(case_id), attempt INTEGER NOT NULL,
+                kind TEXT NOT NULL, finished REAL NOT NULL, result TEXT NOT NULL,
+                PRIMARY KEY(case_id,attempt,kind)
+            );
             CREATE INDEX IF NOT EXISTS recent_cases ON investigations(started);
             CREATE TABLE IF NOT EXISTS effect_checks (
                 case_id TEXT PRIMARY KEY REFERENCES investigations(case_id), result TEXT
