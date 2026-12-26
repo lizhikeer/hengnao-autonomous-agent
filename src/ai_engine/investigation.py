@@ -1943,6 +1943,14 @@ class InvestigationSession:
             for kind in kinds:
                 per_kind[kind] = per_kind.get(kind, 0) + 1
 
+        if "Brute_Force" in per_kind:
+            # 只统计进入本次结论的失败尝试。双端记录和后续成功登录都保留在证据中。
+            matched = [row for row in facts["attack"]
+                       if "Brute_Force" in facts["log_kinds"].get(row.get("log_id"), [])]
+            attempts = behavior_rules.assess_authentication(matched).attempts
+            if attempts:
+                per_kind["Brute_Force"] = attempts
+
         seg = [
             f"{self._KIND_PHRASE.get(code, code)} {per_kind[code]} 次"
             for code in self._TYPE_ORDER

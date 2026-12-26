@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections import defaultdict
 from datetime import timedelta
+from ipaddress import ip_address
 from urllib.parse import unquote_plus
 
 from .rate_evidence import protected_source
@@ -94,6 +96,47 @@ def failure_pairs(rows, ids):
                     for _, r in pairs}) != 1):
         return []
     return sorted(pairs, key=lambda p: parse_ts(p[1]["timestamp"]))
+
+
+def early_login_ids(seed, rows, *, now):
+    """仅对授权的回环演练客户端核对最近 30 秒的登录失败。两端证据必须同时齐全。"""
+    from src.config import settings
+
+    source = seed.get("src_ip")
+    asset = seed.get("asset_id")
+    if (os.getenv("SECLOG_EARLY_RATE_LIMIT") != "1" or os.getenv("SECLOG_EARLY_LOGIN_LIMIT") != "1"
+            or not asset or asset == "unknown" or asset != os.getenv("SECLOG_STREAM_RESPONSE_ASSET")
+            or protected_source(source) or not ip_address(source).is_loopback
+            or any(seed.get(k) for k in ("patrol", "profile_only", "profile_deviations", "network_support",
+                                         "related_asset_count", "upload_followup"))):
+        return set()
+    triggers = seed.get("evidence_log_ids") or []
+    ids = set(triggers)
+    threshold = max(8, settings.threshold_ip_fail_5m)
+    if len(triggers) != len(ids) or not 2 * threshold <= len(ids) <= 100:
+        return set()
+    recent = []
+    for row in rows:
+        if row.get("asset_id") != asset or row.get("src_ip") != source:
+            continue
+        if row.get("log_source") not in {"nginx_access", "auth_log", "nginx_error", "zeek_http"}:
+            continue
+        stamp = parse_ts(row.get("timestamp"))
+        if not stamp or stamp > now:
+            return set()
+        if now - stamp > timedelta(seconds=30):
+            continue
+        # 近期有其他访问、成功登录或不同攻击特征时，交给完整调查。不能只挑出失败记录。
+        if (row.get("log_id") not in ids or row.get("payload_summary")
+                or not re.fullmatch(r"STREAM-[0-9a-f]{24}", row.get("trace_id") or "")):
+            return set()
+        recent.append(row)
+    if len(recent) != len(ids) or len({r["trace_id"] for r in recent}) != len(ids):
+        return set()
+    pairs = failure_pairs(recent, ids)
+    if len(pairs) < threshold or len(pairs) * 2 != len(ids):
+        return set()
+    return ids if {r["log_id"] for pair in pairs for r in pair} == ids else set()
 
 
 def login_supplement(seed, verdict, timeline, rows):

@@ -10,7 +10,7 @@ from http.client import HTTPConnection, HTTPException
 from uuid import uuid4
 
 from scripts.ops.patrol_hengnao import write
-from src.operations import rate_evidence, response_executor
+from src.operations import rate_evidence, response_executor, web_evidence
 from src.web_signals import audit_fact
 
 SERVICE = "api:8000"
@@ -48,7 +48,7 @@ def call_api(tool, body, *, token=None):
 
 
 def proposal(seed, verdict, rows, *, now):
-    """有授权的单一目标才可提交。高危动作只能申请审批，自动限速需核实实时扫描事实。"""
+    """有授权的单一目标才可提交。高危动作只能申请审批，自动限速需核实探测或认证失败。"""
     target = verdict["attacker_ip"]
     decision = verdict["recommended_action"]
     if seed.get("network_support"):
@@ -110,7 +110,16 @@ def submit(folder, seed, verdict, rows, *, provisional=False):
         if body["action"] != "rate_limit":
             return {"status": "requires_review"}
         body["provisional"] = True
-        body["reason"] = "本地调查已核对多路径探测，先行限速不超过两分钟，恒脑继续独立复查。"
+        if verdict["attack_type"] == "Brute_Force":
+            # 常规限速仅提交认证证据。先行处置还要让执行端逐对重查触发的访问记录。
+            pairs = web_evidence.early_login_ids(seed, rows, now=datetime.now(UTC))
+            if not pairs or pairs != set(verdict["evidence_log_ids"]):
+                return {"status": "requires_review"}
+            body["evidence_log_ids"] = list(verdict["evidence_log_ids"])
+            detail = f"{len(pairs) // 2} 次同账号登录失败与网站提交"
+        else:
+            detail = "多路径探测"
+        body["reason"] = f"本地调查已核对{detail}，先行限速不超过两分钟，恒脑继续独立复查。"
     token = os.getenv("SECLOG_RESPONSE_SUBMIT_TOKEN", "")
     if not token:
         return {"status": "unconfigured"}

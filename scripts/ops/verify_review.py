@@ -38,8 +38,9 @@ def api(path, token, body=None, expected=200):
 
 @contextmanager
 def service():
+    # 与常驻服务共用生命周期。仅启动 REST 路由时，动作虽到期，后台不会结算解除回执。
     proc = subprocess.Popen([
-        sys.executable, "-m", "uvicorn", "api.app:app", "--host", "127.0.0.1",
+        sys.executable, "-m", "uvicorn", "src.api.service:app", "--host", "127.0.0.1",
         "--port", "18085", "--log-level", "warning",
     ])
     try:

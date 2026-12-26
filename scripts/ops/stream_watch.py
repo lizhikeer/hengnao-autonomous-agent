@@ -780,7 +780,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             if early.get("post_check"):
                 record["post_check"] = early["post_check"]
             record["early_agreement"] = None if not verified else (
-                result["attack_type"] == "Scan" and result["is_malicious"] is True
+                result["attack_type"] == (local or {}).get("diagnosis", "Scan") and result["is_malicious"] is True
                 and result["attacker_ip"] == seed["src_ip"] and result["recommended_action"] == "rate_limit"
                 and result["requires_human_approval"] is False
             )

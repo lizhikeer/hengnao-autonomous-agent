@@ -156,6 +156,7 @@ def investigations(*, stream=False):
             receipt_lookup=disposition.get("status") == "unknown" and bool(disposition.get("request_ref")),
             receipt_conflict=disposition.get("lookup_conflict") is True,
             local_action_case=disposition.get("local_case_id"),
+            local_login_pairs=local.get("paired_failures") if stream else None,
             early_agreement=result.get("early_agreement") if result.get("registry_verified") else None,
             supplemental_ids=result.get("supplemental_ids", []),
             approval_id=disposition.get("approval_id"),

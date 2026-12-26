@@ -3,9 +3,10 @@
 import hmac
 import json
 import os
+import sqlite3
 import threading
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address, ip_network
 from typing import Any, Optional
 
@@ -165,6 +166,68 @@ def _expire_pending() -> None:
         _orders.pop(receipt.approval_id, None)
 
 
+def _login_limit_allowed(req, asset, records, target_ip):
+    """先行限速前直接回读当前窗口。只接受绑定的本地会话、全量双端证据和仍持续有效的失败记录。"""
+    from operations.web_evidence import early_login_ids
+    from src import investigation_scope
+
+    from . import app, datasource
+
+    keys = set(req.evidence_log_ids)
+    if (os.getenv("SECLOG_EARLY_LOGIN_LIMIT") != "1" or mode() != "enforced" or auth_mode() != "token"
+            or not req.request_ref or len(keys) != len(req.evidence_log_ids) or len(keys) > 100
+            or target_ip in asset.get("whitelisted_ips", [])):
+        return False
+    now = datetime.now(UTC)
+    start = now - timedelta(seconds=30)
+    try:
+        current = asset_context.get_asset_context(asset["asset_id"], at_time=now.isoformat())
+        if not current or current.get("in_maintenance_window") is not False:
+            return False
+        scope = investigation_scope.lookup(req.case_id)
+        if (not scope or not scope.subject_only or scope.asset != asset["asset_id"] or scope.source != target_ip
+                or scope.start > start or scope.end <= now or set(scope.trigger_ids) != keys):
+            return False
+        for key in keys:
+            record = records.get(key)
+            if (not record or not record.stream or not record.scope_anchor or record.asset_id != scope.asset
+                    or record.addresses != (target_ip, asset["ip"])
+                    or record.query_params.get("data_source") != "clickhouse"):
+                return False
+        source = app._log_source()
+        if not isinstance(source, datasource.ClickHouseLogSource):
+            return False
+        # 查询时不按客户端给出的编号过滤。核验期间出现的其他访问也应进入判断。
+        result = source.query(datasource.LogQuery(
+            case_id=req.case_id, scope_asset=scope.asset, scope_source=target_ip, src_ip=target_ip,
+            subject_only=True, scope_host=asset["ip"], scope_end=scope.end, start_time=start, limit=100,
+        ))
+        if result.data_source != "clickhouse" or result.total != len(result.items):
+            return False
+        seed = {"asset_id": scope.asset, "src_ip": target_ip, "evidence_log_ids": req.evidence_log_ids}
+        if early_login_ids(seed, result.items, now=datetime.now(UTC)) != keys:
+            return False
+        checked = set()
+        for row in result.items:
+            if row.get("log_id") not in keys:
+                continue
+            record = records[row["log_id"]]
+            if (row.get("dest_ip") != asset["ip"] or row["log_source"] != record.log_source
+                    or record.user != row.get("user") or row.get("src_ip") != target_ip):
+                return False
+            if row["log_source"] == "auth_log":
+                if not record.failure_tag or record.failure_tag != investigation_scope.failure_tag(row):
+                    return False
+                point = asset_context.get_asset_context(scope.asset, at_time=row["timestamp"])
+                if not point or point.get("in_maintenance_window") is not False:
+                    return False
+                checked.add(row["log_id"])
+        return len(checked) * 2 == len(keys) and early_login_ids(seed, result.items, now=datetime.now(UTC)) == keys
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, datasource.BackendUnavailable,
+            asset_context.AssetContextUnavailable):
+        return False
+
+
 def _stream_rate_allowed(req, asset, records, target_ip):
     """写入时按已登记的同源入站记录重算。先行限速额外核对演练范围和维护时段。"""
     if not target_ip or asset["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET"):
@@ -175,6 +238,11 @@ def _stream_rate_allowed(req, asset, records, target_ip):
         or asset.get("role") != "web" or asset.get("whitelisted") is not False
     ):
         return False
+    if req.provisional and any(
+        (entry := records.get(key)) and entry.rate_event and entry.rate_event.category == "Brute_Force"
+        for key in req.evidence_log_ids
+    ):
+        return _login_limit_allowed(req, asset, records, target_ip)
     events = []
     checked = set()
     for log_id in req.evidence_log_ids:

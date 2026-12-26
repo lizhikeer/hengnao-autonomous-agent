@@ -10,7 +10,7 @@ from uuid import uuid4
 from scripts.ops import stream_evidence, stream_response
 from src import investigation_scope
 from src.ai_engine.investigation import InvestigationSession
-from src.operations import rate_evidence
+from src.operations import rate_evidence, web_evidence
 
 
 def scan_window(rows, seed):
@@ -62,6 +62,7 @@ def examine(seed, records, *, for_response=False, replay=False):
     citations = []
     observed = {}
     scan_ids = set()
+    login_ids = web_evidence.early_login_ids(seed, records, now=datetime.now(UTC)) if for_response else set()
     context = {}
 
     class LocalSession(InvestigationSession):
@@ -79,13 +80,21 @@ def examine(seed, records, *, for_response=False, replay=False):
                 # 内网探测有明确发起方，也需要呈现来源。资产地址只供人工核查。
                 return seed["src_ip"]
             if (not source and for_response and attacks and ip_address(seed["src_ip"]).is_loopback
-                    and all(r["log_id"] in scan_ids and r["src_ip"] == seed["src_ip"] for r in attacks)):
+                    and all(r["log_id"] in (login_ids or scan_ids) and r["src_ip"] == seed["src_ip"] for r in attacks)):
                 return seed["src_ip"]
             return source
+
+        def _evidence_plan(self, facts):
+            plan = super()._evidence_plan(facts)
+            if login_ids and login_ids <= observed.keys() and set(facts.get("kinds", [])) == {"Brute_Force"}:
+                plan.append(("login_pairs", self._ordered_ids([observed[key] for key in login_ids])))
+            return plan
 
         def _recommended_action(self, *, risk, scan_only, attacker_ip):
             if not for_response and not self._is_external(attacker_ip):
                 return "none"
+            if login_ids and risk == "MEDIUM" and attacker_ip == seed["src_ip"] and login_ids <= observed.keys():
+                return "rate_limit"
             return super()._recommended_action(risk=risk, scan_only=scan_only, attacker_ip=attacker_ip)
 
     def request(name, args):
@@ -116,7 +125,7 @@ def examine(seed, records, *, for_response=False, replay=False):
             errors.append("incomplete")
         rows = []
         for row in result.get("items", []):
-            if (for_response and row.get("src_ip") == seed["src_ip"] and row.get("asset_id") == seed["asset_id"]
+            if (for_response and not login_ids and row.get("src_ip") == seed["src_ip"] and row.get("asset_id") == seed["asset_id"]
                     and row.get("log_source") == "nginx_access" and row.get("status_code") != 404
                     and 0 <= (datetime.now(UTC) - datetime.fromisoformat(row["timestamp"])).total_seconds() <= 30):
                 errors.append("mixed_access")
@@ -124,6 +133,11 @@ def examine(seed, records, *, for_response=False, replay=False):
             if same_event(source, row):
                 rows.append(row)
                 observed[row["log_id"]] = row
+        if login_ids and args.get("log_source", "all") == "all":
+            # 按查询原结果核对。不能先排除初筛后才到达的成功或其他访问。
+            current = web_evidence.early_login_ids(seed, result.get("items", []), now=datetime.now(UTC))
+            if current != login_ids or not login_ids <= observed.keys():
+                errors.append("login_window_changed")
         scan_ids.update(scan_window(observed.values(), seed))
         return {"items": rows}
 
@@ -153,6 +167,7 @@ def examine(seed, records, *, for_response=False, replay=False):
         "diagnosis": verdict["attack_type"] if verified else "insufficient_evidence",
         "evidence_log_ids": ids if verified else [],
     }
+    conflict = None
     if verified:
         conflict = stream_evidence.conflict(verdict, list(observed.values()))
         if conflict:
@@ -167,13 +182,19 @@ def examine(seed, records, *, for_response=False, replay=False):
                     and context.get("ip") == seed["src_ip"]):
                 # 仅保留本地研判实际指向的对端，不能用其他连接的判断替当前解析器背书。
                 review["dns_peer"] = verdict["attacker_ip"]
+    evidence = login_ids or scan_ids
+    if login_ids:
+        review["paired_failures"] = len(login_ids) // 2
     if for_response and (
-        verified and not errors and citations and scan_ids <= set(ids) and len(scan_ids) >= 5
+        verified and not errors and not conflict and citations and evidence <= set(ids) and len(evidence) >= 5
+        and session.retrieval_state == "ok"
+        and (not login_ids or (login_ids == set(ids) and review.get("risk_level") == "MEDIUM"
+                               and web_evidence.early_login_ids(seed, observed.values(), now=datetime.now(UTC)) == login_ids))
         and context.get("asset_id") == seed["asset_id"] and context.get("role") == "web"
-        and context.get("ip") and all(observed[i].get("dest_ip") == context["ip"] for i in scan_ids)
+        and context.get("ip") and all(observed[i].get("dest_ip") == context["ip"] for i in evidence)
         and context.get("whitelisted") is False and context.get("in_maintenance_window") is False
         and seed["src_ip"] not in context.get("whitelisted_ips", [])
-        and verdict.get("is_malicious") is True and verdict.get("attack_type") == "Scan"
+        and verdict.get("is_malicious") is True and verdict.get("attack_type") == ("Brute_Force" if login_ids else "Scan")
         and verdict.get("recommended_action") == "rate_limit" and verdict.get("requires_human_approval") is False
         and verdict.get("attacker_ip") == seed["src_ip"] and verdict.get("victim_asset") == seed["asset_id"]
     ):
@@ -182,7 +203,7 @@ def examine(seed, records, *, for_response=False, replay=False):
 
 
 def early_candidate(seed, records, *, now=None):
-    """只在显式启用的演练资产上处理近期同源多路径 404；混合正常访问交给恒脑。"""
+    """仅在授权演练资产上查证多路径探测或双端确认的登录失败。"""
     if (os.getenv("SECLOG_EARLY_RATE_LIMIT") != "1" or seed.get("patrol") or seed.get("profile_deviations")
             or seed["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET")
             or seed["src_ip"] == os.getenv("SECLOG_STREAM_CONTROL_IP")):
@@ -190,6 +211,9 @@ def early_candidate(seed, records, *, now=None):
     ip = ip_address(seed["src_ip"])
     if not ip.is_loopback or str(ip) in {"127.0.0.1", "::1"}:
         return False
+    moment = now or datetime.now(UTC)
+    if web_evidence.early_login_ids(seed, records, now=moment):
+        return True
     window = scan_window(records, seed)
     if not window:
         return False
@@ -210,7 +234,6 @@ def early_candidate(seed, records, *, now=None):
                 extra.remove(row["log_id"])
         if extra:
             return False
-    moment = now or datetime.now(UTC)
     for row in records:
         if row["src_ip"] != seed["src_ip"] or row["asset_id"] != seed["asset_id"]:
             continue

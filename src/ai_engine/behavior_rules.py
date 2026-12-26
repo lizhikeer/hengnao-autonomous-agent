@@ -416,6 +416,17 @@ def _assess_auth_asset(logs: list[dict[str, Any]]) -> AuthAssessment:
     if not failures:
         return assessment
 
+    # 网站在认证前可能还没有账号。仅借用逐条核对成功的认证回执做本轮计数，保留原行用于审计。
+    users = {}
+    if any(r.get("log_source") == "nginx_access" and not r.get("user") for r in failures):
+        if __package__ == "src.ai_engine":
+            from src.operations.web_evidence import login_posts
+        else:
+            from operations.web_evidence import login_posts
+        linked = login_posts(logs)
+        users = {id(linked[r["log_id"]]): r["user"] for r in failures
+                 if r.get("log_source") == "auth_log" and r.get("log_id") in linked and r.get("user")}
+
     # 1) 同一次尝试双侧留痕合并：同一秒、同源、同账号的 nginx 记录与 auth_log 记录
     #    是同一次尝试的两侧。按**秒**分桶而不是按滑动窗口，否则同一秒内的多次脚本
     #    尝试会被合并成一次，把爆破读成"手滑"（V1 曾因此漏判）。
@@ -424,7 +435,7 @@ def _assess_auth_asset(logs: list[dict[str, Any]]) -> AuthAssessment:
         stamp = parse_ts(log.get("timestamp"))
         if stamp is None:
             continue
-        key = (str(log.get("src_ip") or ""), str(log.get("user") or ""), int(stamp.timestamp()))
+        key = (str(log.get("src_ip") or ""), str(log.get("user") or users.get(id(log), "")), int(stamp.timestamp()))
         buckets.setdefault(key, []).append(log)
 
     attempts: dict[tuple[str, str], list[dict[str, Any]]] = {}
