@@ -27,7 +27,7 @@ from collections import defaultdict
 from datetime import timedelta
 from urllib.parse import unquote
 
-from src.ai_engine.behavior_rules import originator_bytes
+from src.ai_engine.behavior_rules import originator_bytes, outbound_peer
 from src.detection.anomaly_builder import AnomalyEventBuilder
 from src.schemas import AnomalyEvent, NormalizedLog
 from src.web_signals import (
@@ -108,7 +108,7 @@ def _outbound_signals(logs: list[NormalizedLog]) -> dict[str, tuple[str, dict[st
     只在**命中的那几条日志**上出线索，而不是整段流量都报，
     否则一次心跳会把几十条正常日志全变成告警。
     """
-    buckets: dict[tuple[str, str, str], list[NormalizedLog]] = defaultdict(list)
+    buckets = defaultdict(list)
     for log in logs:
         if not str(getattr(log, "log_source", "") or "").startswith("zeek"):
             continue
@@ -117,10 +117,11 @@ def _outbound_signals(logs: list[NormalizedLog]) -> dict[str, tuple[str, dict[st
         if not (_is_private(src) and dst and not _is_private(dst)):
             continue
         uri = str(getattr(log, "resource", "") or "")
-        buckets[(src, dst, uri)].append(log)
+        peer = outbound_peer(log.trace_id, dst, log.log_type, getattr(log, "payload_summary", None))
+        buckets[(log.host, src, dst, log.dst_port, log.log_type, uri, peer)].append(log)
 
     signals: dict[str, tuple[str, dict[str, object]]] = {}
-    for (src, dst, uri), items in buckets.items():
+    for (_, src, dst, _, source, uri, peer), items in buckets.items():
         # 接收大响应不能证明上传。旧日志缺少发送字节时，保留其他行为规则。
         for log in items:
             nbytes = originator_bytes(log.log_type, getattr(log, "payload_summary", None))
@@ -131,8 +132,15 @@ def _outbound_signals(logs: list[NormalizedLog]) -> dict[str, tuple[str, dict[st
                 )
 
         # beacon：URI 非空、次数足够、且间隔足够规整
-        if not uri or len(items) < BEACON_MIN_BEATS:
+        if not uri or peer is None or len(items) < BEACON_MIN_BEATS:
             continue
+        if source == "zeek_conn":
+            # 连接层只按建立成功的独立会话计算周期，重复采集不能增加次数。
+            sessions = {}
+            for row in sorted(items, key=lambda r: (r.event_time, r.event_id)):
+                if "conn_state=SF" in (getattr(row, "payload_summary", "") or "").split(";"):
+                    sessions.setdefault(row.session_id or row.event_time, row)
+            items = list(sessions.values())
         times = sorted(log.event_time for log in items)
         gaps = [
             (later - earlier).total_seconds()

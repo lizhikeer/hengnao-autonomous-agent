@@ -10,6 +10,7 @@ services:
       SECLOG_PATH_LINK_SINCE: ${SECLOG_PATH_LINK_SINCE:-}
       SECLOG_WEB_FOLLOWUP_SINCE: ${SECLOG_WEB_FOLLOWUP_SINCE:-}
       SECLOG_PROBE_LINK_SINCE: ${SECLOG_PROBE_LINK_SINCE:-}
+      SECLOG_EGRESS_LINK_SINCE: ${SECLOG_EGRESS_LINK_SINCE:-}
     volumes:
       - ../scripts/ops/object_audit.py:/app/scripts/ops/object_audit.py:ro
       - ../scripts/ops/stream_ingest.py:/app/scripts/ops/stream_ingest.py:ro

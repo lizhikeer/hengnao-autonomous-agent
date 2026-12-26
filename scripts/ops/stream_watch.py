@@ -820,7 +820,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     fallback = not verified and not early and (can_defer or response.get("status") == "failed")
     # 恒脑直接判为越权时仍需展示已核实的操作范围，和正常判定共用同一个截止时间。
     decision_pending = verified and priority and (
-        lead == "object_followup" or result.get("attack_type") in {"none", "insufficient_evidence"}
+        lead in {"object_followup", "outbound_pattern", "same_file_accessed"}
+        or result.get("attack_type") in {"none", "insufficient_evidence"}
     )
     if not local and pending is not None and (pending.done() or fallback or dns_check or decision_pending):
         local = review_wait.collect(pending, "local", deadline, directory, record)
@@ -882,6 +883,14 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         conflict, record["stage_review"] = stream_evidence.review(
             result, scope, patrol=clear, triggers=triggers, seed=seed, local=local,
         )
+        # 上传者与外连主机分案。共同引用只支持保留本案告警，不把外连归因于文件执行。
+        flows = [] if exercise else stream_evidence.flow_signals(
+            seed, result, record["stage_review"], signal, scope, stream_ingest.asset_registry(),
+        )
+        record["link_signals"].extend(flows)
+        host_flows = any(s["kind"] == "egress" for s in flows)
+        if host_flows and "Malicious_Upload" in result["attack_type"].split("_After_"):
+            conflict = conflict or "upload_outbound_review"
         if signal and result["attack_type"] in {"none", "insufficient_evidence"}:
             if signal.get("observation") == "object_followup":
                 conflict = conflict or "object_permission_unknown"
@@ -932,6 +941,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
+            if host_flows and conflict in {"upload_outbound_review", "unconfirmed_remote_endpoint"}:
+                record.update(diagnosis="C2_Exfiltration", diagnosis_source="local")
             if (conflict == "unconfirmed_web_signal" and signal and not exercise
                     and record["diagnosis"] == "insufficient_evidence"
                     and (shared := stream_evidence.shared_web_request(seed, result, record["stage_review"], signal, scope))):

@@ -827,6 +827,31 @@ def dns_channels(logs: list[dict[str, Any]], *, context=()) -> list[dict[str, An
     return findings
 
 
+def outbound_peer(trace, destination, source, payload):
+    """完整地址沿用原分组。实采网段只用同一对端摘要归组，缺失或重复摘要时保留待查。"""
+    if not str(trace or "").startswith("STREAM-"):
+        return ""
+    try:
+        ip = ipaddress.ip_address(destination)
+    except ValueError:
+        return None
+    if not ip.is_global or ip != ipaddress.ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address:
+        return ""
+    if not re.fullmatch(r"STREAM-[0-9a-f]{24}", trace) or not isinstance(payload, str):
+        return None
+    if source == "zeek_conn":
+        values = [s[8:] for s in payload.split(";") if s.startswith("peer_v1=")]
+        tag = values[0] if len(values) == 1 else None
+    elif source == "zeek_http" and payload.startswith('{"web_v1":'):
+        try:
+            tag = json.loads(payload)["web_v1"]["外连对端摘要"]
+        except (ValueError, KeyError, TypeError):
+            return None
+    else:
+        return None
+    return tag if isinstance(tag, str) and re.fullmatch("[0-9a-f]{32}", tag) else None
+
+
 def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
     """按目的地址聚合对外连接，并用多信号共同确认可疑外连。
 
@@ -848,9 +873,19 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
     ]
     groups = {}
     hosts = {}
+    seen = set()
     for log in candidates:
         host = (log.get("asset_id"), log.get("src_ip"))
-        key = (host, str(log.get("dest_ip")), _dest_port(log))
+        peer = outbound_peer(log.get("trace_id"), log.get("dest_ip"), log["log_source"], log.get("payload_summary"))
+        key = (host, str(log.get("dest_ip")), _dest_port(log), peer)
+        # 同一连接的重复上报不能补足三次外连。失败连接只作探测线索。
+        if log["log_source"] == "zeek_conn":
+            if (_conn_state(log) or "").upper() in {"S0", "REJ", "RSTOS0", "RSTRH", "SH", "SHR"}:
+                continue
+            session = log.get("session_id") or log.get("timestamp")
+            if not session or (key, session) in seen:
+                continue
+            seen.add((key, session))
         groups.setdefault(key, OutboundGroup(dest_ip=key[1], dest_port=key[2])).logs.append(log)
         hosts.setdefault(host, []).append(log)
 
@@ -859,13 +894,15 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
                  for host, items in hosts.items()}
 
     result: list[OutboundGroup] = []
-    for (host, _, _), group in groups.items():
+    for (host, _, _, peer), group in groups.items():
         baseline_median = baselines[host]
         group.logs.sort(key=lambda log: parse_ts(log.get("timestamp")) or datetime.min.replace(tzinfo=timezone.utc))
         events = group.logs
-        count = len(events)
+        # 同一个会话可能同时出现在连接和 HTTP 两份日志中。次数以独立会话或实际请求计数。
+        sessions = {r.get("session_id") or r.get("timestamp") for r in events}
         # 心跳周期性按应用层请求计算；连接层日志常与技术请求交错，会把间隔打散
         http_events = [log for log in events if log.get("log_source") == "zeek_http"]
+        count = max(len(sessions), len({r.get("timestamp") for r in http_events}))
         periodic, median_gap = _periodic(http_events if len(http_events) >= 3 else events)
         durations = [value for value in (_duration(log) for log in events) if value is not None]
         long_lived = bool(durations) and statistics.median(durations) >= 120
@@ -917,7 +954,7 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
 
         # 证据门槛：重复出现 + (周期性 或 长时保持) + 至少一条方向性信号
         directional = unusual_port or outbound_upload or fixed_beacon or (long_lived and long_lived_count >= 2)
-        if count >= 3 and (periodic or long_lived) and directional:
+        if peer is not None and count >= 3 and (periodic or long_lived) and directional:
             group.corroborated = True
             if periodic:
                 group.reasons.append(f"{count} 次连接间隔中位 {median_gap:.0f}s，呈固定周期")
@@ -933,22 +970,7 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
                 group.reasons.append(f"外发合计 {int(total_bytes)} 字节，超过该主机对外连接基线 5 倍")
         result.append(group)
 
-    # 同一目的地址上的不同端口属于同一条外连通道：主通道已被多信号确认时，
-    # 附属端口（例如指令通道 :4444 + 心跳页 :8080）并入同一结论，
-    # 但它们自身仍不足以独立定性（不改变"单次连接不算 C2"的下限）。
-    confirmed_destinations = {(host, dest) for (host, dest, _), group in groups.items() if group.corroborated}
-    for (host, dest, _), group in groups.items():
-        if group.corroborated or (host, dest) not in confirmed_destinations:
-            continue
-        # 公共目的地址可以同时承载多个服务。DNS 查询不能由其他端口的回连代为确认。
-        if group.dest_port == 53:
-            continue
-        group.corroborated = True
-        group.signals["corroborated_via"] = "same_destination"
-        group.reasons.append(
-            f"与同一目的地址 {group.dest_ip} 的已确认连接同属一条外连通道"
-        )
-
+    # 共享地址的其他端口须独立满足判据，不能继承主通道的判断。
     result.sort(key=lambda group: (-len(group.logs), group.dest_ip))
     return result
 

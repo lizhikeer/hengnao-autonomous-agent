@@ -227,11 +227,15 @@ function description(r) {
       r.receipt_lookup?"正在查回原单，未重复提交":""],
     ["同来源涉及资产数",r.related_asset_count],["本案目标地址",r.scope_destination],
     ["关联调查",Object.entries(r.related_cases || {}).sort((a,b)=>a[1].time.localeCompare(b[1].time))
-      .map(([id,v])=>[date(v.time),v.asset,v.stage==="probe"?"此前端口探测":"后续认证失败",
+      .map(([id,v])=>[date(v.time),v.asset,({probe:"此前端口探测",login_failure:"后续认证失败",
+        upload:"此前上传并访问文件",egress:"随后主机外连"})[v.stage],
         label(v.diagnosis),v.verified_count==null?"引用待核验":v.verified_count+" 条引用已核验",id]
         .filter(Boolean).join(" · ")).join("；")],
     ["关联线索",Object.values(r.related_cases || {}).filter(v=>v.hypothesis==="Brute_Force_After_Scan")
       .map(v=>v.affected_asset+" 端口被探测后，5 分钟内 "+v.accounts+" 个账号认证失败，疑似密码爆破").join("；")],
+    ["上传与外连",Object.values(r.related_cases || {}).filter(v=>v.hypothesis==="upload_then_egress")
+      .map(v=>"两案共同核实 "+v.verified_count+" 条外连，目的端口 "+v.port+"。"+
+        (v.masked?"对端地址已脱敏。":"")+"需核对外连进程和文件执行记录。").join("；")],
     ["解除后核验",recoveryStates[r.recovery?.state]],["限制结束",date(r.recovery?.ended_at)],
     ["效果复查",label(r.effect_status)],["恒脑复查判断",label(r.effect_judgement)],
     ["效果复查异常",label(r.effect_error)],

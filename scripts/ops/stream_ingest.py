@@ -265,6 +265,36 @@ def _server_port(message, row):
     return None
 
 
+def _bind_outbound_peer(row, destination, host):
+    """按资产和 UTC 日期区分同一脱敏网段的外连对端。历史重投不改变原来的事件内容。"""
+    since = os.getenv("SECLOG_EGRESS_LINK_SINCE")
+    if (not since or row["asset_id"] == "unknown" or row.get("src_ip") != host
+            or row["log_source"] not in {"zeek_conn", "zeek_http"} or row.get("dest_port") == 53
+            or not destination or not ipaddress.ip_address(destination).is_global):
+        return
+    key, start = _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"egress-peer-v1")
+    stamp = datetime.fromisoformat(row["timestamp"])
+    if stamp < start:
+        return
+    day = stamp.astimezone(UTC).date().isoformat()
+    subject = json.dumps([row["asset_id"], day, str(ipaddress.ip_address(destination))]).encode()
+    tag = hmac.digest(key, subject, "sha256").hex()[:32]
+    payload = row.get("payload_summary") or ""
+    if row["log_source"] == "zeek_conn":
+        row["payload_summary"] = (payload + ";" if payload else "") + "peer_v1=" + tag
+        return
+    if payload.startswith('{"web_v1":'):
+        fields = json.loads(payload)["web_v1"]
+    elif re.fullmatch(r"request_body_len=[0-9]{1,20}", payload):
+        fields = {"request_body_len": int(payload.partition("=")[2])}
+    elif not payload:
+        fields = {}
+    else:
+        return
+    fields["外连对端摘要"] = tag
+    row["payload_summary"] = json.dumps({"web_v1": fields}, ensure_ascii=False, separators=(",", ":"))
+
+
 def parse_event(event):
     file = event["log"]["file"]["path"]
     offset = int(event["log"]["offset"])
@@ -303,6 +333,7 @@ def parse_event(event):
     identity = json.dumps([asset, host, file, offset, message], ensure_ascii=False).encode()
     key = hashlib.sha256(identity).hexdigest()
     original_source = row["src_ip"]
+    original_destination = row.get("dest_ip")
     row.update(src_ip=_ip(row["src_ip"]), dest_ip=_ip(row["dest_ip"]), trace_id="STREAM-" + key[:24])
     if source in {"nginx_access", "auth_log"} and not row.get("dest_port"):
         row["dest_port"] = _server_port(message, row)
@@ -324,6 +355,7 @@ def parse_event(event):
     elif source == "auth_log":
         row["payload_summary"] = None
         row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
+    _bind_outbound_peer(row, original_destination, host)
     row["attack_stage_hint"] = row["attack_stage_hint"] or "unknown"
     if logs.validate_record(row):
         raise ValueError("日志字段无效")
@@ -435,6 +467,8 @@ def flink():
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-visit-origin-v1")
     if since := os.getenv("SECLOG_PROBE_LINK_SINCE"):
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-visit-origin-v1")
+    if since := os.getenv("SECLOG_EGRESS_LINK_SINCE"):
+        _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"egress-peer-v1")
     if key_path := os.getenv("SECLOG_UPLOAD_KEY"):
         _upload_config(key_path, os.environ["SECLOG_UPLOAD_SINCE"])
     env = StreamExecutionEnvironment.get_execution_environment()

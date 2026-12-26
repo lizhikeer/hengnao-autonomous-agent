@@ -19,6 +19,7 @@ from src.ai_engine.behavior_rules import (
     detect_session_reuse,
     dns_channels,
     network_probes,
+    outbound_peer,
     parse_ts,
     unsupported_multi_user_failures,
     web_followups,
@@ -558,6 +559,25 @@ def _upload_steps(web):
     return steps
 
 
+def _independent_flows(rows, host, registry, excluded=()):
+    """仅考虑台账主机主动建立的外连，排除 DNS、其他资产和重复会话。"""
+    candidates = [
+        r for r in rows
+        if r.get("src_ip") == host and r.get("log_source") == "zeek_conn"
+        and r.get("dest_ip") not in excluded and r.get("dest_ip") not in registry.values()
+        and type(r.get("dest_port")) is int and 0 < r["dest_port"] <= 65535 and r["dest_port"] != 53
+        and "conn_state=SF" in (r.get("payload_summary") or "").split(";")
+    ]
+    for group in assess_outbound(candidates):
+        if not group.corroborated:
+            continue
+        times = [parse_ts(row["timestamp"]) for row in group.logs]
+        sessions = {row["session_id"] for row in group.logs if row.get("session_id")}
+        if None in times or len(set(times)) < 3 or (sessions and len(sessions) != len(group.logs)):
+            continue
+        yield group, times
+
+
 def _upload_outbound(pairs, records, asset):
     """按台账地址核对访问后的外连。只陈述时间和方向，不能由此认定上传文件已执行。"""
     from scripts.ops.stream_ingest import asset_registry
@@ -575,22 +595,8 @@ def _upload_outbound(pairs, records, asset):
     uploads = {records[step["upload"]]["src_ip"] for step in visits}
     if host in uploads:
         return []
-    candidates = [
-        r for r in records.values()
-        if r.get("src_ip") == host and r.get("log_source") == "zeek_conn"
-        and r.get("dest_ip") not in uploads and r.get("dest_ip") not in registry.values()
-        and type(r.get("dest_port")) is int and 0 < r["dest_port"] <= 65535 and r["dest_port"] != 53
-        and "conn_state=SF" in (r.get("payload_summary") or "").split(";")
-    ]
     links = []
-    for group in assess_outbound(candidates):
-        if not group.corroborated or group.signals.get("corroborated_via"):
-            continue
-        times = [parse_ts(row["timestamp"]) for row in group.logs]
-        sessions = {row["session_id"] for row in group.logs if row.get("session_id")}
-        # 同一会话的重复上报不计为多条连接。历史样本缺少会话编号时仍须有独立时刻。
-        if len(set(times)) < 3 or (sessions and len(sessions) != len(group.logs)):
-            continue
+    for group, times in _independent_flows(records.values(), host, registry, uploads):
         eligible = [v for v in visits if parse_ts(records[v["access"]]["timestamp"]) < min(times)
                     and max(times) - parse_ts(records[v["access"]]["timestamp"]) <= timedelta(minutes=15)]
         if len({v["upload"] for v in eligible}) != 1:
@@ -601,6 +607,57 @@ def _upload_outbound(pairs, records, asset):
         links.append({"upload": step["upload"], "access": step["access"],
                       "flow_ids": [r["log_id"] for r in group.logs], "port": group.dest_port,
                       "masked": peer == network.network_address})
+    return links
+
+
+def flow_signals(seed, verdict, timeline, signal, rows, registry):
+    """两份调查分别核对已引用的连接。关联摘要不授予另一案的处置权限。"""
+    asset = seed["asset_id"]
+    host = registry.get(asset)
+    if not host or not signal or verdict.get("victim_asset") != asset:
+        return []
+    outgoing = seed["src_ip"] == host
+    if outgoing:
+        if signal["diagnosis"] != "C2_Exfiltration":
+            return []
+    elif ("Malicious_Upload" not in signal["diagnosis"].split("_After_")
+          or seed["src_ip"] != verdict["attacker_ip"] or not timeline.get("upload_outbound")):
+        return []
+    start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    cited = set(verdict["evidence_log_ids"])
+    shared = cited.intersection(seed["evidence_log_ids"], signal["log_ids"])
+    selected = [r for r in rows if r.get("asset_id") == asset and r.get("log_id") in cited
+                and (stamp := parse_ts(r.get("timestamp"))) and start <= stamp < end]
+    records = {r["log_id"]: r for r in selected}
+    if len(records) != len(selected) or not shared:
+        return []
+    links = []
+    for group, times in _independent_flows(selected, host, registry):
+        ids = {r["log_id"] for r in group.logs}
+        if max(times) - min(times) > timedelta(minutes=15):
+            continue
+        peer = ip_address(group.dest_ip)
+        masked = peer == ip_network((peer, 24 if peer.version == 4 else 64), strict=False).network_address
+        if masked and not all(outbound_peer(r.get("trace_id"), group.dest_ip, "zeek_conn", r.get("payload_summary"))
+                              for r in group.logs):
+            continue
+        if outgoing:
+            if not ids <= shared:
+                continue
+            stamp = min(times)
+        else:
+            matches = [link for link in timeline["upload_outbound"] if set(link["flow_ids"]) == ids
+                       and {link["upload"], link["access"]} <= shared.intersection(records)]
+            if len(matches) != 1:
+                continue
+            stamp = parse_ts(records[matches[0]["access"]]["timestamp"])
+        # 对比整组原始事实，避免同一地址在另一个时间段、端口或会话上的连接被串案。
+        fields = ("asset_id", "log_id", "trace_id", "timestamp", "src_ip", "dest_ip", "dest_port",
+                  "src_port", "session_id", "capture_id", "action_or_method", "payload_summary")
+        facts = [[records[k].get(field) for field in fields] for k in sorted(ids)]
+        digest = hashlib.sha256(json.dumps(facts).encode()).hexdigest()
+        links.append({"kind": "egress" if outgoing else "upload", "endpoint": digest,
+                      "count": len(ids), "time": stamp.isoformat(), "masked": masked, "port": group.dest_port})
     return links
 
 
@@ -968,7 +1025,8 @@ def review(verdict, rows, *, patrol=False, triggers=(), seed=None, local=None):
             and timeline["upload_outbound"] and not timeline["unsupported"] and not timeline["order_conflict"]):
         # 上传来源不是外连对端，授权仍按两段分别核查。仅保留有直接证据的上传判断。
         reason = "upload_outbound_review"
-        timeline["supported_primary"] = "Malicious_Upload"
+        if not seed or seed["src_ip"] == verdict["attacker_ip"]:
+            timeline["supported_primary"] = "Malicious_Upload"
     authorized = _scan_coverage(seed, rows, local) if seed else set()
     if authorized:
         timeline["authorized_scan_ids"] = sorted(authorized)

@@ -52,13 +52,36 @@ def _readonly_url(location):
     return url
 
 
+def _link_flow_cases(group):
+    """同一组连接只能关联至一份来源明确的上传调查，避免并发上传时推断因果。"""
+    uploads = [(item, step) for item, step in group.get("upload", []) if item.get("registry_verified") is True]
+    if len(uploads) != 1:
+        return
+    origin, access = uploads[0]
+    for host, flow in group.get("egress", []):
+        if (host.get("registry_verified") is not True or host["case_id"] == origin["case_id"]
+                or not host["asset_id"] or host["asset_id"] != origin["asset_id"] or host["source"] == origin["source"]
+                or flow["count"] < 3 or any(flow[k] != access[k] for k in ("count", "port", "masked"))):
+            continue
+        gap = (datetime.fromisoformat(flow["time"]) - datetime.fromisoformat(access["time"])).total_seconds()
+        if not 0 < gap <= 900:
+            continue
+        for current, other, step in ((origin, host, flow), (host, origin, access)):
+            current.setdefault("related_cases", {})[other["case_id"]] = {
+                "asset": other["asset_id"], "stage": step["kind"], "time": step["time"],
+                "diagnosis": other["diagnosis"], "verified_count": step["count"], "port": step["port"],
+                "masked": step["masked"], "hypothesis": "upload_then_egress",
+            }
+
+
 def _link_investigations(recent, signals):
-    """展示相同端点先探测后认证失败的两项调查，不合并证据、模型结论或审批状态。"""
+    """展示两份调查的共同线索。原始证据、结论和审批状态保持独立。"""
     by_key = {}
     for item in recent:
         for signal in signals.get(item["case_id"], []):
             by_key.setdefault(signal["endpoint"], {}).setdefault(signal["kind"], []).append((item, signal))
     for group in by_key.values():
+        _link_flow_cases(group)
         for scan, probe in group.get("probe", []):
             for login, failure in group.get("login_failure", []):
                 if scan["asset_id"] == login["asset_id"] or scan["source"] != login["source"]:

@@ -191,6 +191,67 @@ def test_masked_outbound_is_a_lead_only():
     assert audit["unsupported"] == ["C2_Exfiltration"]
 
 
+@pytest.mark.parametrize("change", ["none", "wrong_host", "missing_local", "missing_citation", "unrelated_trigger",
+                                     "reused", "masked", "changed_session", "other_asset", "duplicate_upload"])
+def test_inbound_and_host_investigations_require_independent_verified_flows(change):
+    from api.review_console import _link_investigations
+
+    rows = upload_then_outbound()
+    registry = {"web-prod-01": "10.0.0.15"}
+    original = verdict(rows, "C2_Exfiltration_After_Malicious_Upload")
+    source = rows[0]["src_ip"]
+    host = rows[2]["src_ip"]
+    if change == "masked":
+        for r in rows[2:]:
+            r["dest_ip"] = "192.0.2.0"
+    if change == "reused":
+        rows[3]["session_id"] = rows[2]["session_id"]
+    signals, recent = {}, []
+    for ingress in (True, False):
+        subject = source if ingress else host
+        role = "upload" if ingress else "egress"
+        logs = [dict(r) for r in rows]
+        answer = {**original, "case_id": role, "evidence_log_ids": list(original["evidence_log_ids"])}
+        ids = [r["log_id"] for r in (rows[:2] if ingress else rows[2:])]
+        seed = {"asset_id": "web-prod-01", "src_ip": subject, "time_start": event(0)["timestamp"],
+                "time_end": event(900)["timestamp"], "evidence_log_ids": list(ids)}
+        local = {"diagnosis": "Malicious_Upload" if ingress else "C2_Exfiltration", "log_ids": list(ids)}
+        if not ingress:
+            if change == "wrong_host":
+                seed["src_ip"] = "10.0.0.24"
+            if change == "missing_local":
+                local["log_ids"].pop()
+            if change == "missing_citation":
+                answer["evidence_log_ids"].pop()
+            if change == "unrelated_trigger":
+                seed["evidence_log_ids"].pop()
+            if change == "changed_session":
+                logs[2]["session_id"] = "unrelated"
+        reason, timeline = stream_evidence.review(answer, logs, seed=seed)
+        if reason == "upload_outbound_review":
+            assert ("supported_primary" in timeline) == ingress
+        signals[role] = stream_evidence.flow_signals(seed, answer, timeline, local, logs, registry)
+        recent.append({"case_id": role, "asset_id": seed["asset_id"], "source": subject,
+                       "registry_verified": True, "diagnosis": local["diagnosis"]})
+    if change == "other_asset":
+        recent[1]["asset_id"] = "other"
+    if change == "duplicate_upload":
+        recent.append({**recent[0], "case_id": "second"})
+        signals["second"] = signals["upload"]
+    _link_investigations(recent, signals)
+    if change != "none":
+        assert not any(item.get("related_cases") for item in recent)
+        return
+    for item, other in zip(recent, reversed(recent)):
+        link = item["related_cases"][other["case_id"]]
+        assert link["verified_count"] == 3 and link["stage"] == other["case_id"]
+        assert not any(raw in json.dumps(link) for raw in ("LOG-", host, source, "endpoint", "192.0.2.78"))
+        item.pop("related_cases")
+    recent[1]["registry_verified"] = False
+    _link_investigations(recent, signals)
+    assert not any(item.get("related_cases") for item in recent)
+
+
 def test_controlled_login_failure_and_unrelated_success_are_separate():
     attempts = [event(i, log_source="auth_log", action_or_method="login_failure", user="one") for i in range(6)]
     attempts.append(event(7, log_source="auth_log", user="other", action_or_method="login_success"))
