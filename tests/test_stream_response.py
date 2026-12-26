@@ -207,6 +207,52 @@ def test_lost_receipt_recovers_only_original_submission(fixture, client, monkeyp
         assert not after["action_id"] and not response_executor.list_actions()
 
 
+def test_denied_limit_preserves_scan_diagnosis_as_correction_only(fixture, client, monkeypatch, tmp_path):
+    from api.evidence_check import registry
+
+    root, seed, rows, verdict, reviewer = fixture
+    case = seed["case_id"]
+    seed["src_ip"] = verdict["attacker_ip"] = "10.0.0.77"
+    for row in rows:
+        row["src_ip"] = seed["src_ip"]
+    registry.register(seed["evidence_log_ids"], case_id=case, query_params={"data_source": "clickhouse"},
+                      facts={r["log_id"]: (r["asset_id"], (r["src_ip"], r["dest_ip"]), None) for r in rows})
+    queue.initialize(root)
+    monkeypatch.setattr(response, "call_api", lambda tool, body: client.post("/tools/" + tool, json=body).json())
+    monkeypatch.setattr(response, "submit", lambda *_: pytest.fail("白名单保护不允许申请限速"))
+    record = stream._run(seed, rows, {}, root, None)
+    assert record["diagnosis"] == "Scan" and record["policy_restriction"] == "allowlist_ip"
+    assert record["disposition"]["status"] == "blocked_by_policy"
+    url = "/review/cases/" + case
+    snapshot = client.get(url, headers=reviewer).json()
+    assert snapshot["blocked_proposal"] and not snapshot["executed"] and snapshot["recommended"] == "rate_limit"
+    body = {
+        "snapshot": snapshot["snapshot"], "decision": "confirm", "outcome": "confirmed_attack", "category": "Scan",
+        "diagnosis": "correct", "evidence": "correct", "response": "not_applicable",
+        "title": "受保护扫描器在授权时段外探测多个网站路径",
+        "condition": "受保护的地址访问多个不存在的目录，时间不在授权窗口内。",
+        "conclusion": "保留扫描告警，按地址保护策略不执行限速。", "next_step": "核实扫描工单和授权时段。",
+    }
+    assert client.post(url, headers=reviewer, json=body).status_code == 422
+    assert not case_feedback.statuses()
+    body.update(decision="correct", response="incorrect", error_reason="扫描来源处于限速豁免名单。")
+    assert client.post(url, headers=reviewer, json=body).json()["state"] == "queued"
+    kb = KnowledgeService(KnowledgeConfig(sqlite_path=str(tmp_path / "cards.db"),
+                                         qdrant_path=str(tmp_path / "index")), encoder=FakeEncoder())
+    try:
+        case_feedback.process_one(root, tmp_path, kb, stream=True)
+        receipt = case_feedback.statuses()[case]
+        assert receipt["state"] == "published"
+        card = kb.store.get("default", receipt["card_id"], 1)
+        assert card["card_type"] == "verified_error_revision" and card["recommended_action"] == "none"
+        assert card["case_details"]["dimension_labels"]["diagnosis"] == "correct"
+        assert card["case_details"]["dimension_labels"]["response"] == "incorrect"
+        assert card["case_details"]["error_reason"] == body["error_reason"]
+        assert kb.search(body["condition"])[0]["card_id"] == receipt["card_id"]
+    finally:
+        kb.close()
+
+
 def test_registry_is_mandatory(fixture, monkeypatch):
     root, seed, rows, _, _ = fixture
     queue.initialize(root)

@@ -18,25 +18,10 @@ SERVICE = "api:8000"
 
 def restriction(verdict):
     """解释处置建议与已登记资产、受保护目标或审批要求的冲突。通过预检仍须由 API 授权。"""
-    action = verdict["recommended_action"]
-    if action == "none":
-        return None
-    asset_id = verdict["victim_asset"]
-    try:
-        policy = response_executor.load_policy()
-        matches = [item for item in policy["assets_by_ip"].values() if item["asset_id"] == asset_id]
-        if len(matches) != 1 or not matches[0].get("type"):
-            return "asset_type_mismatch"
-        allowed, reason = response_executor.check_action(
-            action, matches[0]["type"], verdict["attacker_ip"], "", verdict["evidence_log_ids"], asset_id=asset_id,
-        )
-        if not allowed:
-            return reason.partition(":")[2].partition(":")[0] or "policy_unavailable"
-        if not policy["actions"][action]["auto_execute"] and not verdict["requires_human_approval"]:
-            return "missing_approval"
-    except (KeyError, TypeError, OSError, response_executor.PolicyLoadError):
-        return "policy_unavailable"
-    return None
+    return response_executor.recommendation_restriction(
+        verdict["recommended_action"], verdict["victim_asset"], verdict["attacker_ip"],
+        verdict["evidence_log_ids"], requires_approval=verdict["requires_human_approval"],
+    )
 
 
 def call_api(tool, body, *, token=None):

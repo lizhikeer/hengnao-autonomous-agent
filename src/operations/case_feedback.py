@@ -138,6 +138,12 @@ def inspect_case(root, case):
         raise ValueError("仅支持同源隔离靶机访问证据")
     if json.loads((folder / "hengnao.json").read_text(encoding="utf-8")) != verdict:
         raise ValueError("模型回执发生变化")
+    disposition = (result.get("disposition") or {}).get("status")
+    # 只修订被明确禁止的建议。人工拒批、等待回执和先行处置另按各自的事实复核。
+    blocked_proposal = bool(
+        stream and not correction_only and not result.get("action") and verdict["recommended_action"] != "none"
+        and disposition in {"blocked_by_policy", "shared_source", "control_source", "masked_source", "outside_scope"}
+    )
     supplement = (result.get("stage_review") or {}).get("supplement") if stream else None
     if supplement is not None:
         # 复核对象仍是模型原判。补判必须以同一快照内已登记的引用为依据。
@@ -156,7 +162,7 @@ def inspect_case(root, case):
             r["log_id"] for r in rows if r["log_id"] in seed["evidence_log_ids"] and r["src_ip"] == seed["src_ip"]
         ] if correction_only else [],
         "stream": stream, "malicious": verdict["is_malicious"],
-        "disposition": (result.get("disposition") or {}).get("status"),
+        "disposition": disposition, "blocked_proposal": blocked_proposal,
         "conclusion": verdict["attack_chain_summary"], "diagnosis": verdict["attack_type"],
         "executed": bool(result.get("action")), "effect": (result.get("post_check") or {}).get("passed"),
         "recovery": ((result.get("post_check") or {}).get("recovery") or {}).get("state"),
@@ -212,7 +218,10 @@ def validate(snapshot, feedback):
     labels = [feedback.diagnosis, feedback.evidence, feedback.response]
     if not all([*labels, feedback.title, feedback.outcome, feedback.condition, feedback.next_step]):
         raise ValueError("请填写适用条件、查证步骤、结论和三项复核结果")
-    if (feedback.response == "not_applicable") == snapshot["executed"]:
+    if snapshot.get("blocked_proposal"):
+        if feedback.decision != "correct" or feedback.response != "incorrect":
+            raise ValueError("处置建议已被策略拒绝，请纠正处置建议或拒绝入库")
+    elif (feedback.response == "not_applicable") == snapshot["executed"]:
         raise ValueError("处置评价与实际执行状态不一致")
     if feedback.decision == "correct":
         if "incorrect" not in labels or not feedback.error_reason:
@@ -326,6 +335,8 @@ def _publish(root, project, kb, item):
         }
         if feedback.decision == "correct":
             review.update(error_reason=feedback.error_reason, corrected_steps=[feedback.next_step])
+        if snapshot.get("blocked_proposal"):
+            review.update(recommended_action="none", response_summary="原处置建议被策略拒绝，未执行。")
         if feedback.stage_decision == "include":
             # 复核人选择主类别，其余已确认阶段保留为关联类别，供按另一阶段查找同类案例。
             stages = snapshot["supplement"]["diagnosis"].split("_After_")
@@ -355,6 +366,10 @@ def _publish(root, project, kb, item):
         raise ValueError("案例与复核不一致")
     if {ref["source_id"] for ref in raw["evidence_refs"]} != retained:
         raise ValueError("案例引用与复核保留的证据不一致")
+    if snapshot.get("blocked_proposal") and (
+        raw["recommended_action"] != "none" or raw["card_type"] != "verified_error_revision"
+    ):
+        raise ValueError("禁止将被拦截的动作收录为处置经验")
     published = kb.ingest_files([card], manifest=SourceManifest(manifest, project), reviewed_by=item["reviewer"])[0]
     if published["status"] != "published":
         raise ValueError("索引未发布")

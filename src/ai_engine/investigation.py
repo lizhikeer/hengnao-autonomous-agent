@@ -1647,6 +1647,22 @@ class InvestigationSession:
         action = "none" if dns_only or audit_only else self._recommended_action(
             risk=risk, scan_only=scan_only, attacker_ip=attacker_ip
         )
+        evidence_ids = self._evidence_ids(facts)
+        # 授权决定能否处置该地址，不改变先前按行为判定的攻击阶段和风险。
+        self.findings.pop("response_restriction", None)
+        if action != "none" and attacker_ip:
+            from operations import dns_policy, response_executor
+
+            proposal = {"victim_asset": victim_asset, "attacker_ip": attacker_ip,
+                        "recommended_action": action, "evidence_log_ids": evidence_ids}
+            reason = dns_policy.cited_restriction(proposal, self.logs)
+            if not reason:
+                reason = response_executor.recommendation_restriction(
+                    action, victim_asset, attacker_ip, evidence_ids, requires_approval=action != "rate_limit",
+                )
+            if reason:
+                self.findings["response_restriction"] = reason
+                action = "none"
         attack_type = self._attack_type(facts)
         summary = self._chain_summary(facts, attacker_ip, victim_asset)
         if audit_only:
@@ -1665,7 +1681,7 @@ class InvestigationSession:
             risk_level=risk,  # type: ignore[arg-type]
             attacker_ip=attacker_ip or "unknown",
             victim_asset=victim_asset,
-            evidence_log_ids=self._evidence_ids(facts),
+            evidence_log_ids=evidence_ids,
             attack_chain_summary=summary,
             recommended_action=action,  # type: ignore[arg-type]
             requires_human_approval=action != "rate_limit",
@@ -2032,7 +2048,13 @@ class InvestigationSession:
             missing.append("部分分类同时命中，时序不确定；主分类外的类别保留在 conclusion_basis")
         if facts["has_attack"]:
             if action == "none":
-                missing.append("未生成可提交的处置建议，交人工复核")
+                reason = self.findings.get("response_restriction")
+                if reason in {"allowlist_ip", "allowlist_asset", "protected_asset"}:
+                    missing.append("该目标受处置策略保护，保留告警并核对来源授权和操作时间。")
+                elif reason in {"dns_peer_only", "dns_source_only"}:
+                    missing.append("DNS 记录不足以授权限制该地址，请核实发起进程与通信对象。")
+                else:
+                    missing.append("未生成可提交的处置建议，交人工复核")
             elif action == "rate_limit":
                 missing.append("仅生成限速建议；本调查器未调用处置工具")
             else:

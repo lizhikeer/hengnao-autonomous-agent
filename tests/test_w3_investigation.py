@@ -226,6 +226,17 @@ def test_case09_authorized_scan_still_normal(replay):
     assert session.findings["authorization"]["evidence"]["never_exempt_hits"] == []
 
 
+def test_out_of_window_scan_keeps_alert_without_limiting_protected_scanner(replay, monkeypatch):
+    from scripts.ops import holdout_regression as gate
+
+    monkeypatch.setenv("SECLOG_DATASET_DIR", str(gate.MANIFEST.parent))
+    session, result = _run("CHAIN-CASE-29")
+    assert result.attack_type == "Scan" and result.is_malicious and result.evidence_log_ids
+    assert result.recommended_action == "none" and result.requires_human_approval
+    assert session.findings["response_restriction"] == "allowlist_ip"
+    assert "受处置策略保护" in result.unknown_items
+
+
 def test_never_exempt_blocks_window_exemption():
     """窗口内出现 never_exempt 行为时，窗口不能把整批行为洗成正常。"""
     logs = [

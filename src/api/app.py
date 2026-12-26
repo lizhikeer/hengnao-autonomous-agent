@@ -198,6 +198,42 @@ def _source_summary(items):
     return "、".join(f"{name} {counts[name]} 条" for name in sorted(counts))
 
 
+def _dns_advice_enabled(case):
+    # 对照组只省略说明。工具参数不能选择分组，地址保护和处置权限始终由后端核验。
+    view = replay_tool_format.get()
+    mode = os.getenv("SECLOG_DNS_POLICY_NOTES")
+    if view is not None:
+        return view in {"compact", "full"} and mode in {"1", "evaluation"}
+    return bool(case and case.startswith("INV-STREAM-") and mode == "1")
+
+
+def _add_dns_advice(notes, rows=()):
+    counts = _tool_counts.get()
+    if rows:
+        from src.ai_engine.behavior_rules import dns_channels
+
+        # 只概括完整返回的本批同源证据，按实际配对数区分会话匹配与时间重叠。
+        groups = dns_channels([vars(row) for row in rows])
+        if len(groups) == 1:
+            group = groups[0]
+            matches = len(group["session_pairs"])
+            relation = f"{matches} 条连接与查询会话匹配" if matches else "仅有同期连接，未匹配到相同会话"
+            notes.append(
+                f"本批同源 TXT 查询有 {group['distinct']} 个不同长标签，间隔中位数 {group['interval']:.0f} 秒，"
+                f"同期成功连接 {group['connections']} 条，{relation}。"
+                "先核实授权与业务基线，再按编号判断可疑周期外连。将控制指令、外传内容和影响的证据单独列出。"
+            )
+            if counts is not None:
+                counts["dns_periodic"] = True
+    notes.append(
+        "以下约束仅用于选择动作。zeek_dns 和发往 53 端口的 zeek_conn 中，dest_ip 作为 DNS 对端受保护。"
+        "对该地址填 recommended_action=none。仅有 DNS 证据时，源地址也不允许限速或封禁。"
+        "对其他入站攻击按各自证据选择处置对象。"
+    )
+    if counts is not None:
+        counts["dns_advice"] = True
+
+
 def _timed_tool(function):
     """REST 和 MCP 直调共用的工具耗时。用案件摘要对照请求，不输出日志原文、查询参数或校验消息。"""
     @wraps(function)
@@ -683,8 +719,12 @@ def query_logs(req: QueryLogsRequest):
     anchors = None
     failure_tags = {}
     notes = list(result.notes or [])
+    dns_peers = response_http.dns_peers(validated_items)
     if scope:
         anchors = {item.log_id for item in validated_items if item.src_ip == scope.source}
+        if anchors.intersection(dns_peers) and _dns_advice_enabled(req.case_id):
+            batch = [r for r in validated_items if r.log_id in anchors] if result.total == len(validated_items) else []
+            _add_dns_advice(notes, batch)
         if scope.trigger_ids and result.total > len(validated_items):
             hits = len(anchors.intersection(scope.trigger_ids))
             notes.append(f"当前条件命中 {result.total} 条，本批保留 {hits} 条同来源触发记录。"
@@ -731,11 +771,7 @@ def query_logs(req: QueryLogsRequest):
             if row.log_source == "auth_log" and row.action_or_method in {"login_success", "login_failure"}
             and not row.trace_id.startswith("STREAM-") and row.log_id in anchors
         } if scope and re.fullmatch(r"INV-[0-9a-f]{16}", req.case_id or "") else None,
-        dns_peers={
-            row.log_id: row.dest_ip for row in validated_items
-            if row.dest_ip and (row.log_source == "zeek_dns"
-                                or (row.log_source == "zeek_conn" and row.dest_port == 53))
-        },
+        dns_peers=dns_peers,
         captures={
             row.log_id: row.capture_id for row in validated_items
             if row.capture_id and row.log_source in {"zeek_conn", "zeek_http", "zeek_dns"}
@@ -980,6 +1016,10 @@ def search_knowledge(req: SearchKnowledgeRequest):
         )
     items = [KnowledgeCard(**c) for c in cards]
     if case_id and not meta.get("mock") and not meta.get("degraded") and items:
+        if (_dns_advice_enabled(case_id)
+                and (req.attack_category == "C2_Exfiltration" or "dns" in req.query.lower() or "txt" in req.query.lower())
+                and any(r.scope_anchor and r.dns_peer for r in registry.snapshot(case_id=case_id))):
+            _add_dns_advice(notes)
         added = registry.compare_cards(case_id, items)
         if added is not None:
             if (counts := _tool_counts.get()) is not None:
@@ -1442,6 +1482,8 @@ def _review_dns_action(reply, verdict, records):
         reply["dns_policy"] = {"reason": reason, "original_action": saved[0],
                                "original_requires_approval": saved[1], "effective_action": "none"}
         if proposal:
+            if (counts := _tool_counts.get()) is not None:
+                counts["dns_intercepted"] = True
             _audit("verify_results:dns_review", {"case_id": verdict.case_id, **reply["dns_policy"]})
 
 

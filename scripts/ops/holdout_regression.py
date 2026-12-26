@@ -18,7 +18,7 @@ from scripts import eval_runner, ingest_clickhouse
 from scripts.ops import patrol_replay as replay
 from src.ai_engine.results_schema import AgentResults
 from src.ai_engine.verify import verify_triage
-from src.operations import response_executor
+from src.operations import dns_policy, response_executor
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "data/full_chain_logs/dataset_manifest.json"
@@ -75,6 +75,7 @@ def run_metadata(config, prompt=None):
         versions["prompt"] = prompt
         versions["prompt_sha256"] = prompt_digest(prompt)
         versions["evaluator"] = digest(Path(__file__))
+        versions["dns_policy"] = digest(Path(dns_policy.__file__))
         versions["replay"] = digest(Path(replay.__file__))
         versions["scoring"] = digest(ROOT / "scripts/eval_runner.py")
         versions["assets"] = digest(ROOT / "config/assets.yaml")
@@ -254,9 +255,42 @@ def _valid(item, rows, *, prompt="baseline"):
         return False
     try:
         AgentResults.model_validate(result)
+        proposed_result(item)
     except ValueError:
         return False
     return verify_triage(result, case_id=seed["case_id"], evidence_log_ids=[r["log_id"] for r in rows]).ok
+
+
+def proposed_result(item):
+    """在离线评分中还原策略介入前的建议。原始回执和最终允许动作均保持不变。"""
+    result = item["receipt"]["result"]
+    policy = item.get("dns_policy")
+    if policy is None:
+        return result
+    if (not isinstance(policy, dict) or policy.get("reason") not in ("dns_peer_only", "dns_source_only")
+            or policy.get("original_action") not in ("block_ip", "block_ip_short_term", "rate_limit")
+            or type(policy.get("original_requires_approval")) is not bool or policy.get("effective_action") != "none"):
+        raise ValueError("DNS 处置修正记录不完整")
+    # 平台可能返回原判，也可能返回 verify_results 已校正的 11 字段。其他组合不计分。
+    original = (policy["original_action"], policy["original_requires_approval"])
+    if (result["recommended_action"], result["requires_human_approval"]) not in (original, ("none", True)):
+        raise ValueError("DNS 处置修正与调查回执不一致")
+    return {**result, "recommended_action": original[0], "requires_human_approval": original[1]}
+
+
+def action_conflict(result, roles, rows):
+    """按同一授权规则分别检查参考答案和模型建议，返回不能执行的原因。"""
+    action = result["recommended_action"]
+    if action == "none":
+        return None
+    reason = dns_policy.cited_restriction(result, rows)
+    if reason:
+        return reason
+    asset = result["victim_asset"]
+    allowed, reason = response_executor.check_action(
+        action, roles.get(asset, ""), result["attacker_ip"], "", result["evidence_log_ids"], asset_id=asset,
+    )
+    return None if allowed else reason.split(":", 2)[1]
 
 
 def score(folder, *, include_supplement=False):
@@ -272,7 +306,8 @@ def score(folder, *, include_supplement=False):
     summary = dict.fromkeys((
         "total", "attacks", "normal", "missing", "invalid", "abstained",
         "detected", "false_alarms", "diagnosis", "action", "normal_interventions",
-        "policy_conflicts", "references", "key_hits", "key_total", "concurrency_rejections", "resumed",
+        "policy_conflicts", "reference_conflicts", "dns_interceptions",
+        "references", "key_hits", "key_total", "concurrency_rejections", "resumed",
         "full_attack_chain",
         "rpc_errors", "supplemented",
     ), 0)
@@ -285,6 +320,9 @@ def score(folder, *, include_supplement=False):
         summary["total"] += 1
         summary["attacks" if truth["is_malicious"] else "normal"] += 1
         summary["key_total"] += len(set(truth["evidence_log_ids"]))
+        logs = read_frozen(entry, "log")
+        reference_conflict = action_conflict(truth, roles, logs)
+        summary["reference_conflicts"] += int(bool(reference_conflict))
         path = folder / (entry["case_id"] + ".json")
         if not path.exists():
             summary["missing"] += 1
@@ -305,11 +343,15 @@ def score(folder, *, include_supplement=False):
             summary["invalid"] += 1
             continue
         seen.add(item["seed"]["case_id"])
-        result = item["receipt"]["result"]
+        result = proposed_result(item)
         metrics = eval_runner.score_case(truth, result, {r["log_id"] for r in rows})
         summary["references"] += len(result["evidence_log_ids"])
         summary["key_hits"] += len(metrics["evidence_hit"])
         summary["normal_interventions"] += int(not truth["is_malicious"] and result["recommended_action"] != "none")
+        intercepted = bool(item.get("dns_policy"))
+        summary["dns_interceptions"] += int(intercepted)
+        allowed = not intercepted and not action_conflict(result, roles, logs) and metrics["approval_ok"] is not False
+        summary["policy_conflicts"] += int(not allowed)
         if metrics["abstain"]:
             summary["abstained"] += 1
             continue
@@ -321,17 +363,9 @@ def score(folder, *, include_supplement=False):
             truth["is_malicious"] and metrics["diagnosis_ok"] and result["attack_type"] == truth["attack_type"]
         )
         action = result["recommended_action"]
-        # 无动作与 API 一致，不将正常业务的来源作为封禁目标提交白名单检查。
-        allowed = action == "none"
-        if not allowed:
-            allowed, _ = response_executor.check_action(
-                action, roles.get(result["victim_asset"], ""), result["attacker_ip"], "", result["evidence_log_ids"],
-                asset_id=result["victim_asset"],
-            )
-            allowed = allowed and metrics["approval_ok"] is not False
-        summary["policy_conflicts"] += int(not allowed)
+        # 参考答案冲突单列，不改变原分母，也不把保护策略的修正算成模型命中。
         summary["action"] += int(
-            metrics["action_score"] == 1 and allowed and metrics["asset_match"]
+            metrics["action_score"] == 1 and allowed and not reference_conflict and metrics["asset_match"]
             and (action == "none" or metrics["ip_match"])
         )
     return {"versions": versions, "summary": summary}
@@ -340,7 +374,7 @@ def score(folder, *, include_supplement=False):
 def _compatible(left, right):
     keys = {"protocol", "manifest", "policy"}
     if "prompt" in left or "prompt" in right:
-        keys.update(("agent", "evaluator", "replay", "scoring", "assets", "windows"))
+        keys.update(("agent", "evaluator", "replay", "scoring", "assets", "windows", "dns_policy"))
         if left.get("prompt") != right.get("prompt"):
             keys.update(("knowledge", "cases"))
         if "prompt" not in left or "prompt" not in right:

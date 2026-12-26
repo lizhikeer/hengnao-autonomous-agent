@@ -34,6 +34,7 @@ def investigate(entries):
 def score(entries):
     counts = {}
     details = []
+    roles = {r["asset_id"]: r["type"] for r in gate.response_executor.load_policy()["assets_by_ip"].values()}
     for entry, verdict, rows in investigate(entries):
         truth = gate.read_frozen(entry, "truth")
         if truth["case_id"] != entry["case_id"] or verdict["case_id"] != entry["case_id"]:
@@ -44,12 +45,15 @@ def score(entries):
         attack = truth["is_malicious"]
         exact = verdict["attack_type"] == truth["attack_type"] and metrics["diagnosis_ok"]
         action = verdict["recommended_action"] == truth["recommended_action"]
+        reference = gate.action_conflict(truth, roles, rows)
+        conflict = gate.action_conflict(verdict, roles, rows)
         summary = counts.setdefault(entry["split"], Counter())
         summary.update({
             "total": 1, "attacks": int(attack), "detected": int(metrics["label"] == "TP"),
             "false_positive": int(metrics["label"] == "FP"), "abstained": int(metrics["abstain"]),
             "diagnosed": int(attack and metrics["diagnosis_ok"]), "exact_chain": int(attack and exact),
             "action_matches": int(attack and action), "review_conflicts": int(bool(gap)),
+            "reference_conflicts": int(bool(reference)), "policy_conflicts": int(bool(conflict)),
             "key_hits": len(metrics["evidence_hit"]) if attack else 0,
             "key_total": len(set(truth["evidence_log_ids"])) if attack else 0,
         })
@@ -59,6 +63,7 @@ def score(entries):
             "source": metrics["ip_match"], "action": verdict["recommended_action"], "action_match": action,
             "key_hits": len(metrics["evidence_hit"]), "key_total": len(set(truth["evidence_log_ids"])),
             "review_conflict": gap,
+            "reference_conflict": reference, "policy_conflict": conflict,
         })
     return {"manifest": gate.digest(gate.MANIFEST), "summary": counts, "details": details}
 

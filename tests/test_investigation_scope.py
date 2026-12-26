@@ -40,6 +40,66 @@ def source(tmp_path, monkeypatch):
     app.registry.clear()
 
 
+def test_dns_note_is_bound_to_returned_sources_and_not_query_text(source, monkeypatch, caplog):
+    rows, _ = source
+    monkeypatch.setenv("SECLOG_DNS_POLICY_NOTES", "1")
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "off")
+    card = {"card_id": "KB-1", "card_type": "security_knowledge", "title": "排查网络通信", "score": 1}
+    monkeypatch.setattr(app.knowledge_adapter, "search", Mock(return_value=([card], {})))
+    case = SEED["case_id"]
+
+    def search(key, question="DNS 外连"):
+        return "".join(seclog_search_knowledge(query=question, case_id=key)["meta"]["notes"])
+
+    def query():
+        return "".join(seclog_query_logs(case_id=case, src_ip=SEED["src_ip"])["meta"]["notes"])
+
+    assert "DNS 对端受保护" not in search(case)
+    rows[:] = [{**ROW, "dest_port": 443, "payload_summary": "DNS 53 TXT"}]
+    assert "DNS 对端受保护" not in query()
+    rows[:] = [{**ROW, "log_id": "LOG-20261222-1120", "log_source": "zeek_dns", "src_ip": "192.0.2.32"}]
+    assert "DNS 对端受保护" not in query() and "DNS 对端受保护" not in search(case)
+    rows[:] = [{**ROW, "log_id": "LOG-20261222-1121", "log_source": "zeek_dns",
+                "payload_summary": "qtype=TXT;query=hidden.example.test"}]
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        notes = query()
+        reference = search(case)
+    assert "DNS 对端受保护" in notes and "recommended_action" in reference
+    assert all(value not in notes + reference for value in ("hidden.example", ROW["src_ip"], ROW["dest_ip"]))
+    assert "DNS 对端受保护" not in search(case, "登录失败") and "DNS 对端受保护" not in search("INV-STREAM-other")
+    events = [json.loads(item.getMessage().partition(" ")[2]) for item in caplog.records
+              if item.getMessage().startswith("INVESTIGATION_TOOL ")]
+    assert [e["tool"] for e in events if e.get("dns_advice")] == ["query_logs", "search_knowledge"]
+
+
+def test_dns_control_is_compact_and_only_changes_the_note(source, monkeypatch):
+    rows, _ = source
+    rows[:] = [{**ROW, "dest_port": 53, "status_code": 0}]
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    monkeypatch.setenv("SECLOG_DNS_POLICY_NOTES", "evaluation")
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "off")
+
+    def read(key):
+        return seclog_query_logs(case_id=key, src_ip=SEED["src_ip"])
+
+    assert "DNS 对端受保护" not in "".join(read(SEED["case_id"])["meta"]["notes"])
+    arms = []
+    for code, view in (("a", "compact_no_dns_note"), ("b", "compact")):
+        key = "INV-" + code * 16
+        scope.bind({**SEED, "case_id": key}, replay_format=view)
+        data = read(key)
+        assert "capture_id" not in data["items"][0] and data["items"][0]["status_code"] == 0
+        assert app.registry.snapshot(case_id=key)[0].dns_peer == ROW["dest_ip"]
+        arms.append(data)
+    assert arms[0]["items"] == arms[1]["items"]
+    assert "DNS 对端受保护" not in "".join(arms[0]["meta"]["notes"])
+    assert "DNS 对端受保护" in "".join(arms[1]["meta"]["notes"])
+    with pytest.raises(ValueError):
+        scope.bind(SEED, replay_format="compact_no_dns_note")
+    assert app.replay_tool_format.get() is None
+
+
 def test_repeat_still_checks_for_new_rows_and_reports_only_numbers(source, monkeypatch, caplog, client):
     rows, backend = source
     monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "all")

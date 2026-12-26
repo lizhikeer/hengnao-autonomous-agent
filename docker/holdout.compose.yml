@@ -25,6 +25,10 @@ services:
       - ../design/hengnao_workflows/platform_nodes/v3_code_login_review.py:/app/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - ../src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
+      - ../src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
+      - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - results:/app/work
       - ../src/investigation_scope.py:/app/src/investigation_scope.py:ro
       - evaluation_scopes:/evaluation-scopes
@@ -53,6 +57,7 @@ services:
       - ../design/hengnao_workflows/platform_nodes/v3_code_login_review.py:/app/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - ../src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
+      - ../src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
       - results:/app/work:ro
       - ../src/investigation_scope.py:/app/src/investigation_scope.py:ro
       - ../src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
@@ -84,6 +89,12 @@ services:
     volumes:
       - ../scripts:/app/scripts:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - ../src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
+      - ../src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
+      - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
       - results:/receipts:ro
       - prompt_state:/app/work
     healthcheck:

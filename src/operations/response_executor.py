@@ -56,6 +56,7 @@ __all__ = [
     "ApprovalError",
     "load_policy",
     "check_action",
+    "recommendation_restriction",
     "reset_cache",
     "BLOCKED_BY_POLICY",
     "ALLOWED",
@@ -480,6 +481,25 @@ def check_action(
         return False, f"{BLOCKED_BY_POLICY}:missing_evidence:{canonical} 必须携带 evidence_log_ids"
 
     return True, ALLOWED
+
+
+def recommendation_restriction(action, asset_id, target_ip, ids, *, requires_approval):
+    """本地调查器与恒脑回执复核共用策略预检。执行时仍需校验证据、有效期和权限。"""
+    if action == "none":
+        return None
+    try:
+        policy = _load_cached()
+        matches = [item for item in policy["assets_by_ip"].values() if item["asset_id"] == asset_id]
+        if len(matches) != 1 or not matches[0].get("type"):
+            return "asset_type_mismatch"
+        allowed, reason = check_action(action, matches[0]["type"], target_ip, "", ids, asset_id=asset_id)
+        if not allowed:
+            return reason.partition(":")[2].partition(":")[0] or "policy_unavailable"
+        if not policy["actions"][action]["auto_execute"] and not requires_approval:
+            return "missing_approval"
+    except (KeyError, TypeError, OSError, PolicyLoadError):
+        return "policy_unavailable"
+    return None
 
 
 # ---------------------------------------------------------------------------

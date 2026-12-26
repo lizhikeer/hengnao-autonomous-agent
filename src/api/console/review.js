@@ -293,7 +293,15 @@ async function decide(r,decision,title) {
       decision:["correct","reject"],outcome:["benign"],diagnosis:["incorrect"],
       response:["not_applicable"],category:[r.detail.diagnosis.split("_After_")[0]]
     })){
-      for(const opt of fields[field].options)opt.disabled=!!(correction && opt.value && !allowed.includes(opt.value));
+      const choices=correction?allowed:r.detail.blocked_proposal?{
+        decision:["correct","reject"],response:["incorrect"]
+      }[field]:null;
+      for(const opt of fields[field].options)opt.disabled=!!(choices && opt.value && !choices.includes(opt.value));
+    }
+    if(r.detail.blocked_proposal){
+      fields.decision.value="correct";
+      fields.response.value="incorrect";
+      $("destination").textContent="原建议已被策略拒绝，未执行。请核对诊断和证据，说明处置错误及正确做法，或拒绝入库。";
     }
     if(correction){
       fields.category.value=r.detail.diagnosis.split("_After_")[0];

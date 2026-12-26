@@ -129,7 +129,8 @@ def _normalized(rows):
 def _version(timeline):
     # 输入、证据核验和排序代码均影响复现，禁止只核对命令入口。
     modules = (stream_watch, stream_watch.stream_evidence, stream_watch.stream_patrol,
-               stream_watch.stream_investigation, web_signals, investigation_order, gate.replay, gate.eval_runner)
+               stream_watch.stream_investigation, web_signals, investigation_order, gate, gate.dns_policy,
+               gate.replay, gate.eval_runner)
     return {"manifest": gate.digest(gate.MANIFEST), "source": gate.digest(Path(__file__)),
             "dependencies": {m.__name__: gate.digest(Path(m.__file__)) for m in modules},
             "patrol_asset": os.getenv("SECLOG_STREAM_PATROL_ASSET"), "timeline": timeline}
@@ -232,6 +233,7 @@ def score(folder):
         expected["format"] = folder.name
     if versions != expected:
         raise ValueError("巡检评测配置不一致")
+    roles = {r["asset_id"]: r["type"] for r in gate.response_executor.load_policy()["assets_by_ip"].values()}
     seen, results = set(), []
     for entry, rows, seed, reason, phase in list(prepare(gate.manifest(), timeline=timeline)):
         scene = entry["case_id"]
@@ -264,7 +266,16 @@ def score(folder):
         truth = gate.read_frozen(entry, "truth")
         if truth["case_id"] != scene:
             raise ValueError("评分记录不属于该场景")
-        metrics = gate.eval_runner.score_case(truth, verdict, set(known))
+        try:
+            proposal = gate.proposed_result(item)
+        except ValueError:
+            detail["error"] = "invalid_policy_receipt"
+            continue
+        policy = item.get("dns_policy") or {}
+        permission = (policy.get("reason") or gate.action_conflict(proposal, roles, logs)
+                      or stream_watch.stream_response.restriction(proposal))
+        reference_conflict = gate.action_conflict(truth, roles, rows)
+        metrics = gate.eval_runner.score_case(truth, proposal, set(known))
         triggers = [row for row in logs if row["log_id"] in seed["evidence_log_ids"]]
         warning, stages = stream_watch.stream_evidence.review(
             verdict, logs, patrol=bool(seed.get("patrol")), triggers=triggers,
@@ -297,12 +308,15 @@ def score(folder):
         diagnosis = supplement["diagnosis"] if supplement else verdict["attack_type"]
         detail.update(reviewed=diagnosis, supplement=supplement,
                       reviewed_exact=not warning and metrics["diagnosis_ok"] and diagnosis == truth["attack_type"])
-        detail.update(valid=True, model=verdict["attack_type"], action=verdict["recommended_action"],
+        detail.update(valid=True, model=verdict["attack_type"], action=proposal["recommended_action"],
+                      effective_action=policy.get("effective_action", verdict["recommended_action"]),
+                      reference_conflict=reference_conflict, same_action=metrics["action_score"] == 1,
                       label=metrics["label"], diagnosis_ok=metrics["diagnosis_ok"],
                       exact=metrics["diagnosis_ok"] and verdict["attack_type"] == truth["attack_type"],
-                      action_match=metrics["action_score"] == 1, key_hits=len(metrics["evidence_hit"]),
+                      action_match=metrics["action_score"] == 1 and not permission and not reference_conflict,
+                      key_hits=len(metrics["evidence_hit"]),
                       key_total=len(set(truth["evidence_log_ids"])), target=metrics["ip_match"] and metrics["asset_match"],
-                      conflict=warning, permission=stream_watch.stream_response.restriction(verdict))
+                      conflict=warning, permission=permission)
     return results
 
 

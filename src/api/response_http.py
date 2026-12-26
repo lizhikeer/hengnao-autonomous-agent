@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from operations import rate_evidence, response_step
+from operations import dns_policy, rate_evidence, response_step
 
 from . import asset_context
 from .evidence_check import registry
@@ -200,31 +200,13 @@ def _stream_rate_allowed(req, asset, records, target_ip):
     return bool(matched) and len(matched) == len(req.evidence_log_ids) and set(matched) == set(req.evidence_log_ids)
 
 
-def dns_restriction(records, asset_id, target, ids):
-    """同一调查中解析器不得作为处置对象。客户端若有独立的非 DNS 证据，按原策略继续核查。"""
-    def address(value):
-        try:
-            ip = ip_address(value.strip())
-            return getattr(ip, "ipv4_mapped", None) or ip
-        except (ValueError, AttributeError):
-            return None
+def dns_peers(rows):
+    """工具提示和执行端采用相同的地址角色，日志文本中的域名或关键字不改变角色。"""
+    return {r.log_id: peer for r in rows if (peer := dns_policy.peer(r.log_source, r.dest_port, r.dest_ip))}
 
-    actor = address(target)
-    selected = set(ids)
-    dns = False
-    direct = False
-    for record in records:
-        if record.asset_id != asset_id:
-            continue
-        if record.dns_peer and actor and address(record.dns_peer) == actor:
-            return "dns_peer_only"
-        if record.log_id not in selected:
-            continue
-        if record.dns_peer:
-            dns = True
-        elif actor and any(address(value) == actor for value in record.addresses):
-            direct = True
-    return "dns_source_only" if dns and not direct else None
+
+def dns_restriction(records, asset_id, target, ids):
+    return dns_policy.restriction(records, asset_id, target, ids)
 
 
 def bound_target(req: RequestResponseRequest):

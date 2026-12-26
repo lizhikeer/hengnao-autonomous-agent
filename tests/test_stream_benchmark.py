@@ -146,3 +146,61 @@ def test_authorization_scoring_binds_the_asset_itself(tmp_path, monkeypatch):
     })
     report = gate.score(tmp_path)["summary"]
     assert not report["invalid"] and report["policy_conflicts"] == 1 and report["action"] == 0
+
+
+def test_resolver_reference_and_intercepted_action_are_separate(tmp_path, monkeypatch):
+    entry = next(e for e in gate.manifest() if e["case_id"] == "CHAIN-CASE-15")
+    rows = gate.read_frozen(entry, "log")
+    truth = gate.read_frozen(entry, "truth")
+    seed = gate.replay.free_seed(gate.index_rows(entry))
+    verdict = {
+        "case_id": seed["case_id"], "victim_asset": truth["victim_asset"], "attacker_ip": truth["attacker_ip"],
+        "attack_type": "C2_Exfiltration", "is_malicious": True, "risk_level": "HIGH",
+        "recommended_action": "none", "requires_human_approval": True,
+        "evidence_log_ids": truth["evidence_log_ids"], "attack_chain_summary": "核实周期通信。", "unknown_items": "待核实影响。",
+    }
+    assert gate.action_conflict(truth, {"web-prod-01": "web"}, rows) == "dns_peer_only"
+    monkeypatch.setattr(gate, "manifest", lambda: [entry])
+    gate.replay.write(tmp_path / "run.json", gate.run_metadata({"agent_id": "test"}))
+    receipt = {"seed": seed, "receipt": {"status": "sent", "result": verdict}, "seconds": 12,
+               "verified_by_registry": True}
+    path = tmp_path / (entry["case_id"] + ".json")
+    gate.replay.write(path, receipt)
+    clean = gate.score(tmp_path)["summary"]
+    assert clean["detected"] == clean["reference_conflicts"] == clean["total"] == 1
+    assert clean["policy_conflicts"] == clean["action"] == 0
+    receipt["dns_policy"] = {"reason": "dns_peer_only", "original_action": "block_ip",
+                             "original_requires_approval": True, "effective_action": "none"}
+    gate.replay.write(path, receipt)
+    audit = score_detection.audit_guard(tmp_path)
+    assert audit["original"]["policy_conflicts"] == audit["original"]["dns_interceptions"] == 1
+    assert audit["original"]["action"] == 0
+    detail, = audit["details"]
+    assert detail["action"] == "block_ip" and not detail["action_audit"]["action_allowed"]
+    assert detail["action_audit"]["effective_action"] == "none"
+    assert gate.proposed_result(receipt)["recommended_action"] == "block_ip"
+    assert verdict["recommended_action"] == "none"
+    # 流式评分沿用同一份原判。未被引用的业务访问不改变 DNS 对端角色。
+    scoped, reason = bench.select(rows)
+    scoped = bench._sources(entry, scoped, rows)
+    scoped["case_id"] = seed["case_id"]
+    gate.replay.write(tmp_path / "run.json", bench._version(False))
+    gate.replay.write(path, {**receipt, "seed": scoped})
+    gate.replay.write(tmp_path / (entry["case_id"] + ".dns.json"), {"case_id": "INV-" + "a" * 16, "verified": False})
+    review, = bench.score(tmp_path)
+    assert reason == "periodic_dns" and review["valid"]
+    assert review["same_action"] and not review["action_match"]
+    assert review["permission"] == review["reference_conflict"] == "dns_peer_only"
+    assert (review["action"], review["effective_action"]) == ("block_ip", "none")
+
+
+@pytest.mark.parametrize("change", [
+    {"reason": "unknown"}, {"effective_action": "rate_limit"}, {"original_requires_approval": "yes"},
+    {"original_action": "none"}, {"original_action": "rate_limit"},
+])
+def test_reject_inconsistent_dns_correction(change):
+    item = {"receipt": {"result": {"recommended_action": "block_ip", "requires_human_approval": True}},
+            "dns_policy": {"reason": "dns_peer_only", "original_action": "block_ip",
+                           "effective_action": "none", "original_requires_approval": True, **change}}
+    with pytest.raises(ValueError, match="DNS"):
+        gate.proposed_result(item)

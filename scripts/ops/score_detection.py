@@ -65,27 +65,16 @@ def score(entries):
     return {"manifest": gate.digest(gate.MANIFEST), "summary": summary, "details": details}
 
 
-def action_audit(truth, result, assets):
+def action_audit(truth, result, assets, *, rows=()):
     """仅用于离线解释失分。校验预期动作和建议动作各自的资产、目标和授权，不替换原分数。"""
-    from src.operations.response_executor import check_action
-
-    def check(item):
-        action = item["recommended_action"]
-        if action == "none":
-            return True, None
-        asset = item["victim_asset"]
-        allowed, reason = check_action(action, assets.get(asset, ""), item["attacker_ip"], "",
-                                       item["evidence_log_ids"], asset_id=asset)
-        return allowed, None if allowed else reason.split(":", 2)[1]
-
-    expected, cause = check(truth)
-    report = {"expected": truth["recommended_action"], "expected_allowed": expected, "reference_conflict": cause}
+    cause = gate.action_conflict(truth, assets, rows)
+    report = {"expected": truth["recommended_action"], "expected_allowed": not cause, "reference_conflict": cause}
     if not result:
         return report
-    allowed, cause = check(result)
+    cause = gate.action_conflict(result, assets, rows)
     action = result["recommended_action"]
     report.update(
-        action_allowed=allowed, action_conflict=cause,
+        action_allowed=not cause, action_conflict=cause,
         action_match=action == truth["recommended_action"],
         asset_match=result["victim_asset"] == truth["victim_asset"],
         actor_match=result["attacker_ip"] == truth["attacker_ip"],
@@ -118,16 +107,21 @@ def audit_guard(folder: Path):
         session = item["seed"]["case_id"]
         verified = gate._valid(item, gate.index_rows(entry), prompt=name) and session not in sessions
         sessions.add(session)
-        result = item["receipt"].get("result") or {}
-        conflict, stages = (stream_evidence.review(result, gate.read_frozen(entry, "log"), patrol=True)
+        result = gate.proposed_result(item) if verified else {}
+        rows = gate.read_frozen(entry, "log")
+        conflict, stages = (stream_evidence.review(result, rows, patrol=True)
                             if verified else (None, None))
         truth = gate.read_frozen(entry, "truth")
+        audit = action_audit(truth, result if verified else None, assets, rows=rows)
+        if verified and item.get("dns_policy"):
+            conflict = item["dns_policy"]["reason"]
+            audit.update(action_allowed=False, action_conflict=conflict, effective_action="none")
         entries.append({
             "scene": scene, "case": session, "seconds": item["seconds"], "verified": verified,
             "error": item["receipt"].get("code") or item["receipt"].get("error"),
             "diagnosis": result.get("attack_type"), "action": result.get("recommended_action"),
             "conflict": conflict, "positive": truth["is_malicious"],
-            "stage_review": stages, "action_audit": action_audit(truth, result if verified else None, assets),
+            "stage_review": stages, "action_audit": audit,
         })
     return {"original": report["summary"], "prompt": name, "details": entries}
 

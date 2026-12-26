@@ -72,7 +72,9 @@ def _read_tool(function, request):
     try:
         result = function(request)
         data = _unwrap(result)
-        compact = (case.startswith("INV-STREAM-") and os.getenv("SECLOG_MCP_COMPACT") == "1") or view == "compact"
+        compact = (case.startswith("INV-STREAM-") and os.getenv("SECLOG_MCP_COMPACT") == "1") or view in {
+            "compact", "compact_no_dns_note",
+        }
         eligible = (isinstance(result, (QueryLogsResponse, SearchKnowledgeResponse))
                     and not result.meta.mock and result.meta.backend_available)
         measure = eligible and view and os.getenv("SECLOG_TOOL_TIMINGS") == "1"

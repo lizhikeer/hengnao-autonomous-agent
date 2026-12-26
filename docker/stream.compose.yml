@@ -153,6 +153,7 @@ services:
       - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
       - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
       - ../src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
+      - ../src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
       - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
       - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
