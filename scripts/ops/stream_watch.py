@@ -556,7 +556,8 @@ def _review_while_waiting(done, started, directory, seed, records, attempt, *, q
                 db.execute(
                     """UPDATE investigations SET updated=?,result=json_set(result,'$.local_review',json(?))
                        WHERE case_id=? AND state='investigating' AND json_extract(result,'$.local_review') IS NULL
-                       AND ((json_extract(result,'$.phase')='running' AND json_extract(result,'$.attempts')=?)
+                       AND ((json_extract(result,'$.phase') IN ('running','receiving_late')
+                       AND json_extract(result,'$.attempts')=?)
                        OR (? AND json_extract(result,'$.phase')='ready' AND json_extract(result,'$.attempts')=0))""",
                     (time.time(), json.dumps(review, ensure_ascii=False), seed["case_id"], attempt, queued),
                 )
@@ -639,19 +640,23 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             _review_while_waiting, done, started, directory, seed, records, attempt, required=dns_check,
         )
     parallel_check = _local_workers.submit(_recheck_network, seed, query) if seed.get("network_support") else None
+    request = {k: v for k, v in seed.items() if k not in {"request_prompt", "network_support"}}
+    late = False
     try:
-        response = watch.post_to_hengnao({
-            k: v for k, v in seed.items() if k not in {"request_prompt", "network_support"}
-        }, config)
+        if can_defer and os.getenv("SECLOG_LATE_REVIEW") == "1" and request.get("run_mode") == "evaluation":
+            response, duration, late = stream_recheck.receive(request, config, directory, attempt, started)
+        else:
+            response = watch.post_to_hengnao(request, config)
+            duration = time.monotonic() - started
     finally:
         done.set()
-    elapsed = round(time.monotonic() - started, 3)
+    elapsed = round(duration, 3)
     if pending is not None and pending.done():
         local = pending.result()
     # 平台明确未受理才重试。服务超时、结论不确定和证据冲突不重复请求或自动处置。
     code = response.get("code")
     if (
-        can_defer and attempt < 3 and response.get("status") == "failed" and "result" not in response
+        can_defer and not late and attempt < 3 and response.get("status") == "failed" and "result" not in response
         and response.get("error") == "platform_rejected" and code in {-301, -303}
     ):
         return {
@@ -671,6 +676,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     known = [r["log_id"] for r in relevant]
     check = verify_triage(result, evidence_log_ids=known, case_id=case)
     gap = _evidence_gap(seed, result, known, check.ok) if response.get("status") == "sent" else None
+    context_ids = []
+    if late and not gap and response.get("status") == "sent":
+        host = stream_ingest.asset_registry().get(seed["asset_id"])
+        gap, context_ids = stream_recheck.late_scope(seed, result, relevant, host)
     in_scope = response.get("status") == "sent" and gap is None
     verification = stream_response.call_api(
         "verify_results", {"case_id": case, "results": result}
@@ -688,6 +697,16 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         "evidence_gap": gap,
         "out_of_scope_count": len(set(result.get("evidence_log_ids", [])) - set(known)),
     }
+    if late:
+        # 首查保留原超时，复核结果只单列展示。未登记的返回不落盘，不能用于修订或生成候选。
+        record["late_review"] = {
+            "case_id": case, "seconds": elapsed, "verified": verified, "status": "manual_only",
+            "error": gap or record["error"], "diagnosis": None,
+            "evidence_log_ids": [k for k in result["evidence_log_ids"] if k not in context_ids] if verified else [],
+            "context_ids": context_ids if verified else [],
+        }
+        record.update(error="TimeoutError", model_wait_seconds=watch.INVESTIGATION_TIMEOUT_SECONDS,
+                      result=None, registry_verified=False, disposition=early or {"status": "manual_only"})
     # 仅依赖服务端已验签且属于本次触发范围的事务。即使模型超时或未引用，也保留独立告警。
     trigger_ids = set(seed["evidence_log_ids"])
     breaches = {r["log_id"] for r in relevant if r["log_id"] in trigger_ids
@@ -744,7 +763,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             seed.get("patrol") and result["is_malicious"] is False and result["attack_type"] == "none"
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
-        conflict, record["stage_review"] = stream_evidence.review(result, evidence, patrol=clear, triggers=triggers)
+        direct = [r for r in evidence if r["log_id"] not in context_ids] if context_ids else evidence
+        conflict, record["stage_review"] = stream_evidence.review(result, direct, patrol=clear, triggers=triggers)
         # 只信任本次服务端回读。即使工作流仍返回校正前动作，也不进入执行、审批或正向案例流程。
         dns_policy = verification.get("dns_policy")
         if dns_policy:
@@ -770,6 +790,16 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         restriction = stream_response.restriction(result)
         if restriction:
             record["policy_restriction"] = restriction
+        if late:
+            # 迟到建议不再具有实时性。保留证据和策略核对结果，禁止申请、延长动作或送入学习队列。
+            record["late_review"].update(
+                diagnosis=None if conflict else result["attack_type"], error=conflict or restriction,
+                status="manual_only" if conflict or restriction else "verified",
+            )
+            write(folder / "late_evidence.json", evidence)
+            write(folder / "late_hengnao.json", result)
+            write(folder / "result.json", record)
+            return record
         if conflict:
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
@@ -841,6 +871,11 @@ def recover(directory):
             record = json.loads(result_file.read_text(encoding="utf-8"))
         else:
             record = {**progress, "case_id": case, "status": "needs_review", "error": "interrupted"}
+            if progress.get("phase") == "receiving_late":
+                record.update(error="TimeoutError", registry_verified=False,
+                              disposition=progress.get("early") or {"status": "manual_only"},
+                              late_review={"case_id": case, "status": "manual_only", "verified": False,
+                                           "error": "interrupted"})
             record.pop("phase", None)
             folder.mkdir(exist_ok=True)
             _restore_action(folder, record)

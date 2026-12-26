@@ -28,6 +28,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,8 @@ DEFAULT_INTERVAL = 10.0
 OPENAPI_TIMEOUT_SECONDS = 180
 # 现场出现过第 194 秒才送达校验的只读调查。只增加接收回执的等待时间，动作时效仍由执行器核验。
 INVESTIGATION_TIMEOUT_SECONDS = 240
+# 仅常驻巡检可在超时后继续接收原连接。迟到结论由巡检端单独核查，不能提交动作。
+LATE_RECEIVE_SECONDS = 90
 DEFAULT_ASSET_ID = "web-prod-01"
 DEFAULT_DEST_IP = "10.0.0.15"
 #: 规则命中里属于"高可疑"的攻击类型；扫描/注入/上传/外连等单条即触发告警。
@@ -505,7 +508,11 @@ def post_to_hengnao(
     *,
     opener: Callable[..., Any] = urllib.request.urlopen,
     stream: bool = False,
+    receive_late: bool = False,
 ) -> dict[str, Any]:
+    if receive_late and (stream or alert.get("run_mode") != "evaluation"
+                         or not re.fullmatch(r"INV-(?:STREAM-[a-f0-9]{18}|[a-f0-9]{16})", alert.get("case_id") or "")):
+        raise ValueError("仅允许在原始只读调查连接上接收迟到回执")
     if stream and alert.get("run_mode") != "evaluation":
         raise ValueError("流式复查仅允许只读模式")
     if os.getenv("SECLOG_SCOPE_DATABASE"):
@@ -546,6 +553,8 @@ def post_to_hengnao(
     try:
         # 画布多轮查证可超过一分钟，等待完整结果后再判断是否转待办。
         timeout = INVESTIGATION_TIMEOUT_SECONDS if alert.get("run_mode") == "evaluation" else OPENAPI_TIMEOUT_SECONDS
+        if receive_late:
+            timeout += LATE_RECEIVE_SECONDS
         with opener(request, timeout=timeout) as response:
             if stream and "text/event-stream" in response.headers.get("Content-Type", ""):
                 payload = _stream_results(response)

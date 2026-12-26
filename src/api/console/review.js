@@ -14,6 +14,8 @@ const labels = {
   shared_source:"共享入口，仅供调查",
   profile_only:"仅有画像偏离，待核查",new_source_ip:"新来源",outside_active_hours:"非常用时段",
   manual_only:"仅供复核",ready:"排队中",running:"恒脑调查中",cooldown:"等待重新提交",
+  receiving_late:"首查超时，仍在接收原回执",late_expired:"接收期限内未收到完整回执",
+  late_source_mismatch:"迟到回执的来源与本案不符",
   prechecking:"排队期间核验先行限速条件",
   effect_missing_pair:"同一接口缺少限速期间或解除后的目标与对照重访",
   effect_order_mismatch:"拒绝响应缺少本次处置单号或属于其他处置",
@@ -164,6 +166,13 @@ function description(r) {
     ["恒脑调用次数",r.model_attempts],["平台返回码",r.platform_code],["计划重试",date(r.retry_at)],
     ["平台失败原因",label(r.platform_category)],["平台 HTTP 状态",r.http_status],
     ["本次恒脑等待",r.model_wait_seconds!=null?r.model_wait_seconds+" 秒":""],
+    ["原请求超时后复核",r.late_review?[
+      r.late_review.seconds!=null?"总等待 "+r.late_review.seconds+" 秒":"",
+      label(r.late_review.status),label(r.late_review.diagnosis),label(r.late_review.error),
+      "仅供查阅，不新增处置或案例"
+    ].filter(Boolean).join(" · "):""],
+    ["迟到引用",r.late_review?.evidence_log_ids?.join("、")],
+    ["仅供对照",r.late_review?.context_ids?.join("、")],
     ["本地取证就绪",r.local_ready_seconds!=null?(r.local_before_dispatch?"入队后 ":"请求后 ")+r.local_ready_seconds+" 秒":""],
     ["本地研判",label(r.local_diagnosis)],["本地证据核验",check(r.local_verified)],
     ["本地复核建议",label(r.local_recommendation)],["待核实依据",label(r.local_evidence_gap)],

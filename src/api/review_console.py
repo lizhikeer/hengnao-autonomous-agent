@@ -153,6 +153,7 @@ def investigations(*, stream=False):
             local_verified=local.get("verified"), local_diagnosis=local.get("diagnosis"),
             local_before_dispatch=local.get("before_dispatch", False),
             timeout_review=rechecks.get(item["case_id"]),
+            late_review=result.get("late_review") if stream else None,
             local_evidence_gap=local.get("evidence_gap"), local_recommendation=local.get("recommendation"),
             local_evidence=local.get("evidence_log_ids", []),
             local_cards=[item["card_id"] for item in local.get("cards", [])],

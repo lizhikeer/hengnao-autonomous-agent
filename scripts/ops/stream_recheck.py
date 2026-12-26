@@ -6,6 +6,7 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import timedelta
 from ipaddress import ip_address
 from uuid import uuid4
@@ -15,6 +16,70 @@ from scripts.ops import realtime_watch_trigger as watch
 from scripts.ops import stream_evidence, stream_response
 from src.ai_engine.behavior_rules import parse_ts
 from src.ai_engine.verify import verify_triage
+
+# 与常驻调查的两个名额一一对应。等待原连接期间仍占用原名额，不额外并发提交。
+_receivers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="patrol-receive")
+
+
+def receive(request, config, directory, attempt, started):
+    """240 秒时在工作台登记超时。仅原连接可继续接收，返回实际耗时和是否迟到。"""
+    deadline = started + watch.INVESTIGATION_TIMEOUT_SECONDS
+    end = deadline + watch.LATE_RECEIVE_SECONDS
+
+    def send():
+        if time.monotonic() >= deadline:
+            return {"status": "failed", "error": "TimeoutError"}, time.monotonic()
+        response = watch.post_to_hengnao(request, config, receive_late=True)
+        return response, time.monotonic()
+
+    future = _receivers.submit(send)
+    if not wait([future], timeout=max(0, deadline - time.monotonic())).done:
+        with queue.connect(directory) as db:
+            db.execute(
+                """UPDATE investigations SET updated=?,result=json_set(result,
+                    '$.phase','receiving_late','$.error','TimeoutError','$.model_wait_seconds',?)
+                   WHERE case_id=? AND state='investigating' AND json_extract(result,'$.phase')='running'
+                    AND json_extract(result,'$.attempts')=?""",
+                (time.time(), watch.INVESTIGATION_TIMEOUT_SECONDS, request["case_id"], attempt),
+            )
+        # HTTP 库的读超时按单次读取计时，另用单调时钟限制整次等待，避免零星数据拖住队列。
+        if not wait([future], timeout=max(0, end - time.monotonic())).done:
+            future.cancel()
+            return {"status": "failed", "error": "late_expired"}, end - started, True
+    try:
+        reply, finished = future.result()
+    except Exception as exc:  # noqa: BLE001 - 在原请求上记录异常类型，不能重新提交
+        reply, finished = {"status": "failed", "error": type(exc).__name__}, time.monotonic()
+    if finished > end:
+        reply = {"status": "failed", "error": "late_expired"}
+    return reply, finished - started, finished >= deadline
+
+
+def late_scope(seed, result, rows, host):
+    """只允许同案已登记的业务主机对照记录。对照不参与主体归属、诊断或处置。"""
+    cited = set(result["evidence_log_ids"])
+    triggers = set(seed["evidence_log_ids"])
+    source = seed["src_ip"]
+    context = []
+    peer = False
+    for row in rows:
+        if row["log_id"] not in cited:
+            continue
+        if row["asset_id"] != seed["asset_id"]:
+            return "asset_mismatch", []
+        if seed.get("dest_ip") and row.get("dest_ip") != seed["dest_ip"]:
+            return "late_source_mismatch", []
+        if row.get("src_ip") != source:
+            if (seed.get("subject_only") or seed.get("patrol") or row["log_id"] in triggers or not host
+                    or host not in (row.get("src_ip"), row.get("dest_ip"))
+                    or (row.get("payload_summary") or "").startswith('{"object_audit_v1":')):
+                return "late_source_mismatch", []
+            context.append(row["log_id"])
+        elif row.get("dest_ip") == result["attacker_ip"] and row["log_source"] in {"zeek_conn", "zeek_http"}:
+            peer = True
+    if result["attacker_ip"] != source and not (peer and result["attack_type"].split("_After_")[0] == "C2_Exfiltration"):
+        return "late_source_mismatch", []
+    return None, sorted(context)
 
 
 def prepare(original, rows):
@@ -121,6 +186,7 @@ def _pending(db, now):
         """SELECT case_id,result FROM investigations AS i
            WHERE state='needs_review' AND updated BETWEEN ? AND ? AND action_id IS NULL
            AND json_extract(result,'$.registry_verified')=0
+           AND coalesce(json_extract(result,'$.late_review.verified'),0)=0
            AND json_extract(result,'$.disposition.status')='manual_only'
            AND json_extract(result,'$.approval_id') IS NULL AND json_extract(result,'$.action') IS NULL
            AND (json_extract(result,'$.platform_code')=-504 OR json_extract(result,'$.error')='TimeoutError'
