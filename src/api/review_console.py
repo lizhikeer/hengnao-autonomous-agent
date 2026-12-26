@@ -166,6 +166,7 @@ def investigations(*, stream=False):
             phase=result.get("phase"), platform_code=result.get("platform_code"),
             merged_into=result.get("merged_into") if stream else None,
             platform_category=result.get("platform_category"), http_status=result.get("http_status"),
+            transport=result.get("transport") if stream else None,
             model_attempts=result.get("attempts"), retry_at=result.get("retry_at"),
             model_wait_seconds=result.get("model_wait_seconds"), local_ready_seconds=local.get("prepared_seconds"),
             review_status=result.get("review_status") if stream else None,

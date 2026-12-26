@@ -11,9 +11,9 @@ from datetime import timedelta
 from ipaddress import ip_address
 from uuid import uuid4
 
+from scripts.ops import hengnao_transport, stream_evidence, stream_response
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
-from scripts.ops import stream_evidence, stream_response
 from src.ai_engine.behavior_rules import parse_ts
 from src.ai_engine.verify import verify_triage
 
@@ -25,11 +25,13 @@ def receive(request, config, directory, attempt, started):
     """240 秒时在工作台登记超时。仅原连接可继续接收，返回实际耗时和是否迟到。"""
     deadline = started + watch.INVESTIGATION_TIMEOUT_SECONDS
     end = deadline + watch.LATE_RECEIVE_SECONDS
+    timing = hengnao_transport.TransferTiming()
 
     def send():
         if time.monotonic() >= deadline:
             return {"status": "failed", "error": "TimeoutError"}, time.monotonic()
-        response = watch.post_to_hengnao(request, config, receive_late=True, send_by=deadline)
+        with timing.measure():
+            response = watch.post_to_hengnao(request, config, receive_late=True, send_by=deadline)
         return response, time.monotonic()
 
     future = _receivers.submit(send)
@@ -37,21 +39,23 @@ def receive(request, config, directory, attempt, started):
         with queue.connect(directory) as db:
             db.execute(
                 """UPDATE investigations SET updated=?,result=json_set(result,
-                    '$.phase','receiving_late','$.error','TimeoutError','$.model_wait_seconds',?)
+                    '$.phase','receiving_late','$.error','TimeoutError','$.model_wait_seconds',?,'$.transport',json(?))
                    WHERE case_id=? AND state='investigating' AND json_extract(result,'$.phase')='running'
                     AND json_extract(result,'$.attempts')=?""",
-                (time.time(), watch.INVESTIGATION_TIMEOUT_SECONDS, request["case_id"], attempt),
+                (time.time(), watch.INVESTIGATION_TIMEOUT_SECONDS, json.dumps(timing.report()), request["case_id"], attempt),
             )
         # HTTP 库的读超时按单次读取计时，另用单调时钟限制整次等待，避免零星数据拖住队列。
         if not wait([future], timeout=max(0, end - time.monotonic())).done:
             future.cancel()
-            return {"status": "failed", "error": "late_expired"}, end - started, True
+            return {"status": "failed", "error": "late_expired", "transport": timing.report()}, end - started, True
     try:
         reply, finished = future.result()
     except Exception as exc:  # noqa: BLE001 - 在原请求上记录异常类型，不能重新提交
         reply, finished = {"status": "failed", "error": type(exc).__name__}, time.monotonic()
     if finished > end:
         reply = {"status": "failed", "error": "late_expired"}
+    if details := timing.report():
+        reply = {**reply, "transport": details}
     return reply, finished - started, finished >= deadline
 
 

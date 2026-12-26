@@ -30,7 +30,9 @@ def isolated(monkeypatch):
 def test_dripping_connections_leave_both_slots_for_new_calls(mode):
     result = probe.run(mode)
     assert all(row["late"] and row["status"] == "failed" for row in result["slow"])
+    assert all(row["transport"]["phase"] == mode for row in result["slow"])
     assert result["next"]["status"] == "sent" and not result["next"]["late"]
+    assert result["next"]["transport"]["phase"] == "complete"
     assert result["server_received"] == [1, 2, 3] and result["closed_before_cleanup"] == [1, 2]
 
 
@@ -57,6 +59,50 @@ def test_expired_first_call_cannot_start_during_grace(monkeypatch):
     monkeypatch.setattr(transport, "receive", lambda *a, **kw: pytest.fail("首查截止后不得新建连接"))
     actual = watch.post_to_hengnao(REQUEST, CONFIG, receive_late=True, send_by=time.monotonic() - 1)
     assert actual == {"status": "failed", "error": "TimeoutError"}
+
+
+def test_dns_budget_expires_without_grace_or_sending(monkeypatch, tmp_path):
+    resolving, release = threading.Event(), threading.Event()
+    calls = []
+
+    def stuck(*args):
+        resolving.set()
+        calls.append(1)
+        release.wait(5)
+        raise socket.gaierror("private marker")
+
+    monkeypatch.setattr(socket, "getaddrinfo", stuck)
+    monkeypatch.setattr(transport, "CONNECT_SECONDS", .5)
+    monkeypatch.setattr(watch, "INVESTIGATION_TIMEOUT_SECONDS", 3)
+    monkeypatch.setattr(watch, "LATE_RECEIVE_SECONDS", 2)
+    try:
+        answer, seconds, late = probe.stream_recheck.receive(REQUEST, CONFIG, tmp_path, 1, time.monotonic())
+        assert resolving.is_set() and calls == [1]
+        assert not late and seconds < 2 and answer["error"] == "TimeoutError"
+        assert answer["transport"]["phase"] == "connect"
+        assert set(answer["transport"]) == {"phase", "connect"}
+        assert "private" not in str(answer) and "fixture.invalid" not in str(answer)
+    finally:
+        release.set()
+
+
+def test_response_keeps_full_deadline_after_body_started(monkeypatch, tmp_path):
+    received = []
+
+    async def slow(request):
+        received.append(request.method)
+        await asyncio.sleep(0.75)
+        return httpx.Response(200, content=probe._payload(REQUEST["case_id"]))
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(slow)))
+    monkeypatch.setattr(transport, "CONNECT_SECONDS", .5)
+    monkeypatch.setattr(watch, "INVESTIGATION_TIMEOUT_SECONDS", 3)
+    answer, seconds, late = probe.stream_recheck.receive(REQUEST, CONFIG, tmp_path, 1, time.monotonic())
+    timing = answer["transport"]
+    assert not late and received == ["POST"] and answer["status"] == "sent"
+    assert timing["phase"] == "complete" and timing["headers"] >= 0.7
+    assert set(timing) == {"phase", "connect", "send", "headers", "body"}
+    assert sum(timing[key] for key in timing if key != "phase") <= seconds + .005
 
 
 class Chunks(httpx.AsyncByteStream):

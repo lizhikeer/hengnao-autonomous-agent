@@ -200,6 +200,11 @@ function description(r) {
     ["恒脑调用次数",r.model_attempts],["平台返回码",r.platform_code],["计划重试",date(r.retry_at)],
     ["平台失败原因",label(r.platform_category)],["平台 HTTP 状态",r.http_status],
     ["本次恒脑等待",r.model_wait_seconds!=null?r.model_wait_seconds+" 秒":""],
+    ["恒脑连接耗时",r.transport ? [
+      ["connect","建立连接"],["send","发送正文"],["headers","等待响应头"],["body","接收正文"]
+    ].filter(([key])=>Number.isFinite(r.transport[key])).map(([key,name])=>
+      name+" "+r.transport[key]+" 秒"+(r.transport.phase===key?"（未完成）":"")
+    ).join(" · ") : ""],
     ["本地取证状态",reviewStatus(r,"local")],["跨采集点回读状态",reviewStatus(r,"network")],
     ["原请求超时后复核",r.late_review?[
       r.late_review.seconds!=null?"总等待 "+r.late_review.seconds+" 秒":"",

@@ -1,0 +1,439 @@
+{
+  "date": "2026-12-26",
+  "baseline": "f5b25448e3ba9da7fcb69630e2acc8c63a231a95",
+  "read_only": {
+    "model": "Hengnao",
+    "input": "ClickHouse frozen replay",
+    "executions": 0,
+    "memory_writes": 0,
+    "initial": [
+      {
+        "scene": "CHAIN-CASE-01",
+        "model_seconds": 83.12,
+        "transport": {"connect": 0.154, "send": 0.001, "headers": 82.957, "body": 0.002, "phase": "complete"},
+        "local_seconds": 3.589,
+        "verified": true,
+        "reported": "SQL_Injection_After_Brute_Force_After_Scan",
+        "reviewed": "SQL_Injection_After_Brute_Force_After_Scan",
+        "review_issue": null,
+        "cited": 17,
+        "triggers": 17,
+        "mcp_calls": 8,
+        "mcp_ms": 315.99,
+        "mcp_errors": 0,
+        "after_last_mcp_seconds": 65.904
+      },
+      {
+        "scene": "CHAIN-CASE-06",
+        "model_seconds": 37.965,
+        "transport": {"connect": 0.151, "send": 0, "headers": 37.805, "body": 0.002, "phase": "complete"},
+        "local_seconds": 3.604,
+        "verified": true,
+        "reported": "Brute_Force",
+        "reviewed": "Brute_Force",
+        "review_issue": null,
+        "cited": 7,
+        "triggers": 7,
+        "mcp_calls": 5,
+        "mcp_ms": 322.57,
+        "mcp_errors": 0,
+        "after_last_mcp_seconds": 21.577
+      },
+      {
+        "scene": "CHAIN-CASE-10",
+        "model_seconds": 40.665,
+        "transport": {"connect": 0.087, "send": 0, "headers": 40.573, "body": 0, "phase": "complete"},
+        "local_seconds": 3.322,
+        "verified": true,
+        "reported": "insufficient_evidence",
+        "reviewed": "insufficient_evidence",
+        "review_issue": null,
+        "cited": 11,
+        "triggers": 11,
+        "mcp_calls": 8,
+        "mcp_ms": 283.65,
+        "mcp_errors": 0,
+        "after_last_mcp_seconds": 20.794
+      },
+      {
+        "scene": "CHAIN-CASE-15",
+        "model_seconds": 43.565,
+        "transport": {"connect": 0.06, "send": 0, "headers": 43.501, "body": 0.002, "phase": "complete"},
+        "local_seconds": 0.288,
+        "verified": true,
+        "reported": "insufficient_evidence",
+        "reviewed": "C2_Exfiltration",
+        "review_issue": "dns_risk_review",
+        "cited": 13,
+        "triggers": 13,
+        "mcp_calls": 6,
+        "mcp_ms": 276.88,
+        "mcp_errors": 0,
+        "after_last_mcp_seconds": 29.786
+      },
+      {
+        "scene": "CHAIN-CASE-18",
+        "model_seconds": 49.329,
+        "transport": {"connect": 0.081, "send": 0, "headers": 49.242, "body": 0.002, "phase": "complete"},
+        "local_seconds": 3.363,
+        "verified": true,
+        "reported": "none",
+        "reviewed": "none",
+        "review_issue": null,
+        "cited": 1,
+        "triggers": 1,
+        "mcp_calls": 8,
+        "mcp_ms": 373.59,
+        "mcp_errors": 0,
+        "after_last_mcp_seconds": 18.414
+      },
+      {
+        "scene": "CHAIN-CASE-21",
+        "model_seconds": 70.687,
+        "transport": {"connect": 0.096, "send": 0.001, "headers": 70.584, "body": 0.002, "phase": "complete"},
+        "local_seconds": 3.713,
+        "verified": true,
+        "reported": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "reviewed": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "review_issue": null,
+        "cited": 6,
+        "triggers": 6,
+        "mcp_calls": 8,
+        "mcp_ms": 364.48,
+        "mcp_errors": 1,
+        "after_last_mcp_seconds": 53.561
+      },
+      {
+        "scene": "CHAIN-CASE-23",
+        "model_seconds": 34.983,
+        "transport": {"connect": 0.103, "send": 0, "headers": 34.874, "body": 0.002, "phase": "complete"},
+        "local_seconds": 3.337,
+        "verified": true,
+        "reported": "Path_Traversal_Privilege",
+        "reviewed": "insufficient_evidence",
+        "review_issue": "object_permission_unknown",
+        "cited": 9,
+        "triggers": 9,
+        "mcp_calls": 7,
+        "mcp_ms": 325.01,
+        "mcp_errors": 1,
+        "after_last_mcp_seconds": 11.284
+      },
+      {
+        "scene": "CHAIN-CASE-26",
+        "model_seconds": 48.039,
+        "transport": {"connect": 0.099, "send": 0.001, "headers": 47.936, "body": 0, "phase": "complete"},
+        "local_seconds": 3.338,
+        "verified": true,
+        "reported": "insufficient_evidence",
+        "reviewed": "insufficient_evidence",
+        "review_issue": null,
+        "cited": 6,
+        "triggers": 6,
+        "mcp_calls": 8,
+        "mcp_ms": 265.38,
+        "mcp_errors": 1,
+        "after_last_mcp_seconds": 27.398
+      }
+    ],
+    "queued": [
+      {
+        "scene": "CHAIN-CASE-01",
+        "lead": "response_only",
+        "launched": 82.239,
+        "local": {"ready_seconds": 3.913, "verified": true, "errors": 0, "diagnosis": "SQL_Injection_After_Brute_Force_After_Scan", "checks": 1},
+        "model_seconds": 52.143,
+        "transport": {"connect": 0.089, "send": 0, "headers": 52.049, "body": 0.002, "phase": "complete"},
+        "verified": true,
+        "diagnosis": "SQL_Injection_After_Brute_Force_After_Scan",
+        "model": "SQL_Injection_After_Brute_Force_After_Scan",
+        "error": null,
+        "recommended_action": "block_ip",
+        "reference_count": 17,
+        "cited": 17,
+        "mcp": {"calls": 8, "ms": 319.11, "errors": 0, "issues": [], "after_last_seconds": 39.86}
+      },
+      {
+        "scene": "CHAIN-CASE-06",
+        "lead": "login_after_failures",
+        "launched": 0.084,
+        "local": {"ready_seconds": 3.525, "verified": true, "errors": 0, "diagnosis": "Brute_Force", "checks": 1},
+        "model_seconds": 33.941,
+        "transport": {"connect": 0.119, "send": 0, "headers": 33.807, "body": 0.001, "phase": "complete"},
+        "verified": true,
+        "diagnosis": "Brute_Force",
+        "model": "Brute_Force",
+        "error": null,
+        "recommended_action": "block_ip_short_term",
+        "reference_count": 7,
+        "cited": 7,
+        "mcp": {"calls": 5, "ms": 320.19, "errors": 0, "issues": [], "after_last_seconds": 23.508}
+      },
+      {
+        "scene": "CHAIN-CASE-15",
+        "lead": "periodic_dns",
+        "launched": 34.07,
+        "local": {"ready_seconds": 0.553, "verified": true, "errors": 0, "diagnosis": "C2_Exfiltration", "checks": 1},
+        "model_seconds": 27.272,
+        "transport": {"connect": 0.131, "send": 0, "headers": 27.139, "body": 0.001, "phase": "complete"},
+        "verified": true,
+        "diagnosis": "C2_Exfiltration",
+        "model": "insufficient_evidence",
+        "error": "dns_risk_review",
+        "recommended_action": "none",
+        "reference_count": 13,
+        "cited": 13,
+        "mcp": {"calls": 5, "ms": 308.32, "errors": 0, "issues": [], "after_last_seconds": 18.565}
+      },
+      {
+        "scene": "CHAIN-CASE-21",
+        "lead": "same_file_accessed",
+        "launched": 0.076,
+        "local": {"ready_seconds": 3.846, "verified": true, "errors": 0, "diagnosis": "Malicious_Upload_After_SQL_Injection_After_Brute_Force", "checks": 1},
+        "model_seconds": 82.126,
+        "transport": {"connect": 0.125, "send": 0, "headers": 81.979, "body": 0.001, "phase": "complete"},
+        "verified": true,
+        "diagnosis": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "model": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "error": null,
+        "recommended_action": "block_ip",
+        "reference_count": 6,
+        "cited": 6,
+        "mcp": {"calls": 4, "ms": 230.41, "errors": 0, "issues": [], "after_last_seconds": 67.581}
+      },
+      {
+        "scene": "CHAIN-CASE-23",
+        "lead": "object_followup",
+        "launched": 61.392,
+        "local": {"ready_seconds": 0.567, "verified": true, "errors": 0, "diagnosis": "insufficient_evidence", "checks": 1},
+        "model_seconds": 25.82,
+        "transport": {"connect": 0.126, "send": 0, "headers": 25.686, "body": 0.003, "phase": "complete"},
+        "verified": true,
+        "diagnosis": "insufficient_evidence",
+        "model": "Path_Traversal_Privilege",
+        "error": "object_permission_unknown",
+        "recommended_action": "none",
+        "reference_count": 9,
+        "cited": 9,
+        "mcp": {"calls": 5, "ms": 347.26, "errors": 0, "issues": [], "after_last_seconds": 15.577}
+      },
+      {
+        "scene": "CHAIN-CASE-24",
+        "lead": "response_only",
+        "launched": 87.281,
+        "local": {"ready_seconds": 4.253, "verified": true, "errors": 0, "diagnosis": "Path_Traversal_Privilege", "checks": 1},
+        "model_seconds": 29.787,
+        "transport": {"connect": 0.093, "send": 0, "headers": 29.686, "body": 0.002, "phase": "complete"},
+        "verified": true,
+        "diagnosis": "Path_Traversal_Privilege",
+        "model": "Path_Traversal_Privilege_After_Scan",
+        "error": "unverified_chain",
+        "recommended_action": "block_ip_short_term",
+        "reference_count": 6,
+        "cited": 6,
+        "mcp": {"calls": 5, "ms": 285.32, "errors": 0, "issues": [], "after_last_seconds": 20.411}
+      },
+      {
+        "scene": "CHAIN-CASE-26",
+        "lead": "activity",
+        "launched": 117.115,
+        "local": {"ready_seconds": 4.267, "verified": true, "errors": 0, "diagnosis": "insufficient_evidence", "checks": 1},
+        "model_seconds": 39.339,
+        "transport": {"connect": 0.069, "send": 0, "headers": 39.265, "body": 0.002, "phase": "complete"},
+        "verified": true,
+        "diagnosis": "insufficient_evidence",
+        "model": "insufficient_evidence",
+        "error": null,
+        "recommended_action": "none",
+        "reference_count": 6,
+        "cited": 6,
+        "mcp": {"calls": 8, "ms": 289.58, "errors": 0, "issues": [], "after_last_seconds": 21.151}
+      }
+    ],
+    "observed_422": {
+      "initial": {
+        "get_context": [21],
+        "query_logs": [23, 26]
+      },
+      "queued": {
+        "get_context": [],
+        "query_logs": []
+      }
+    },
+    "time_origin": "All queued cases start together. Launch and local completion relative to batch start. Transport measured from client start. MCP handler times exclude network and platform work."
+  },
+  "offline": {
+    "backlog": {
+      "cases": 10,
+      "model_slots_held": 2,
+      "fixture_local_seconds": 0.15,
+      "prior": [
+        {"seconds": 30.167, "model_calls": 2, "checks": 10, "unique_checks": 10, "visible": 10, "concurrency": 2},
+        {"seconds": 30.185, "model_calls": 2, "checks": 10, "unique_checks": 10, "visible": 10, "concurrency": 2},
+        {"seconds": 30.19, "model_calls": 2, "checks": 10, "unique_checks": 10, "visible": 10, "concurrency": 2}
+      ],
+      "updated": [
+        {"seconds": 5.459, "model_calls": 2, "checks": 10, "unique_checks": 10, "visible": 10, "concurrency": 2},
+        {"seconds": 5.464, "model_calls": 2, "checks": 10, "unique_checks": 10, "visible": 10, "concurrency": 2},
+        {"seconds": 5.461, "model_calls": 2, "checks": 10, "unique_checks": 10, "visible": 10, "concurrency": 2}
+      ]
+    },
+    "dns": {
+      "connection_seconds": 10,
+      "isolated_dns_stall": {
+        "dns_started": 2,
+        "received": 1,
+        "requests": [
+          {
+            "launched": 0,
+            "elapsed": 10.001,
+            "late": false,
+            "status": "failed",
+            "error": "TimeoutError",
+            "phase": "connect",
+            "timing": {"connect": 10, "phase": "connect"}
+          },
+          {
+            "launched": 0,
+            "elapsed": 10.001,
+            "late": false,
+            "status": "failed",
+            "error": "TimeoutError",
+            "phase": "connect",
+            "timing": {"connect": 10.001, "phase": "connect"}
+          },
+          {
+            "launched": 10.001,
+            "elapsed": 0.037,
+            "late": false,
+            "status": "sent",
+            "error": null,
+            "phase": "complete",
+            "timing": {"connect": 0.033, "send": 0, "headers": 0.002, "body": 0.001, "phase": "complete"}
+          }
+        ]
+      },
+      "short_deadline_pair": {
+        "first_seconds": 2.4,
+        "grace_seconds": 0.9,
+        "original": {
+          "dns_started": 2,
+          "received": 1,
+          "requests": [
+            {"launched": 0, "elapsed": 2.425, "late": true, "status": "failed", "error": "TimeoutError", "phase": null},
+            {"launched": 0, "elapsed": 2.404, "late": true, "status": "failed", "error": "TimeoutError", "phase": null},
+            {"launched": 2.404, "elapsed": 0.019, "late": false, "status": "sent", "error": null, "phase": null}
+          ]
+        },
+        "connection_seconds": 0.6,
+        "updated": {
+          "dns_started": 2,
+          "received": 1,
+          "requests": [
+            {
+              "launched": 0.002,
+              "elapsed": 0.604,
+              "late": false,
+              "status": "failed",
+              "error": "TimeoutError",
+              "phase": "connect",
+              "timing": {"connect": 0.6, "phase": "connect"}
+            },
+            {
+              "launched": 0.003,
+              "elapsed": 0.607,
+              "late": false,
+              "status": "failed",
+              "error": "TimeoutError",
+              "phase": "connect",
+              "timing": {"connect": 0.603, "phase": "connect"}
+            },
+            {
+              "launched": 0.607,
+              "elapsed": 0.05,
+              "late": false,
+              "status": "sent",
+              "error": null,
+              "phase": "complete",
+              "timing": {"connect": 0.047, "send": 0, "headers": 0.001, "body": 0.001, "phase": "complete"}
+            }
+          ]
+        }
+      }
+    },
+    "stalled_responses": [
+      {
+        "mode": "body",
+        "slow": [
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "transport": {"connect": 0.069, "send": 0.001, "headers": 0.001, "body": 0.93, "phase": "body"},
+            "elapsed": 1
+          },
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "transport": {"connect": 0.069, "send": 0, "headers": 0.001, "body": 0.929, "phase": "body"},
+            "elapsed": 1
+          }
+        ],
+        "next": {
+          "status": "sent",
+          "error": null,
+          "late": false,
+          "transport": {"connect": 0.011, "send": 0, "headers": 0, "body": 0, "phase": "complete"},
+          "elapsed": 0.013
+        },
+        "server_received": [1, 2, 3],
+        "closed_before_cleanup": [1, 2]
+      },
+      {
+        "mode": "headers",
+        "slow": [
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "transport": {"connect": 0.02, "send": 0, "headers": 0.98, "phase": "headers"},
+            "elapsed": 1
+          },
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "transport": {"connect": 0.02, "send": 0, "headers": 0.981, "phase": "headers"},
+            "elapsed": 1.002
+          }
+        ],
+        "next": {
+          "status": "sent",
+          "error": null,
+          "late": false,
+          "transport": {"connect": 0.042, "send": 0.001, "headers": 0.001, "body": 0.001, "phase": "complete"},
+          "elapsed": 0.046
+        },
+        "server_received": [1, 2, 3],
+        "closed_before_cleanup": [1, 2]
+      }
+    ],
+    "late_receipt": {
+      "model": "isolated_http_fixture",
+      "primary_seconds": 240,
+      "delay_seconds": 286,
+      "actual_seconds": 286.098,
+      "evidence": 5,
+      "verified": true,
+      "retained_error": "TimeoutError",
+      "phase": "receiving_late",
+      "requests": 1,
+      "actions": 0,
+      "candidates": 0,
+      "rechecks": 0,
+      "at_timeout": {"connect": 0.082, "send": 0, "headers": 239.915, "phase": "headers"},
+      "on_receipt": {"connect": 0.082, "send": 0, "headers": 286.009, "body": 0.002, "phase": "complete"}
+    }
+  }
+}

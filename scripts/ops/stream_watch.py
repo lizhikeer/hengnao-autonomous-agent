@@ -41,6 +41,8 @@ MEMORY_UNAVAILABLE = object()
 LOCAL_REVIEW_DELAY = 3
 REVIEW_WAIT_SECONDS = 2
 DNS_REVIEW_WAIT = REVIEW_WAIT_SECONDS
+# 补派只读核查前需要重新读取采集窗口。积压期间最多每秒为此额外唤醒一次。
+REVIEW_REFILL_SECONDS = 1
 # 常规本地取证可能等待模型首答，认证记录回读不与它争用同一批线程。
 _local_workers = review_wait.ReviewPool("local-review", queued=2)
 _network_workers = review_wait.ReviewPool("network-review")
@@ -695,7 +697,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             "phase": "cooldown", "input": seed, "attempts": attempt, "platform_code": code, "lead": lead,
             "retry_at": time.time() + 30 * 2 ** (attempt - 1),
             "early": early, "local_review": local,
-            "model_wait_seconds": elapsed,
+            "model_wait_seconds": elapsed, "transport": response.get("transport"),
         }
     result = response.get("result", {})
     start, end = (datetime.fromisoformat(seed[key]) for key in ("time_start", "time_end"))
@@ -722,7 +724,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         "link_signals": stream_evidence.link_signals(seed, triggers, stream_ingest.asset_registry()),
         "attempts": attempt, "platform_code": code,
         "platform_category": response.get("category"), "http_status": response.get("http_status"),
-        "model_wait_seconds": elapsed,
+        "model_wait_seconds": elapsed, "transport": response.get("transport"),
         "result": result if verified else None, "registry_verified": verified,
         "supplemental_ids": [r["log_id"] for r in supplemental] if verified else [],
         "error": None if verified else response.get("error", "unregistered" if in_scope else "invalid_evidence"),
@@ -963,6 +965,8 @@ class Scheduler:
         self.workers = workers
         self.running = {}
         self.queued_reviews = {}
+        self.local_waiting = False
+        self.refill_after = 0.0
         self.guards = {}
         self.guard_waiting = False
         self.awaiting_logs = False
@@ -995,10 +999,18 @@ class Scheduler:
             del self.guards[case]
 
     def wait_for_poll(self, directory, interval=10):
-        """有空位且存在可派发的积压任务时提前唤醒。无积压时维持原采集频率。"""
+        """模型、先行保护和只读核查分别释放名额。只有对应任务积压时才提前唤醒。"""
         until = time.monotonic() + (min(interval, 2) if self.awaiting_logs else interval)
         while (remaining := until - time.monotonic()) > 0:
             tasks = [*self.running.values(), *(future for future, _ in self.guards.values())]
+            if self.local_waiting:
+                checks = [future for future in self.queued_reviews.values() if not future.done()]
+                if len(checks) >= 2:
+                    tasks.extend(checks)
+                else:
+                    remaining = min(remaining, self.refill_after - time.monotonic())
+                    if remaining <= 0:
+                        return
             if self.effect is not None:
                 tasks.append(self.effect)
             if not tasks:
@@ -1025,6 +1037,8 @@ class Scheduler:
         self._collect_guards(directory)
         self.guard_waiting = False
         self.awaiting_logs = stream_investigation.awaiting_login_logs(rows)
+        self.local_waiting = False
+        self.refill_after = time.monotonic() + REVIEW_REFILL_SECONDS
         jobs = sorted(queue.active(directory), key=investigation_order.queue_order)
         active = {job["case_id"] for job in jobs}
         for case in self.queued_reviews.keys() - active:
@@ -1074,6 +1088,7 @@ class Scheduler:
                         self.guards[case] = (_guard_worker.submit(_guard_while_queued, directory, job, records), state)
                     continue
                 if sum(not f.done() for f in self.queued_reviews.values()) >= 2:
+                    self.local_waiting = True
                     continue
                 started = time.monotonic() - max(0, time.time() - job["started"])
                 task = _local_workers.submit_check(

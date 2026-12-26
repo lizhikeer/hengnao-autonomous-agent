@@ -144,6 +144,52 @@ def test_wait_keeps_poll_interval_when_only_cooldown_remains(tmp_path, monkeypat
     assert not scheduler.running and len(queue.active(tmp_path)) == 1
 
 
+def test_queued_checks_refill_while_models_are_busy(tmp_path, monkeypatch):
+    jobs = [stage(tmp_path, i) for i in range(1, 7)]
+    scheduler = watch.Scheduler(None)
+    scheduler.running = {"slow1": Future(), "slow2": Future()}
+    waiting = []
+
+    def submit(fn, done, started, directory, seed, records, attempt, **options):
+        assert options["queued"] and fn is watch._review_while_waiting
+        task = Future()
+        waiting.append((seed["case_id"], task))
+        return task
+
+    monkeypatch.setattr(watch._local_workers, "submit_check", submit)
+    monkeypatch.setattr(watch, "REVIEW_REFILL_SECONDS", .05)
+    rows = [row for _, row in jobs]
+    for batch in range(3):
+        scheduler.dispatch(tmp_path, rows, {}, None)
+        assert len(waiting) == (batch + 1) * 2
+        assert scheduler.local_waiting == (batch < 2)
+        for _, check in waiting[-2:]:
+            check.set_result({"verified": True})
+        if batch < 2:
+            start = time.monotonic()
+            scheduler.wait_for_poll(tmp_path, interval=1.5)
+            assert time.monotonic() - start < 1
+    assert not any(f.done() for f in scheduler.running.values())
+    assert len({case for case, _ in waiting}) == len(jobs)
+    assert all(json.loads(j["result"])["attempts"] == 0 for j in queue.active(tmp_path))
+
+
+def test_local_wakeup_does_not_delay_a_free_model_slot(tmp_path):
+    jobs = [stage(tmp_path, i) for i in range(4)]
+    scheduler = watch.Scheduler(None)
+    first = jobs[0][0]
+    done = Future()
+    done.set_result({"case_id": first["case_id"], "status": "needs_review"})
+    scheduler.running = {first["case_id"]: done, "slow": Future()}
+    scheduler.queued_reviews = {job["case_id"]: Future() for job, _ in jobs[1:3]}
+    scheduler.local_waiting = True
+    scheduler.refill_after = time.monotonic() + 30
+    start = time.monotonic()
+    scheduler.wait_for_poll(tmp_path, interval=1.5)
+    assert time.monotonic() - start < 1 and first["case_id"] not in scheduler.running
+    assert not any(t.done() for t in scheduler.queued_reviews.values())
+
+
 def test_full_network_pool_cannot_promote_verified_model_result(tmp_path, monkeypatch):
     seed, row = group(11)
     seed["network_support"] = link(seed)

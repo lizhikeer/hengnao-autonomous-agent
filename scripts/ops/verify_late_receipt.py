@@ -90,7 +90,8 @@ def run(root, delay):
             job = pool.submit(worker._run, seed, rows, cfg, ledger, None, can_defer=True)
             time.sleep(primary + 1)
             active, = lab.api("/review/state", reviewer)["stream"]
-            if active["phase"] != "receiving_late" or active["stream_error"] != "TimeoutError":
+            if (active["phase"] != "receiving_late" or active["stream_error"] != "TimeoutError"
+                    or (active.get("transport") or {}).get("phase") != "headers"):
                 raise RuntimeError("首查超时未显示")
             print("primary_timeout_visible", flush=True)
             result = job.result(timeout=worker.watch.LATE_RECEIVE_SECONDS + 15)
@@ -102,6 +103,8 @@ def run(root, delay):
             with worker.queue.connect(ledger) as db:
                 pending = worker.stream_recheck._pending(db, time.time() + 90)
             if (requests != [case] or pending or final["stream_error"] != "TimeoutError"
+                    or (final.get("transport") or {}).get("phase") != "complete"
+                    or final["transport"].get("headers", 0) < delay - .1
                     or not late["verified"] or late["diagnosis"] != "Scan" or late["case_id"] != case
                     or set(late["evidence_log_ids"]) != set(seed["evidence_log_ids"])
                     or submit.called or learn.called or visible["active"] or visible["pending"]):
@@ -109,7 +112,8 @@ def run(root, delay):
             return {"model": "isolated_http_fixture", "primary_seconds": primary, "delay_seconds": delay,
                     "actual_seconds": late["seconds"], "evidence": len(late["evidence_log_ids"]), "verified": True,
                     "retained_error": final["stream_error"], "phase": active["phase"], "requests": len(requests),
-                    "actions": submit.call_count, "candidates": learn.call_count, "rechecks": len(pending)}
+                    "actions": submit.call_count, "candidates": learn.call_count, "rechecks": len(pending),
+                    "at_timeout": active["transport"], "on_receipt": final["transport"]}
 
 
 if __name__ == "__main__":

@@ -73,6 +73,7 @@ def run(mode):
             started = time.monotonic()
             reply, _, late = stream_recheck.receive(request, cfg, root, 1, started)
             return {"status": reply["status"], "error": reply.get("error"), "late": late,
+                    "transport": reply.get("transport"),
                     "elapsed": round(time.monotonic() - started, 3)}
 
         try:

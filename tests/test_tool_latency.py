@@ -28,6 +28,26 @@ def test_timing_fields_do_not_log_input_or_output(client, caplog, monkeypatch):
     assert data["case"] == hashlib.sha256(case.encode()).hexdigest()[:16]
     assert data["ms"] >= 0 and data["status"] == 422 and data["fields"] == ["user", "login_log_id"]
     assert data["live"] is False
+    assert data["parameter_issue"] == "login_evidence"
+
+
+@pytest.mark.parametrize(("args", "issue"), [
+    ({"log_source": "all"}, "missing_filter"),
+    ({"time_start": "2026-12-26T10:10:00Z", "time_window": "1h", "log_source": "auth_log"}, "mixed_windows"),
+    ({"time_end": "2026-12-26T10:10:00Z", "log_source": "auth_log"}, "missing_start"),
+    ({"time_start": "bad_time", "log_source": "auth_log"}, "invalid_timestamp"),
+    ({"time_start": "2026-12-26T10:10:00Z", "time_end": "2026-12-26T09:15:00Z", "src_ip": "192.0.2.6"}, "window_order"),
+    ({"capture_log_id": "LOG-20261226-8844"}, "capture_missing"),
+])
+def test_parameter_diagnostics_never_log_input(client, caplog, monkeypatch, args, issue):
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    case = "INV-" + "e" * 16
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        response = client.post("/tools/query_logs", json={"case_id": case, **args})
+    assert response.status_code == 422 and response.json()["code"] == "invalid_params"
+    timing, = [r.getMessage() for r in caplog.records if r.getMessage().startswith("INVESTIGATION_TOOL ")]
+    assert json.loads(timing.partition(" ")[2])["parameter_issue"] == issue
+    assert all(value not in timing for value in (case, "bad_time", "2026-12-", "192.0.2.6", "LOG-20261226-8844"))
 
 
 def test_failed_verify_is_distinct_from_an_http_failure(client, caplog, monkeypatch):

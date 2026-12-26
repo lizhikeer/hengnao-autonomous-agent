@@ -282,6 +282,13 @@ def _error(
     return JSONResponse(status_code=http_status, content=body.model_dump())
 
 
+def _invalid_query(reason: str, message: str, details=None) -> JSONResponse:
+    """计时日志只保留调用点指定的原因代码，避免记录账号、地址或错误消息。"""
+    if (counts := _tool_counts.get()) is not None:
+        counts["parameter_issue"] = reason
+    return _error(HTTP_422, "invalid_params", message, details or {})
+
+
 def _mock_meta(total: int) -> QueryMeta:
     return QueryMeta(total=total, data_source="mock", mock=True, backend_available=False)
 
@@ -560,9 +567,9 @@ def query_logs(req: QueryLogsRequest):
     if req.capture_log_id:
         anchor = registry.capture_anchor(req.case_id or "", req.capture_log_id)
         if not anchor:
-            return _error(HTTP_422, "invalid_params", "请先在本案查询带抓包摘要的网络日志", {})
+            return _invalid_query("capture_missing", "请先在本案查询带 capture_id 的网络记录，再用其 log_id 补查。")
         if (req.src_ip and req.src_ip != anchor.addresses[0]) or (req.dest_ip and req.dest_ip != anchor.addresses[1]):
-            return _error(HTTP_422, "invalid_params", "通信端点与本案抓包证据不一致", {})
+            return _invalid_query("capture_endpoint", "通信端点与本案抓包证据不一致")
         # 历史抓包常早于默认回溯窗口。未重新给定时间时沿用首次取证范围。
         if not any((req.time_start, req.time_end, req.time_window, req.time_window_minutes)):
             req = req.model_copy(update={
@@ -572,10 +579,9 @@ def query_logs(req: QueryLogsRequest):
             })
     case_as_scenario = bool(req.case_id and req.case_id.upper().startswith("CHAIN-"))
     if not filters and req.log_source == "all" and not case_as_scenario:
-        return _error(
-            HTTP_422,
-            "invalid_params",
-            "至少提供一个过滤条件（src_ip / dest_ip / trace_id / log_source / capture_log_id），不接受无条件全量查询",
+        return _invalid_query(
+            "missing_filter",
+            "至少提供一个过滤条件。查询全部日志来源时请沿用本案 src_ip 和起止时间，或指定单一 log_source。",
             {"provided": req.model_dump(exclude_none=True)},
         )
 
@@ -584,12 +590,13 @@ def query_logs(req: QueryLogsRequest):
     window: _dt.timedelta | None
     if req.time_start or req.time_end:
         if req.time_window or req.time_window_minutes:
-            return _error(
-                HTTP_422,
-                "invalid_params",
+            return _invalid_query(
+                "mixed_windows",
                 "time_start/time_end 与 time_window/time_window_minutes 互斥，请只用一种",
                 {"time_start": req.time_start, "time_window": req.time_window},
             )
+        if not req.time_start:
+            return _invalid_query("missing_start", "填写 time_end 时请同时提供本案的 time_start。")
         try:
             start_time = _dt.datetime.fromisoformat(str(req.time_start).replace("Z", "+00:00"))
             if start_time.tzinfo is None:
@@ -601,16 +608,14 @@ def query_logs(req: QueryLogsRequest):
             else:
                 end_time = start_time + _dt.timedelta(hours=1)
         except ValueError as exc:
-            return _error(
-                HTTP_422,
-                "invalid_params",
+            return _invalid_query(
+                "invalid_timestamp",
                 f"time_start/time_end 不是合法的 ISO8601 时间：{exc}",
                 {"time_start": req.time_start, "time_end": req.time_end},
             )
         if end_time <= start_time:
-            return _error(
-                HTTP_422,
-                "invalid_params",
+            return _invalid_query(
+                "window_order",
                 "time_end 必须晚于 time_start",
                 {"time_start": req.time_start, "time_end": req.time_end},
             )
@@ -619,9 +624,8 @@ def query_logs(req: QueryLogsRequest):
         try:
             window_minutes = _resolve_window_minutes(req)
         except ValueError as exc:
-            return _error(
-                HTTP_422,
-                "invalid_params",
+            return _invalid_query(
+                "relative_window",
                 str(exc),
                 {"time_window": req.time_window, "time_window_minutes": req.time_window_minutes},
             )
@@ -631,7 +635,7 @@ def query_logs(req: QueryLogsRequest):
     try:
         source = _log_source()
     except ValueError as exc:
-        return _error(HTTP_422, "invalid_params", str(exc), {})
+        return _invalid_query("source_config", str(exc))
 
     scope = None
     host = None
@@ -650,7 +654,7 @@ def query_logs(req: QueryLogsRequest):
                 end_time = min(end_time or scope.end, scope.end)
                 window = None
                 if end_time < start_time:
-                    return _error(HTTP_422, "invalid_params", "补查时间超出本案范围", {})
+                    return _invalid_query("outside_case", "补查时间超出本案范围，请沿用本案的 time_start 和 time_end。")
         except (OSError, sqlite3.Error, TypeError, ValueError, asset_context.AssetContextUnavailable):
             return _error(HTTP_503, "backend_unavailable", "调查范围暂不可用", {})
 
@@ -691,7 +695,7 @@ def query_logs(req: QueryLogsRequest):
             {"backend": exc.backend, "reason": exc.reason, "backend_available": False, **exc.details},
         )
     except ValueError as exc:
-        return _error(HTTP_422, "invalid_params", str(exc), {})
+        return _invalid_query("backend_params", str(exc))
 
     # 整批校验成功后才登记，失败响应不能留下可引用证据。
     try:
@@ -865,9 +869,10 @@ def get_context(req: GetContextRequest):
         case = req.case_id or ""
         entry = next((e for e in registry.snapshot(case_id=case) if e.log_id == req.login_log_id), None)
         if (not entry or not entry.user or not entry.asset_id
-                or entry.asset_id == "unknown" or entry.query_params.get("data_source") != "clickhouse"
-                or req.user not in (None, entry.user) or req.asset_id not in (None, entry.asset_id)):
-            return _error(HTTP_422, "invalid_params", "请先在本案查到对应账号和资产的登录日志", {})
+                or entry.asset_id == "unknown" or entry.query_params.get("data_source") != "clickhouse"):
+            return _invalid_query("login_evidence", "请先在本案查询 auth_log，用带账号的登录记录编号填写 login_log_id。")
+        if req.user not in (None, entry.user) or req.asset_id not in (None, entry.asset_id):
+            return _invalid_query("login_subject", "账号或资产与登录记录不符。用 case_id 和 login_log_id 可核对原记录。")
         if case.startswith("INV-STREAM-"):
             try:
                 source = _log_source()
@@ -877,22 +882,17 @@ def get_context(req: GetContextRequest):
             except (datasource.BackendUnavailable, ValueError):
                 return _error(HTTP_503, "backend_unavailable", "登录历史暂不可用", {})
             if not history:
-                return _error(HTTP_422, "invalid_params", "无法核对该登录记录", {})
+                return _invalid_query("login_history", "无法核对该登录记录")
             event_time = history["event_time"]
         elif entry.replay_login_at and entry.scope_anchor and entry.log_source == "auth_log":
             # 冻结回放只核查台账。不能把现场的成功次数、来源或活动时间当作历史样本的行为基线。
             event_time = entry.replay_login_at
             notes.append("历史回放按已查回的登录时间核对账号和资产台账。未读取现场登录历史，行为基线未知。")
         else:
-            return _error(HTTP_422, "invalid_params", "无法核对该登录记录", {})
+            return _invalid_query("login_scope", "请使用本案来源的 auth_log 登录成功或失败记录。")
         req = req.model_copy(update={"user": entry.user, "asset_id": entry.asset_id, "at_time": event_time})
     if not req.user and not req.asset_id:
-        return _error(
-            HTTP_422,
-            "invalid_params",
-            "user 与 asset_id 至少提供一个",
-            {},
-        )
+        return _invalid_query("missing_subject", "user 与 asset_id 至少提供一个")
 
     try:
         profile = asset_context.get_user_profile(req.user) if req.user else None

@@ -131,7 +131,7 @@ def seclog_health() -> dict[str, Any]:
     description=(
         "查询全链路关联安全日志（认证日志/Web 访问/网络流）。"
         "nginx_error 可核对网站错误类型，实际 HTTP 响应码请从 nginx_access 或 zeek_http 查询。"
-        "至少提供 src_ip、dest_ip、trace_id、log_source 或 capture_log_id 之一。"
+        "查询本案全部来源时传 case_id、src_ip、time_start、time_end。log_source=all 仍须提供地址或线索编号。"
         "若记录包含 capture_id，可用本条 log_id 填写 capture_log_id，保留 case_id，默认沿用原时间窗，"
         "补查同一抓包、资产和通信端点的连接、HTTP 或 DNS 日志。"
         "返回的 log_id 是后续提交处置时可引用的唯一合法证据编号。"
@@ -173,7 +173,8 @@ def seclog_query_logs(
     description=(
         "查询目标账号的行为基线（活跃时段、常用源 IP、账号类型）"
         "与目标资产的上下文（重要性等级、维护窗口、是否白名单）。可提供 user 或 asset_id。"
-        "流式调查查到认证日志后，传 case_id 和 login_log_id，用该次登录的时间核对前 30 个完整 UTC 日"
+        "补查登录时只需传 case_id 和 login_log_id。后者取本案 auth_log 中有账号的登录成功或失败记录编号。"
+        "服务端按该次登录的账号、资产和时间核对前 30 个完整 UTC 日"
         "的成功次数、来源、时段与此前 24 小时的失败次数。历史统计不代表授权。"
         "asset_id 也可填资产 IP。at_time 填被调查日志的时间，用于判断是否落在维护窗口内。"
     ),
