@@ -167,6 +167,10 @@ def investigations(*, stream=False):
             supplemental_ids=result.get("supplemental_ids", []),
             approval_id=disposition.get("approval_id"),
             action=disposition.get("action"),
+            shortened=disposition.get("shortened"),
+            duration_minutes=disposition.get("duration_minutes"),
+            requested_duration_minutes=disposition.get("requested_duration_minutes"),
+            revoked_at=disposition.get("revoked_at"),
             stream_error=result.get("error") if stream else None,
             evidence_gap=result.get("evidence_gap") if stream else None,
             phase=result.get("phase"), platform_code=result.get("platform_code"),
@@ -178,6 +182,7 @@ def investigations(*, stream=False):
             review_status=result.get("review_status") if stream else None,
             late_checks=late_checks.get((item["case_id"], result.get("attempts"))),
             local_verified=local.get("verified"), local_diagnosis=local.get("diagnosis"),
+            local_original=local.get("original_recommendation") if stream else None,
             local_alert=result.get("local_alert") if stream else None,
             diagnosis_source=result.get("diagnosis_source") if stream else None,
             local_before_dispatch=local.get("before_dispatch", False),
@@ -289,13 +294,21 @@ def state(name: str = Depends(reviewer)):
         patrol, error = None, "巡检库读取失败"
     actions = executor.list_actions()
     history = executor.approval_history()
+    pending = executor.list_pending()
+    # 仅附加展示信息，审批动作、目标和期限始终由原单提供。
+    shortened = {(item["case_id"], item["approval_id"]) for item in (stream or [])
+                 if item.get("shortened") == "web_request_only" and item.get("approval_id")
+                 and item.get("action") == "block_ip_short_term" and item.get("recommendation") == "block_ip"}
+    for order in pending:
+        if order.get("action") == "block_ip_short_term" and (order["case_id"], order["approval_id"]) in shortened:
+            order.update(shortened="web_request_only", recommendation="block_ip")
     try:
         tasks = notifications()
     except (sqlite3.Error, OSError):
         tasks = None
     return JSONResponse({
         "reviewer": name, "updated": datetime.now(UTC).isoformat(),
-        "pending": executor.list_pending(),
+        "pending": pending,
         "history": [item for item in history if item["status"] != executor.PENDING_APPROVAL],
         "active": [a for a in actions if a["lifecycle"] == executor.EXECUTED],
         "revoked": [a for a in reversed(actions) if a["lifecycle"] == executor.REVOKED][:100],
@@ -357,6 +370,13 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
     action = next((a for a in executor.list_actions() if a["action_id"] == action_id and a.get("case_id") == req.case_id), None)
     if not action or (approval_id and action.get("approval_id") != approval_id):
         raise HTTPException(404, "未找到本案处置单")
+    if action.get("action") in {"block_ip", "block_ip_short_term"}:
+        # 读回审批单与执行记录，保留批准期限及实际解除时刻，不把二者混为同一时长。
+        recovered.update(
+            duration_minutes=action.get("max_duration_minutes"),
+            requested_duration_minutes=order.get("requested_duration_minutes") if approval_id else None,
+            revoked_at=action.get("revoked_at"),
+        )
     from scripts.ops.lab_target_post_check import run_target_post_check
 
     target_asset = os.getenv("LAB_TARGET_ASSET_ID", "web-prod-01")

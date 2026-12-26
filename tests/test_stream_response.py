@@ -401,6 +401,9 @@ def test_stream_approval_and_case_review(fixture, client, monkeypatch, tmp_path)
         case_feedback.process_one(root, tmp_path, kb, stream=True)
         assert case_feedback.statuses()[case]["state"] == "published"
         card = kb.store.get("default", case_feedback.statuses()[case]["card_id"], 1)
+        assert card["recommended_action"] == "none"
+        assert card["case_details"]["response_result"] == "not_executed"
+        assert "审批未通过" in card["case_details"]["response_summary"]
         assert {ref["source_id"] for ref in card["evidence_refs"]} == set(body["retained_evidence"])
         assert rows[0]["trace_id"] in card["origin"]["scenario_ids"]
         assert len(case_feedback.inspect_case(root, case)["evidence"]) == 5

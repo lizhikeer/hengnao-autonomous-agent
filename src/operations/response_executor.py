@@ -649,6 +649,17 @@ def _max_duration_minutes(action: str) -> int:
         return 0
 
 
+def short_block_available():
+    """只有短时策略确实更短且两种封禁都受控时，才允许巡检缩短申请。"""
+    try:
+        actions = _load_cached()["actions"]
+        rules = [actions[name] for name in ("block_ip_short_term", "block_ip")]
+        return (all(rule["risk"] == "high" and not rule["auto_execute"] and rule["requires_evidence"] for rule in rules)
+                and 0 < _max_duration_minutes("block_ip_short_term") < _max_duration_minutes("block_ip"))
+    except (PolicyLoadError, KeyError, TypeError):
+        return False
+
+
 def _required_fields(action: Optional[str] = None) -> List[str]:
     """审批单必填字段：按动作类型优先取 ``required_fields_by_action``，否则取默认 6 项。"""
     canonical = _canonical_action(action) if action else ""

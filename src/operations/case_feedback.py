@@ -77,6 +77,61 @@ def correction_digest(record, rows):
     return hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 
+BLOCKS = {"block_ip": "长效封禁", "block_ip_short_term": "短时封禁"}
+
+
+def _block_history(result):
+    """仅根据同一张已解除执行单还原期限。旧回执缺字段时仍可复核诊断，不能推定封禁时长。"""
+    record = result.get("action") or {}
+    actual = record.get("action")
+    if actual not in BLOCKS or record.get("status") != "revoked":
+        return None
+    order = result.get("disposition") or {}
+    if (not record.get("action_id") or record["action_id"] != order.get("action_id")
+            or not record.get("approval_id") or record["approval_id"] != result.get("approval_id")
+            or any(record.get(k) != order.get(k) for k in (
+                "action", "approval_id", "asset_id", "target", "status", "duration_minutes",
+                "requested_duration_minutes", "executed_at", "expires_at", "revoked_at",
+            )) or record.get("target") != result["input"]["src_ip"]
+            or record.get("asset_id") != result["input"]["asset_id"]):
+        return None
+    approved = record.get("duration_minutes")
+    limit = record.get("requested_duration_minutes")
+    if type(approved) is not int or type(limit) is not int or not 0 < approved <= limit:
+        return None
+    try:
+        start, deadline, end = (datetime.fromisoformat(record[k]) for k in ("executed_at", "expires_at", "revoked_at"))
+        if (not all(t.tzinfo for t in (start, deadline, end)) or end < start
+                or (deadline - start).total_seconds() != approved * 60):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {"action": actual, "requested_minutes": limit, "approved_minutes": approved,
+            "active_seconds": int((min(end, deadline) - start).total_seconds())}
+
+
+def _reviewed_response(snapshot, feedback):
+    """保留诊断经验。只有实际执行、恢复和效果都核实的动作才可成为后续处置建议。"""
+    if not snapshot["executed"]:
+        detail = "审批未通过，未执行处置。" if snapshot["disposition"] == "rejected" else "未执行处置。"
+        return "none", detail
+    effective = (snapshot["effect"] is True and snapshot["recovery"] == "restored"
+                 and feedback.response == "correct" and feedback.outcome == "confirmed_attack")
+    if snapshot.get("executed_action") in BLOCKS:
+        receipt = snapshot.get("block_history")
+        if not receipt:
+            return "none", "封禁已解除，缺少可核对的完整时长回执。"
+        action = receipt["action"]
+        minutes, seconds = receipt["approved_minutes"], receipt["active_seconds"]
+        detail = f"{BLOCKS[action]}批准 {minutes} 分钟，实际生效 {seconds} 秒后解除。"
+        if not effective or minutes != receipt["requested_minutes"] or seconds != minutes * 60:
+            return "none", detail + "完整申请期限的效果未经核实。"
+        return action, detail
+    if effective and snapshot.get("executed_action") == snapshot["recommended"] == "rate_limit":
+        return "rate_limit", "已核实限速效果与解除后的恢复情况。"
+    return "none", "仅保留实际处置记录，不复用原建议。"
+
+
 def inspect_case(root, case):
     if not re.fullmatch(r"(?:PATROL-[a-f0-9]{12}|INV-STREAM-[a-f0-9]{18})", case):
         raise ValueError("调查编号无效")
@@ -183,6 +238,8 @@ def inspect_case(root, case):
         "executed": bool(result.get("action")), "effect": (result.get("post_check") or {}).get("passed"),
         "recovery": ((result.get("post_check") or {}).get("recovery") or {}).get("state"),
         "recommended": verdict["recommended_action"],
+        "executed_action": (result.get("action") or {}).get("action") if stream else None,
+        "block_history": _block_history(result) if stream else None,
         "evidence": [
             {**{k: r[k] for k in ("log_id", "timestamp", "src_ip", "uri_or_target", "status_code")},
              "log_source": r.get("log_source"), "action": r.get("action_or_method"),
@@ -318,6 +375,7 @@ def _publish(root, project, kb, item):
     snapshot = inspect_case(root, case)
     feedback = Feedback.model_validate_json(item["payload"])
     validate(snapshot, feedback)
+    response = _reviewed_response(snapshot, feedback) if snapshot["stream"] else None
     if feedback.decision not in {"correct", "confirm"} or feedback.decision != item["decision"]:
         raise ValueError("无发布授权")
     card_id = "MEM-HUMAN-" + case
@@ -325,6 +383,8 @@ def _publish(root, project, kb, item):
     if previous:
         if previous["review_status"] != "approved" or previous["origin"]["source_feedback_id"] != feedback.snapshot:
             raise ValueError("已有卡片与复核记录冲突")
+        if response and previous["recommended_action"] != response[0]:
+            raise ValueError("已有卡片的处置建议与执行回执不一致")
         return card_id
     output = folder / "reviewed"
     manifest = output / "manifest.json"
@@ -349,6 +409,10 @@ def _publish(root, project, kb, item):
             "applicability_limits": ["仅在隔离靶机中复核。使用前须核对本站授权范围和流量基线。"],
             "evidence_log_ids": [r["log_id"] for r in selected],
         }
+        if response:
+            review.update(recommended_action=response[0], response_summary=response[1])
+            if snapshot.get("executed_action") in BLOCKS and not snapshot.get("block_history"):
+                review["response_result"] = "unknown"
         if feedback.decision == "correct":
             review.update(error_reason=feedback.error_reason, corrected_steps=[feedback.next_step])
         if snapshot.get("blocked_proposal"):
@@ -382,6 +446,8 @@ def _publish(root, project, kb, item):
         raise ValueError("案例与复核不一致")
     if {ref["source_id"] for ref in raw["evidence_refs"]} != retained:
         raise ValueError("案例引用与复核保留的证据不一致")
+    if response and raw["recommended_action"] != response[0]:
+        raise ValueError("拒绝发布与实际处置回执不一致的建议")
     if snapshot.get("blocked_proposal") and (
         raw["recommended_action"] != "none" or raw["card_type"] != "verified_error_revision"
     ):

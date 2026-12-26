@@ -260,6 +260,12 @@ def examine(seed, records, *, for_response=False, replay=False):
               and verdict["attack_type"] != "insufficient_evidence"):
             review["recommendation"] = verdict["recommended_action"]
             review["risk_level"] = verdict["risk_level"]
+            if verdict["recommended_action"] == "block_ip":
+                timeline = stream_evidence.stage_review(verdict, list(observed.values()))
+                suggested = stream_response.block_request(verdict, timeline)
+                if suggested != verdict["recommended_action"]:
+                    review["original_recommendation"] = verdict["recommended_action"]
+                    review["recommendation"] = suggested or "none"
             if signal := _local_alert(seed, verdict, observed, known, context):
                 review["alert"] = signal
             if (verdict["attack_type"] == "C2_Exfiltration" and verdict["recommended_action"] == "none"

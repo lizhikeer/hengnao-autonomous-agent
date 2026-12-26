@@ -207,6 +207,7 @@ function description(r) {
     ["额外观察",r.stage_review?.omitted?.filter(v=>v!==r.stage_review.supplement?.added).map(label).join("、")],
     ["时间顺序",r.stage_review?.order_conflict?"证据时间与阶段顺序不符或重叠":""],
     ["恒脑原建议",label(r.dns_policy?.original_action || r.recommendation)],
+    ["封禁复核",r.shortened==="web_request_only"?"现有证据仅支持网站攻击尝试，按短时封禁申请":""],
     ["处置复核",r.dns_policy?"不执行地址处置，转人工核查。"+label(r.dns_policy.reason):""],
     ["本地核验",check(r.effect)],
     ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],
@@ -263,7 +264,7 @@ function description(r) {
     ["本地取证就绪",r.local_ready_seconds!=null?(r.local_before_dispatch?"入队后 ":"请求后 ")+r.local_ready_seconds+" 秒":""],
     ["本地研判",label(r.local_diagnosis)],["本地证据核验",check(r.local_verified)],
     ["登录初筛",r.local_login_pairs ? r.local_login_pairs+" 次认证失败，"+2*r.local_login_pairs+" 条配对日志" : ""],
-    ["本地复核建议",label(r.local_recommendation)],["待核实依据",label(r.local_evidence_gap)],
+    ["本地原建议",label(r.local_original)],["本地复核建议",label(r.local_recommendation)],["待核实依据",label(r.local_evidence_gap)],
     ["只读复核编号",r.timeout_review?.case_id],["只读复核状态",label(r.timeout_review?.status)],
     ["复核诊断",label(r.timeout_review?.diagnosis)],["复核异常",label(r.timeout_review?.error)],
     ["复核耗时",r.timeout_review?.seconds!=null?r.timeout_review.seconds+" 秒":""],
@@ -278,7 +279,7 @@ function description(r) {
     ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
     ["申请时长上限",r.requested_duration_minutes?r.requested_duration_minutes+" 分钟":""],
     ["批准时长",r.duration_minutes?r.duration_minutes+" 分钟":""],
-    ["执行时长",r.max_duration_minutes?r.max_duration_minutes+" 分钟":""],
+    ["执行期限",r.max_duration_minutes?r.max_duration_minutes+" 分钟":""],
     ["封禁依据",r.block_basis?.join("、")],
     ["到期时间",date(r.expires_at)],["解除时间",date(r.revoked_at)],["解除人",label(r.revoked_by)],
     ["解除原因",label(r.revoke_reason)],["审批人",label(r.approved_by || r.rejected_by)],
@@ -379,6 +380,12 @@ async function decide(r,decision,title) {
       $("destination").textContent="仅在核实为正常行为后收录误报纠错。证据不足时取消并保留待审。";
     }
     $("details").append(el("b","模型初判"),el("p",r.detail.conclusion),el("b","本案证据"));
+    const history=r.detail.block_history;
+    if(history){
+      $("details").append(el("p",label(history.action)+"批准 "+history.approved_minutes+
+        " 分钟，按台账计生效 "+history.active_seconds+" 秒。"+
+        (history.active_seconds<history.requested_minutes*60?"本次结果只证明实际生效期间的效果。":"")));
+    }
     const hint=el("p","勾选纠错卡要保留的证据，至少保留一条。原调查记录不变。");
     hint.id="keepHint";$("details").append(hint);
     for(const row of r.detail.evidence){

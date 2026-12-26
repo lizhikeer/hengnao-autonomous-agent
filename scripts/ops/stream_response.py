@@ -50,12 +50,35 @@ def call_api(tool, body, *, token=None):
         connection.close()
 
 
-def _block_triggers(verdict, rows, direct):
+def block_request(verdict, timeline):
+    """仅有请求和响应的 Web 尝试使用短时审批。原建议和实际提交分别保存，不能提升权限。"""
+    proposed = verdict["recommended_action"]
+    if proposed != "block_ip":
+        return proposed
+    final = verdict.get("attack_type", "").split("_After_")[0]
+    observations = {step["observation"] for step in timeline["stages"]}
+    if (final not in {"SQL_Injection", "XSS", "Path_Traversal_Privilege"}
+            or not observations.intersection({"response_only", "attempt_only"})
+            or not observations <= {"response_only", "attempt_only", "distinct_probes",
+                                    "protected_path_probe", "denied_path_revisited", "failed_logins"}
+            or timeline["unsupported"] or timeline["order_conflict"] or timeline["web_client_conflict"]
+            or timeline["object_audits"] or timeline["upload_outbound"]
+            or any(timeline["web_followups"].values())):
+        return proposed
+    short = "block_ip_short_term"
+    if (not verdict.get("requires_human_approval") or restriction(verdict)
+            or restriction({**verdict, "recommended_action": short}) or not response_executor.short_block_available()):
+        return None
+    return short
+
+
+def _block_triggers(verdict, rows, direct, *, timeline=None):
     """封禁按末段实际行为计时。出现新访问或登录成功，不会刷新此前攻击证据的时间。"""
     if not verdict.get("attack_type"):
         return []
     final = verdict["attack_type"].split("_After_")[0]
-    timeline = stream_evidence.stage_review(verdict, rows)
+    if timeline is None:
+        timeline = stream_evidence.stage_review(verdict, rows)
     if timeline["unsupported"] or timeline["order_conflict"] or timeline["web_client_conflict"]:
         return []
     basis = {key for stage in timeline["stages"] if stage["kind"] == final
@@ -101,9 +124,13 @@ def proposal(seed, verdict, rows, *, now):
     if not direct:
         return None, "no_direct_evidence"
     if decision in BLOCK_ACTIONS:
-        direct = _block_triggers(verdict, rows, direct)
+        timeline = stream_evidence.stage_review(verdict, rows)
+        direct = _block_triggers(verdict, rows, direct, timeline=timeline)
         if not direct:
             return None, "no_block_trigger"
+        decision = block_request(verdict, timeline)
+        if decision is None:
+            return None, "blocked_by_policy"
     try:
         times = [datetime.fromisoformat(r["timestamp"]) for r in direct]
         fresh = 0 <= (now - max(times)).total_seconds() <= 300
@@ -123,7 +150,8 @@ def proposal(seed, verdict, rows, *, now):
     return {
         "case_id": seed["case_id"], "asset_id": seed["asset_id"], "action": decision,
         "target_ip": target, "evidence_log_ids": ids,
-        "reason": "实时调查建议，引用已核实的本次日志，按资产处置策略处理。",
+        "reason": ("模型原建议长效封禁。现有证据仅支持网站攻击尝试，申请短时封禁，等待人工审批。"
+                   if decision != verdict["recommended_action"] else "实时调查建议，引用已核实的本次日志，按资产处置策略处理。"),
     }, None
 
 
@@ -154,6 +182,8 @@ def submit(folder, seed, verdict, rows, *, provisional=False):
         return json.loads(path.read_text(encoding="utf-8"))
     body["request_ref"] = uuid4().hex
     marker = {"status": "unknown", "action": body["action"], "request_ref": body["request_ref"]}
+    if body["action"] != verdict["recommended_action"]:
+        marker["shortened"] = "web_request_only"
     if provisional:
         marker["local_case_id"] = seed["case_id"]
     try:
@@ -178,6 +208,8 @@ def submit(folder, seed, verdict, rows, *, provisional=False):
     else:
         return marker
     receipt["action"] = body["action"]
+    if marker.get("shortened"):
+        receipt["shortened"] = marker["shortened"]
     if provisional:
         receipt["local_case_id"] = seed["case_id"]
     write(path, receipt)
