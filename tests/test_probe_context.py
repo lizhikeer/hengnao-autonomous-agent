@@ -1,0 +1,148 @@
+"""独立合成访问记录，核对工具标识、请求证据、失败响应和有时间顺序的探测阶段。"""
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from scripts.ops import stream_evidence as evidence
+from src.ai_engine.investigation import InvestigationSession
+from src.web_signals import web_probe_context
+
+
+def request(i, path="/catalog", status=200, **changes):
+    return {"log_id": f"LOG-20261227-{i:04d}", "trace_id": f"STREAM-{i:024x}", "asset_id": "web-prod-01",
+            "timestamp": (datetime(2026, 12, 27, tzinfo=UTC) + timedelta(seconds=i)).isoformat(),
+            "src_ip": "192.0.2.44", "dest_ip": "10.0.0.15", "dest_port": 443, "log_source": "nginx_access",
+            "action_or_method": "GET", "user_agent": "sqlmap", "uri_or_target": path,
+            "payload_summary": None, "status_code": status, **changes}
+
+
+def signal(i, status=200):
+    data = {"参数": ["SQL 语句结构"], "结构": ["SQL 语句结构"]}
+    return request(i, status=status, payload_summary=json.dumps({"web_v1": data}, separators=(",", ":")))
+
+
+def analyze(rows):
+    session = InvestigationSession(case_id="INV-fixture", tools={}, seed_asset_id="web-prod-01")
+    session.logs = rows
+    session.evidence_ids = [r["log_id"] for r in rows]
+    return session.build_results().model_dump(), session.findings["conclusion_basis"]
+
+
+@pytest.mark.parametrize("ua", ["sqlmap", "sqlmap/8.0", "Mozilla webshell", "<script>", "alert("])
+def test_user_agent_does_not_establish_a_request_payload(ua):
+    rows = [request(i, user_agent=ua) for i in range(3)]
+    result, _ = analyze(rows)
+    assert not result["is_malicious"] and result["recommended_action"] == "none"
+
+
+def test_only_matching_request_counts_as_injection():
+    rows = [request(1, "/"), request(5, "/help"), signal(20)]
+    result, basis = analyze(rows)
+    assert result["attack_type"] == "SQL_Injection"
+    assert basis["attack_type"]["segments"] == [{"code": "SQL_Injection", "log_ids": [rows[-1]["log_id"]]}]
+    assert result["evidence_log_ids"] == [rows[-1]["log_id"]]
+
+
+def test_errors_without_confirmation_are_not_sufficient_for_intervention():
+    rows = [signal(1, 500), signal(2, 503), request(3, "/healthy")]
+    result, _ = analyze(rows)
+    assert result["attack_type"] == "insufficient_evidence" and result["recommended_action"] == "none"
+    assert set(result["evidence_log_ids"]) == {r["log_id"] for r in rows[:2]}
+    assert "执行审计" in result["unknown_items"]
+    later, basis = analyze([*rows, signal(8)])
+    assert later["attack_type"] == "SQL_Injection"
+    assert basis["attack_type"]["segments"][0]["log_ids"] == [signal(8)["log_id"]]
+
+
+def sequence():
+    return [request(0, "/"), request(11, "/.env", 404), request(21), signal(55)]
+
+
+def test_contextual_probe_requires_all_references_and_cannot_authorize_a_scan():
+    rows = sequence()
+    result, _ = analyze(rows[::-1])
+    assert result["attack_type"] == "SQL_Injection_After_Scan"
+    assert set(result["evidence_log_ids"]) == {r["log_id"] for r in rows}
+    reason, stage = evidence.review(result, rows)
+    assert not reason and not stage["order_conflict"]
+    assert stage["stages"][0]["observation"] == "protected_path_probe"
+    assert evidence.conflict({**result, "attack_type": "Scan"}, rows) == "unconfirmed_scan"
+    for removed in rows[:3]:
+        partial = [key for key in result["evidence_log_ids"] if key != removed["log_id"]]
+        assert evidence.review({**result, "evidence_log_ids": partial}, rows)[0] == "unverified_chain"
+
+
+@pytest.mark.parametrize("index,change", [
+    (0, {"timestamp": request(11)["timestamp"]}), (0, {"timestamp": request(58)["timestamp"]}),
+    (1, {"uri_or_target": "/missing"}), (1, {"src_ip": "192.0.2.70"}), (1, {"asset_id": "other"}),
+    (1, {"dest_ip": "10.0.0.122"}), (2, {"session_id": "new"}), (2, {"user": "other"}),
+    (2, {"uri_or_target": "/different"}), (2, {"user_agent": "browser"}),
+    (3, {"timestamp": request(400)["timestamp"]}), (3, {"payload_summary": None}), (3, {"status_code": 500}),
+])
+def test_unrelated_context_cannot_confirm_a_scan(index, change):
+    rows = sequence()
+    rows[index].update(change)
+    assert not any(step["probe_ids"] for step in web_probe_context(rows))
+    result, _ = analyze(rows)
+    assert "Scan" not in result["attack_type"]
+
+
+def test_masked_addresses_do_not_join_visitor_actions():
+    rows = [{**row, "src_ip": "8.8.8.0"} for row in sequence()]
+    assert not web_probe_context(rows)
+    assert analyze(rows)[0]["attack_type"] == "SQL_Injection"
+
+
+def stage_note(rows):
+    seed = {**rows[-1], "time_start": request(0)["timestamp"], "time_end": request(900)["timestamp"],
+            "evidence_log_ids": [rows[-1]["log_id"]]}
+    return evidence.web_stage_note(rows, seed)
+
+
+def test_distinct_probe_and_isolated_reference_receive_different_prompts():
+    rows = sequence()
+    assert "3条不同路径" in stage_note(rows)
+    assert "仅有1条不同路径" in stage_note(rows[1:])
+    assert not web_probe_context([{**r, "dest_port": None} for r in rows])
+
+
+def test_prior_references_are_bounded_and_require_three_different_times():
+    rows = [request(i, f"/page/{i}") for i in range(10)]
+    rows += [request(11, "/.env", 403), request(12), signal(22)]
+    context, = web_probe_context(rows)
+    assert len(context["context_ids"]) == 3
+    assert {r["log_id"] for r in rows[-3:-1]}.issubset(context["context_ids"])
+    rows[-2]["timestamp"] = rows[-3]["timestamp"]
+    assert not web_probe_context(rows)[0]["probe_ids"]
+
+
+def login_rows():
+    return [request(i, "/account/login.php", 401, action_or_method="POST", user="demo-user")
+            for i in range(10, 60, 10)]
+
+
+def test_prior_login_and_probe_counts_are_separate():
+    rows = [request(2, "/.env", 404), *login_rows(), signal(70)]
+    note = stage_note(rows)
+    assert "5次认证请求" in note and "仅有1条不同路径" in note
+    assert "5分钟内至少5个不同路径" in note and "401只计认证失败" in note
+    probes = [request(i, f"/missing/{i}", 404) for i in range(3, 7)]
+    with_probes = stage_note([*probes, *rows])
+    assert "5次认证请求" in with_probes and "不加入 Scan" not in with_probes
+    assert "demo-user" not in note and "/account" not in note
+    assert "认证请求" not in stage_note([*rows[:-1], signal(360)])
+    assert not stage_note([*login_rows(), signal(9)])
+
+
+@pytest.mark.parametrize("change", [
+    {"uri_or_target": "/api/report?next=/login"}, {"action_or_method": "GET"},
+    {"dest_port": 8443}, {"dest_ip": "10.0.0.22"}, {"src_ip": "192.0.2.77"},
+    {"asset_id": "web-prod-02"}, {"status_code": 200},
+])
+def test_unrelated_401_responses_do_not_add_login_evidence(change):
+    rows = login_rows()
+    rows[0].update(change)
+    assert not stage_note([*rows, signal(70)])
+    assert not stage_note([{**r, **change} for r in rows] + [signal(70)])

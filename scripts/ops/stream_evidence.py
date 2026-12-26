@@ -31,6 +31,7 @@ from src.web_signals import (
     upload_links,
     upload_pairs,
     upload_subject_gap,
+    web_probe_context,
 )
 
 WEB_TYPES = {"SQL_Injection", "XSS", "Path_Traversal_Privilege", "Malicious_Upload"}
@@ -299,26 +300,67 @@ def _scan_refs(direct):
     return ids
 
 
+def _prior_login_note(prior, targets, earliest):
+    """只概括相同服务、相同登录入口的失败记录。原始账号和请求内容留在采集端。"""
+    groups = defaultdict(list)
+    for row in prior:
+        service = row.get("dest_ip"), row.get("dest_port")
+        if (service not in targets or row.get("log_source") != "nginx_access"
+                or row.get("action_or_method") != "POST" or row.get("status_code") != 401):
+            continue
+        path = (row.get("uri_or_target") or "").partition("?")[0]
+        if (re.search(r"/(?:login|logon|sign[_-]?in)(?:\.\w+)?/?$", path, re.IGNORECASE)
+                and earliest - parse_ts(row["timestamp"]) <= timedelta(minutes=5)):
+            groups[service, path].append(row)
+    for group in groups.values():
+        auth, supported = _auth_support(group)
+        failures = [r for r in auth.failure_logs if r["log_id"] in supported]
+        if auth.brute_force and len(failures) >= 5 and len({parse_ts(r["timestamp"]) for r in failures}) >= 3:
+            return (
+                f"异常输入出现前，同一来源对同一登录入口提交了{len(failures)}次认证请求，均返回401。"
+                "请先核对失败编号、账号、频次及后续登录结果，判断是否存在口令猜测。"
+                "登录失败与路径探测分别计证，按时间顺序报告已核实的阶段。"
+            )
+    return ""
+
+
 def web_stage_note(rows, seed):
     """已有明确请求特征时，单独核查前置探测。仅统计调查窗口内同一资产、来源的失败路径。"""
     start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
     triggers = set(seed["evidence_log_ids"])
     direct = [r for r in rows if r.get("asset_id") == seed["asset_id"] and r.get("src_ip") == seed["src_ip"]
               and (stamp := parse_ts(r.get("timestamp"))) and start <= stamp < end]
-    hits = [parse_ts(r["timestamp"]) for r in direct if r.get("log_id") in triggers
+    hits = [r for r in direct if r.get("log_id") in triggers
             and r.get("log_source") in {"nginx_access", "zeek_http"} and 200 <= (r.get("status_code") or 0) < 300
             and any(_supports_request(r, kind) for kind in WEB_TYPES)]
     if not hits:
         return ""
-    earliest = min(hits)
+    earliest = min(parse_ts(r["timestamp"]) for r in hits)
     prior = [r for r in direct if parse_ts(r["timestamp"]) < earliest]
+    targets = {(r["dest_ip"], r["dest_port"]) for r in hits
+               if r.get("dest_ip") and r.get("dest_port") and parse_ts(r["timestamp"]) == earliest}
+    login = _prior_login_note(prior, targets, earliest)
+    for step in web_probe_context(direct):
+        if step["probe_ids"] and step["followup_id"] in triggers:
+            return login + (
+                f"同一客户端先访问{len(step['context_ids'])}条不同路径，其中敏感配置文件访问失败。"
+                "随后已访问的接口出现带异常输入的请求。请先核对这些请求的编号、先后顺序和授权，"
+                "再分别判断前置探测与后续请求。客户端标识只作为线索。"
+            )
     paths = {(r["uri_or_target"] or "").partition("?")[0].partition("#")[0] for r in prior
              if r.get("log_source") in {"nginx_access", "zeek_http"} and r.get("status_code") in {403, 404}
              and r.get("uri_or_target")}
     if not paths or _scan_refs(prior):
-        return ""
-    return (
-        f"首条具有明确输入特征的成功响应前，采集窗口内同来源仅有{len(paths)}条不同路径返回403或404。"
+        return login
+    counts = f"首条具有明确输入特征的成功响应前，采集窗口内同来源仅有{len(paths)}条不同路径返回403或404。"
+    if login:
+        return login + counts + (
+            "反复访问同一登录入口的401只计认证失败，页面跳转和正常浏览不计入失败路径。"
+            "独立扫描需核实5分钟内至少5个不同路径返回403或404，"
+            "或另有端口探测、同一客户端探测后回访异常接口的证据。"
+            "若只有孤立的敏感文件访问，在摘要记录线索，attack_type 不加入 Scan。"
+        )
+    return counts + (
         "请区分失败访问与独立扫描。补查后仍缺少同来源多路径或端口探测证据时，"
         "只报告有证据的请求类型，单独说明执行结果是否已核实。"
     )
@@ -511,7 +553,11 @@ def stage_review(verdict, rows):
         stages.append({"kind": kind, "observation": observation, "log_ids": ordered,
                        "first": records[ordered[0]]["timestamp"], "last": records[ordered[-1]]["timestamp"]})
 
-    add("Scan", _scan_refs(direct), "distinct_probes")
+    scan_ids = _scan_refs(direct)
+    sequences = web_probe_context(web)
+    add("Scan", scan_ids, "distinct_probes")
+    if not scan_ids:
+        add("Scan", [key for item in sequences for key in item["probe_ids"]], "protected_path_probe")
     audits = {r["log_id"]: fact for r in direct if (fact := audit_fact(r))}
     add("Path_Traversal_Privilege", [k for k, v in audits.items() if v == "denied_completed"], "denied_completed")
     auth, failures = _auth_support(direct)
@@ -555,15 +601,23 @@ def stage_review(verdict, rows):
     times = [(kind, min(parse_ts(s["first"]) for s in stages if s["kind"] == kind))
              for kind in claimed if kind in observed]
     order_conflict = False
-    for (kind, start), (_, following) in pairwise(times):
+    for (kind, start), (next_kind, following) in pairwise(times):
         # 首次 404 可能早于后续攻击，但探测阈值在攻击后才达到。只按当时已经出现的记录重建前置阶段。
-        if start >= following or (kind == "Scan" and not _scan_refs(
-                [r for r in direct if parse_ts(r["timestamp"]) < following])):
+        if start >= following:
+            order_conflict = True
+            break
+        if kind != "Scan" or _scan_refs([r for r in direct if parse_ts(r["timestamp"]) < following]):
+            continue
+        next_ids = {key for s in stages if s["kind"] == next_kind for key in s["log_ids"]}
+        if not any(step["probe_ids"] and step["followup_id"] in next_ids
+                   and all(parse_ts(records[k]["timestamp"]) < following for k in step["context_ids"])
+                   for step in sequences):
             order_conflict = True
             break
     return {
         "stages": stages, "unsupported": missing,
         "upload_steps": steps,
+        "probe_context": sequences,
         "upload_outbound": links,
         "object_access": batches,
         "object_audits": audits,

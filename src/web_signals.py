@@ -71,6 +71,82 @@ def probe_windows(
     return hits
 
 
+def _probe_references(paths, path, stamp):
+    """选取不同时间的敏感路径、回访接口和第三条路径，避免正常访问挤占证据名额。"""
+    denied = [(t, ident) for name, (t, ident, status) in paths.items()
+              if name in {"/.env", "/.git/config", "/.svn/entries"} and t < stamp
+              and name != path and status in {403, 404}]
+    visited = paths.get(path)
+    if visited and visited[0] < stamp:
+        for time, key in denied:
+            if time == visited[0]:
+                continue
+            other = next(((t, i) for t, i, _ in paths.values() if t < stamp and t not in {time, visited[0]}), None)
+            if other:
+                refs = sorted([other, (time, key), visited[:2]])
+                return [key], [ident for _, ident in refs]
+    return [], [key for _, key in denied]
+
+
+def web_probe_context(rows):
+    """在请求已确认异常后，回看同一客户端此前的路径探测。只用于解释前置阶段。"""
+    by_client = defaultdict(list)
+    for row in rows:
+        if row.get("log_source") != "nginx_access" or row.get("action_or_method") not in {"GET", "HEAD"}:
+            continue
+        asset, source, dest = (row.get(k) for k in ("asset_id", "src_ip", "dest_ip"))
+        if not asset or asset == "unknown" or not source or not dest or not row.get("dest_port") or not row.get("log_id"):
+            continue
+        agent = (row.get("user_agent") or "").strip().lower()
+        if not re.match(r"^(?:sqlmap|dirsearch|nikto|nuclei|nessus|acunetix)(?:[/ -]|$)", agent):
+            continue
+        try:
+            stamp = datetime.fromisoformat(row["timestamp"])
+            address = ip_address(source)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not stamp.tzinfo or (address.is_global and address == ip_network(
+            (address, 24 if address.version == 4 else 64), strict=False,
+        ).network_address):
+            continue
+        path = (row.get("uri_or_target") or "").partition("?")[0].partition("#")[0]
+        if not path.startswith("/"):
+            continue
+        key = asset, source, dest, row.get("dest_port"), row.get("user"), row.get("session_id"), agent
+        by_client[key].append((stamp, path, row))
+
+    result = []
+    for events in by_client.values():
+        paths = OrderedDict()
+        candidate = None
+        for stamp, path, row in sorted(events, key=lambda item: (item[0], item[2]["log_id"])):
+            while paths and stamp - next(iter(paths.values()))[0] > timedelta(minutes=5):
+                paths.popitem(last=False)
+            signals = confirmed_types(row)
+            if not str(row.get("trace_id") or "").startswith("STREAM-"):
+                text = unquote_plus((row.get("uri_or_target") or "") + " " + (row.get("payload_summary") or ""))
+                possible = any(pattern.search(text) for pattern in FEATURES.values())
+                signals.update(SIGNAL_TYPES[k] for k, pattern in STRUCTURES.items()
+                               if k != "服务端脚本结构" and pattern.search(text))
+            else:
+                possible = bool(read(row.get("trace_id"), row.get("payload_summary") or "")[0])
+            if signals:
+                if 200 <= (row.get("status_code") or 0) < 300:
+                    # 单次配置文件访问只作线索。继续查找后续可独立复核的请求组合。
+                    probes, context = _probe_references(paths, path, stamp)
+                    if context and (probes or not candidate):
+                        candidate = {"probe_ids": probes, "context_ids": context, "followup_id": row["log_id"]}
+                    if probes:
+                        break
+                continue
+            if not possible and row.get("status_code") in {200, 301, 302, 403, 404}:
+                paths[path] = stamp, row["log_id"], row["status_code"]
+                paths.move_to_end(path)
+        if candidate:
+            result.append(candidate)
+    return result
+
+
 def _file_key(asset, filename):
     if not re.fullmatch(r"[^/\\\x00-\x1f]{1,255}\.(?:php\d*|aspx?|jspx?)", filename, re.IGNORECASE):
         return None

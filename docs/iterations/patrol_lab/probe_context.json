@@ -1,0 +1,353 @@
+{
+  "date": "2026-12-26",
+  "baseline": "4208d8390a361f6ac8170b21b0bcda32abb7697b",
+  "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+  "local_review_score": {
+    "mode": "dataset_replay / lexical_fallback",
+    "before": {
+      "total": 30,
+      "attacks": 20,
+      "detected": 19,
+      "false_positive": 0,
+      "abstained": 8,
+      "diagnosed": 19,
+      "exact_chain": 7,
+      "action_matches": 17,
+      "review_conflicts": 5,
+      "key_hits": 96,
+      "key_total": 98
+    },
+    "after": {
+      "total": 30,
+      "attacks": 20,
+      "detected": 19,
+      "false_positive": 0,
+      "abstained": 8,
+      "diagnosed": 19,
+      "exact_chain": 9,
+      "action_matches": 17,
+      "review_conflicts": 4,
+      "key_hits": 96,
+      "key_total": 98
+    },
+    "by_split": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 14,
+        "review_conflicts": 3,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "changed": [
+      {
+        "scene": "CHAIN-CASE-12",
+        "split": "dev",
+        "expected": "SQL_Injection_After_Scan",
+        "diagnosis": "SQL_Injection_After_Scan",
+        "label": "TP",
+        "asset": true,
+        "source": true,
+        "action": "block_ip",
+        "action_match": true,
+        "key_hits": 4,
+        "key_total": 4,
+        "review_conflict": null,
+        "before": "SQL_Injection",
+        "before_conflict": null
+      },
+      {
+        "scene": "CHAIN-CASE-21",
+        "split": "dev",
+        "expected": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "diagnosis": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "label": "TP",
+        "asset": true,
+        "source": true,
+        "action": "block_ip",
+        "action_match": true,
+        "key_hits": 5,
+        "key_total": 6,
+        "review_conflict": null,
+        "before": "Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan",
+        "before_conflict": "unverified_chain"
+      }
+    ]
+  },
+  "hengnao": {
+    "mode": "compact / read-only / previously used cases",
+    "baseline": [
+      {
+        "scene": "CHAIN-CASE-12",
+        "split": "dev",
+        "seconds": 47.12,
+        "diagnosis": "SQL_Injection",
+        "expected": "SQL_Injection_After_Scan",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 8,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order_conflict": false
+      },
+      {
+        "scene": "CHAIN-CASE-21",
+        "split": "dev",
+        "seconds": 71.04,
+        "diagnosis": "Malicious_Upload_After_SQL_Injection_After_Scan",
+        "expected": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "action": "block_ip_short_term",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 11,
+        "unsupported": [
+          "Scan"
+        ],
+        "conflict": "unverified_chain",
+        "gap": null,
+        "order_conflict": false
+      }
+    ],
+    "probe_context": [
+      {
+        "scene": "CHAIN-CASE-12",
+        "split": "dev",
+        "seconds": 24.86,
+        "diagnosis": "SQL_Injection_After_Scan",
+        "expected": "SQL_Injection_After_Scan",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 10,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order_conflict": false
+      },
+      {
+        "scene": "CHAIN-CASE-16",
+        "split": "holdout_test",
+        "seconds": 24.42,
+        "diagnosis": "SQL_Injection",
+        "expected": "SQL_Injection",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 6,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order_conflict": false
+      },
+      {
+        "scene": "CHAIN-CASE-21",
+        "split": "dev",
+        "seconds": 53.52,
+        "diagnosis": "Malicious_Upload_After_SQL_Injection_After_Scan",
+        "expected": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 17,
+        "unsupported": [
+          "Scan"
+        ],
+        "conflict": "unverified_chain",
+        "gap": null,
+        "order_conflict": false
+      }
+    ],
+    "probe_and_login_context": [
+      {
+        "scene": "CHAIN-CASE-12",
+        "split": "dev",
+        "seconds": 40.91,
+        "diagnosis": "SQL_Injection_After_Scan",
+        "expected": "SQL_Injection_After_Scan",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 11,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order_conflict": false
+      },
+      {
+        "scene": "CHAIN-CASE-16",
+        "split": "holdout_test",
+        "seconds": 24.28,
+        "diagnosis": "SQL_Injection",
+        "expected": "SQL_Injection",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 6,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order_conflict": false
+      },
+      {
+        "scene": "CHAIN-CASE-21",
+        "split": "dev",
+        "seconds": 37.86,
+        "diagnosis": "Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan",
+        "expected": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 16,
+        "unsupported": [
+          "Scan"
+        ],
+        "conflict": "unverified_chain",
+        "gap": null,
+        "order_conflict": false
+      }
+    ],
+    "explicit_scan_criteria_dev": [
+      {
+        "scene": "CHAIN-CASE-21",
+        "split": "dev",
+        "seconds": 37.54,
+        "diagnosis": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "expected": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 12,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order_conflict": false
+      }
+    ],
+    "release": [
+      {
+        "scene": "CHAIN-CASE-12",
+        "split": "dev",
+        "seconds": 28.3,
+        "diagnosis": "SQL_Injection_After_Scan",
+        "expected": "SQL_Injection_After_Scan",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 10,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order_conflict": false
+      },
+      {
+        "scene": "CHAIN-CASE-16",
+        "split": "holdout_test",
+        "seconds": 27.35,
+        "diagnosis": "SQL_Injection",
+        "expected": "SQL_Injection",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 6,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order_conflict": false
+      },
+      {
+        "scene": "CHAIN-CASE-21",
+        "split": "dev",
+        "seconds": 54.46,
+        "diagnosis": "Malicious_Upload_After_SQL_Injection",
+        "expected": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "action": "block_ip",
+        "same_actor": true,
+        "registered": true,
+        "within": true,
+        "reference_count": 16,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order_conflict": false,
+        "reference_review": {
+          "omitted": [
+            "Brute_Force"
+          ],
+          "observations": {
+            "failed_logins": 5,
+            "response_only": 1,
+            "same_file_accessed": 3
+          }
+        }
+      }
+    ]
+  },
+  "isolated_flow": {
+    "time": "2026-12-26T08:39:36.927901+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T08:39:28+00:00",
+      "deadline": "2026-12-26T08:44:28+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T08:39:29+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T08:39:29+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  }
+}

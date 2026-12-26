@@ -26,6 +26,7 @@ import ipaddress
 from dataclasses import dataclass, field
 import datetime as _dt
 from typing import Any, Callable, Optional
+from urllib.parse import unquote_plus
 
 # 允许以 `python src/ai_engine/investigation.py` 单独运行
 _SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,7 +37,7 @@ from ai_engine.redaction import redact_text  # noqa: E402
 from ai_engine import attack_types  # noqa: E402
 from ai_engine import behavior_rules  # noqa: E402
 from ai_engine.results_schema import AgentResults, build_insufficient_evidence  # noqa: E402
-from web_signals import audit_fact, confirmed_types, probe_windows, upload_pairs
+from web_signals import SQLI_PATTERN, audit_fact, confirmed_types, probe_windows, upload_pairs, web_probe_context
 
 #: 内部/保留地址段，不当作攻击源
 _PRIVATE_PREFIXES = ("10.", "127.", "192.168.", "169.254.")
@@ -535,6 +536,18 @@ class InvestigationSession:
                 return True
         return False
 
+    @staticmethod
+    def _request_signals(log):
+        """请求结构和客户端声明分开核查。授权检查、风险判定和证据选择使用同一份请求事实。"""
+        text = " ".join(str(log.get(k) or "") for k in ("uri_or_target", "payload_summary"))
+        if log.get("log_source") in {"nginx_access", "zeek_http"}:
+            text = unquote_plus(text)
+        signals = attack_types.classify_signals(text)
+        if "SQL_Injection" in signals["strong"] and not SQLI_PATTERN.search(text):
+            signals["strong"].remove("SQL_Injection")
+        signals["strong"] = list(dict.fromkeys([*signals["strong"], *sorted(confirmed_types(log))]))
+        return text, signals
+
     def _probe_ids(self) -> set[str]:
         """同源失败路径按名称去重。网站和网络同时记录一次访问时，按一个路径计数。"""
         probes = probe_windows(
@@ -544,6 +557,33 @@ class InvestigationSession:
             and row.get("status_code") in {403, 404} and behavior_rules.parse_ts(row.get("timestamp"))
         )
         return {key for group in probes.values() for key in group}
+
+    def _correlate_probes(self, attack, log_kinds, confirmed, authorized_scans):
+        """复合链中的探测需有独立行为依据，孤立的敏感资源访问仍作为待查记录保留。"""
+        if not any(set(kinds) - {"Scan"} for kinds in log_kinds.values()):
+            return [], []
+        authorized = {r["log"].get("log_id") for r in authorized_scans}
+        context = []
+        linked = set()
+        for sequence in web_probe_context(self.logs):
+            if (authorized.intersection(sequence["context_ids"])
+                    or not set(log_kinds.get(sequence["followup_id"], [])) & self._EXPLOIT_KINDS):
+                continue
+            linked.update(sequence["probe_ids"])
+            context.extend(sequence["context_ids"])
+        tentative = []
+        for row in self.logs:
+            ident = row.get("log_id")
+            kinds = log_kinds.get(ident, [])
+            if ident in linked and not kinds:
+                log_kinds[ident] = ["Scan"]
+                attack.append(row)
+            elif kinds == ["Scan"] and ident not in confirmed and ident not in linked:
+                tentative.append(row)
+                del log_kinds[ident]
+        if tentative:
+            attack[:] = [row for row in attack if row.get("log_id") in log_kinds]
+        return list(dict.fromkeys(context)), tentative
 
     def _behavior_facts(self) -> dict[str, Any]:
         """从日志事实提取攻击证据，**不以人工阶段标签为依据**。
@@ -596,6 +636,7 @@ class InvestigationSession:
         retry_ids = (failure_ids | success_ids) if auth.benign_retry else set()
 
         probe_ids = self._probe_ids()
+        followup_probes = set()
         confirmed_scanners = {}
         for item in self.logs:
             if item.get("log_id") in probe_ids and self._is_vulnerability_scanner(item):
@@ -610,11 +651,11 @@ class InvestigationSession:
         leads: list[dict[str, Any]] = []
         unexplained: list[dict[str, Any]] = []
         authorized_scans: list[dict[str, Any]] = []
-        kinds: list[str] = []
         #: 每条日志各自命中的类别，供分类/摘要/证据回溯
         log_kinds: dict[str, list[str]] = {}
         impact_ids: set[str] = set()
         audits = {}
+        error_attempts = []
 
         prior_requests = {}
         for log in sorted(self.logs, key=self._event_time):
@@ -623,7 +664,6 @@ class InvestigationSession:
                 audits[log_id] = fact
                 if fact == "denied_completed":
                     attack.append(log)
-                    kinds.append("Path_Traversal_Privilege")
                     log_kinds[log_id] = ["Path_Traversal_Privilege"]
                     responded.append(log)
                 elif fact == "allowed_completed":
@@ -631,29 +671,24 @@ class InvestigationSession:
                 else:
                     unexplained.append(log)
                 continue
-            text = " ".join(
-                str(log.get(k) or "")
-                for k in ("uri_or_target", "payload_summary", "user_agent")
-            )
-            signals = attack_types.classify_signals(text)
+            text, signals = self._request_signals(log)
             status = log.get("status_code") or 0
             c2 = self._c2_signal(log)
 
             strong = [k for k in signals["strong"] if k not in {"Brute_Force", "C2_Exfiltration", "Scan"}]
-            confirmed = confirmed_types(log)
-            strong.extend(sorted(confirmed))
             if log_id in upload_ids:
                 strong.append("Malicious_Upload")
             # ``cmd=cat /etc/passwd`` 是 webshell 执行命令的参数，不是文件读取路径；
             # 把它算成"目录遍历"会把上传与遍历混为一类（V1 CASE-02 的分类偏差来源）。
             if ("Path_Traversal_Privilege" in strong and ("cmd=" in text.lower()
-                    or (log_id in upload_ids and "Path_Traversal_Privilege" not in confirmed))):
+                    or (log_id in upload_ids and "Path_Traversal_Privilege" not in confirmed_types(log)))):
                 strong = [kind for kind in strong if kind != "Path_Traversal_Privilege"]
 
             scanner = self._is_authorized_scan_candidate(log) or log_id in probe_ids
             # User-Agent 可任意填写。仅在敏感路径也命中，或同源同站的扫描窗口内，才补入探测阶段。
             path = str(log.get("uri_or_target") or "").partition("?")[0].lower()
-            subject = (log.get("asset_id"), log.get("src_ip"), log.get("user"), log.get("session_id"))
+            subject = (log.get("asset_id"), log.get("src_ip"), log.get("user"), log.get("session_id"),
+                       log.get("dest_ip"), log.get("dest_port"))
             previous = prior_requests.get(subject)
             # 同主体已出现独立的请求载荷，随后才出现扫描器标识时保留先后顺序。
             follows = (previous is not None and self._is_vulnerability_scanner(log)
@@ -665,6 +700,9 @@ class InvestigationSession:
             ))
             if confirmed_scan and not strong:
                 strong.append("Scan")
+                if follows:
+                    # 后续探测已有同一主体的请求佐证，单独保留时序，处置仍需通过探测阈值检查。
+                    followup_probes.add(log_id)
             if log_id in prior_probes:
                 strong.append("Scan")
             if log_id in linked_failures or (auth.brute_force and log_id not in unsupported
@@ -681,6 +719,11 @@ class InvestigationSession:
                 authorized_scans.append({"log": log, "window": policy_window})
                 leads.append(log)
                 continue
+            # 服务端报错可证明请求到达，不足以确认执行。保留请求和错误作为线索，另查独立的响应或影响。
+            if (log.get("log_source") in {"nginx_access", "zeek_http"}
+                    and 500 <= status < 600 and set(strong).intersection(self._EXPLOIT_KINDS)):
+                strong = [kind for kind in strong if kind not in self._EXPLOIT_KINDS]
+                error_attempts.append(log)
             # 扫描器收到明确拒绝/未命中响应时，只能证明发生了探测；不能把被拒绝的
             # 利用载荷当成已成立的 XSS、遍历或上传攻击。
             if scanner and isinstance(status, int) and 400 <= status < 500:
@@ -691,7 +734,6 @@ class InvestigationSession:
                 if subject[0] and subject[1] and set(strong) & {"SQL_Injection", "Malicious_Upload", "XSS", "Path_Traversal_Privilege"}:
                     prior_requests[subject] = self._event_time(log)
                 attack.append(log)
-                kinds.extend(strong)
                 if log_id:
                     log_kinds[log_id] = strong
                 established = "conn_state=sf" in [
@@ -723,6 +765,10 @@ class InvestigationSession:
             elif signals["weak"]:
                 leads.append(log)
 
+        probe_context, tentative = self._correlate_probes(
+            attack, log_kinds, probe_ids | prior_probes | followup_probes, authorized_scans,
+        )
+        kinds = list(dict.fromkeys(kind for codes in log_kinds.values() for kind in codes))
         # 攻击源在利用后批量导出数据：只对该来源生效，避免把正常报表算成外泄
         attackers = {
             str(log.get("src_ip"))
@@ -748,6 +794,9 @@ class InvestigationSession:
             "kinds": kinds,
             "log_kinds": log_kinds,
             "has_attack": bool(attack),
+            "probe_context": probe_context,
+            "tentative_probes": tentative,
+            "error_attempts": error_attempts,
             # 确认影响：外连建立、会话被复用、失陷后对外通信或批量导出
             "has_confirmed_impact": bool(c2_logs) or bool(impact),
             "auth": auth,
@@ -914,11 +963,8 @@ class InvestigationSession:
         for log in self.logs:
             if not self._is_authorized_scan_candidate(log):
                 continue
-            text = " ".join(
-                str(log.get(key) or "")
-                for key in ("uri_or_target", "payload_summary", "user_agent")
-            )
-            signals = attack_types.classify_signals(text)["strong"]
+            _, evidence = self._request_signals(log)
+            signals = evidence["strong"]
             if not signals:
                 signals = ["Scan"]
             decisions.append({
@@ -1192,11 +1238,8 @@ class InvestigationSession:
                     continue
                 if not self._window_matches(window, log.get("timestamp")):
                     continue
-                text = " ".join(
-                    str(log.get(key) or "")
-                    for key in ("uri_or_target", "payload_summary", "user_agent")
-                )
-                kinds = set(attack_types.classify_signals(text)["strong"])
+                _, evidence = self._request_signals(log)
+                kinds = set(evidence["strong"])
                 if behavior_rules.is_auth_failure(log):
                     kinds.add("Brute_Force")
                 matched = kinds & blocked
@@ -1307,6 +1350,8 @@ class InvestigationSession:
             )
 
         missing: list[str] = []
+        if facts.get("error_attempts"):
+            missing.append("可疑请求返回服务端错误，需补查对应应用异常与执行审计")
         if facts.get("unsupported_failures"):
             missing.append("多个账号各自少量认证失败，缺少同端点连接、网站认证或后续登录旁证")
         if "denied_blocked" in audits.values():
@@ -1450,6 +1495,11 @@ class InvestigationSession:
         """
         if facts["has_attack"]:
             plan: list[tuple[str, list[str]]] = [("attack", self._ordered_ids(facts["attack"]))]
+            if facts.get("probe_context"):
+                plan.append(("probe_context", facts["probe_context"]))
+            for name in ("tentative_probes", "error_attempts"):
+                if facts.get(name):
+                    plan.append((name, self._ordered_ids(facts[name])))
             for trail in facts.get("authentication_trails", []):
                 plan.append(("paired_connections", trail["flow_ids"]))
                 if trail["followup_ids"]:
@@ -1965,6 +2015,10 @@ class InvestigationSession:
             missing.append("需核对会话归属、对象访问授权和应用处理结果。")
         if facts.get("dns_channels"):
             missing.append("目的地址仅标识 DNS 对端。需核实解析器授权、进程来源与实际传输内容，尚未确认数据泄露。")
+        if facts.get("tentative_probes") or (facts.get("probe_context") and "Scan" not in facts["kinds"]):
+            missing.append("另有零散探测线索，未确认其构成独立阶段。")
+        if facts.get("error_attempts"):
+            missing.append("另有请求返回服务端错误，需补查执行审计。")
         if not self._guess_attacker_ip(facts) and facts["has_attack"]:
             missing.append("处置目标未能定位，交人工复核，不建议封禁")
         times = [log.get("timestamp") for log in facts["attack"]]
