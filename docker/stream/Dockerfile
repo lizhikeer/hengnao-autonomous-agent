@@ -10,6 +10,7 @@ COPY config/assets.yaml /app/config/
 CMD ["python", "-m", "scripts.ops.stream_ingest"]
 
 FROM common AS writer
+COPY scripts/ops/stream_wakeup.py /app/scripts/ops/
 RUN pip install --no-cache-dir kafka-python==2.2.15
 ENV STREAM_ROLE=writer
 USER 10001:10001

@@ -26,6 +26,7 @@ from scripts.ops import (
     stream_patrol,
     stream_recheck,
     stream_response,
+    stream_wakeup,
 )
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
@@ -1084,6 +1085,12 @@ class Scheduler:
         self.guard_waiting = False
         self.awaiting_logs = False
         self.effect = None
+        marker = stream_wakeup.marker()
+        self.wakeup = stream_wakeup.Wakeup(marker) if marker else None
+
+    def begin_poll(self):
+        if self.wakeup:
+            self.wakeup.begin()
 
     def collect(self, directory):
         self._collect_guards(directory)
@@ -1118,7 +1125,7 @@ class Scheduler:
             del self.guards[case]
 
     def wait_for_poll(self, directory, interval=10):
-        """模型、先行保护和只读核查分别释放名额。只有对应任务积压时才提前唤醒。"""
+        """处理任务完成与入库通知，保留定时轮询和原有补查时限。"""
         until = time.monotonic() + (min(interval, 2) if self.awaiting_logs else interval)
         while (remaining := until - time.monotonic()) > 0:
             tasks = [*self.running.values(), *(future for future, _ in self.guards.values())]
@@ -1132,11 +1139,18 @@ class Scheduler:
                         return
             if self.effect is not None:
                 tasks.append(self.effect)
+            delay = min(remaining, self.wakeup.delay()) if self.wakeup else remaining
+            if delay <= 0:
+                return
             if not tasks:
-                time.sleep(remaining)
-                return
-            if not wait(tasks, timeout=remaining, return_when=FIRST_COMPLETED).done:
-                return
+                time.sleep(delay)
+                if delay >= remaining:
+                    return
+                continue
+            if not wait(tasks, timeout=delay, return_when=FIRST_COMPLETED).done:
+                if delay >= remaining:
+                    return
+                continue
             self.collect(directory)
             # 恒脑名额仍满时，先行核验线程也能独立接手下一个来源。先回读，再决定是否限速。
             if self.guard_waiting and not self.guards:
@@ -1296,6 +1310,7 @@ def record_gate_decisions(directory, rows):
 def poll(query, config, directory, kb=None, *, scheduler=None):
     queue.initialize(directory)
     if scheduler:
+        scheduler.begin_poll()
         scheduler.collect(directory)
     reconcile(directory)
     rows = record_gate_decisions(directory, recent(query))

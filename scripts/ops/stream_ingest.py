@@ -461,7 +461,11 @@ def flink():
 def consume():
     from kafka import KafkaConsumer
 
+    from scripts.ops import stream_wakeup
+
     env = ch.load_env(Path("/app"))
+    marker = stream_wakeup.marker()
+    wake_available = True
     consumer = KafkaConsumer(
         "parsed_logs", bootstrap_servers=BROKER, group_id="seclog-writer",
         auto_offset_reset="earliest", enable_auto_commit=False, max_poll_records=1,
@@ -475,6 +479,11 @@ def consume():
         else:
             log_id = store_event(event, lambda sql: ch.ch_query(env, sql))
             print("verified", log_id, flush=True)
+            if marker:
+                notified = stream_wakeup.notify(marker)
+                if notified != wake_available:
+                    print("wake_restored" if notified else "wake_unavailable", flush=True)
+                    wake_available = notified
         consumer.commit()
 
 

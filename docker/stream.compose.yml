@@ -93,6 +93,12 @@ services:
       CLICKHOUSE_DATABASE: log_ai
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-seclog}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请配置 ClickHouse 凭据}
+      SECLOG_STREAM_WAKE_FILE: /run/seclog-wake/verified
+    volumes:
+      - ../scripts/ops/stream_ingest.py:/app/scripts/ops/stream_ingest.py:ro
+      - ../scripts/ops/stream_wakeup.py:/app/scripts/ops/stream_wakeup.py:ro
+      - ../src/web_signals.py:/app/src/web_signals.py:ro
+      - stream_wakeup:/run/seclog-wake
     depends_on:
       topics: {condition: service_completed_successfully}
   stream-notify:
@@ -182,6 +188,7 @@ services:
       - case_feedback:/feedback
       - stream_cases:/app/work
       - prompt_state:/instructions:ro
+      - stream_wakeup:/run/seclog-wake:ro
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=128m
     healthcheck:
@@ -205,3 +212,10 @@ volumes:
   stream_cases:
   stream_kafka:
   stream_cursor:
+  # 两个进程均以 10001 运行。隔离的内存卷只保留空文件，不共享调查台账或凭据。
+  stream_wakeup:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=10001,gid=10001,mode=0750,nosuid,nodev,noexec,size=64k
