@@ -105,7 +105,8 @@ def audit_guard(folder: Path):
     report = gate.score(folder)
     assets = {r["asset_id"]: r["type"] for r in load_policy()["assets_by_ip"].values()}
     versions = report["versions"]
-    name = versions["prompt"]
+    # 早期单组回执未写提示词名。与计分器一致，仍逐案重建原版输入并严格比对。
+    name = versions.get("prompt", "baseline")
     entries = []
     sessions = set()
     for entry in gate.manifest():

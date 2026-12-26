@@ -31,6 +31,80 @@ def session(rows):
     return investigation
 
 
+def evidence_pair():
+    records = [event(i, query=True) for i in range(8)] + [event(i) for i in (1, 3, 5)]
+    subject = records[0]["src_ip"]
+    ids = [r["log_id"] for r in records]
+    seed = {"case_id": "INV-STREAM-" + "e" * 18, "asset_id": "web-prod-01", "src_ip": subject,
+            "time_start": "2026-12-21T23:59:00Z", "time_end": "2026-12-22T00:09:00Z",
+            "evidence_log_ids": ids}
+    verdict = {"case_id": seed["case_id"], "attack_type": "insufficient_evidence", "is_malicious": False,
+               "evidence_log_ids": ids, "victim_asset": seed["asset_id"], "attacker_ip": subject,
+               "recommended_action": "none", "risk_level": "LOW", "requires_human_approval": True,
+               "attack_chain_summary": "多次查询，缺少终端证据。", "unknown_items": "进程未核查。"}
+    local = {"case_id": "INV-STREAM-" + "b" * 18, "diagnosis": "C2_Exfiltration",
+             "verified": True, "recommendation": "none", "failures": [], "retrieval": "ok",
+             "dns_peer": records[0]["dest_ip"], "evidence_log_ids": ids}
+    return seed, records, verdict, local
+
+
+@pytest.mark.parametrize("change", [
+    {"verified": False}, {"case_id": "INV-STREAM-" + "e" * 18}, {"failures": ["query_logs"]},
+    {"dns_peer": "192.0.2.111"}, {"retrieval": "degraded"}, {"recommendation": "block_ip"},
+    {"diagnosis": "none"}, {"evidence_log_ids": []},
+])
+def test_dns_review_refuses_partial_or_reused_context(change):
+    seed, records, verdict, local = evidence_pair()
+    assert stream_evidence.review_dns(seed, verdict, {**local, **change}, records) is None
+
+
+def test_dns_summary_recomputes_only_common_citations():
+    seed, records, verdict, local = evidence_pair()
+    check = stream_evidence.review_dns(seed, verdict, local, records)
+    assert (check["distinct"], check["connections"], check["interval"]) == (8, 3, 60)
+    assert not check["model_peer_match"] and "sampledata" not in str(check)
+    verdict["evidence_log_ids"] = verdict["evidence_log_ids"][:-1]
+    assert stream_evidence.review_dns(seed, verdict, local, records) is None
+
+
+def test_verified_dns_risk_survives_abstention_without_blocking_or_learning(tmp_path, monkeypatch):
+    from scripts.ops import stream_watch as watch
+
+    seed, records, verdict, local = evidence_pair()
+    watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(watch.stream_response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    monkeypatch.setattr(watch.stream_response, "submit", lambda *_: pytest.fail("不可封禁解析器"))
+    monkeypatch.setattr(watch, "_candidate", lambda *_: pytest.fail("不可自动生成案例"))
+    record = watch._run(seed, records, {}, tmp_path, None, previous_review=local)
+    assert record["result"] == verdict and record["diagnosis"] == "C2_Exfiltration"
+    assert record["error"] == "dns_risk_review" and record["disposition"]["status"] == "manual_only"
+    assert record["dns_review"]["connections"] == 3 and "candidate" not in record
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_dns_review_never_loses_a_fast_reply_or_learns_without_evidence(tmp_path, monkeypatch, late):
+    from concurrent.futures import Future
+
+    from scripts.ops import stream_watch as watch
+
+    seed, records, verdict, local = evidence_pair()
+    watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(watch.stream_response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    monkeypatch.setattr(watch.stream_response, "submit", lambda *_: pytest.fail("不能提交处置"))
+    monkeypatch.setattr(watch, "_candidate", lambda *_: pytest.fail("不能生成候选案例"))
+    monkeypatch.setattr(watch, "LOCAL_REVIEW_DELAY", 90)
+    monkeypatch.setattr(watch, "_read_only_review", lambda *_: local)
+    if late:
+        monkeypatch.setattr(watch, "DNS_REVIEW_WAIT", 0)
+    record = watch._run(seed, records, {}, tmp_path, None, lead="periodic_dns", can_defer=True,
+                        queued_review=Future() if late else None)
+    assert record["error"] == ("dns_pending" if late else "dns_risk_review")
+    assert record["result"] == verdict and record["disposition"]["status"] == "manual_only"
+    assert ("dns_review" in record) is not late
+
+
 def test_dns_capture_and_connections_do_not_authorize_intervention():
     rows = [event(i, query=True) for i in range(8)] + [event(i) for i in (1, 3, 5)]
     item = session(rows)

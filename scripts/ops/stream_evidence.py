@@ -190,6 +190,32 @@ def dns_leads(rows):
             }
 
 
+def review_dns(seed, verdict, local, evidence):
+    """仅用两次独立查询的共同引用重建 DNS 周期。对端或触发来源无法核实时不合并。"""
+    if (not local or local.get("verified") is not True or not local.get("case_id")
+            or local["case_id"] == seed["case_id"] or verdict.get("case_id") != seed["case_id"]
+            or local.get("diagnosis") != "C2_Exfiltration" or local.get("recommendation") != "none"
+            or local.get("failures") or local.get("evidence_gap") or local.get("retrieval") != "ok"
+            or verdict.get("attack_type") not in {"none", "insufficient_evidence", "C2_Exfiltration"}
+            or verdict.get("victim_asset") != seed["asset_id"] or not local.get("dns_peer")):
+        return None
+    common = set(local.get("evidence_log_ids") or ()) & set(verdict["evidence_log_ids"])
+    triggers = set(seed["evidence_log_ids"])
+    rows = [r for r in evidence if r["log_id"] in common and r.get("asset_id") == seed["asset_id"]
+            and r.get("src_ip") == seed["src_ip"] and r.get("dest_ip") == local["dns_peer"]]
+    if len({r["log_id"] for r in rows}) != len(rows):
+        return None
+    matches = [g for g in dns_channels(rows) if triggers.intersection(g["query_ids"])]
+    if len(matches) != 1:
+        return None
+    group = matches[0]
+    return {
+        "distinct": group["distinct"], "connections": group["connections"], "interval": group["interval"],
+        "common_ids": sorted(set(group["query_ids"] + group["flow_ids"])),
+        "model_peer_match": verdict.get("attacker_ip") == group["dest_ip"],
+    }
+
+
 def authentication_leads(rows, prior=()):
     """发现跨窗口的多账号失败。只作调查入口，不改变自动限速要求。"""
     current = {r["log_id"] for r in rows}
@@ -230,6 +256,28 @@ def _supports_request(row, kind):
     if kind == "Malicious_Upload" and row.get("action_or_method") not in {"POST", "PUT", "PATCH"}:
         return False
     return any(SIGNAL_TYPES[name] == kind and pattern.search(text) for name, pattern in STRUCTURES.items())
+
+
+def web_failure_note(rows, ids):
+    """只统计本轮触发请求的应用侧响应。其他路径的成功响应不能佐证这些请求。"""
+    selected = set(ids)
+    events = [r for r in rows if r.get("log_id") in selected and r.get("log_source") == "nginx_access"]
+    subjects = {(r.get("src_ip"), r.get("asset_id")) for r in events}
+    if len(subjects) != 1:
+        return ""
+    signals = {r["log_id"]: r.get("status_code") for r in events
+               if any(_supports_request(r, kind) for kind in WEB_TYPES)}
+    if not signals or any(type(status) is not int or not 400 <= status < 600 for status in signals.values()):
+        return ""
+    errors = sum(status >= 500 for status in signals.values())
+    if not errors:
+        return ""
+    return (
+        f"本次触发的可疑网站请求中，{errors}条返回5xx，{len(signals)-errors}条返回4xx。"
+        "请查询原始请求及对应错误，核对应用或数据库是否实际执行、是否存在同会话后续影响。"
+        "其他接口的响应和无关联外连不能证明利用成功。仅有错误响应、缺少独立旁证时，"
+        "保留尝试记录，结论填 insufficient_evidence，建议 none，转人工核查。"
+    )
 
 
 def _scan_refs(direct):

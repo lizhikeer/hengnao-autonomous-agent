@@ -192,16 +192,23 @@ def test_out_of_window_and_interrupted_jobs_are_not_submitted(tmp_path):
         assert entry["error"] == expected
 
 
-def test_local_review_is_scoped_and_never_writes(monkeypatch):
+def test_local_review_is_scoped_and_never_submits_actions(monkeypatch, tmp_path):
+    from src import investigation_scope
+
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scopes.sqlite3"))
     seed, row = group(1)
     _, foreign = group(2)
+    end = {**row, "timestamp": seed["time_end"], "log_id": "LOG-20261221-7099"}
     calls = []
 
     def api(name, args):
         calls.append(name)
         if name == "query_logs":
             assert args["case_id"] != seed["case_id"] and args["time_start"] == seed["time_start"]
-            return {"meta": {"data_source": "clickhouse"}, "items": [row, foreign]}
+            scope = investigation_scope.lookup(args["case_id"])
+            assert scope.subject_only and scope.source == seed["src_ip"] and scope.asset == seed["asset_id"]
+            assert scope.end == datetime.fromisoformat(seed["time_end"])
+            return {"meta": {"data_source": "clickhouse"}, "items": [row, foreign, end]}
         if name == "get_context":
             return {"meta": {"total": 1}, "asset_context": {"asset_id": row["asset_id"], "role": "web"}}
         if name == "search_knowledge":
@@ -211,7 +218,8 @@ def test_local_review_is_scoped_and_never_writes(monkeypatch):
         return {"verified": True}
 
     monkeypatch.setattr(stream_response, "call_api", api)
-    info = stream_investigation.examine(seed, [row, foreign])
+    info = stream_investigation.examine(seed, [row, foreign, end])
+    assert investigation_scope.lookup(seed["case_id"]) is None
     assert calls == ["query_logs", "get_context", "search_knowledge", "verify_results"]
     assert info["verified"] and info["evidence_log_ids"] == [row["log_id"]]
     assert info["cards"] == [{"card_id": "KB-DEMO", "version": 1}]

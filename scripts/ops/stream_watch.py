@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -37,6 +37,7 @@ from src.web_signals import access_key, upload_key, upload_pairs
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
 LOCAL_REVIEW_DELAY = 3
+DNS_REVIEW_WAIT = 2
 # 独立线程执行只读取证，不占用两条恒脑调查线程，也没有处置提交入口。
 _local_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="local-review")
 # 先行限速仍走完整核验流程。单独留一个执行位置，防止两条只读取证或恒脑请求耗尽时效。
@@ -273,6 +274,7 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             fingerprint = json.dumps([asset, source, ids]).encode()
             alert.update(case_id="INV-STREAM-" + hashlib.sha256(fingerprint).hexdigest()[:18], evidence_log_ids=ids)
             seed = watch.investigation_input(alert, related)
+            context += stream_evidence.web_failure_note(related, ids)
             if profile:
                 seed["profile_deviations"] = ["new_source_ip", "outside_active_hours"]
                 seed["profile_only"] = not any(watch.is_high_suspicion(clue) and not _profile_signal(clue) for clue in clues)
@@ -524,9 +526,9 @@ def _read_only_review(seed, records):
         return {"verified": False, "failures": [type(exc).__name__]}
 
 
-def _review_while_waiting(done, started, directory, seed, records, attempt, *, queued=False):
+def _review_while_waiting(done, started, directory, seed, records, attempt, *, queued=False, required=False):
     delay = 0 if queued else LOCAL_REVIEW_DELAY
-    if done.wait(max(0, delay - (time.monotonic() - started))):
+    if not required and done.wait(max(0, delay - (time.monotonic() - started))):
         return None
     review = _read_only_review(seed, records)
     review["prepared_seconds"] = round(time.monotonic() - started, 3)
@@ -615,8 +617,12 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     started = time.monotonic()
     done = threading.Event()
     pending = queued_review if not local else None
+    # 周期性 DNS 的判断依赖独立查询。即使恒脑立即返回，也要核对通信方向和共同引用。
+    dns_check = lead == "periodic_dns" and not exercise
     if can_defer and not local and not early and pending is None:
-        pending = _local_workers.submit(_review_while_waiting, done, started, directory, seed, records, attempt)
+        pending = _local_workers.submit(
+            _review_while_waiting, done, started, directory, seed, records, attempt, required=dns_check,
+        )
     parallel_check = _local_workers.submit(_recheck_network, seed, query) if seed.get("network_support") else None
     try:
         response = watch.post_to_hengnao({
@@ -688,6 +694,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     if breaches:
         record["audit_violation_ids"] = sorted(breaches)
         record["diagnosis"] = "Path_Traversal_Privilege"
+    if verified and dns_check and pending is not None and not local:
+        # 优先使用核验回执期间已完成的结果。慢查询只等有限时间，不阻塞后续告警。
+        if wait([pending], timeout=DNS_REVIEW_WAIT).done:
+            local = pending.result()
     if not verified and not early and not local and pending is not None:
         local = pending.result()
     if local:
@@ -719,6 +729,13 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
         conflict, record["stage_review"] = stream_evidence.review(result, evidence, patrol=clear)
+        dns = stream_evidence.review_dns(seed, result, local, evidence)
+        if dns:
+            record["dns_review"] = dns
+            conflict = conflict or "dns_risk_review"
+        elif dns_check and not conflict and result["attack_type"] in {"none", "insufficient_evidence", "C2_Exfiltration"}:
+            # 复核未完成或共同引用不足时保留线索，禁止按正常访问或已确认泄露生成案例。
+            conflict = "dns_pending"
         # 关联能帮助判断口令尝试，不能让未登记在本案下的连接成为处置或自动学习的依据。
         if link and conflict in {None, "unconfirmed_auth_pattern", "unverified_chain"}:
             conflict = "network_review_only" if link["aligned"] else "network_pending"
@@ -740,9 +757,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 record["diagnosis"] = link["finding"]
             if breaches:
                 record["diagnosis"] = "Path_Traversal_Privilege"
-            if (conflict == "dns_peer_only" and local and local.get("verified")
-                    and local.get("diagnosis") == "C2_Exfiltration" and local.get("recommendation") == "none"):
-                # 本地也核实了可疑通信时保留风险提示，解析器地址仍不作为封禁目标。
+            if dns and conflict in {"dns_peer_only", "dns_risk_review", "unconfirmed_remote_endpoint"}:
+                # 两次查询共同支持通信异常。保留模型原判，不把解析器当成封禁目标或确认已泄露。
                 record["diagnosis"] = "C2_Exfiltration"
             record["disposition"] = early or {"status": "manual_only"}
             digest = case_feedback.correction_digest(record, evidence)

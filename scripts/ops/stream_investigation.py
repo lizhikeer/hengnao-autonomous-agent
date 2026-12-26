@@ -8,6 +8,7 @@ from ipaddress import ip_address, ip_network
 from uuid import uuid4
 
 from scripts.ops import stream_evidence, stream_response
+from src import investigation_scope
 from src.ai_engine.investigation import InvestigationSession
 
 
@@ -52,11 +53,13 @@ def examine(seed, records, *, for_response=False, replay=False):
     local_id = "INV-STREAM-" + uuid4().hex[:18]
     if replay:
         local_id = "INV-" + uuid4().hex[:16]
+    # 独立取证同样登记来源和窗口，避免同源跨资产的日志先占满查询限额。
+    investigation_scope.bind({**seed, "case_id": local_id, "subject_only": True})
     start, end = (datetime.fromisoformat(seed[name]) for name in ("time_start", "time_end"))
     known = {
         r["log_id"]: r for r in records
         if r["asset_id"] == seed["asset_id"] and r["src_ip"] == seed["src_ip"]
-        and start <= datetime.fromisoformat(r["timestamp"]) <= end
+        and start <= datetime.fromisoformat(r["timestamp"]) < end
     }
     steps = []
     errors = []
@@ -164,6 +167,10 @@ def examine(seed, records, *, for_response=False, replay=False):
               and verdict["attack_type"] != "insufficient_evidence"):
             review["recommendation"] = verdict["recommended_action"]
             review["risk_level"] = verdict["risk_level"]
+            if (verdict["attack_type"] == "C2_Exfiltration" and verdict["recommended_action"] == "none"
+                    and context.get("ip") == seed["src_ip"]):
+                # 仅保留本地研判实际指向的对端，不能用其他连接的判断替当前解析器背书。
+                review["dns_peer"] = verdict["attacker_ip"]
     if for_response and (
         verified and not errors and citations and scan_ids <= set(ids) and len(scan_ids) >= 5
         and context.get("asset_id") == seed["asset_id"] and context.get("role") == "web"

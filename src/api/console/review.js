@@ -38,6 +38,8 @@ const labels = {
   session_object_access:"会话切换来源后访问多个对象，疑似越权",
   unconfirmed_remote_endpoint:"无法核实外连对端",
   dns_peer_only:"仅能定位 DNS 对端，需核实解析器授权",
+  dns_risk_review:"本地核实 DNS 通信异常，数据泄露待查",
+  dns_pending:"周期性 DNS 通信待核对来源、解析器和共同引用",
   unexplained_activity:"正常判定仍有异常线索待核实",unverified_chain:"部分阶段或先后顺序缺少证据",
   distinct_probes:"多路径或多端口探测",login_after_failures:"失败后登录成功，需核实身份",
   followup_login:"端口探测后同一服务出现多账号认证失败",activity:"常规线索",
@@ -115,6 +117,12 @@ function description(r) {
     ].filter(Boolean).join(" · "):""],
     ["授权限制",label(r.policy_restriction)],
     ["越权执行记录",r.audit_violation_ids?.join("、")],
+    ["DNS 独立复核",r.dns_review?[
+      r.dns_review.distinct+" 个不同 TXT 标签",r.dns_review.connections+" 条连接",
+      "间隔中位数 "+r.dns_review.interval+" 秒",r.dns_review.model_peer_match?"双方对端一致":"恒脑未指向该对端",
+      "需核实进程与传输内容"
+    ].join(" · "):""],
+    ["DNS 共同引用",r.dns_review?.common_ids.join("、")],
     ["审计演练",r.audit_exercise?"只读核查，不进入正式记忆库":""],
     ["应用授权与执行",Object.entries(r.stage_review?.object_audits || {}).map(([id,v])=>id+" "+label(v)).join("；")],
     ["分阶段证据",r.stage_review?.stages?.map(s=>[date(s.first),label(s.kind),label(s.observation),s.log_ids.join("、")].join(" · ")).join("；")],

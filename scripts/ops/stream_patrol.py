@@ -43,9 +43,23 @@ def bound_web_sample(seed, records):
     seed["time_end"] = min(datetime.fromisoformat(seed["time_end"]), upper).isoformat()
     seed["subject_only"] = True
     seed["alert_summary"] += (
-        "以给定样本为起点，首查使用 case_id、src_ip 和指定起止时间。至少引用一条已核对的样本编号，"
-        "attacker_ip 填本次核查的来源地址。没有更多证据时列明缺口，避免重复查询。"
+        "首查使用 case_id、src_ip 和指定起止时间。至少引用一条已核对的样本编号。"
+        "attacker_ip 原样填写输入的 src_ip，证据不足时也保留该值。"
     )
+    # 只统计本次抽查的成功读取。多路径访问可能是服务发现，也可能来自正常客户端。
+    # 任何失败、写操作或载荷线索都沿用完整调查，避免用成功请求掩盖不同活动。
+    if any(r.get("action_or_method") != "GET" or r.get("status_code") != 200
+           or r.get("payload_summary") or not r.get("uri_or_target") for r in records):
+        return
+    samples = [r for r in records if r["log_id"] in seed["evidence_log_ids"]]
+    paths = {r["uri_or_target"].partition("?")[0].rstrip("/") or "/" for r in samples}
+    if len(paths) >= 2:
+        seed["alert_summary"] += (
+            f"样本含{len(samples)}次 GET，去除参数和末尾斜杠后共{len(paths)}条路径，均返回200。"
+            "核查是否为客户端自动发现服务、站点统一返回首页或未授权探测。"
+            "仅凭短时多路径成功访问无法确认恶意扫描。缺少失败探测、异常载荷或越权等旁证时，"
+            "保留可疑行为和待查项，填 insufficient_evidence，建议 none，避免重复查询。"
+        )
 
 
 def schedule(directory, rows, excluded, *, now=None):
@@ -121,5 +135,7 @@ def schedule(directory, rows, excluded, *, now=None):
     stream_evidence.bind_scope(seed, rows)
     bound_web_sample(seed, groups[source])
     stream_recheck.focus_audit(seed, rows)
+    # 定时抽查核验只接受同一来源，混合日志也应在查询阶段匹配这一条件。效果复核使用独立入口。
+    seed["subject_only"] = True
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,
                    job={"phase": "ready", "input": seed, "attempts": 0})

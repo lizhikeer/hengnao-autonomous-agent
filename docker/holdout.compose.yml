@@ -52,6 +52,7 @@ services:
       - ../design/hengnao_workflows/platform_nodes/v3_code_login_review.py:/app/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - results:/app/work:ro
+      - ../src/investigation_scope.py:/app/src/investigation_scope.py:ro
       - ../src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
       - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
       - ../src/web_signals.py:/app/src/web_signals.py:ro

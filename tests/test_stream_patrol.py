@@ -47,6 +47,28 @@ def test_requires_explicit_asset_new_data_and_idle_queue(tmp_path, monkeypatch):
     assert active["case_id"] == "other"
 
 
+def test_get_burst_counts_paths_without_disclosing_request_values(tmp_path):
+    rows = [row(i, uri_or_target=path) for i, path in enumerate(
+        ["/", "/app", "/app/", "/app?private=1", "/private", "/"], 1
+    )]
+    patrol.schedule(tmp_path, rows, set())
+    seed = json.loads(queue.active(tmp_path)[0]["result"])["input"]
+    prompt = seed["alert_summary"]
+    assert "6次 GET" in prompt and "3条路径" in prompt and "insufficient_evidence" in prompt
+    assert "private" not in prompt and "attacker_ip" in prompt and seed["subject_only"]
+
+
+@pytest.mark.parametrize("change", [
+    {"status_code": 404}, {"action_or_method": "POST"}, {"payload_summary": "sensitive"},
+    {"log_source": "zeek_http"}, {"uri_or_target": "/?debug=1"},
+])
+def test_get_burst_does_not_hide_other_signals(tmp_path, change):
+    rows = [row(1), row(2, **{"uri_or_target": "/app", **change})]
+    patrol.schedule(tmp_path, rows, set())
+    job, = queue.active(tmp_path)
+    assert "多路径成功访问" not in job["result"] and "sensitive" not in job["result"]
+
+
 def test_site_patrol_keeps_history_and_excludes_later_arrivals(tmp_path):
     last = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=20)
     first = last - timedelta(minutes=2)
@@ -83,7 +105,7 @@ def test_selects_multiple_log_sources_without_exporting_raw_values(tmp_path):
     job, = queue.active(tmp_path)
     seed = json.loads(job["result"])["input"]
     assert seed["patrol"] and seed["run_mode"] == "evaluation"
-    assert "subject_only" not in seed
+    assert seed["subject_only"] is True
     assert len(seed["evidence_log_ids"]) == 12 and rows[-2]["log_id"] in seed["evidence_log_ids"]
     assert rows[-1]["log_id"] not in seed["evidence_log_ids"]
     assert not any(value in job["result"] for value in ("sensitive", "truth", "account"))

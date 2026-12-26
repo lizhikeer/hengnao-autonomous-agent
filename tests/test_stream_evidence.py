@@ -48,6 +48,24 @@ def test_scan_requires_different_paths_across_collectors():
     assert evidence.conflict(result("Scan", rows), rows) is None
 
 
+def test_http_error_hint_only_uses_relevant_server_responses():
+    marker = json.dumps({"web_v1": {"结构": ["SQL 语句结构"], "参数": ["SQL 语句结构"]}}, separators=(",", ":"))
+    failure = row(1, status_code=500, payload_summary=marker)
+    denial = row(2, status_code=403, payload_summary=marker)
+    other = row(3, status_code=200, uri_or_target="/ordinary")
+    network = row(4, log_source="zeek_http", status_code=500, payload_summary=marker)
+    batch = [failure, denial, other, network]
+    ids = [r["log_id"] for r in batch]
+    note = evidence.web_failure_note(batch, ids)
+    assert "1条返回5xx" in note and "1条返回4xx" in note
+    assert "ordinary" not in note and failure["src_ip"] not in note and "LOG-" not in note
+    assert not evidence.web_failure_note(batch, ids[1:])
+    assert not evidence.web_failure_note([failure, {**denial, "status_code": 200}], ids)
+    assert not evidence.web_failure_note([failure, {**denial, "asset_id": "other"}], ids)
+    assert not evidence.web_failure_note([failure, {**denial, "src_ip": "192.0.2.34"}], ids)
+    assert not evidence.web_failure_note([{**failure, "payload_summary": None}], ids)
+
+
 @pytest.mark.parametrize(("signal", "kind"), SIGNAL_TYPES.items())
 def test_masked_evidence_has_the_same_meaning_in_local_review_and_response(signal, kind):
     observation = {"正文": [signal], "结构": [signal]}

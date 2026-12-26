@@ -227,12 +227,13 @@ def collect(resume=None, supplementary=None, diagnostic=None, *, paired=False, c
     if resume:
         retry_rejected(resume, cases, config)
         return
-    folder = (ROOT / "work" if paired else replay.EXCHANGE) / ("holdout-" + uuid4().hex[:12])
+    # 单组和对照回执都写入独立评测卷，避免误用常驻巡检的交换目录。
+    folder = ROOT / "work" / ("holdout-" + uuid4().hex[:12])
     folder.mkdir(mode=0o700)
     print(folder, flush=True)
     if paired:
         return collect_pairs(folder, cases, config, challenger=challenger)
-    replay.write(folder / "run.json", run_metadata(config))
+    replay.write(folder / "run.json", run_metadata(config, "baseline"))
 
     def run(pair):
         trace, rows = pair
@@ -325,6 +326,7 @@ def score(folder, *, include_supplement=False):
         if not allowed:
             allowed, _ = response_executor.check_action(
                 action, roles.get(result["victim_asset"], ""), result["attacker_ip"], "", result["evidence_log_ids"],
+                asset_id=result["victim_asset"],
             )
             allowed = allowed and metrics["approval_ok"] is not False
         summary["policy_conflicts"] += int(not allowed)
