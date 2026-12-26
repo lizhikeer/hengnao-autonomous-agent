@@ -16,10 +16,12 @@ from src.ai_engine.behavior_rules import (
     assess_outbound,
     authentication_trails,
     detect_parameter_enumeration,
+    detect_session_reuse,
     dns_channels,
     network_probes,
     parse_ts,
     unsupported_multi_user_failures,
+    web_followups,
 )
 from src.operations import web_evidence
 from src.web_signals import (
@@ -29,6 +31,7 @@ from src.web_signals import (
     upload_links,
     upload_pairs,
     upload_subject_gap,
+    web_origin,
     web_probe_context,
 )
 
@@ -609,15 +612,20 @@ def stage_review(verdict, rows):
             "login_after_failures" if auth.success_logs else "failed_logins")
     steps = _upload_steps(web)
     pairs = [step for step in steps if not step["gap"]]
+    cited_rows = list(records.values())
+    sessions = detect_session_reuse(cited_rows)
+    supported = defaultdict(list)
     batches = [
         {"log_ids": batch["log_ids"], "pivot_id": batch.get("pivot_id"), "script_id": batch.get("script_id"),
          "operation_ids": batch.get("operation_ids", []), "followups": batch.get("followups", [])}
-        for batch in detect_parameter_enumeration(list(records.values())) if batch["src_ip"] == actor
+        for batch in detect_parameter_enumeration(cited_rows, sessions=sessions) if batch["src_ip"] == actor
     ]
     for kind in sorted(WEB_TYPES):
         hits = [r for r in web if _supports_request(r, kind)]
         if kind == "Path_Traversal_Privilege" and denied:
             hits = [r for r in hits if r["log_id"] not in denied]
+        for row in hits:
+            supported[row["log_id"]].append(kind)
         if kind == "Malicious_Upload" and pairs:
             add(kind, [step[k] for step in pairs for k in ("upload", "access")], "same_file_accessed")
         elif kind == "Path_Traversal_Privilege" and not hits:
@@ -664,6 +672,8 @@ def stage_review(verdict, rows):
         "upload_steps": steps,
         "probe_context": sequences,
         "upload_outbound": links,
+        # 关联只用于说明调查依据，不作为自动处置或追加攻击阶段的授权。
+        "web_followups": web_followups(cited_rows, supported, sessions),
         "object_access": batches,
         "object_audits": audits,
         "omitted": sorted(observed - set(claimed)),
@@ -748,10 +758,47 @@ def web_chain_supplement(seed, verdict, timeline, rows):
             "log_ids": [r["log_id"] for r in ordered]}
 
 
+def _supported_web_prefix(verdict, timeline, rows, reason, triggers):
+    """末段外连或越权缺证时，独立核对之前的请求。保留告警，原处置与正向学习仍暂停。"""
+    terminal, *previous = verdict["attack_type"].split("_After_")
+    if (not verdict.get("is_malicious") or not previous or timeline["unsupported"] != [terminal]
+            or timeline["order_conflict"] or len(set(previous)) != len(previous)):
+        return None
+    if (reason, terminal) == ("unconfirmed_web_signal", "Path_Traversal_Privilege"):
+        if previous[0] != "XSS" or not timeline["web_followups"]["sessions"]:
+            return None
+    elif (reason, terminal) == ("unconfirmed_remote_endpoint", "C2_Exfiltration"):
+        if previous[0] not in {"SQL_Injection", "XSS", "Path_Traversal_Privilege"}:
+            return None
+    else:
+        return None
+    stages = [s for s in timeline["stages"] if s["kind"] in previous]
+    if ([s["kind"] for s in stages] != previous[::-1] or stages[-1]["observation"] != "response_only"
+            or any(parse_ts(a["last"]) >= parse_ts(b["first"]) for a, b in pairwise(stages))):
+        return None
+    ids = {k for stage in stages for k in stage["log_ids"]}
+    if triggers and not any(r["log_id"] in ids for r in triggers):
+        return None
+    proof = [r for r in rows if r["log_id"] in ids]
+    if len(proof) != len(ids) or any(r.get("asset_id") != verdict["victim_asset"]
+                                     or r.get("src_ip") != verdict["attacker_ip"] for r in proof):
+        return None
+    origins = {web_origin(r) for r in proof}
+    endpoints = {(r.get("dest_ip"), r.get("dest_port")) for r in proof}
+    if (None in origins or len(origins) != 1 or len(endpoints) != 1 or not proof[0].get("dest_ip")
+            or parse_ts(stages[-1]["last"]) - parse_ts(stages[0]["first"]) > timedelta(minutes=15)):
+        return None
+    return "_After_".join(previous)
+
+
 def review(verdict, rows, *, patrol=False, triggers=()):
     """线上与离线采用相同的证据检查。检测到矛盾时保留原判供复核。"""
     reason = conflict(verdict, rows)
     timeline = stage_review(verdict, rows)
+    if reason in {"unconfirmed_web_signal", "unconfirmed_remote_endpoint"} and (
+        supported := _supported_web_prefix(verdict, timeline, rows, reason, triggers)
+    ):
+        timeline["supported_primary"] = supported
     # 同名文件关联由触发日志建立。即使模型只引用一侧，也不能将未核实的另一侧用于审批或案例学习。
     if (verdict.get("attack_type") in {"none", "insufficient_evidence"}
             or "Malicious_Upload" in verdict["attack_type"].split("_After_")):

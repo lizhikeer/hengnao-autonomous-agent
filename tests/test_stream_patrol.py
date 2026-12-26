@@ -69,6 +69,15 @@ def test_get_burst_does_not_hide_other_signals(tmp_path, change):
     assert "多路径成功访问" not in job["result"] and "sensitive" not in job["result"]
 
 
+def test_mixed_patrol_binds_report_to_sampled_source_even_for_normal_activity(tmp_path):
+    patrol.schedule(tmp_path, [row(1), row(2, log_source="zeek_conn", action_or_method="TCP")], set())
+    seed = json.loads(queue.active(tmp_path)[0]["result"])["input"]
+    prompt = seed["alert_summary"]
+    assert seed["subject_only"] and prompt.count("attacker_ip") == 1
+    assert "正常或证据不足" in prompt and "原样填写输入的 src_ip" in prompt
+    assert "多路径成功访问" not in prompt
+
+
 def test_site_patrol_keeps_history_and_excludes_later_arrivals(tmp_path):
     last = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=20)
     first = last - timedelta(minutes=2)

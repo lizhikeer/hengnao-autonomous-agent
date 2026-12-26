@@ -295,6 +295,29 @@ def _source_tag(row, field="上传来源摘要"):
     return token if isinstance(token, str) and re.fullmatch("[a-f0-9]{32}", token) else None
 
 
+def web_origin(row):
+    """完整地址直接比较。公网网段须同时核对采集端按资产和日期生成的访问来源摘要。"""
+    try:
+        ip = ip_address(row.get("src_ip"))
+    except (ValueError, TypeError):
+        return None
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    if ip.is_unspecified or ip.is_multicast or str(ip) in {
+        s.strip() for s in os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1").split(",")
+    }:
+        return None
+    if ip.is_global and ip == ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address:
+        tag = _source_tag(row, "访问来源摘要")
+        return (str(ip), tag) if tag else None
+    return str(ip), ""
+
+
+def export_path(path):
+    """按路径段识别导出接口，忽略查询参数和片段里的文件名。"""
+    route = (path or "").partition("?")[0].partition("#")[0]
+    return bool(re.search(r"(?:^|[/_.-])(?:export|download|dump|backup)(?:[/_.-]|$)", route, re.IGNORECASE))
+
+
 def upload_subject_gap(first, second):
     """同一地址下优先排除不同账号、会话和目标。脱敏后的公网网段需额外的来源摘要。"""
     if any(first.get(k) and second.get(k) and first[k] != second[k]
@@ -585,6 +608,7 @@ def script_before_view(records, batch):
         viewed = datetime.fromisoformat(pivot["timestamp"])
     except (ValueError, TypeError, KeyError):
         return None
+    selected = None
     for key, row in records.items():
         if (row.get("asset_id") != pivot["asset_id"] or row.get("src_ip") != batch["src_ip"]
                 or any(row.get(k) != pivot.get(k) for k in ("dest_ip", "dest_port"))
@@ -597,12 +621,13 @@ def script_before_view(records, batch):
             continue
         if not timedelta() < gap <= timedelta(minutes=15):
             continue
-        if "XSS" in confirmed_types(row) or (
+        submitted = "XSS" in confirmed_types(row) or (
             not str(row.get("trace_id") or "").startswith("STREAM-")
             and STRUCTURES["浏览器脚本或事件属性"].search(unquote_plus(row.get("payload_summary") or ""))
-        ):
-            return key
-    return None
+        )
+        if submitted and (selected is None or (gap, key) < selected):
+            selected = gap, key
+    return selected[1] if selected else None
 
 
 def audit_fact(row):

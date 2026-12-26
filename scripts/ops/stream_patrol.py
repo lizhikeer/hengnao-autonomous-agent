@@ -42,10 +42,6 @@ def bound_web_sample(seed, records):
     upper = last.replace(microsecond=0) + timedelta(seconds=1)
     seed["time_end"] = min(datetime.fromisoformat(seed["time_end"]), upper).isoformat()
     seed["subject_only"] = True
-    seed["alert_summary"] += (
-        "首查使用 case_id、src_ip 和指定起止时间。至少引用一条已核对的样本编号。"
-        "attacker_ip 原样填写输入的 src_ip，证据不足时也保留该值。"
-    )
     # 只统计本次抽查的成功读取。多路径访问可能是服务发现，也可能来自正常客户端。
     # 任何失败、写操作或载荷线索都沿用完整调查，避免用成功请求掩盖不同活动。
     if any(r.get("action_or_method") != "GET" or r.get("status_code") != 200
@@ -137,5 +133,9 @@ def schedule(directory, rows, excluded, *, now=None):
     stream_recheck.focus_audit(seed, rows)
     # 定时抽查核验只接受同一来源，混合日志也应在查询阶段匹配这一条件。效果复核使用独立入口。
     seed["subject_only"] = True
+    seed["alert_summary"] += (
+        "首查使用 case_id、src_ip 和指定起止时间，至少引用一条已核对的样本编号。"
+        "抽查回执的 attacker_ip 表示本次核查的来源。判为正常或证据不足时也原样填写输入的 src_ip。"
+    )
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,
                    job={"phase": "ready", "input": seed, "attempts": 0})

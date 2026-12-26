@@ -14,7 +14,13 @@ from pathlib import Path
 
 from scripts import ingest_clickhouse as ch
 from scripts.log_cleaners import normalize_logs as logs
-from src.web_signals import access_key, path_observation, summarize, upload_key
+from src.web_signals import (
+    access_key,
+    export_path,
+    path_observation,
+    summarize,
+    upload_key,
+)
 
 BROKER = "kafka:9092"
 SOURCES = {
@@ -82,7 +88,7 @@ def _web_summary(message, row, file=None):
     return summary
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def _object_config(filename, since, purpose=b"web-object-origin-v1"):
     key = Path(filename).read_bytes()
     start = datetime.fromisoformat(since)
@@ -117,6 +123,37 @@ def _bind_object_origin(row, source):
     identity = json.dumps([row["asset_id"], day, str(origin)]).encode()
     data["对象来源摘要"] = hmac.digest(key, identity, "sha256").hex()[:32]
     row["payload_summary"] = json.dumps({"web_v1": data}, ensure_ascii=False, separators=(",", ":"))
+
+
+def _bind_web_visit(row, source, message):
+    """只关联启用后的服务端回执、特征请求和大文件下载。旧日志重投保持原内容。"""
+    since = os.getenv("SECLOG_WEB_FOLLOWUP_SINCE")
+    if not since or row["asset_id"] == "unknown" or row.get("status_code") not in {200, 206}:
+        return
+    stamp = datetime.fromisoformat(row["timestamp"])
+    filename = os.environ["SECLOG_OBJECT_KEY"]
+    key, start = _object_config(filename, since, b"web-visit-origin-v1")
+    if stamp < start:
+        return
+    payload = row.get("payload_summary") or ""
+    data = json.loads(payload)["web_v1"] if payload.startswith('{"web_v1":') else {}
+    signed = message.startswith("{") and '"web_visit_v1":' in message
+    if not (signed or data.get("结构") or
+            ((row.get("bytes_out") or 0) >= 50_000 and export_path(row.get("uri_or_target")))):
+        return
+    if signed:
+        from scripts.ops.object_audit import verified_session
+
+        identity = verified_session(Path(filename).read_bytes(), row["asset_id"], message)
+        if not identity:
+            return
+        row["user"], row["session_id"] = identity
+    origin = ipaddress.ip_address(source)
+    if origin.is_global:
+        day = stamp.astimezone(UTC).date().isoformat()
+        subject = json.dumps([row["asset_id"], day, str(origin)]).encode()
+        data["访问来源摘要"] = hmac.digest(key, subject, "sha256").hex()[:32]
+        row["payload_summary"] = json.dumps({"web_v1": data}, ensure_ascii=False, separators=(",", ":"))
 
 
 def _bind_path_origin(row, source):
@@ -265,6 +302,8 @@ def parse_event(event):
     if source in {"nginx_access", "zeek_http"}:
         row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
         row["payload_summary"] = _web_summary(message, row, file)
+        if file == "/logs/access.log":
+            _bind_web_visit(row, original_source, message)
         _bind_object_origin(row, original_source)
         _bind_path_origin(row, original_source)
         _bind_upload_origin(row, original_source)
@@ -382,6 +421,8 @@ def flink():
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since)
     if since := os.getenv("SECLOG_PATH_LINK_SINCE"):
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-path-origin-v1")
+    if since := os.getenv("SECLOG_WEB_FOLLOWUP_SINCE"):
+        _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-visit-origin-v1")
     if key_path := os.getenv("SECLOG_UPLOAD_KEY"):
         _upload_config(key_path, os.environ["SECLOG_UPLOAD_SINCE"])
     env = StreamExecutionEnvironment.get_execution_environment()

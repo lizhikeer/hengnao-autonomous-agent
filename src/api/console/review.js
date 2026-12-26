@@ -155,6 +155,7 @@ function description(r) {
     ["审计演练",r.audit_exercise?"只读核查，不进入正式记忆库":""],
     ["应用授权与执行",Object.entries(r.stage_review?.object_audits || {}).map(([id,v])=>id+" "+label(v)).join("；")],
     ["分阶段证据",r.stage_review?.stages?.map(s=>[date(s.first),label(s.kind),label(s.observation),s.log_ids.join("、")].join(" · ")).join("；")],
+    ["独立核实的阶段",r.stage_review?.supported_primary?.split("_After_").reverse().map(label).join(" → ")],
     ["待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
     ["前置访问与后续请求",r.stage_review?.probe_context?.map(v=>[
       v.probe_ids.length?"多路径访问":"单独线索，未计入扫描阶段",
@@ -167,6 +168,14 @@ function description(r) {
     ["访问后外连",r.stage_review?.upload_outbound?.map(v=>[
       "提交 "+v.upload,"访问 "+v.access,"目的端口 "+v.port,v.flow_ids.join("、"),
       v.masked?"仅能定位网段，外连归属待查":"需核实发起连接的进程"
+    ].join(" · ")).join("；")],
+    ["会话来源变化",r.stage_review?.web_followups?.sessions?.map(v=>[
+      "脚本提交 "+v.script_id,"用户访问同一页面 "+v.view_id,
+      "同一会话从提交来源访问 "+v.reuse_ids.join("、"),"需核实会话归属"
+    ].join(" · ")).join("；")],
+    ["后续导出或下载",r.stage_review?.web_followups?.exports?.map(v=>[
+      "前序请求 "+v.request_id,(v.same_session?"同一账号与会话 ":"同一来源 ")+v.export_id,
+      "响应 "+v.bytes_out+" 字节","需核对授权与响应内容"
     ].join(" · ")).join("；")],
     ["批量访问待核实",r.stage_review?.object_access?.map(v=>[
       v.script_id?"此前脚本提交 "+v.script_id:"",

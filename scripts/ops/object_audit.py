@@ -20,6 +20,37 @@ def _tag(key, purpose, value):
     return hmac.digest(key, _json([purpose, value]).encode(), "sha256").hex()
 
 
+def encode_web_visit(key, *, asset, at, source, port, actor, session, method, path, status, bytes_out):
+    """业务端根据已认证会话生成一行访问日志。账号和会话取自服务端，路径省去查询参数。"""
+    if (not at.tzinfo or not all(isinstance(s, str) and s.strip() for s in (actor, session))
+            or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}
+            or not re.fullmatch(r"/[^?#\s]*", path) or not re.fullmatch("[a-zA-Z0-9_-]{1,64}", asset)
+            or type(status) is not int or not 100 <= status < 600
+            or type(bytes_out) is not int or bytes_out < 0 or type(port) is not int or not 1 <= port <= 65535):
+        raise ValueError("访问回执缺少有效的服务端身份或响应信息")
+    stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    data = {
+        "time_iso8601": stamp, "remote_addr": str(ipaddress.ip_address(source)), "server_port": port,
+        "request": f"{method} {path} HTTP/1.1", "status": status, "body_bytes_sent": bytes_out,
+        "actor_ref": _tag(key, "actor", [asset, actor])[:32],
+        "session_ref": _tag(key, "web-session-v1", [asset, stamp[:10], actor, session])[:32],
+    }
+    return _json({**data, "web_visit_v1": _tag(key, "web-visit-v1", [asset, data])})
+
+
+def verified_session(key, asset, message):
+    """只接受服务端生成的完整回执。修改时间、来源、路径或响应后，身份不再有效。"""
+    data = json.loads(message)
+    if not isinstance(data, dict) or _json(data) != message:
+        return None
+    mac = data.pop("web_visit_v1", None)
+    if (not isinstance(mac, str) or not re.fullmatch("[0-9a-f]{64}", mac)
+            or not hmac.compare_digest(mac, _tag(key, "web-visit-v1", [asset, data]))
+            or not all(re.fullmatch("[0-9a-f]{32}", str(data.get(k))) for k in ("actor_ref", "session_ref"))):
+        return None
+    return data["actor_ref"], data["session_ref"]
+
+
 def _validate(data, asset):
     if (set(data) != {"asset", "at", "source", "resource", "method", "status", "actor", "object", "request",
                       "permission", "ownership", "outcome", "exercise"}

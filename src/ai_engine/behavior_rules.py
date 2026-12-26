@@ -32,6 +32,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
+if __package__ == "src.ai_engine":
+    from src.web_signals import export_path, script_before_view, web_origin
+else:
+    from web_signals import export_path, script_before_view, web_origin
+
 #: 内网/保留地址段：命中即视为"本方资产侧"
 _PRIVATE_NETWORKS = tuple(
     ipaddress.ip_network(item)
@@ -953,109 +958,141 @@ def assess_outbound(logs: list[dict[str, Any]]) -> list[OutboundGroup]:
 # ---------------------------------------------------------------------------
 
 
+_FOLLOWUP_WINDOW = timedelta(minutes=15)
+
+
+def _response_origin(row):
+    """只有网站响应能提供访问依据。公网网段还需采集端的来源摘要。"""
+    if (row.get("log_source") != "nginx_access" or not row.get("log_id") or not row.get("dest_ip")
+            or row.get("asset_id") in (None, "", "unknown") or row.get("action_or_method") not in
+            {"GET", "POST", "PUT", "PATCH", "DELETE"} or not isinstance(row.get("status_code"), int)
+            or not 200 <= row["status_code"] < 300):
+        return None
+    return web_origin(row)
+
+
+def _web_subject(row):
+    return tuple(row.get(k) for k in ("asset_id", "dest_ip", "dest_port", "user", "session_id"))
+
+
 def detect_session_reuse(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """同一会话标识被不同来源复用 —— 会话劫持的通用特征。
-
-    返回 ``{session_id, original_src, reused_src, logs, pivot_logs}``；
-    ``pivot_logs`` 是劫持前原来源在同一会话上的最后若干请求（被投毒页面的访问通常在这里）。
-    """
-    by_session: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for log in logs:
-        session = str(log.get("session_id") or "").strip()
-        if session:
-            by_session.setdefault((log.get("asset_id") or "", session), []).append(log)
-
-    findings: list[dict[str, Any]] = []
-    for (_, session), rows in by_session.items():
-        rows.sort(key=lambda log: parse_ts(log.get("timestamp")) or datetime.min.replace(tzinfo=timezone.utc))
-        sources: list[str] = []
-        for log in rows:
-            src = str(log.get("src_ip") or "")
-            if src and src not in sources:
-                sources.append(src)
-        if len(sources) < 2:
+    """同一服务、账号和会话在两个来源先后出现。仅在脚本提交与页面访问也匹配时关联到 XSS。"""
+    groups = defaultdict(list)
+    submissions = defaultdict(dict)
+    for row in logs:
+        if not (origin := _response_origin(row)) or not (stamp := parse_ts(row.get("timestamp"))):
             continue
-        original, reused = sources[0], sources[1]
-        reused_logs = [log for log in rows if str(log.get("src_ip") or "") == reused]
-        first_reuse = parse_ts(reused_logs[0].get("timestamp")) if reused_logs else None
-        original_logs = [log for log in rows if str(log.get("src_ip") or "") == original]
-        pivot = [
-            log
-            for log in original_logs
-            if first_reuse
-            and (stamp := parse_ts(log.get("timestamp"))) is not None
-            and 0 <= (first_reuse - stamp).total_seconds() <= 900
-        ]
-        findings.append(
-            {
-                "session_id": session,
-                "original_src": original,
-                "reused_src": reused,
-                "logs": reused_logs,
-                "pivot_logs": pivot,
-                "external_reuse": is_external_ip(reused) and not is_external_ip(original),
-            }
-        )
+        if row["action_or_method"] in {"POST", "PUT", "PATCH"}:
+            path = (row.get("uri_or_target") or "").partition("?")[0]
+            submissions[origin, path][row["log_id"]] = row
+        if all(str(row.get(k) or "").strip().lower() not in {"", "-", "unknown", "null", "anonymous"}
+               for k in ("user", "session_id")):
+            groups[_web_subject(row)].append((stamp, row, origin))
+
+    findings = []
+    for subject, events in groups.items():
+        events.sort(key=lambda item: (item[0], item[1]["log_id"]))
+        original = events[0][2]
+        change = next((i for i, (_, _, visitor) in enumerate(events) if visitor != original), None)
+        if change is None:
+            continue
+        first, new, reused = events[change]
+        # 同一秒的两次请求不能推导先后。第三个来源或切回原来源时结束本次观察。
+        if first == events[change - 1][0]:
+            continue
+        prior = [r for t, r, _ in events[:change] if first - t <= _FOLLOWUP_WINDOW]
+        if not prior:
+            continue
+        following = []
+        for stamp, row, visitor in events[change:]:
+            if visitor != reused or stamp - events[change - 1][0] > _FOLLOWUP_WINDOW:
+                break
+            following.append(row)
+        finding = {"session_id": subject[-1], "original_src": original[0], "reused_src": reused[0],
+                   "logs": following, "pivot_logs": prior,
+                   "external_reuse": is_external_ip(reused[0]) and not is_external_ip(original[0])}
+        # 受影响用户可能在换源前还打开过别的页面，从近到远核对实际访问过的路径。
+        for pivot in reversed(prior):
+            path = (pivot.get("uri_or_target") or "").partition("?")[0]
+            candidates = submissions.get((reused, path))
+            if not candidates or pivot["action_or_method"] != "GET":
+                continue
+            batch = {"pivot_id": pivot["log_id"], "src_ip": new["src_ip"]}
+            records = {**candidates, pivot["log_id"]: pivot}
+            viewed = parse_ts(pivot["timestamp"])
+            if first - viewed > _FOLLOWUP_WINDOW:
+                break
+            if script := script_before_view(records, batch):
+                finding.update(script_id=script, view_id=pivot["log_id"])
+                finding["logs"] = [r for r in following if parse_ts(r["timestamp"]) - viewed <= _FOLLOWUP_WINDOW]
+                break
+        findings.append(finding)
     return findings
 
 
-def detect_parameter_enumeration(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def detect_parameter_enumeration(logs: list[dict[str, Any]], *, sessions=None) -> list[dict[str, Any]]:
     """复用采集端的对象去重规则，向研判层返回计数依据和对应日志。"""
     if __package__ == "src.ai_engine":
-        from src.web_signals import object_evidence, object_windows, script_before_view
+        from src.web_signals import object_evidence, object_windows
     else:
-        from web_signals import object_evidence, object_windows, script_before_view
+        from web_signals import object_evidence, object_windows
 
     indexed = {row["log_id"]: row for row in logs if row.get("log_id")}
     hits = object_windows((parse_ts(row.get("timestamp")), row) for row in indexed.values())
     covered = {key: hit for hit in hits.values() for key in hit["log_ids"]}
     # 会话在另一来源出现后，单独记录短时间内访问的多个对象，供人工核对归属。
     # 此处按原会话的账号、来源和时间核对，连接标识和不同用户不能补作同一会话。
-    web = [r for r in indexed.values() if r.get("log_source") == "nginx_access" and r.get("user")]
-    for session in detect_session_reuse(web):
-        prior = session["pivot_logs"]
-        if not prior:
-            continue
-        anchor = prior[-1]
-        start = parse_ts(anchor.get("timestamp"))
-        linked = [r for r in session["logs"] if r.get("user") == anchor["user"]
-                  and all(r.get(k) == anchor.get(k) for k in ("dest_ip", "dest_port"))
-                  and (stamp := parse_ts(r.get("timestamp"))) and start < stamp <= start + timedelta(minutes=15)]
-        for item in object_windows(((parse_ts(r["timestamp"]), r) for r in linked), threshold=3).values():
+    for session in sessions if sessions is not None else detect_session_reuse(logs):
+        linked = ((parse_ts(r["timestamp"]), r) for r in session["logs"])
+        for item in object_windows(linked, threshold=3).values():
             existing = next((covered[k] for k in item["log_ids"] if k in covered), None)
             if existing:
                 item = existing
             else:
                 hits[item["log_ids"][-1]] = item
-            item["pivot_id"] = anchor["log_id"]
-            if script_id := script_before_view(indexed, item):
-                item["script_id"] = script_id
+            item["pivot_id"] = session.get("view_id") or session["pivot_logs"][-1]["log_id"]
+            if session.get("script_id"):
+                item["script_id"] = session["script_id"]
     return [{**item, "logs": [indexed[key] for key in object_evidence(item)]}
             for item in hits.values()]
 
 
-def detect_bulk_export(
-    logs: list[dict[str, Any]], attackers: set[str]
-) -> list[dict[str, Any]]:
-    """攻击源在利用之后拉取导出/下载接口且响应体明显偏大 —— 数据外泄迹象。
+def web_followups(logs, kinds, sessions):
+    """只输出关联编号和响应大小。脚本投递、会话换源、后续导出都需要独立的访问记录。"""
+    changes = []
+    reuses = set()
+    for session in sessions:
+        script = session.get("script_id")
+        if not script or "XSS" not in kinds.get(script, ()):
+            continue
+        ids = [r["log_id"] for r in session["logs"]]
+        changes.append({"script_id": script, "view_id": session["view_id"], "reuse_ids": ids})
+        reuses.add(ids[0])
 
-    只对**已经确认有攻击行为**的来源生效，避免把正常报表导出算成攻击。
-    """
-    hits: list[dict[str, Any]] = []
-    for log in logs:
-        if log.get("log_source") != "nginx_access":
+    # 只关联成功响应之后同一主体的独立大文件请求。缺少账号或会话时，最多说明同一来源的时间顺序。
+    exports = []
+    latest = {}
+    events = [(stamp, r, origin) for r in logs
+              if (origin := _response_origin(r)) and (stamp := parse_ts(r.get("timestamp")))]
+    for stamp, row, origin in sorted(events, key=lambda pair: (pair[0], pair[1]["log_id"])):
+        key = row["log_id"]
+        subject = (origin, *_web_subject(row))
+        if key in reuses or {"SQL_Injection", "Path_Traversal_Privilege", "Malicious_Upload"}.intersection(
+            kinds.get(key, ())
+        ):
+            latest[subject] = stamp, key
             continue
-        if str(log.get("src_ip") or "") not in attackers:
+        if subject not in latest or row["action_or_method"] not in {"GET", "POST"}:
             continue
-        uri = str(log.get("uri_or_target") or "").lower()
-        if not any(word in uri for word in ("/export", "download", "dump", "backup")):
+        when, request = latest[subject]
+        size = row.get("bytes_out")
+        if (not timedelta() < stamp - when <= _FOLLOWUP_WINDOW or row["status_code"] not in {200, 206}
+                or not isinstance(size, int) or size < 50_000
+                or not export_path(row.get("uri_or_target"))):
             continue
-        if not (200 <= int(log.get("status_code") or 0) < 300):
-            continue
-        size = log.get("bytes_out")
-        if isinstance(size, (int, float)) and size >= 50_000:
-            hits.append(log)
-    return hits
+        exports.append({"request_id": request, "export_id": key, "bytes_out": size,
+                        "same_session": bool(row.get("user") and row.get("session_id"))})
+    return {"sessions": changes, "exports": exports}
 
 
 def window_matches(window: dict[str, Any], timestamp: Any) -> bool:

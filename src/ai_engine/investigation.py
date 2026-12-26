@@ -640,10 +640,7 @@ class InvestigationSession:
         takeover_ids = {
             str(log.get("log_id")) for item in sessions for log in item["logs"] if log.get("log_id")
         }
-        pivot_ids = {
-            str(log.get("log_id")) for item in sessions for log in item["pivot_logs"] if log.get("log_id")
-        }
-        enumerations = behavior_rules.detect_parameter_enumeration(self.logs)
+        enumerations = behavior_rules.detect_parameter_enumeration(self.logs, sessions=sessions)
         enum_ids = {str(log.get("log_id")) for item in enumerations for log in item["logs"]}
         submitted_ids = {key for item in enumerations if item.get("operation_ids") for key in object_evidence(item)}
         linked_ids = {key for batch in enumerations if batch.get("script_id") for key in batch["log_ids"]}
@@ -671,7 +668,6 @@ class InvestigationSession:
         authorized_scans: list[dict[str, Any]] = []
         #: 每条日志各自命中的类别，供分类/摘要/证据回溯
         log_kinds: dict[str, list[str]] = {}
-        impact_ids: set[str] = set()
         audits = {}
         error_attempts = []
 
@@ -773,9 +769,6 @@ class InvestigationSession:
                                          or log_id in submitted_ids):
                 # HTTP 200 只能证明请求收到响应。对象归属和授权需另查，不能据此自动封禁。
                 unexplained.append(log)
-            elif log_id in takeover_ids or log_id in pivot_ids:
-                impact.append(log)
-                impact_ids.add(log_id)
             elif log_id in retry_ids:
                 # 已被"低频输错→成功登录→正常业务"模式解释，不再作为待解释行为
                 leads.append(log)
@@ -788,17 +781,13 @@ class InvestigationSession:
             attack, log_kinds, probe_ids | prior_probes | followup_probes, authorized_scans,
         )
         kinds = list(dict.fromkeys(kind for codes in log_kinds.values() for kind in codes))
-        # 攻击源在利用后批量导出数据：只对该来源生效，避免把正常报表算成外泄
-        attackers = {
-            str(log.get("src_ip"))
-            for log in attack
-            if behavior_rules.is_external_ip(log.get("src_ip"))
-        }
-        for log in behavior_rules.detect_bulk_export(self.logs, attackers):
-            log_id = str(log.get("log_id") or "")
-            if log_id and log_id not in log_kinds and log_id not in impact_ids:
-                impact.append(log)
-                impact_ids.add(log_id)
+        # 先完成请求定性，再关联有依据的后续访问。单独换网不应提高同批其他事件的风险。
+        followups = behavior_rules.web_followups(self.logs, log_kinds, sessions)
+        impact_ids = {entry["export_id"] for entry in followups["exports"]}
+        for change in followups["sessions"]:
+            impact_ids.update([change["view_id"], *change["reuse_ids"]])
+        impact_ids.difference_update(log_kinds)
+        impact.extend(log for log in self.logs if log.get("log_id") in impact_ids)
 
         benign_pattern = self._benign_retry_pattern(auth, bool(attack), bool(corroborated), sessions)
 
@@ -824,7 +813,8 @@ class InvestigationSession:
             "unsupported_failures": sorted(unsupported),
             "outbound": outbound,
             "dns_channels": dns,
-            "sessions": sessions,
+            "sessions": [s for s in sessions if "XSS" in log_kinds.get(s.get("script_id"), ())],
+            "web_followups": followups,
             "enumerations": enumerations,
             "object_audits": audits,
             "benign_pattern": benign_pattern,
@@ -1695,11 +1685,14 @@ class InvestigationSession:
         # 授权决定能否处置该地址，不改变先前按行为判定的攻击阶段和风险。
         self.findings.pop("response_restriction", None)
         if action != "none" and attacker_ip:
-            from operations import dns_policy, response_executor
+            from operations import dns_policy, rate_evidence, response_executor
 
             proposal = {"victim_asset": victim_asset, "attacker_ip": attacker_ip,
                         "recommended_action": action, "evidence_log_ids": evidence_ids}
             reason = dns_policy.cited_restriction(proposal, self.logs)
+            if not reason:
+                # 访问来源摘要可以串联事件，无法恢复可执行的单一地址。建议阶段沿用执行端保护范围。
+                reason = rate_evidence.protected_source(attacker_ip)
             if not reason:
                 reason = response_executor.recommendation_restriction(
                     action, victim_asset, attacker_ip, evidence_ids, requires_approval=action != "rate_limit",
@@ -1993,12 +1986,14 @@ class InvestigationSession:
         text = f"攻击源 {attacker or '未确定'} 对 {asset} 实施：" + "，".join(seg)
         if facts.get("c2"):
             text += "；已建立对外连接"
-        if facts.get("sessions"):
-            text += "；同一会话标识被另一来源复用（会话劫持迹象）"
+        followups = facts.get("web_followups") or {}
+        if followups.get("sessions"):
+            text += "。用户浏览脚本提交页面后，同一账号和会话从脚本提交来源发起请求"
         if any(batch.get("script_id") for batch in facts.get("enumerations", [])):
-            text += "；账号浏览脚本提交页面后，会话在提交来源访问多个对象，疑似越权"
-        if facts.get("impact") and not facts.get("sessions"):
-            text += "；攻击源调用了批量导出/下载接口且响应体明显偏大"
+            text += "。该会话随后访问多个对象，疑似越权"
+        if exports := followups.get("exports"):
+            size = sum(item["bytes_out"] for item in exports)
+            text += f"。同一来源随后发起 {len(exports)} 次导出或下载请求，响应共 {size} 字节"
         if (facts.get("auth") or behavior_rules.AuthAssessment()).compromise:
             text += "。同一来源在多次失败后成功登录，需核对实际登录人和会话操作"
         if not facts.get("c2") and facts.get("responded"):
@@ -2083,6 +2078,10 @@ class InvestigationSession:
             missing.append(f"{log_id}：{reason}，保留待查")
         if facts.get("auth") and facts["auth"].compromise:
             missing.append("登录结果无法证明账号归属，需核对本人授权和登录后的操作。")
+        if facts.get("sessions"):
+            missing.append("核对页面实际渲染内容、会话签发记录和设备变化，确认是否发生会话劫持。")
+        if (facts.get("web_followups") or {}).get("exports"):
+            missing.append("核对导出任务、访问授权和响应内容，确认是否包含敏感数据。")
         if facts.get("authentication_trails"):
             missing.append("网络记录只用于核对端点和时间，登录结果以认证服务记录为准。")
         if facts.get("enumerations"):
@@ -2108,6 +2107,10 @@ class InvestigationSession:
                 reason = self.findings.get("response_restriction")
                 if reason in {"allowlist_ip", "allowlist_asset", "protected_asset"}:
                     missing.append("该目标受处置策略保护，保留告警并核对来源授权和操作时间。")
+                elif reason == "masked_source":
+                    missing.append("当前仅能定位脱敏网段，请在业务侧核对会话归属和单一访问来源。")
+                elif reason in {"shared_source", "control_source"}:
+                    missing.append("该地址为共享入口或对照来源，需结合账号与服务端访问记录确认操作人。")
                 elif reason in {"dns_peer_only", "dns_source_only"}:
                     missing.append("DNS 记录不足以授权限制该地址，请核实发起进程与通信对象。")
                 else:
