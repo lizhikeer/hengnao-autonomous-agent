@@ -48,6 +48,8 @@ const labels = {
   missing_approval:"建议未要求必要的人工审批",allowlist_ip:"该来源受白名单保护",
   allowlist_asset:"该资产受白名单保护",allowlist_user:"该账号受白名单保护",
   failed_logins:"集中认证失败",same_file_accessed:"上传后访问同名文件，执行结果未知",
+  upload_identity_conflict:"同名文件的提交与访问在账号、会话或目标上存在冲突",
+  upload_identity_unknown:"同名文件的提交与访问无法归属同一主体",
   response_only:"请求收到成功响应，影响待查",attempt_only:"仅有请求尝试",periodic_dns:"周期性 TXT 查询及连接",
   outbound_pattern:"多项外连特征同时出现",
   server_errors_only:"相关请求被拒或服务异常，待补证",
@@ -127,6 +129,10 @@ function description(r) {
     ["应用授权与执行",Object.entries(r.stage_review?.object_audits || {}).map(([id,v])=>id+" "+label(v)).join("；")],
     ["分阶段证据",r.stage_review?.stages?.map(s=>[date(s.first),label(s.kind),label(s.observation),s.log_ids.join("、")].join(" · ")).join("；")],
     ["待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
+    ["文件访问记录",r.stage_review?.upload_steps?.map(v=>[
+      v.entry?"读取上传入口 "+v.entry:"","提交 "+v.upload,"访问同名文件 "+v.access,
+      v.gap?label(v.gap):"执行结果待查"
+    ].filter(Boolean).join(" · ")).join("；")],
     ["批量访问待核实",r.stage_review?.object_access?.map(v=>[
       v.script_id?"此前脚本提交 "+v.script_id:"",
       v.pivot_id?"同一会话此前的来源记录 "+v.pivot_id:"",v.log_ids.length+" 个对象",v.log_ids.join("、"),

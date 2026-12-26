@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from scripts.ops import holdout_regression as gate
 from scripts.ops import investigation_order, stream_watch
-from src import investigation_scope
+from src import investigation_scope, web_signals
 from src.ai_engine.verify import verify_triage
 
 
@@ -129,7 +129,7 @@ def _normalized(rows):
 def _version(timeline):
     # 输入、证据核验和排序代码均影响复现，禁止只核对命令入口。
     modules = (stream_watch, stream_watch.stream_evidence, stream_watch.stream_patrol,
-               stream_watch.stream_investigation, investigation_order, gate.replay, gate.eval_runner)
+               stream_watch.stream_investigation, web_signals, investigation_order, gate.replay, gate.eval_runner)
     return {"manifest": gate.digest(gate.MANIFEST), "source": gate.digest(Path(__file__)),
             "dependencies": {m.__name__: gate.digest(Path(m.__file__)) for m in modules},
             "patrol_asset": os.getenv("SECLOG_STREAM_PATROL_ASSET"), "timeline": timeline}
@@ -240,7 +240,12 @@ def score(folder):
         if truth["case_id"] != scene:
             raise ValueError("评分记录不属于该场景")
         metrics = gate.eval_runner.score_case(truth, verdict, set(known))
-        warning, _ = stream_watch.stream_evidence.review(verdict, logs, patrol=bool(seed.get("patrol")))
+        triggers = [row for row in logs if row["log_id"] in seed["evidence_log_ids"]]
+        warning, stages = stream_watch.stream_evidence.review(
+            verdict, logs, patrol=bool(seed.get("patrol")), triggers=triggers,
+        )
+        if stages["upload_steps"]:
+            detail["upload_steps"] = stages["upload_steps"]
         if reason == "periodic_dns":
             local = json.loads((folder / (case + ".dns.json")).read_text(encoding="utf-8"))
             if not re.fullmatch("INV-[a-f0-9]{16}", local["case_id"]) or local["case_id"] in seen:

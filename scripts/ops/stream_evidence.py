@@ -28,7 +28,9 @@ from src.web_signals import (
     audit_fact,
     confirmed_types,
     probe_windows,
+    upload_links,
     upload_pairs,
+    upload_subject_gap,
 )
 
 WEB_TYPES = {"SQL_Injection", "XSS", "Path_Traversal_Privilege", "Malicious_Upload"}
@@ -404,6 +406,28 @@ def _auth_support(rows):
     return auth, failures
 
 
+def _upload_steps(web):
+    """附上提交前 15 分钟内最近的同一入口读取。只使用模型已引用的记录，不将访问入口计作扫描。"""
+    reads = defaultdict(list)
+    for row in web:
+        if (row.get("action_or_method") == "GET" and row.get("uri_or_target")
+                and 200 <= (row.get("status_code") or 0) < 300):
+            reads[row["uri_or_target"].partition("?")[0]].append(row)
+    steps = []
+    for upload, access, gap in upload_links(web):
+        entry = None
+        if not gap:
+            path = (upload.get("uri_or_target") or "").partition("?")[0]
+            before = parse_ts(upload["timestamp"])
+            matching = (r for r in reads.get(path, ())
+                        if timedelta() < before - parse_ts(r["timestamp"]) <= timedelta(minutes=15)
+                        and not upload_subject_gap(r, upload))
+            entry = max(matching, key=lambda r: (parse_ts(r["timestamp"]), r["log_id"]), default=None)
+        steps.append({"entry": entry["log_id"] if entry else None, "upload": upload["log_id"],
+                      "access": access["log_id"], "gap": gap})
+    return steps
+
+
 def stage_review(verdict, rows):
     """对本案已核验的引用分段取证。只展示有直接依据的阶段，不把同一资产的不同访客串成一人。"""
     cited = set(verdict["evidence_log_ids"])
@@ -429,7 +453,8 @@ def stage_review(verdict, rows):
     if failures:
         add("Brute_Force", list(failures) + [r["log_id"] for r in auth.success_logs],
             "login_after_failures" if auth.success_logs else "failed_logins")
-    pairs = list(upload_pairs(web))
+    steps = _upload_steps(web)
+    pairs = [step for step in steps if not step["gap"]]
     batches = [
         {"log_ids": batch["log_ids"], "pivot_id": batch.get("pivot_id"), "script_id": batch.get("script_id"),
          "operation_ids": batch.get("operation_ids", [])}
@@ -438,7 +463,7 @@ def stage_review(verdict, rows):
     for kind in sorted(WEB_TYPES):
         hits = [r for r in web if _supports_request(r, kind)]
         if kind == "Malicious_Upload" and pairs:
-            add(kind, [r["log_id"] for pair in pairs for r in pair], "same_file_accessed")
+            add(kind, [step[k] for step in pairs for k in ("upload", "access")], "same_file_accessed")
         elif kind == "Path_Traversal_Privilege" and not hits:
             add(kind, [key for b in batches if b["script_id"] for key in [b["pivot_id"], *b["log_ids"]]],
                 "session_object_access")
@@ -457,21 +482,38 @@ def stage_review(verdict, rows):
     claimed = list(reversed(verdict["attack_type"].split("_After_"))) if verdict.get("is_malicious") else []
     observed = {step["kind"] for step in stages}
     missing = [kind for kind in claimed if kind not in observed]
-    times = [min(parse_ts(s["first"]) for s in stages if s["kind"] == kind)
+    times = [(kind, min(parse_ts(s["first"]) for s in stages if s["kind"] == kind))
              for kind in claimed if kind in observed]
+    order_conflict = False
+    for (kind, start), (_, following) in pairwise(times):
+        # 首次 404 可能早于后续攻击，但探测阈值在攻击后才达到。只按当时已经出现的记录重建前置阶段。
+        if start >= following or (kind == "Scan" and not _scan_refs(
+                [r for r in direct if parse_ts(r["timestamp"]) < following])):
+            order_conflict = True
+            break
     return {
         "stages": stages, "unsupported": missing,
+        "upload_steps": steps,
         "object_access": batches,
         "object_audits": audits,
         "omitted": sorted(observed - set(claimed)),
-        "order_conflict": any(a >= b for a, b in pairwise(times)),
+        "order_conflict": order_conflict,
     }
 
 
-def review(verdict, rows, *, patrol=False):
+def review(verdict, rows, *, patrol=False, triggers=()):
     """线上与离线采用相同的证据检查。检测到矛盾时保留原判供复核。"""
     reason = conflict(verdict, rows)
     timeline = stage_review(verdict, rows)
+    # 同名文件关联由触发日志建立。即使模型只引用一侧，也不能将未核实的另一侧用于审批或案例学习。
+    if (verdict.get("attack_type") in {"none", "insufficient_evidence"}
+            or "Malicious_Upload" in verdict["attack_type"].split("_After_")):
+        links = list(upload_links(triggers))
+        trigger_gap = next((gap for _, _, gap in links if gap), None)
+        cited_gap = next((step["gap"] for step in timeline["upload_steps"] if step["gap"]), None)
+        reason = trigger_gap or cited_gap or reason
+        if not reason and verdict["attack_type"] == "none" and (links or timeline["upload_steps"]):
+            reason = "unexplained_activity"
     if not reason and patrol and verdict["attack_type"] == "none" and (timeline["omitted"] or timeline["object_access"]):
         reason = "unexplained_activity"
     if not reason and verdict.get("is_malicious") and (timeline["unsupported"] or timeline["order_conflict"]):

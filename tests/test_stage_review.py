@@ -50,6 +50,20 @@ def test_chronology_uses_first_supported_event_and_preserves_contrary_evidence()
         assert stream_evidence.stage_review(verdict(rows, "Scan"), altered)["unsupported"] == ["Scan"]
 
 
+def test_scan_must_have_reached_threshold_before_the_next_stage():
+    signal = {"正文": ["SQL 语句结构"], "结构": ["SQL 语句结构"]}
+    attack = event(7, status_code=200, payload_summary=json.dumps({"web_v1": signal}, separators=(",", ":")))
+    early = [event(i) for i in range(4)]
+    for last in (7, 8):
+        rows = [*early, event(last + 20, timestamp=event(last)["timestamp"]), attack]
+        reason, stages = stream_evidence.review(verdict(rows, "SQL_Injection_After_Scan"), rows)
+        assert reason == "unverified_chain" and stages["order_conflict"]
+    # 后续另一次探测不影响已经由早期证据独立证实的阶段。
+    rows = [*early, event(6), attack, *(event(i) for i in range(500, 505))]
+    reason, stages = stream_evidence.review(verdict(rows, "SQL_Injection_After_Scan"), rows)
+    assert not reason and not stages["order_conflict"]
+
+
 def test_same_file_requires_both_refs():
     upload = event(1, status_code=200, trace_id="historical", action_or_method="POST", payload_summary="filename=demo.jsp")
     read = event(9, status_code=200, uri_or_target="/uploads/demo.jsp")

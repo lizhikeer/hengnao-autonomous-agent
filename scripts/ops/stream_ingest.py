@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from scripts import ingest_clickhouse as ch
 from scripts.log_cleaners import normalize_logs as logs
-from src.web_signals import summarize
+from src.web_signals import access_key, summarize, upload_key
 
 BROKER = "kafka:9092"
 SOURCES = {
@@ -78,6 +79,44 @@ def _web_summary(message, row, file=None):
     return summary
 
 
+@lru_cache(maxsize=1)
+def _upload_config(path, since):
+    key = Path(path).read_bytes()
+    start = datetime.fromisoformat(since)
+    if len(key) != 32 or not start.tzinfo:
+        raise ValueError("上传来源校验需要 32 字节独立密钥和带时区的启用时间")
+    return key, start
+
+
+def _bind_upload_origin(row, source):
+    """仅为脱敏公网的同名文件核对原始来源。不同文件无法通过此摘要关联访客。"""
+    key_path = os.getenv("SECLOG_UPLOAD_KEY")
+    if not key_path or not source or row["log_source"] not in {"nginx_access", "zeek_http"}:
+        return
+    origin = ipaddress.ip_address(source)
+    if not origin.is_global or not 200 <= (row.get("status_code") or 0) < 300:
+        return
+    submitted, accessed = upload_key(row), access_key(row)
+    if not (submitted or accessed) or (submitted and accessed and submitted != accessed):
+        return
+    # 启用之前的事件重投时保持旧字段不变，避免同一编号在 ClickHouse 出现两份内容。
+    key, start = _upload_config(key_path, os.environ["SECLOG_UPLOAD_SINCE"])
+    if datetime.fromisoformat(row["timestamp"]) < start:
+        return
+    message = json.dumps(["upload-origin-v1", row["asset_id"], submitted or accessed, str(origin)]).encode()
+    tag = hmac.digest(key, message, "sha256").hex()[:32]
+    payload = row.get("payload_summary") or ""
+    if row["log_source"] == "zeek_http" and re.fullmatch(r"request_body_len=\d{1,20}", payload):
+        # Zeek 单独记录正文长度时也要保留来源关联，不能因为多一份旁证而丢失原始方向字节数。
+        data = {"web_v1": {"request_body_len": int(payload.partition("=")[2])}}
+    elif payload and not payload.startswith('{"web_v1":'):
+        return
+    else:
+        data = json.loads(payload) if payload else {"web_v1": {}}
+    data["web_v1"]["上传来源摘要"] = tag
+    row["payload_summary"] = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
 def parse_event(event):
     file = event["log"]["file"]["path"]
     offset = int(event["log"]["offset"])
@@ -115,6 +154,7 @@ def parse_event(event):
     # 同一文件位置重投沿用事件标识；同秒的重复访问由字节偏移区分。
     identity = json.dumps([asset, host, file, offset, message], ensure_ascii=False).encode()
     key = hashlib.sha256(identity).hexdigest()
+    original_source = row["src_ip"]
     row.update(src_ip=_ip(row["src_ip"]), dest_ip=_ip(row["dest_ip"]), trace_id="STREAM-" + key[:24])
     if row["session_id"]:
         row["session_id"] = hashlib.sha256(row["session_id"].encode()).hexdigest()[:24]
@@ -122,6 +162,7 @@ def parse_event(event):
     if source in {"nginx_access", "zeek_http"}:
         row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
         row["payload_summary"] = _web_summary(message, row, file)
+        _bind_upload_origin(row, original_source)
         agent = re.search(r"(?i)nikto|dirsearch|sqlmap|nuclei|nmap|nessus", row["user_agent"] or "")
         row["user_agent"] = agent.group().lower() if agent else None
     elif source in {"zeek_conn", "zeek_dns"}:
@@ -229,6 +270,9 @@ def flink():
         KafkaSource,
     )
 
+    # 启动时先校验配置，避免配置错误被当成单条脏数据而提交消费进度。
+    if key_path := os.getenv("SECLOG_UPLOAD_KEY"):
+        _upload_config(key_path, os.environ["SECLOG_UPLOAD_SINCE"])
     env = StreamExecutionEnvironment.get_execution_environment()
     env.add_jars("file:///opt/kafka.jar")
     env.set_parallelism(1)

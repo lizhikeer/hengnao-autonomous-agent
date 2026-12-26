@@ -1,0 +1,14 @@
+# 仅解析器读取独立的上传来源密钥。调查端只比较摘要。
+services:
+  parser:
+    environment:
+      SECLOG_UPLOAD_KEY: /run/secrets/upload_origin
+      SECLOG_UPLOAD_SINCE: ${SECLOG_UPLOAD_SINCE:?请指定首次启用的 UTC 时间}
+    volumes:
+      - ../scripts/ops/stream_ingest.py:/app/scripts/ops/stream_ingest.py:ro
+      - type: bind
+        source: ${SECLOG_UPLOAD_KEY_FILE:?请指定上传来源密钥文件}
+        target: /run/secrets/upload_origin
+        read_only: true
+        bind:
+          create_host_path: false

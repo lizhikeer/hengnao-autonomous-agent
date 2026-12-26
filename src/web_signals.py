@@ -7,7 +7,8 @@ import json
 import re
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address, ip_network
 from urllib.parse import parse_qsl, unquote, unquote_plus
 
 SQLI_PATTERN = re.compile(
@@ -105,20 +106,68 @@ def access_key(row):
     return _file_key(row.get("asset_id"), name[1]) if name else None
 
 
-def upload_pairs(rows):
-    """关联同一资产、来源先提交后成功访问的同名脚本。只查当前调查前一天内的记录。"""
+def _source_tag(row):
+    if not re.fullmatch(r"STREAM-[a-f0-9]{24}", row.get("trace_id") or ""):
+        return None
+    try:
+        token = json.loads(row.get("payload_summary") or "{}")["web_v1"]["上传来源摘要"]
+    except (TypeError, KeyError, ValueError):
+        return None
+    return token if isinstance(token, str) and re.fullmatch("[a-f0-9]{32}", token) else None
+
+
+def upload_subject_gap(first, second):
+    """同一地址下优先排除不同账号、会话和目标。脱敏后的公网网段需额外的来源摘要。"""
+    if any(first.get(k) and second.get(k) and first[k] != second[k]
+           for k in ("asset_id", "src_ip", "dest_ip", "user", "session_id")):
+        return "upload_identity_conflict"
+    try:
+        source = ip_address(first["src_ip"])
+    except (KeyError, ValueError):
+        return "upload_identity_unknown"
+    if source.is_global and source == ip_network((source, 24 if source.version == 4 else 64), strict=False).network_address:
+        # 两条记录都需要采集端对原始地址和同名文件的独立摘要。连接编号不能替代业务会话。
+        left, right = _source_tag(first), _source_tag(second)
+        if not left or not right:
+            return "upload_identity_unknown"
+        if left != right:
+            return "upload_identity_conflict"
+    return None
+
+
+def upload_links(rows):
+    """按事件时刻匹配最近一次同名提交。主体归属有疑问时仍保留线索，供调查端核对。"""
     uploads = {}
-    for row in sorted(rows, key=lambda item: item.get("timestamp") or ""):
+    events = []
+    for row in rows:
         if (not row.get("timestamp") or not row.get("src_ip") or not row.get("asset_id")
+                or row.get("log_source") not in {"nginx_access", "zeek_http"}
                 or not 200 <= (row.get("status_code") or 0) < 300):
             continue
-        stamp = datetime.fromisoformat(row["timestamp"])
+        try:
+            stamp = datetime.fromisoformat(row["timestamp"])
+        except (TypeError, ValueError):
+            continue
+        if stamp.tzinfo:
+            events.append((stamp.astimezone(UTC), row))
+    for stamp, row in sorted(events, key=lambda pair: pair[0]):
         actor = row["asset_id"], row["src_ip"]
         if ((target := access_key(row)) and (earlier := uploads.get((actor, target)))
                 and timedelta(0) < stamp - earlier[0] <= timedelta(days=1)):
-            yield earlier[1], row
+            gap = "upload_identity_unknown" if earlier[2] else upload_subject_gap(earlier[1], row)
+            yield earlier[1], row, gap
         if name := upload_key(row):
-            uploads[actor, name] = stamp, row
+            previous = uploads.get((actor, name))
+            # 秒级时间戳下同名并发上传的先后无法确定，不能靠输入顺序选择文件归属。
+            tied = bool(previous and stamp == previous[0])
+            uploads[actor, name] = stamp, row, tied
+
+
+def upload_pairs(rows):
+    """只有提交和访问能归属同一来源时，才用于阶段判断和调查优先级。"""
+    for upload, access, gap in upload_links(rows):
+        if not gap:
+            yield upload, access
 
 
 def _object_digest(asset, api, field, value):

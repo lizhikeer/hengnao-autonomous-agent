@@ -16,6 +16,10 @@ compose() {
         test -f "$SECLOG_OBJECT_KEY_FILE" || { echo "对象审计密钥文件不存在"; return 1; }
         extra+=(-f "$root/docker/stream.audit.yml")
     fi
+    if [ -n "${SECLOG_UPLOAD_KEY_FILE:-}" ]; then
+        test -f "$SECLOG_UPLOAD_KEY_FILE" || { echo "上传来源密钥文件不存在"; return 1; }
+        extra+=(-f "$root/docker/stream.upload.yml")
+    fi
     docker compose --env-file "${SECLOG_ENV:-$HOME/seclog/.env}" -p seclog-stream \
         -f "$root/docker/stream.compose.yml" "${extra[@]}" --profile hengnao "$@"
 }

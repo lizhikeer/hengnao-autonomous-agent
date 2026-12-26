@@ -32,7 +32,7 @@ from scripts.ops.patrol_hengnao import write
 from scripts.ops.propose_case_memory import propose_case_memory
 from src.ai_engine.verify import verify_triage
 from src.operations import case_feedback
-from src.web_signals import access_key, upload_key, upload_pairs
+from src.web_signals import access_key, upload_key, upload_links
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
@@ -177,10 +177,11 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                     "related_event_ids": [row["log_id"]], "rule_hits": ["应用拒绝授权后实际执行"],
                     "reason_codes": ["denied_completed"], "risk_level": "high",
                 })
-        for upload, visit in upload_pairs(submitted + records):
+        for upload, visit, gap in upload_links(submitted + records):
             groups[visit["src_ip"]].append({
                 "attack_type": "Upload_Access", "src_ip": visit["src_ip"],
                 "related_event_ids": [upload["log_id"], visit["log_id"]],
+                "upload_gap": gap,
                 "rule_hits": ["上传后访问同名脚本"], "risk_level": "medium",
             })
         auth_clues = list(stream_evidence.authentication_leads(records, previous))
@@ -281,7 +282,16 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             if any(r["log_source"] == "auth_log" and r["log_id"] in ids for r in related):
                 context += "查询认证日志后，使用本案 case_id 和登录记录的 login_log_id 调用 get_context 核对历史行为。"
             if upload_ids:
-                context += "同一来源提交文件后访问了上传目录内的同名脚本，请核对文件处理、访问授权和执行证据。"
+                if any(c.get("upload_gap") for c in clues):
+                    context += (
+                        "提交后出现同名脚本访问，来源归属未核实。请分别核对会话、账号与目标。"
+                        "同网段或文件同名不能证明是同一人，缺少独立证据时建议 none 并人工复核。"
+                    )
+                else:
+                    context += (
+                        "同一来源提交文件后访问了上传目录内的同名脚本。请按时间引用提交与访问编号，"
+                        "核对上传前的入口访问、授权和执行结果。单次打开上传页不能证明扫描。"
+                    )
             if any("denied_completed" in (c.get("reason_codes") or []) for c in clues):
                 context += stream_evidence.AUDIT_PROMPT
             if any("idor_enumeration" in (clue.get("reason_codes") or []) for clue in clues):
@@ -733,7 +743,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             seed.get("patrol") and result["is_malicious"] is False and result["attack_type"] == "none"
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
-        conflict, record["stage_review"] = stream_evidence.review(result, evidence, patrol=clear)
+        conflict, record["stage_review"] = stream_evidence.review(result, evidence, patrol=clear, triggers=triggers)
         dns = stream_evidence.review_dns(seed, result, local, evidence)
         if dns:
             record["dns_review"] = dns
