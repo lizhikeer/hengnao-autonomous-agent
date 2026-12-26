@@ -31,6 +31,7 @@ def test_report_counts_distinct_ids_and_keeps_http_checks_out(tmp_path):
     assert item["first_result_s"] == 2 and item["after_last_s"] == 29
     assert item["calls"] == 7 and item["failed"] == item["unmeasured"] == 1
     assert item["repeat_log_calls"] == 1 and item["returned_rows"] == 9 and item["new_log_ids"] == 4
+    assert item["partial_log_calls"] == 1 and item["known_rows"] == 5
     assert item["empty_log_calls"] == 1
     assert item["api_log_calls"] == 1 and not item["api_repeat_logs"]
     assert item["truncated"] == 1 and item["repeat_card_calls"] == 1
@@ -64,6 +65,23 @@ def test_format_metrics_require_matching_log_and_knowledge_receipts(tmp_path):
     assert item["calls"] == 2 and item["tool_ms"] == 30
     with pytest.raises(ValueError, match="评测组"):
         tool_usage.report(folder, [*events, cards.replace("compact", "full")])
+
+
+def test_table_report_requires_a_layout_receipt_for_each_query(tmp_path):
+    folder = tmp_path / "table"
+    folder.mkdir()
+    (folder / "run.json").write_text('{"format":"table"}', encoding="utf-8")
+    (folder / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+    view = line(1, format="table", original=710, returned=415, table=True).replace(
+        tool_usage.MARKER, tool_usage.VIEW_MARKER,
+    )
+    events = [line(1), view, line(2), view.replace("true", "false")]
+    result, = tool_usage.report(folder, events)
+    assert result["view_verified"] and result["log_calls"] == 2 and result["table_calls"] == 1
+    with pytest.raises(ValueError, match="评测组"):
+        tool_usage.report(folder, [line(1), view.replace('"table": true', '"table": 1')])
+    with pytest.raises(ValueError, match="评测组"):
+        tool_usage.report(folder, [line(1), view.replace("query_logs", "search_knowledge")])
 
 
 def test_report_rejects_session_reuse_and_impossible_totals(tmp_path):

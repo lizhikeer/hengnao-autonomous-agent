@@ -45,6 +45,7 @@ def test_intervals_are_bounded_by_case_and_attempt(history):
     assert len(calls) == 7
     assert tool_history.summarize(calls, {"started": start, "ended": start + 10}) == {
         "calls": 5, "log_queries": 3, "empty": 1, "repeated": 1, "failed": 1,
+        "partial": 0, "measured": 3, "rows": 4, "new_ids": 2, "known_rows": 2,
         "first_seconds": 2, "active_seconds": 3.3, "longest_gap": 1, "tail_seconds": 1.9,
     }
     assert not tool_history.summarize(calls, {})
@@ -53,6 +54,21 @@ def test_intervals_are_bounded_by_case_and_attempt(history):
     assert not tool_history.summarize(calls, {"started": start + 2, "ended": start + 1})
     content = history.read_bytes()
     assert CASE.encode() not in content and b"not-for-storage" not in content
+
+
+def test_return_volume_counts_overlapping_ids_without_guessing_missing_counts(history):
+    start = time.time() - 30
+    insert(start + 1, returned=23, new_log_ids=23)
+    insert(start + 2, returned=29, new_log_ids=6)
+    insert(start + 3, returned=10, new_log_ids=None)
+    insert(start + 4, returned=6, new_log_ids=7)
+    insert(start + 5, returned=5, tool="search_knowledge")
+    insert(start + 6, channel="api", returned=21)
+    insert(start + 7, returned=0)
+    result = tool_history.summarize(tool_history.recent([CASE])[CASE], {"started": start})
+    assert result["log_queries"] == 5 and result["measured"] == 3
+    assert result["partial"] == 1 and result["repeated"] == 0 and result["empty"] == 1
+    assert (result["rows"], result["new_ids"], result["known_rows"]) == (52, 29, 23)
 
 
 def test_no_database_for_non_stream_calls_or_plain_api(history):

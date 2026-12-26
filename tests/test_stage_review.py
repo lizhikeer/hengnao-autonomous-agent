@@ -30,6 +30,30 @@ def verdict(rows, kind):
     }
 
 
+def test_inbound_note_counts_only_the_snapshot_not_unrelated_traffic():
+    rows = [event(i) for i in range(5)]
+    seed = {"asset_id": rows[0]["asset_id"], "src_ip": rows[0]["src_ip"],
+            "time_start": rows[0]["timestamp"], "time_end": event(80)["timestamp"],
+            "evidence_log_ids": [r["log_id"] for r in rows[:3]]}
+    registry = {seed["asset_id"]: rows[0]["dest_ip"]}
+    extras = [event(7, src_ip="192.0.2.245"), event(8, asset_id="unrelated"), event(80)]
+    note = stream_evidence.inbound_note(seed, [*rows, *extras], registry)
+    assert "5 条入站记录" in note and "3 条触发" in note and "缺证" in note
+    assert not any(r["log_id"] in note or r["src_ip"] in note for r in rows)
+    for key in ("patrol", "network_support", "subject_only", "profile_deviations", "related_asset_count",
+                "upload_followup"):
+        assert not stream_evidence.inbound_note({**seed, key: True}, rows, registry)
+    assert not stream_evidence.inbound_note(seed, rows, {})
+    assert not stream_evidence.inbound_note(seed, rows[1:], registry)
+    assert not stream_evidence.inbound_note(seed, [*rows, rows[0]], registry)
+    assert not stream_evidence.inbound_note(seed, [event(i) for i in range(51)], registry)
+    for change in ({"dest_ip": "10.0.0.42"}, {"log_source": "zeek_dns"}, {"log_source": "nginx_error"},
+                   {"capture_id": "a" * 64}):
+        assert not stream_evidence.inbound_note(seed, [*rows, event(8, **change)], registry)
+    masked = [{**r, "src_ip": "8.8.8.0"} for r in rows]
+    assert not stream_evidence.inbound_note({**seed, "src_ip": "8.8.8.0"}, masked, registry)
+
+
 def test_chronology_uses_first_supported_event_and_preserves_contrary_evidence():
     signal = {"正文": ["SQL 语句结构"], "结构": ["SQL 语句结构"]}
     payload = json.dumps({"web_v1": signal}, separators=(",", ":"))

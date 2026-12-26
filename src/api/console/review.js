@@ -238,6 +238,11 @@ function description(r) {
       "成功查日志 "+r.tool_timing.log_queries+" 次，空结果 "+r.tool_timing.empty+" 次，未新增编号 "+r.tool_timing.repeated+" 次",
       "工具失败 "+r.tool_timing.failed+" 次"
     ].join(" · "):""],
+    ["日志返回量",r.tool_timing?.measured ? [
+      "已计量 "+r.tool_timing.measured+" 次，返回 "+r.tool_timing.rows+" 条",
+      "新增 "+r.tool_timing.new_ids+" 条，已登记 "+r.tool_timing.known_rows+" 条",
+      "部分重叠 "+r.tool_timing.partial+" 次"
+    ].join(" · "):""],
     ["已记录的调用前后",r.tool_timing ? [
       "首次调用前 "+r.tool_timing.first_seconds+" 秒","最长调用间隔 "+r.tool_timing.longest_gap+" 秒",
       "末次调用后 "+r.tool_timing.tail_seconds+" 秒"

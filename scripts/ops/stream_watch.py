@@ -388,6 +388,10 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                     "全部满足时按 Path_Traversal_Privilege 记录连续越权尝试，说明已拦截，引用全部对应编号。"
                     "授权允许的代办、同一对象重试和不同账号的访问排除在计数外。仅有应用审计时 recommended_action 填 none。"
                 )
+            if not upload_ids and not seed.get("profile_only"):
+                seed["alert_summary"] += stream_evidence.inbound_note(
+                    {**seed, "src_ip": source}, records + extra, stream_ingest.asset_registry(),
+                )
             yield seed, records + extra
 
 

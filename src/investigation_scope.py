@@ -90,7 +90,7 @@ def bind(seed, *, verified_rows=None, replay_format=None):
     """固定同一编号的范围。重复受理只能复用原范围，禁止先查证据再扩大范围。"""
     path = os.getenv("SECLOG_SCOPE_DATABASE")
     if replay_format is not None and (
-        replay_format not in {"full", "compact", "compact_no_dns_note"} or not path or seed.get("trace_id")
+        replay_format not in {"full", "compact", "compact_no_dns_note", "table"} or not path or seed.get("trace_id")
         or seed.get("run_mode") != "evaluation" or not re.fullmatch(r"INV-[0-9a-f]{16}", seed.get("case_id", ""))
     ):
         raise ValueError("格式对照仅用于独立只读回放")

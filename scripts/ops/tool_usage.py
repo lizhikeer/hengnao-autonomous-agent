@@ -56,7 +56,8 @@ def _measure(receipt, events, *, view=None):
     api = [e for _, e in selected if e["channel"] == "api"]
     metrics = {"model_seconds": seconds, "calls": len(calls), "log_calls": 0, "repeat_log_calls": 0,
                "returned_rows": 0, "new_log_ids": 0, "empty_log_calls": 0, "truncated": 0, "knowledge_calls": 0,
-               "repeat_card_calls": 0, "failed": 0, "unmeasured": 0}
+               "repeat_card_calls": 0, "failed": 0, "unmeasured": 0,
+               "partial_log_calls": 0, "known_rows": 0}
     total_ms = 0
     for _, event in calls:
         ms = event["ms"]
@@ -87,6 +88,8 @@ def _measure(receipt, events, *, view=None):
         if kind == "query_logs":
             metrics["returned_rows"] += count
             metrics["new_log_ids"] += new
+            metrics["known_rows"] += count - new
+            metrics["partial_log_calls"] += int(0 < new < count)
             metrics["truncated"] += int(event["remaining"] > 0)
             metrics["repeat_log_calls"] += int(new == 0)
         else:
@@ -96,7 +99,10 @@ def _measure(receipt, events, *, view=None):
     if view:
         sizes = [e for _, e in selected if e["channel"] == "view"]
         for item in sizes:
-            if (item.get("format") != view or type(item.get("original")) is not int
+            if (item.get("format") != view
+                    or (view == "table" and type(item.get("table")) is not bool)
+                    or (item.get("table") and (view != "table" or item["tool"] != "query_logs"))
+                    or type(item.get("original")) is not int
                     or type(item.get("returned")) is not int or not 0 < item["returned"] <= item["original"]
                     or (view == "full" and item["returned"] != item["original"])):
                 raise ValueError("实际返回格式或字符数与评测组不符")
@@ -105,6 +111,7 @@ def _measure(receipt, events, *, view=None):
         ))
         # 缺少送达记录时仍保留失败和耗时，避免把未执行的工具算成节省了上下文。
         metrics["view_verified"] = bool(sizes) and complete and metrics["log_calls"] > 0
+        metrics["table_calls"] = sum(item.get("table") is True for item in sizes if item["tool"] == "query_logs")
         if metrics["view_verified"]:
             metrics["original_chars"] = sum(e["original"] for e in sizes)
             metrics["returned_chars"] = sum(e["returned"] for e in sizes)
@@ -131,7 +138,7 @@ def _measure(receipt, events, *, view=None):
 def report(folder, lines):
     meta = folder / "run.json"
     view = json.loads(meta.read_text(encoding="utf-8")).get("format") if meta.is_file() else None
-    if view is not None and (view not in {"compact", "full"} or view != folder.name):
+    if view is not None and (view not in {"compact", "full", "table"} or view != folder.name):
         raise ValueError("评测格式与目录不一致")
     by_case = defaultdict(list)
     cases = set()

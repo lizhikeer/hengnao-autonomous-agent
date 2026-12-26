@@ -203,7 +203,7 @@ def _dns_advice_enabled(case):
     view = replay_tool_format.get()
     mode = os.getenv("SECLOG_DNS_POLICY_NOTES")
     if view is not None:
-        return view in {"compact", "full"} and mode in {"1", "evaluation"}
+        return view in {"compact", "full", "table"} and mode in {"1", "evaluation"}
     return bool(case and case.startswith("INV-STREAM-") and mode == "1")
 
 

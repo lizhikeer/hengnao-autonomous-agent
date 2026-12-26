@@ -358,6 +358,43 @@ def _prior_login_note(prior, targets, earliest):
     )
 
 
+def inbound_note(seed, records, registry):
+    """仅提示本案采集快照的入站记录数量。查询仍须在服务端核对原始证据和调查范围。"""
+    if (seed.get("patrol") or seed.get("subject_only") or seed.get("profile_deviations")
+            or seed.get("network_support") or seed.get("related_asset_count") or seed.get("upload_followup")):
+        return ""
+    host = registry.get(seed["asset_id"])
+    if not host or seed["src_ip"] == host:
+        return ""
+    start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    if not start or not end or start >= end:
+        return ""
+    direct = [r for r in records if r.get("asset_id") == seed["asset_id"] and r.get("src_ip") == seed["src_ip"]
+              and (stamp := parse_ts(r.get("timestamp"))) and start <= stamp < end]
+    keys = set(seed["evidence_log_ids"])
+    # 首查默认最多返回 50 条。跨页或混有不同来源时，保留原有补查流程。
+    ids = {r["log_id"] for r in direct}
+    if not keys or not 1 <= len(direct) <= 50 or len(ids) != len(direct) or not keys <= ids:
+        return ""
+    # 同网段内多个实际访客不能归为一个人。缺少采集端摘要时也不作完整性提示。
+    origins = {web_origin(r) for r in direct}
+    if None in origins or len(origins) != 1:
+        return ""
+    if any(r.get("dest_ip") != host or r.get("capture_id") or audit_fact(r)
+           or r.get("log_source") not in {"nginx_access", "zeek_http", "auth_log", "zeek_conn"} for r in direct):
+        return ""
+    if not any(r["log_id"] in keys and r["log_source"] in {"nginx_access", "zeek_http"} for r in direct):
+        return ""
+    if any(upload_links(direct)):
+        return ""
+    return (
+        f"采集窗口内该来源有 {len(direct)} 条入站记录，其中 {len(keys)} 条触发调查。"
+        "先用本案 case_id、src_ip、time_start、time_end 一次查全来源。"
+        "若已覆盖全部触发编号且无截断，直接核对时序、授权和知识依据。"
+        "仅在缺证、需要访客对照或有主机外连线索时补查，避免按目的地址重复拉取整批入站记录。"
+    )
+
+
 def web_stage_note(rows, seed):
     """已有明确请求特征时，单独核查前置探测。仅统计调查窗口内同一资产、来源的失败路径。"""
     start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))

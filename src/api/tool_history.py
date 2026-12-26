@@ -91,10 +91,18 @@ def summarize(calls, timing):
         active += max(0, end - max(latest, begin))
         latest = max(latest, end)
     logs = [r for r in selected if r["tool"] == "query_logs" and r["status"] == 200]
+    # 新编号按本案登记表计算。第二次扩大范围返回的已知行也占用上下文，单独统计部分重叠。
+    # 历史记录可能缺少登记计数。未知不等同于零新增。
+    measured = [(r["returned"], r["fresh"]) for r in logs
+                if type(r["returned"]) is int and type(r["fresh"]) is int and 0 <= r["fresh"] <= r["returned"]]
+    returned = sum(count for count, _ in measured)
+    fresh = sum(new for _, new in measured)
     return {
         "calls": len(selected), "log_queries": len(logs), "failed": sum(r["status"] != 200 for r in selected),
         "empty": sum(r["returned"] == 0 for r in logs),
-        "repeated": sum(bool(r["returned"]) and r["fresh"] == 0 for r in logs),
+        "repeated": sum(count > 0 and new == 0 for count, new in measured),
+        "partial": sum(0 < new < count for count, new in measured),
+        "measured": len(measured), "rows": returned, "new_ids": fresh, "known_rows": returned - fresh,
         "first_seconds": round(selected[0]["started"] - start, 3),
         "active_seconds": round(active, 3), "longest_gap": round(longest, 3),
         "tail_seconds": round(stop - latest, 3),

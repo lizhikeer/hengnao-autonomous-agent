@@ -136,16 +136,20 @@ def _version(timeline):
             "patrol_asset": os.getenv("SECLOG_STREAM_PATROL_ASSET"), "timeline": timeline}
 
 
-def _paired_jobs(jobs):
+def _paired_jobs(jobs, formats=("full", "compact")):
     """同案紧邻运行，相邻场景轮换先后顺序，不向模型传递分组或场景名。"""
     for index, (seed, *rest) in enumerate(jobs):
-        order = ("compact", "full") if index % 2 else ("full", "compact")
+        order = formats[::-1] if index % 2 else formats
         for view in order:
             yield view, ({**seed, "case_id": "INV-" + uuid4().hex[:16]}, *rest)
 
 
-def collect(*, preflight=False, timeline=False, paired_formats=False):
-    if timeline and paired_formats:
+def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tables=False):
+    if paired_formats and paired_tables:
+        raise ValueError("一次只比较两种格式")
+    formats = ("compact", "table") if paired_tables else ("full", "compact")
+    paired = paired_formats or paired_tables
+    if timeline and paired:
         raise ValueError("格式对照只比较首查")
     cfg = gate.replay.watch.openapi_config()
     if (not cfg or cfg["base_url"] != "https://www.das-ai.com"
@@ -188,8 +192,8 @@ def collect(*, preflight=False, timeline=False, paired_formats=False):
         return
     folder = gate.ROOT / "work" / ("stream-check-" + uuid4().hex[:12])
     folder.mkdir(mode=0o700)
-    if paired_formats:
-        for view in ("full", "compact"):
+    if paired:
+        for view in formats:
             (folder / view).mkdir(mode=0o700)
             gate.replay.write(folder / view / "run.json", {**_version(False), "format": view})
     else:
@@ -213,9 +217,9 @@ def collect(*, preflight=False, timeline=False, paired_formats=False):
                 # 保留原始回执，离线报告单列独立复核，绝不计入模型首次命中。
                 gate.replay.write(destination / (case + ".review.json"), reviewed)
 
-    if paired_formats:
+    if paired:
         # 一次只占用一个平台请求名额，给现场告警留出并发能力。
-        for view, job in _paired_jobs(jobs):
+        for view, job in _paired_jobs(jobs, formats):
             print(view, job[2], flush=True)
             run(job, view)
         return
@@ -229,7 +233,7 @@ def score(folder):
     versions = json.loads((folder / "run.json").read_text(encoding="utf-8"))
     timeline = versions.get("timeline") is True
     expected = _version(timeline)
-    if folder.name in {"full", "compact"}:
+    if folder.name in {"full", "compact", "table"}:
         expected["format"] = folder.name
     if versions != expected:
         raise ValueError("巡检评测配置不一致")
@@ -326,9 +330,12 @@ if __name__ == "__main__":
     mode.add_argument("--score", type=Path)
     mode.add_argument("--preflight", action="store_true")
     cli.add_argument("--timeline", action="store_true", help="新证据能与首查串联时单列一次后续调查")
-    cli.add_argument("--paired-formats", action="store_true", help="在同一批首查中轮换完整和精简的 MCP 响应")
+    layouts = cli.add_mutually_exclusive_group()
+    layouts.add_argument("--paired-formats", action="store_true", help="在同一批首查中轮换完整和精简的 MCP 响应")
+    layouts.add_argument("--paired-tables", action="store_true", help="对比精简记录与共享字段名的日志表格")
     args = cli.parse_args()
     if args.score:
         print(json.dumps(score(args.score)))
     else:
-        collect(preflight=args.preflight, timeline=args.timeline, paired_formats=args.paired_formats)
+        collect(preflight=args.preflight, timeline=args.timeline, paired_formats=args.paired_formats,
+                paired_tables=args.paired_tables)

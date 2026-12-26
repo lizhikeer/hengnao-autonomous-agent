@@ -105,6 +105,12 @@ def test_paired_format_order_alternates_and_only_session_changes():
     assert all({**request, "case_id": "source"} == seed for _, (request, _) in pairs)
     with pytest.raises(ValueError, match="首查"):
         bench.collect(paired_formats=True, timeline=True)
+    with pytest.raises(ValueError):
+        bench.collect(paired_formats=True, paired_tables=True)
+    with pytest.raises(ValueError):
+        bench.collect(paired_tables=True, timeline=True)
+    rotated = list(bench._paired_jobs([(seed, "first"), (seed, "next")], ("compact", "table")))
+    assert [view for view, _ in rotated] == ["compact", "table", "table", "compact"]
 
 
 def test_changed_protocol_refuses_scoring(tmp_path):

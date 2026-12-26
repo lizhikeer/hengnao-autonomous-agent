@@ -198,6 +198,39 @@ def test_compact_scoped_logs_keep_ids_and_zero_values(source, monkeypatch, clien
     assert app.registry.known_log_ids(case_id=SEED["case_id"]) == {ROW["log_id"]}
 
 
+def test_table_is_lossless_and_never_reformats_other_sessions(source, monkeypatch, client, caplog):
+    from api.schemas import LogItem
+
+    rows, _ = source
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    monkeypatch.setenv("SECLOG_MCP_COMPACT", "1")
+    replay = {**SEED, "case_id": "INV-" + "c" * 16}
+    scope.bind(replay, replay_format="table")
+    with pytest.raises(ValueError, match="独立只读"):
+        scope.bind(SEED, replay_format="table")
+    rows[:] = [
+        {**ROW, "log_id": f"LOG-20261222-{4200+i}", "trace_id": f"STREAM-{i:024x}",
+         "bytes_out": 0 if i == 0 else None, "user_agent": "" if i == 2 else None, "status_code": 200,
+         "uri_or_target": "/访问" if i == 3 else None, "log_source": "nginx_access" if i % 2 else "zeek_conn"}
+        for i in range(7)
+    ]
+    args = {"case_id": replay["case_id"], "src_ip": SEED["src_ip"]}
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        table = seclog_query_logs(**args)
+    assert len(table["items"]) == 7 and table["columns"][0] == "log_id"
+    recovered = [LogItem.model_validate(dict(zip(table["columns"], row, strict=True))).model_dump()
+                 for row in table["items"]]
+    assert recovered == client.post("/tools/query_logs", json=args).json()["items"]
+    assert app.registry.known_log_ids(case_id=args["case_id"]) == {row["log_id"] for row in rows}
+    logged = [json.loads(r.getMessage().partition("INVESTIGATION_VIEW ")[2]) for r in caplog.records
+              if r.getMessage().startswith("INVESTIGATION_VIEW ")]
+    assert logged[0]["table"] and logged[0]["returned"] < logged[0]["original"]
+    assert "columns" not in seclog_query_logs(case_id=SEED["case_id"], src_ip=SEED["src_ip"])
+    rows[:] = rows[:2]
+    assert "columns" not in seclog_query_logs(**args)
+
+
 def test_pair_format_cannot_change_live_queries_or_reassign_a_session(source, monkeypatch, caplog):
     from api.schemas import LogItem
 

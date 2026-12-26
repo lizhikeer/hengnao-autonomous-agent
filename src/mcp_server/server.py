@@ -59,6 +59,25 @@ mcp = FastMCP(
 )
 
 
+def _log_table(data):
+    """只读对照格式。字段名列一次，保留每条日志的编号、顺序、空值和原始类型。"""
+    rows = data["items"]
+    if len(rows) < 3:
+        return data
+    columns = list(dict.fromkeys(key for row in rows for key in row))
+    items = [[row.get(key) for key in columns] for row in rows]
+    info = "items 每行一条日志，按 columns 的字段顺序读取。引用时使用每行的 log_id。"
+    meta = {**data["meta"], "notes": [*data["meta"].get("notes", []), info]}
+    table = {**data, "meta": meta}
+    del table["items"]
+    table.update(columns=columns, items=items)
+    # 仅在列式表示确实更短时使用，避免稀疏异构日志产生大量空值。
+    def size(value):
+        return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+    return table if size(table) < size(data) else data
+
+
 def _read_tool(function, request):
     """标记 MCP 工具入口，和同案的服务端复核分别计时。"""
     case = request.case_id or ""
@@ -73,7 +92,7 @@ def _read_tool(function, request):
         result = function(request)
         data = _unwrap(result)
         compact = (case.startswith("INV-STREAM-") and os.getenv("SECLOG_MCP_COMPACT") == "1") or view in {
-            "compact", "compact_no_dns_note",
+            "compact", "compact_no_dns_note", "table",
         }
         eligible = (isinstance(result, (QueryLogsResponse, SearchKnowledgeResponse))
                     and not result.meta.mock and result.meta.backend_available)
@@ -88,10 +107,13 @@ def _read_tool(function, request):
                         continue
                     if row.get(name) == field.get_default(call_default_factory=True):
                         row.pop(name, None)
+            if view == "table" and isinstance(result, QueryLogsResponse):
+                data = _log_table(data)
         if measure:
             logging.getLogger("uvicorn.error").info("INVESTIGATION_VIEW %s", json.dumps({
                 "case": hashlib.sha256(case.encode()).hexdigest()[:16], "tool": function.__name__,
                 "format": view, "original": original,
+                "table": "columns" in data,
                 "returned": len(json.dumps(data, ensure_ascii=False, separators=(",", ":"))),
             }))
         return data
