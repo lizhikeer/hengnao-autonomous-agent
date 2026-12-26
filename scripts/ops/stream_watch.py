@@ -913,6 +913,11 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
+            if (conflict == "unconfirmed_web_signal" and signal and not exercise
+                    and record["diagnosis"] == "insufficient_evidence"
+                    and (shared := stream_evidence.shared_web_request(seed, result, record["stage_review"], signal, scope))):
+                record["stage_review"]["shared_request_ids"] = shared
+                record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
             if (signal and result["attack_type"] in {"none", "insufficient_evidence"}
                     and conflict in {"local_alert_review", "unexplained_activity"}):
                 record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")

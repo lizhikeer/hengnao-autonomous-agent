@@ -866,6 +866,30 @@ def _supported_web_prefix(verdict, timeline, rows, reason, triggers):
     return "_After_".join(previous)
 
 
+def shared_web_request(seed, verdict, timeline, signal, rows):
+    """末段缺证时只保留本地与恒脑共同核实的异常请求，不推断会话失窃或越权结果。"""
+    kind = (signal or {}).get("diagnosis")
+    last, *earlier = verdict["attack_type"].split("_After_")
+    if (kind not in {"XSS", "SQL_Injection"} or kind not in earlier or last == kind
+            or not verdict.get("is_malicious") or timeline["unsupported"] != [last]
+            or timeline["order_conflict"] or timeline["web_client_conflict"] or timeline["object_audits"]
+            or seed["asset_id"] != verdict["victim_asset"] or seed["src_ip"] != verdict["attacker_ip"]):
+        return []
+    # 同网段不等于同一请求。共同编号须同时属于触发记录和两份独立登记的引用。
+    common = set(signal["log_ids"]).intersection(seed["evidence_log_ids"], verdict["evidence_log_ids"])
+    supported = {key for s in timeline["stages"] if s["kind"] == kind and s["observation"] == "response_only"
+                 for key in s["log_ids"] if key in common}
+    proof = [r for r in rows if r["log_id"] in supported]
+    if (not proof or len(proof) != len(supported) or len({web_origin(r) for r in proof}) != 1
+            or len({(r.get("dest_ip"), r.get("dest_port")) for r in proof}) != 1
+            or any(not web_origin(r) or not r.get("dest_ip") or not r.get("dest_port")
+                   or r.get("asset_id") != seed["asset_id"] or r.get("src_ip") != seed["src_ip"]
+                   or not 200 <= (r.get("status_code") or 0) < 300 or not _supports_request(r, kind)
+                   for r in proof)):
+        return []
+    return sorted(supported)
+
+
 def _scan_coverage(seed, rows, local):
     """授权只覆盖本地核实的同一来源、同一资产、同一时间窗内的扫描记录。"""
     if (not local or local.get("verified") is not True or local.get("diagnosis") != "none"

@@ -1,5 +1,6 @@
 """验证恒脑等待、超时、拒收与服务重启时的独立本地告警及权限边界。"""
 
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -151,6 +152,52 @@ def test_local_evidence_cannot_become_cloud_receipt(incident, tmp_path, monkeypa
     else:
         assert result["registry_verified"] and result["result"] == verdict
         assert result["local_alert"]["log_ids"] != verdict["evidence_log_ids"]
+
+
+@pytest.mark.parametrize(("kind", "feature"), [
+    ("XSS", "浏览器脚本或事件属性"), ("SQL_Injection", "SQL 语句结构"),
+])
+@pytest.mark.parametrize("change", ["shared", "other_request", "stale", "unverified", "other_kind"])
+def test_missing_privilege_evidence_preserves_only_independent_request(
+    incident, tmp_path, monkeypatch, kind, feature, change,
+):
+    seed, rows = incident
+    del rows[2:]
+    for row in rows:
+        row.update(status_code=200, uri_or_target="/comment")
+    rows[0].update(action_or_method="POST", payload_summary=json.dumps(
+        {"web_v1": {"正文": [feature], "结构": [feature]}}, ensure_ascii=False, separators=(",", ":"),
+    ))
+    seed["evidence_log_ids"] = [r["log_id"] for r in rows]
+    review = local.examine(seed, rows)
+    assert local.current_alert(seed, review, rows)["diagnosis"] == kind
+    cited = seed["evidence_log_ids"]
+    if change == "other_request":
+        cited = cited[1:]
+    elif change == "stale":
+        rows[0]["dest_port"] = 8443
+    elif change == "unverified":
+        review["verified"] = False
+    elif change == "other_kind":
+        kind = "XSS" if kind != "XSS" else "SQL_Injection"
+    verdict = {
+        "case_id": seed["case_id"], "is_malicious": True, "risk_level": "HIGH", "recommended_action": "block_ip",
+        "attack_type": "Path_Traversal_Privilege_After_" + kind, "attacker_ip": seed["src_ip"],
+        "victim_asset": seed["asset_id"], "requires_human_approval": True, "evidence_log_ids": cited,
+        "attack_chain_summary": "请求后另有越权行为。", "unknown_items": "尚需核对授权。",
+    }
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    record = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review=review, can_defer=True)
+    assert record["error"] == "unconfirmed_web_signal" and record["result"] == verdict
+    assert record["disposition"]["status"] == "manual_only" and not record.get("candidate")
+    timeline = record["stage_review"]
+    assert "Path_Traversal_Privilege" in timeline["unsupported"] and "supported_primary" not in timeline
+    if change == "shared":
+        assert timeline["shared_request_ids"] == [rows[0]["log_id"]]
+        assert record["diagnosis"] == kind and record["diagnosis_source"] == "local"
+        assert not record.get("correction_digest")
+    else:
+        assert record["diagnosis"] == "insufficient_evidence" and "shared_request_ids" not in timeline
 
 
 def test_recovery_preserves_independent_alert_without_publishing(incident, tmp_path):

@@ -578,7 +578,14 @@ def query_logs(req: QueryLogsRequest):
     if req.capture_log_id:
         anchor = registry.capture_anchor(req.case_id or "", req.capture_log_id)
         if not anchor:
-            return _invalid_query("capture_missing", "请先在本案查询带 capture_id 的网络记录，再用其 log_id 补查。")
+            # 回放库没有现场抓包索引。区分能力缺失与选错记录，避免换用多个普通编号重试。
+            if not (req.case_id or "").startswith("INV-STREAM-"):
+                return _invalid_query(
+                    "capture_missing", "本次查询不支持抓包关联。请省略 capture_log_id，按已查日志判断。"
+                    "仍缺网络证据时沿用原案地址和时间窗查询网络日志。")
+            return _invalid_query(
+                "capture_missing", "该编号无法关联抓包。只有本案已查回且带 capture_id 的网络记录才能用其 log_id 补查。"
+                "若没有这类记录，请省略 capture_log_id，保留证据缺口。")
         if (req.src_ip and req.src_ip != anchor.addresses[0]) or (req.dest_ip and req.dest_ip != anchor.addresses[1]):
             return _invalid_query("capture_endpoint", "通信端点与本案抓包证据不一致")
         # 历史抓包常早于默认回溯窗口。未重新给定时间时沿用首次取证范围。

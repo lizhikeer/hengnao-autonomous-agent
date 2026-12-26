@@ -4,6 +4,11 @@ const $ = id => document.getElementById(id);
 const dialog = document.querySelector("dialog");
 const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查"};
 const labels = {
+  capture_missing:"日志无法关联抓包",capture_endpoint:"抓包通信端点不一致",missing_filter:"缺少查询条件",
+  mixed_windows:"时间窗冲突",missing_start:"缺少起始时间",invalid_timestamp:"时间格式无效",window_order:"起止时间颠倒",
+  relative_window:"相对时间窗无效",outside_case:"超出调查时段",source_config:"数据源配置有误",
+  backend_params:"查询参数无效",login_evidence:"缺少登录证据",login_subject:"账号或资产不符",
+  login_history:"登录历史无法核验",login_scope:"登录记录超出范围",missing_subject:"缺少账号或资产",
   HIGH:"高风险",MEDIUM:"中风险",CRITICAL:"严重风险",LOW:"低风险",
   rate_limit:"限速",block_ip_short_term:"短时封禁",block_ip:"长效封禁",isolate_account:"账号隔离",
   insufficient_evidence:"证据不足",Scan:"扫描探测",none:"无需处置",investigating:"调查中",
@@ -137,6 +142,8 @@ function description(r) {
     ["调查结论",r.diagnosis_source==="local"?"本地告警待复核":
       r.local_alert && r.state==="investigating" && r.diagnosis==="unknown"?"等待恒脑回执":label(r.diagnosis)],
     ["恒脑原判",label(r.model_diagnosis)],
+    ["共同引用的异常请求",r.stage_review?.shared_request_ids?.length?
+      r.stage_review.shared_request_ids.join("、")+" · 后续攻击阶段缺少证据，保留请求告警待核实。":""],
     ["批量操作待核实",batch?
       `同一来源读取 ${batch.reads} 个对象，提交 ${batch.operations} 笔操作，随后查询关联对象。请核对账号权限、对象归属和事务结果。`:""],
     ["本地读取、提交与回查",batch?.followups.map(v=>[v.read_id,v.operation_id,v.followup_id].join(" → ")).join("、")],
@@ -243,6 +250,8 @@ function description(r) {
       "成功查日志 "+r.tool_timing.log_queries+" 次，空结果 "+r.tool_timing.empty+" 次，未新增编号 "+r.tool_timing.repeated+" 次",
       "工具失败 "+r.tool_timing.failed+" 次"
     ].join(" · "):""],
+    ["工具参数错误",Object.entries(r.tool_timing?.parameter_issues || {}).map(
+      ([reason,count])=>label(reason)+" "+count+" 次").join(" · ")],
     ["日志返回量",r.tool_timing?.measured ? [
       "已计量 "+r.tool_timing.measured+" 次，返回 "+r.tool_timing.rows+" 条",
       "新增 "+r.tool_timing.new_ids+" 条，已登记 "+r.tool_timing.known_rows+" 条",

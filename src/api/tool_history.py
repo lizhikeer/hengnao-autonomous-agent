@@ -8,11 +8,17 @@ import re
 import sqlite3
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 
 TOOLS = {"query_logs", "get_context", "search_knowledge"}
+# 只存工具定义的固定分类，避免参数、账号和地址通过错误消息进入诊断库。
+ISSUES = {
+    "query_logs": {"capture_missing", "capture_endpoint", "missing_filter", "mixed_windows", "invalid_timestamp",
+                   "missing_start", "window_order", "relative_window", "outside_case", "source_config", "backend_params"},
+    "get_context": {"login_evidence", "login_subject", "login_history", "login_scope", "missing_subject"},
+}
 MAX_EVENTS = 50_000
 RETENTION = 7 * 86400
 _writer = threading.Lock()
@@ -31,13 +37,19 @@ def record(case, call, started):
         with closing(sqlite3.connect(path, timeout=0.015)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS calls(
                 id INTEGER PRIMARY KEY, tag TEXT NOT NULL, started REAL NOT NULL, ms REAL NOT NULL,
-                tool TEXT NOT NULL, status INTEGER NOT NULL, returned INTEGER, fresh INTEGER)""")
+                tool TEXT NOT NULL, status INTEGER NOT NULL, returned INTEGER, fresh INTEGER, issue TEXT)""")
+            # 旧库第一次写入时补列，原记录保留未知原因。
+            if not any(row[1] == "issue" for row in db.execute("PRAGMA table_info(calls)")):
+                db.execute("ALTER TABLE calls ADD COLUMN issue TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS call_scope ON calls(tag,started)")
             db.execute("CREATE INDEX IF NOT EXISTS call_age ON calls(started)")
+            issue = call.get("parameter_issue")
+            if call["status"] != 422 or not isinstance(issue, str) or issue not in ISSUES.get(call["tool"], ()):
+                issue = None
             cursor = db.execute(
-                "INSERT INTO calls(tag,started,ms,tool,status,returned,fresh) VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO calls(tag,started,ms,tool,status,returned,fresh,issue) VALUES(?,?,?,?,?,?,?,?)",
                 (_tag(case), started, call["ms"], call["tool"], call["status"], call.get("returned"),
-                 call.get("new_log_ids", call.get("new_card_versions"))),
+                 call.get("new_log_ids", call.get("new_card_versions")), issue),
             )
             db.execute("DELETE FROM calls WHERE id<=?", (cursor.lastrowid - MAX_EVENTS,))
             db.execute("DELETE FROM calls WHERE started<?", (time.time() - RETENTION,))
@@ -97,7 +109,11 @@ def summarize(calls, timing):
                 if type(r["returned"]) is int and type(r["fresh"]) is int and 0 <= r["fresh"] <= r["returned"]]
     returned = sum(count for count, _ in measured)
     fresh = sum(new for _, new in measured)
+    # 未升级的只读快照没有 issue 列。sqlite3.Row 的成员检测比较值，按列名读取需先转为字典。
+    issues = Counter(code for r in selected if r["status"] == 422
+                     and (code := dict(r).get("issue")) in ISSUES.get(r["tool"], ()))
     return {
+        **({"parameter_issues": dict(issues)} if issues else {}),
         "calls": len(selected), "log_queries": len(logs), "failed": sum(r["status"] != 200 for r in selected),
         "empty": sum(r["returned"] == 0 for r in logs),
         "repeated": sum(count > 0 and new == 0 for count, new in measured),

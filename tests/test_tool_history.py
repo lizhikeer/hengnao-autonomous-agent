@@ -78,6 +78,50 @@ def test_no_database_for_non_stream_calls_or_plain_api(history):
     assert not history.exists() and not tool_history.recent([CASE])
 
 
+def test_history_upgrades_old_records_without_inventing_causes(history):
+    start = time.time() - 20
+    with closing(sqlite3.connect(history)) as db, db:
+        db.execute("""CREATE TABLE calls(
+            id INTEGER PRIMARY KEY, tag TEXT NOT NULL, started REAL NOT NULL, ms REAL NOT NULL,
+            tool TEXT NOT NULL, status INTEGER NOT NULL, returned INTEGER, fresh INTEGER)""")
+        db.execute("INSERT INTO calls(tag,started,ms,tool,status) VALUES(?,?,1,'query_logs',422)",
+                   (tool_history._tag(CASE), start + 1))
+
+    def report():
+        return tool_history.summarize(tool_history.recent([CASE])[CASE], {"started": start, "ended": start + 15})
+
+    assert "parameter_issues" not in report()
+    insert(start + 2, status=422, parameter_issue="capture_missing")
+    insert(start + 3, status=422, parameter_issue="capture_missing")
+    insert(start + 4, status=422, tool="get_context", parameter_issue="login_evidence")
+    insert(start + 5, status=422, parameter_issue="untrusted-private-error")
+    insert(start + 6, status=422, tool="get_context", parameter_issue="capture_endpoint")
+    insert(start + 7, status=503, parameter_issue="missing_start")
+    insert(start + 8, status=422, parameter_issue=["untrusted-private-error"])
+    insert(start + 15, status=422, parameter_issue="missing_start")
+    insert(start + 2, OTHER, status=422, parameter_issue="outside_case")
+    result = report()
+    assert result["failed"] == 8
+    assert result["parameter_issues"] == {"capture_missing": 2, "login_evidence": 1}
+    assert b"untrusted-private-error" not in history.read_bytes()
+
+
+def test_missing_capture_recorded_only_on_the_live_mcp_call(history):
+    from mcp_server.server import seclog_query_logs
+
+    start = time.time() - 1
+    log = "LOG-20261221-6853"
+    reply = seclog_query_logs(case_id=CASE, capture_log_id=log)
+    assert reply["code"] == "invalid_params" and "带 capture_id" in reply["message"]
+    assert "省略 capture_log_id" in reply["message"]
+    replay = seclog_query_logs(case_id="INV-" + "d" * 16, capture_log_id=log)
+    assert replay["code"] == "invalid_params" and "不支持抓包关联" in replay["message"]
+    app.query_logs(app.QueryLogsRequest(case_id=CASE, capture_log_id=log))
+    data = tool_history.summarize(tool_history.recent([CASE])[CASE], {"started": start})
+    assert data["parameter_issues"] == {"capture_missing": 1} and data["calls"] == 1
+    assert log.encode() not in history.read_bytes()
+
+
 def test_history_retention_and_size_limit(history, monkeypatch):
     monkeypatch.setattr(tool_history, "MAX_EVENTS", 4)
     insert(time.time() - 8 * 86400)
