@@ -178,6 +178,8 @@ def investigations(*, stream=False):
             review_status=result.get("review_status") if stream else None,
             late_checks=late_checks.get((item["case_id"], result.get("attempts"))),
             local_verified=local.get("verified"), local_diagnosis=local.get("diagnosis"),
+            local_alert=result.get("local_alert") if stream else None,
+            diagnosis_source=result.get("diagnosis_source") if stream else None,
             local_before_dispatch=local.get("before_dispatch", False),
             timeout_review=rechecks.get(item["case_id"]),
             late_review=result.get("late_review") if stream else None,

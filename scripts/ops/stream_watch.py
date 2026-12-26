@@ -46,6 +46,9 @@ ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
 MEMORY_UNAVAILABLE = object()
 LOCAL_REVIEW_DELAY = 3
+# 已经有明确触发行为的调查立即只读取证。普通抽查仍为恒脑快速返回预留时间。
+PRIORITY_REVIEW = {"distinct_probes", "failed_logins", "login_after_failures", "followup_login",
+                   "response_only", "same_file_accessed", "outbound_pattern", "periodic_dns"}
 REVIEW_WAIT_SECONDS = 2
 DNS_REVIEW_WAIT = REVIEW_WAIT_SECONDS
 # 补派只读核查前需要重新读取采集窗口。积压期间最多每秒为此额外唤醒一次。
@@ -608,6 +611,7 @@ def _review_while_waiting(done, started, directory, seed, records, attempt, *, q
     if not required and done.wait(max(0, delay - (time.monotonic() - started))):
         return None
     review = _read_only_review(seed, records)
+    alert = stream_investigation.current_alert(seed, review, records)
     review["prepared_seconds"] = round(time.monotonic() - started, 3)
     if queued:
         review["before_dispatch"] = True
@@ -616,12 +620,13 @@ def _review_while_waiting(done, started, directory, seed, records, attempt, *, q
             with queue.connect(directory) as db:
                 # 只更新当前尝试的进度，禁止晚到的本地结果覆盖已完成、重试或中断的调查。
                 db.execute(
-                    """UPDATE investigations SET updated=?,result=json_set(result,'$.local_review',json(?))
+                    """UPDATE investigations SET updated=?,result=json_set(result,'$.local_review',json(?),
+                       '$.local_alert',json(?))
                        WHERE case_id=? AND state='investigating' AND json_extract(result,'$.local_review') IS NULL
                        AND ((json_extract(result,'$.phase') IN ('running','receiving_late')
                        AND json_extract(result,'$.attempts')=?)
                        OR (? AND json_extract(result,'$.phase')='ready' AND json_extract(result,'$.attempts')=0))""",
-                    (time.time(), json.dumps(review, ensure_ascii=False), seed["case_id"], attempt, queued),
+                    (time.time(), json.dumps(review, ensure_ascii=False), json.dumps(alert), seed["case_id"], attempt, queued),
                 )
         except sqlite3.Error as exc:
             print(seed["case_id"], "progress_error", type(exc).__name__, flush=True)
@@ -648,6 +653,7 @@ def _guard_while_queued(directory, job, records):
     local, early = _early_check(seed, records, folder, 1)
     if local:
         local.update(before_dispatch=True, prepared_seconds=round(max(0, time.time() - job["started"]), 3))
+        state["local_alert"] = stream_investigation.current_alert(seed, local, records)
         write(folder / "local_review.json", local)
     _guard_ready(directory, case, state, local, early)
 
@@ -685,13 +691,14 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     else:
         local, early = (None, None) if exercise else _early_check(seed, records, folder, attempt)
     local = local or previous_review
-    if early:
+    signal = stream_investigation.current_alert(seed, local, records)
+    if early or signal:
         with queue.connect(directory) as db:
             db.execute(
-                """UPDATE investigations SET action_id=?,updated=?,result=json_set(
-                   coalesce(result,'{}'),'$.early',json(?),'$.local_review',json(?))
+                """UPDATE investigations SET action_id=coalesce(?,action_id),updated=?,result=json_set(
+                   coalesce(result,'{}'),'$.early',json(?),'$.local_review',json(?),'$.local_alert',json(?))
                    WHERE case_id=? AND state='investigating'""",
-                (early.get("action_id"), time.time(), json.dumps(early), json.dumps(local), case),
+                ((early or {}).get("action_id"), time.time(), json.dumps(early), json.dumps(local), json.dumps(signal), case),
             )
     # 版本名保存在本地，模型只接收实际提示内容，保持与只读评测的输入方式一致。
     model_started = time.time()
@@ -700,9 +707,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     pending = queued_review if not local else None
     # 周期性 DNS 的判断依赖独立查询。即使恒脑立即返回，也要核对通信方向和共同引用。
     dns_check = lead == "periodic_dns" and not exercise
+    priority = lead in PRIORITY_REVIEW and not exercise
     if can_defer and not local and not early and pending is None:
         pending = _local_workers.submit_check(
-            _review_while_waiting, done, started, directory, seed, records, attempt, required=dns_check,
+            _review_while_waiting, done, started, directory, seed, records, attempt, required=priority,
         )
     parallel_check = _network_workers.submit_check(_recheck_network, seed, query) if seed.get("network_support") else None
     request = {k: v for k, v in seed.items() if k not in {"request_prompt", "network_support", "memory_unavailable"}}
@@ -735,6 +743,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             **audit,
             "retry_at": time.time() + 30 * 2 ** (attempt - 1),
             "early": early, "local_review": local,
+            "local_alert": stream_investigation.current_alert(seed, local, records),
             "model_wait_seconds": elapsed, "transport": response.get("transport"),
         }
     result = response.get("result", {})
@@ -786,7 +795,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     if exercise:
         record["audit_exercise"] = True
     fallback = not verified and not early and (can_defer or response.get("status") == "failed")
-    if not local and pending is not None and (pending.done() or fallback or dns_check):
+    decision_pending = verified and priority and result.get("attack_type") in {"none", "insufficient_evidence"}
+    if not local and pending is not None and (pending.done() or fallback or dns_check or decision_pending):
         local = review_wait.collect(pending, "local", deadline, directory, record)
     if not local and "local" not in record.get("review_status", {}):
         if fallback:
@@ -797,6 +807,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             record.setdefault("review_status", {})["local"] = "busy"
     if local:
         record["local_review"] = local
+        signal = stream_investigation.current_alert(seed, local, relevant)
+        if signal:
+            record["local_alert"] = signal
     link = None
     if seed.get("network_support"):
         matched = review_wait.collect(parallel_check, "network", deadline, directory, record)
@@ -811,6 +824,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                     record["login_review"] = corrected
                     link["receipt_verified"] = True
     record.update(audit)
+    if signal and not record.get("diagnosis") and (not verified or late):
+        # 本地证据可保留告警。平台原判、登记状态与迟到回执仍各自独立，不能触发审批或生成记忆。
+        record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
     if early:
         record["disposition"] = early
         if early["status"] in {"executed", "revoked"}:
@@ -840,6 +856,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         conflict, record["stage_review"] = stream_evidence.review(
             result, scope, patrol=clear, triggers=triggers, seed=seed, local=local,
         )
+        if signal and result["attack_type"] in {"none", "insufficient_evidence"}:
+            conflict = conflict or "local_alert_review"
         # 只信任本次服务端回读。即使工作流仍返回校正前动作，也不进入执行、审批或正向案例流程。
         dns_policy = verification.get("dns_policy")
         if dns_policy:
@@ -882,6 +900,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
+            if (signal and result["attack_type"] in {"none", "insufficient_evidence"}
+                    and conflict in {"local_alert_review", "unexplained_activity"}):
+                record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
             if link and link.get("finding") and conflict in {"network_review_only", "network_pending"}:
                 record["diagnosis"] = link["finding"]
             if required:
@@ -968,6 +989,19 @@ def _prior_audit(state):
     return {k: state[k] for k in ("diagnosis", "audit_attempt_ids", "audit_violation_ids", "audit_exercise") if k in state}
 
 
+def _recover_local_alert(state):
+    """只恢复中断前已经登记的独立告警。记录来源，禁止把本地编号补进云端回执。"""
+    signal = state.get("local_alert")
+    local = state.get("local_review") or {}
+    if (not signal or local.get("verified") is not True or local.get("failures") or local.get("evidence_gap")
+            or state.get("audit_attempt_ids") or state.get("audit_violation_ids")
+            or signal.get("diagnosis") != local.get("diagnosis") or not signal.get("log_ids")
+            or not set(signal["log_ids"]) <= set(local.get("evidence_log_ids") or [])):
+        return {}
+    return {"local_alert": signal, "local_review": local, "diagnosis": signal["diagnosis"],
+            "diagnosis_source": "local", "registry_verified": False, "disposition": {"status": "manual_only"}}
+
+
 def recover(directory):
     """进程重启时恢复已完成的回执。没有回执的旧任务只标记待核对，避免重复申请。"""
     queue.initialize(directory)
@@ -990,6 +1024,7 @@ def recover(directory):
             record = json.loads(result_file.read_text(encoding="utf-8"))
         else:
             record = {**progress, "case_id": case, "status": "needs_review", "error": "interrupted"}
+            record.update(_recover_local_alert(progress))
             if progress.get("phase") == "receiving_late":
                 record.update(error="TimeoutError", registry_verified=False,
                               disposition=progress.get("early") or {"status": "manual_only"},
@@ -1058,7 +1093,9 @@ class Scheduler:
                 with queue.connect(directory) as db:
                     saved = db.execute("SELECT result FROM investigations WHERE case_id=?", (case,)).fetchone()
                 if saved:
-                    result.update(_prior_audit(json.loads(saved[0] or "{}")))
+                    stored = json.loads(saved[0] or "{}")
+                    result.update(_prior_audit(stored))
+                    result.update(_recover_local_alert(stored))
                 folder = directory / case
                 _restore_action(folder, result)
                 if folder.exists():
@@ -1139,6 +1176,7 @@ class Scheduler:
                     "case_id": case, "input": seed, "status": "needs_review", "error": "window_elapsed",
                     "lead": state.get("lead"), "local_review": state.get("local_review"),
                     **_prior_audit(state),
+                    **_recover_local_alert(state),
                 }
                 if state.get("early"):
                     missed["disposition"] = state["early"]
@@ -1186,6 +1224,7 @@ class Scheduler:
                       if attempt == 1 else (state.get("model_timing") or {}).get("queue_seconds"))
             progress = {"phase": "running", "input": seed, "attempts": attempt, "lead": state.get("lead"),
                         "model_timing": {"queue_seconds": queued, "started": dispatch},
+                        "local_alert": stream_investigation.current_alert(seed, state.get("local_review"), records),
                         "early": state.get("early"), "local_review": state.get("local_review"), **_prior_audit(state)}
             with queue.connect(directory) as db:
                 claimed = db.execute(

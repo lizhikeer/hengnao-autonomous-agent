@@ -1,0 +1,165 @@
+"""验证恒脑等待、超时、拒收与服务重启时的独立本地告警及权限边界。"""
+
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from api import review_console
+from scripts.ops import patrol_queue as queue
+from scripts.ops import stream_investigation as local
+from scripts.ops import stream_response, stream_watch
+
+
+@pytest.fixture
+def incident(tmp_path, monkeypatch):
+    now = datetime.now(UTC).replace(microsecond=0)
+    logs = [{
+        "timestamp": (now - timedelta(seconds=i + 1)).isoformat(), "asset_id": "web-prod-01",
+        "log_id": f"LOG-20261226-4{i:03d}", "trace_id": f"STREAM-{i:024x}", "src_ip": "192.0.2.74",
+        "dest_ip": "10.0.0.15", "dest_port": 443, "status_code": 404, "log_source": "nginx_access",
+        "action_or_method": "GET", "uri_or_target": f"/fictional/{i}",
+    } for i in range(5)]
+    seed = {
+        "case_id": "INV-STREAM-" + "c" * 18, "asset_id": logs[0]["asset_id"], "src_ip": logs[0]["src_ip"],
+        "time_start": (now - timedelta(minutes=10)).isoformat(), "time_end": now.isoformat(),
+        "run_mode": "evaluation", "evidence_log_ids": [r["log_id"] for r in logs],
+    }
+    queue.initialize(tmp_path)
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.sqlite3"))
+    monkeypatch.delenv("SECLOG_LATE_REVIEW", raising=False)
+    monkeypatch.setattr(stream_watch, "_early_check", lambda *_: (None, None))
+    monkeypatch.setattr(stream_response, "submit", lambda *_a, **_k: pytest.fail("本地告警不能创建处置"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("本地告警不能生成案例"))
+
+    def api(name, args, **_):
+        if name == "query_logs":
+            return {"meta": {"data_source": "clickhouse", "total": len(logs)}, "items": logs}
+        if name == "get_context":
+            return {"asset_context": {"asset_id": seed["asset_id"], "role": "web", "ip": "10.0.0.15"}}
+        if name == "search_knowledge":
+            return {"meta": {"total": 1, "retrieval_mode": "hybrid", "degraded": False},
+                    "items": [{"card_id": "KB-FIXTURE", "version": 1}]}
+        assert name == "verify_results"
+        return {"verified": True}
+
+    monkeypatch.setattr(stream_response, "call_api", api)
+    return seed, logs
+
+
+def staged(root, seed, logs):
+    queue.register(root, {"case_id": seed["case_id"], "source": seed["src_ip"], "diagnosis": "unknown"}, logs,
+                   job={"input": seed, "attempts": 0, "lead": "distinct_probes", "phase": "ready"})
+
+
+def test_urgent_review_visible_before_model_timeout(incident, tmp_path, monkeypatch):
+    seed, logs = incident
+    staged(tmp_path, seed, logs)
+    release = threading.Event()
+    monkeypatch.setattr(stream_watch, "LOCAL_REVIEW_DELAY", 60)
+
+    def delay(*_):
+        release.wait(6)
+        return {"status": "failed", "error": "TimeoutError"}
+
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", delay)
+    with ThreadPoolExecutor(2) as pool:
+        scheduler = stream_watch.Scheduler(pool)
+        scheduler.dispatch(tmp_path, logs, {}, None)
+        try:
+            for _ in range(100):
+                item, = review_console.investigations(stream=True)
+                if item["local_alert"]:
+                    break
+                release.wait(0.025)
+            assert item["state"] == "investigating" and item["phase"] == "running"
+            assert item["local_alert"] == {"diagnosis": "Scan", "risk": "MEDIUM", "log_ids": seed["evidence_log_ids"]}
+            assert not item["registry_verified"] and not item["candidate"]
+        finally:
+            release.set()
+        scheduler.running[seed["case_id"]].result(timeout=6)
+        scheduler.collect(tmp_path)
+    final, = review_console.investigations(stream=True)
+    assert final["diagnosis"] == "Scan" and final["diagnosis_source"] == "local"
+    assert not final["registry_verified"] and not final["model_diagnosis"]
+    assert final["disposition"] == "manual_only" and final["stream_error"] == "TimeoutError"
+
+
+@pytest.mark.parametrize("change", [
+    "source", "asset", "time", "case", "duplicate", "event", "reference", "trigger", "unverified",
+    "failure", "unavailable", "mismatch", "registry", "severity", "type", "profile",
+])
+def test_reused_evidence_requires_original_scope_and_content(incident, change):
+    seed, logs = incident
+    review = local.examine(seed, logs)
+    assert local.current_alert(seed, review, logs[::-1])["diagnosis"] == "Scan"
+    if change == "source":
+        logs[0]["src_ip"] = "192.0.2.88"
+    elif change == "asset":
+        seed["asset_id"] = "other"
+    elif change == "time":
+        seed["time_start"] = seed["time_end"]
+    elif change == "case":
+        seed["case_id"] = "INV-STREAM-" + "b" * 18
+    elif change == "duplicate":
+        logs.append(logs[0])
+    elif change == "event":
+        logs[2]["status_code"] = 200
+    elif change == "reference":
+        review["alert"]["log_ids"].pop()
+    elif change == "trigger":
+        seed["evidence_log_ids"] = ["other"]
+    elif change == "unverified":
+        review["verified"] = False
+    elif change == "failure":
+        review["failures"] = ["get_context"]
+    elif change == "unavailable":
+        review["retrieval"] = "degraded"
+    elif change == "mismatch":
+        review["evidence_gap"] = "unconfirmed_scan"
+    elif change == "registry":
+        review["case_id"] = seed["case_id"]
+    elif change == "severity":
+        review["alert"]["risk"] = "CRITICAL"
+    elif change == "type":
+        review["alert"]["diagnosis"] = "SQL_Injection"
+    else:
+        seed["profile_only"] = True
+    assert local.current_alert(seed, review, logs) is None
+
+
+@pytest.mark.parametrize("kind", ["none", "insufficient_evidence", "invalid"])
+def test_local_evidence_cannot_become_cloud_receipt(incident, tmp_path, monkeypatch, kind):
+    seed, logs = incident
+    review = local.examine(seed, logs)
+    verdict = {
+        "case_id": seed["case_id"], "is_malicious": False, "risk_level": "LOW", "recommended_action": "none",
+        "attack_type": kind if kind != "invalid" else "none", "attacker_ip": seed["src_ip"],
+        "victim_asset": seed["asset_id"], "requires_human_approval": kind == "insufficient_evidence",
+        "evidence_log_ids": [logs[0]["log_id"]] if kind != "invalid" else ["LOG-20261226-9999"],
+        "attack_chain_summary": "未确认攻击。", "unknown_items": "尚需核对授权。",
+    }
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    result = stream_watch._run(seed, logs, {}, tmp_path, None, previous_review=review, can_defer=True)
+    assert result["diagnosis_source"] == "local" and result["diagnosis"] == "Scan"
+    assert result["status"] == "needs_review" and result["disposition"]["status"] == "manual_only"
+    assert not any(result.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
+    if kind == "invalid":
+        assert not result["registry_verified"] and result["result"] is None
+    else:
+        assert result["registry_verified"] and result["result"] == verdict
+        assert result["local_alert"]["log_ids"] != verdict["evidence_log_ids"]
+
+
+def test_recovery_preserves_independent_alert_without_publishing(incident, tmp_path):
+    seed, logs = incident
+    review = local.examine(seed, logs)
+    alert = local.current_alert(seed, review, logs)
+    queue.register(tmp_path, {"case_id": seed["case_id"], "source": seed["src_ip"], "diagnosis": "unknown"}, logs,
+                   job={"phase": "running", "input": seed, "local_alert": alert, "local_review": review})
+    stream_watch.recover(tmp_path)
+    item, = review_console.investigations(stream=True)
+    assert item["stream_error"] == "interrupted" and item["diagnosis_source"] == "local"
+    assert item["diagnosis"] == "Scan" and not item["candidate"] and not item["registry_verified"]

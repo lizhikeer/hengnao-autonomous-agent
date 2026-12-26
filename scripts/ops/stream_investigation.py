@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
@@ -41,6 +43,73 @@ def same_event(source, row):
         if left != right and not (left in (None, "") and right in (None, "")):
             return False
     return datetime.fromisoformat(source["timestamp"]) == datetime.fromisoformat(row["timestamp"])
+
+
+def _alert_key(seed, local_id, proof, rows):
+    """绑定父案与本地实际读回的事件，防止重试或合并任务时套用其他样本的结论。"""
+    fields = ("log_id", "trace_id", "asset_id", "src_ip", "dest_ip", "dest_port", "src_port", "timestamp",
+              "log_source", "status_code", "uri_or_target", "action_or_method", "user", "session_id",
+              "bytes_out", "payload_summary", "user_agent")
+    events = [[r.get(k) for k in fields] for r in sorted(rows, key=lambda r: r["log_id"])]
+    payload = [seed["case_id"], seed["asset_id"], seed["src_ip"], local_id,
+               proof["diagnosis"], proof["risk"], proof["log_ids"], events]
+    return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
+
+
+def _local_alert(seed, verdict, observed, known, context):
+    """核对本地实际引用的各阶段。只产生独立告警，不生成处置申请或可入库的模型回执。"""
+    kind = verdict["attack_type"]
+    source = seed["src_ip"]
+    if (not verdict["is_malicious"] or verdict["risk_level"] not in {"MEDIUM", "HIGH", "CRITICAL"}
+            or verdict["victim_asset"] != seed["asset_id"] or seed.get("network_support")
+            or seed.get("profile_only") or verdict["case_id"] == seed["case_id"]):
+        return None
+    ids = set(verdict["evidence_log_ids"])
+    if not ids or not ids <= observed.keys() or len(ids) != len(verdict["evidence_log_ids"]):
+        return None
+    rows = [observed[k] for k in ids]
+    if any(stream_evidence.audit_fact(r) for r in rows):
+        return None  # 授权与事务结果已有独立告警。
+    if kind == "C2_Exfiltration":
+        # 只呈现与主机和对端对应的外连迹象。解析器和网络设备不据此成为处置目标。
+        if context.get("ip") != source or not any(r.get("dest_ip") == verdict["attacker_ip"] for r in rows):
+            return None
+    elif verdict["attacker_ip"] != source:
+        return None
+    conflict, review = stream_evidence.review(verdict, list(observed.values()))
+    if conflict or review["unsupported"] or review["order_conflict"]:
+        return None
+    stages = [s for s in review["stages"] if s["kind"] in kind.split("_After_")]
+    proof = {k for step in stages for k in step["log_ids"]}
+    if not proof.intersection(seed["evidence_log_ids"]) or not proof <= ids:
+        return None
+    alert = {"diagnosis": kind, "risk": verdict["risk_level"], "log_ids": sorted(proof)}
+    alert["key"] = _alert_key(seed, verdict["case_id"], alert, [known[k] for k in ids])
+    return alert
+
+
+def current_alert(seed, local, records):
+    """对排队时提前完成的本地结果复核案件、时间、来源和证据快照，只向界面返回必要字段。"""
+    if (not local or local.get("verified") is not True or local.get("failures") or local.get("evidence_gap")
+            or local.get("retrieval") != "ok" or not local.get("case_id") or local["case_id"] == seed["case_id"]):
+        return None
+    proof = local.get("alert")
+    if (not isinstance(proof, dict) or not proof.get("key") or not proof.get("log_ids")
+            or not local.get("evidence_log_ids") or proof.get("diagnosis") != local.get("diagnosis")
+            or not proof.get("risk") or proof["risk"] != local.get("risk_level")
+            or seed.get("network_support") or seed.get("profile_only")):
+        return None
+    ids = set(local["evidence_log_ids"])
+    start, end = (stream_evidence.parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    rows = [r for r in records if r.get("log_id") in ids]
+    if (not start or not end or len(rows) != len(ids) or {r["log_id"] for r in rows} != ids
+            or not set(proof["log_ids"]) <= ids or not set(proof["log_ids"]).intersection(seed["evidence_log_ids"])
+            or any(r.get("asset_id") != seed["asset_id"] or r.get("src_ip") != seed["src_ip"]
+                   or (seed.get("dest_ip") and r.get("dest_ip") != seed["dest_ip"])
+                   or not (at := stream_evidence.parse_ts(r.get("timestamp"))) or not start <= at < end for r in rows)
+            or proof["key"] != _alert_key(seed, local["case_id"], proof, rows)):
+        return None
+    return {k: proof[k] for k in ("diagnosis", "risk", "log_ids")}
 
 
 def examine(seed, records, *, for_response=False, replay=False):
@@ -191,6 +260,8 @@ def examine(seed, records, *, for_response=False, replay=False):
               and verdict["attack_type"] != "insufficient_evidence"):
             review["recommendation"] = verdict["recommended_action"]
             review["risk_level"] = verdict["risk_level"]
+            if signal := _local_alert(seed, verdict, observed, known, context):
+                review["alert"] = signal
             if (verdict["attack_type"] == "C2_Exfiltration" and verdict["recommended_action"] == "none"
                     and context.get("ip") == seed["src_ip"]):
                 # 仅保留本地研判实际指向的对端，不能用其他连接的判断替当前解析器背书。

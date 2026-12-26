@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id);
 const dialog = document.querySelector("dialog");
 const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查"};
 const labels = {
+  HIGH:"高风险",MEDIUM:"中风险",CRITICAL:"严重风险",LOW:"低风险",
   rate_limit:"限速",block_ip_short_term:"短时封禁",block_ip:"长效封禁",isolate_account:"账号隔离",
   insufficient_evidence:"证据不足",Scan:"扫描探测",none:"无需处置",investigating:"调查中",
   needs_review:"待复核",verified:"已核验",PENDING_APPROVAL:"待审批",APPROVED:"已批准",
@@ -55,6 +56,7 @@ const labels = {
   unexplained_activity:"正常判定仍有异常线索待核实",unverified_chain:"部分阶段或先后顺序缺少证据",
   authorized_scan_conflict:"攻击判定与已核实的扫描授权冲突，暂停处置",
   web_client_conflict:"多个网站攻击阶段缺少同一访客、同一服务的关联证据",
+  local_alert_review:"本地已核实异常，恒脑未确认，转人工复核",
   distinct_probes:"多路径或多端口探测",login_after_failures:"失败后登录成功，需核实身份",
   protected_path_probe:"异常请求前出现多路径访问和敏感文件探测",
   denied_path_revisited:"多个敏感路径访问失败，随后回访其中一个路径",
@@ -131,7 +133,12 @@ function description(r) {
     ["调查来源",r.scheduled_patrol?"定时抽查":""],["恒脑引用日志",r.cited_log_ids?.join("、")],
     ["调查提示词",label(r.request_prompt)],
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
-    ["调查结论",label(r.diagnosis)],["恒脑原判",label(r.model_diagnosis)],
+    ["调查结论",r.diagnosis_source==="local"?"本地告警待复核":
+      r.local_alert && r.state==="investigating" && r.diagnosis==="unknown"?"等待恒脑回执":label(r.diagnosis)],
+    ["恒脑原判",label(r.model_diagnosis)],
+    ["独立核验的本地告警",r.local_alert?[
+      label(r.local_alert.diagnosis),label(r.local_alert.risk),r.local_alert.log_ids.join("、")
+    ].join(" · "):""],
     ["补判阶段",r.stage_review?.supplement ? label(r.stage_review.supplement.added)+" · "+r.stage_review.supplement.log_ids.join("、") : ""],
     ["登录提交与认证失败",r.stage_review?.supplement?.login_pairs?.map(
       pair=>pair.request_id+" ↔ "+pair.failure_id).join("、")],
@@ -418,7 +425,10 @@ function render() {
     const badge=el("b",r.feedback ? reviewStates[r.feedback.state] :
       r.expired ? "已到期" : label(r.phase || r.state || r.lifecycle || r.status));
     if(r.expired || r.status==="failed" || tab==="pending" || (r.state==="needs_review" && !r.feedback)) badge.className="attention";
-    summary.append(badge,el("code",r.case_id || r.action_id),el("span",r.event_title || label(r.action || r.diagnosis)),el("code",r.created ? date(r.created) : r.target || r.source));
+    const localAlert=r.local_alert && (r.diagnosis_source==="local" ||
+      (r.state==="investigating" && (!r.diagnosis || r.diagnosis==="unknown")));
+    const title=localAlert ? "本地告警 · "+label(r.local_alert.diagnosis) : r.event_title || label(r.action || r.diagnosis);
+    summary.append(badge,el("code",r.case_id || r.action_id),el("span",title),el("code",r.created ? date(r.created) : r.target || r.source));
     d.append(summary,description(r));
     const actions=el("div");actions.className="actions";
     const option=(id,title)=>{
@@ -437,8 +447,11 @@ function render() {
   }
   if(!list.childElementCount)list.append(el("p",query?"没有符合条件的记录":"暂无记录"));
 }
+let refreshing=0, lastRefresh=0;
 async function refresh(first=false){
   const ticket=++generation;
+  refreshing++;
+  lastRefresh=performance.now();
   try {
     const result=await api("/review/state");
     if(ticket!==generation)return;
@@ -462,7 +475,7 @@ async function refresh(first=false){
   }catch(e){
     if(first)credential="";
     if(ticket===generation || !credential)$("message").textContent=e.message;
-  }
+  }finally{refreshing--;}
 }
 $("login").onsubmit=e=>{
   e.preventDefault();credential=$("token").value.trim();$("token").value="";refresh(true);
@@ -499,4 +512,8 @@ $("review").onsubmit=async e=>{
 $("cancel").onclick=()=>dialog.close();
 $("logout").onclick=exit;$("search").oninput=render;$("refresh").onclick=()=>refresh();
 window.addEventListener("pagehide",exit);
-setInterval(()=>{if(data && !document.hidden && !dialog.open && !busy)refresh();},15000);
+// 仅前台实时调查页加快刷新。请求未完成、正在审批或标签页隐藏时不叠加自动查询。
+setInterval(()=>{
+  if(!data || document.hidden || dialog.open || busy || refreshing)return;
+  if(performance.now()-lastRefresh >= (tab==="stream"?3000:15000))refresh();
+},500);
