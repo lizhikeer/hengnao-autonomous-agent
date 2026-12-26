@@ -110,12 +110,62 @@ def _block_history(result):
             "active_seconds": int((min(end, deadline) - start).total_seconds())}
 
 
+def _paired_recovery(result):
+    """核对同单据的两次恢复响应。旧记录缺少接口配对标识时只保留调查经验。"""
+    action = result.get("action") or {}
+    check = result.get("post_check") or {}
+    recovery = check.get("recovery") or {}
+    if (action.get("case_id") != (action.get("local_case_id") or result.get("case_id"))
+            or action.get("post_check") != check or action != result.get("disposition")
+            or recovery.get("paired") is not True or recovery.get("state") != "restored"
+            or any(type(check.get(k)) is not int or check[k] < 1 for k in ("blocked", "control_ok"))):
+        return False
+    try:
+        end = min(datetime.fromisoformat(action[k]) for k in ("expires_at", "revoked_at"))
+        return bool(end.tzinfo and end == datetime.fromisoformat(recovery["ended_at"]) and all(
+            recovery[role]["status"] == 200
+            and 0 < (datetime.fromisoformat(recovery[role]["at"]) - end).total_seconds() <= 300
+            for role in ("target", "control")
+        ))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _rate_history(result):
+    """把限速期限绑定到同一调查、执行单及解除后的访问对照，先行处置使用本地调查号。"""
+    action = result.get("action") or {}
+    seed = result.get("input") or {}
+    check = result.get("post_check") or {}
+    recovery = check.get("recovery") or {}
+    owner = action.get("local_case_id") or result.get("case_id")
+    minutes = action.get("duration_minutes")
+    if (action.get("action") != "rate_limit" or action.get("status") != "revoked"
+            or not owner or action.get("case_id") != owner or not action.get("action_id")
+            or action != result.get("disposition") or action.get("post_check") != check
+            or action.get("target") != seed.get("src_ip") or action.get("asset_id") != seed.get("asset_id")
+            or action.get("provisional") is not bool(action.get("local_case_id"))
+            or type(minutes) is not int or minutes <= 0 or (action["provisional"] and minutes > 2)):
+        return None
+    try:
+        start, expiry, revoked = (datetime.fromisoformat(action[k]) for k in ("executed_at", "expires_at", "revoked_at"))
+        end = min(expiry, revoked)
+        if (not all(t.tzinfo for t in (start, expiry, revoked)) or end < start
+                or (expiry - start).total_seconds() != minutes * 60
+                or datetime.fromisoformat(recovery["ended_at"]) != end):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {"minutes": minutes, "active_seconds": int((end - start).total_seconds()),
+            "provisional": action["provisional"]}
+
+
 def _reviewed_response(snapshot, feedback):
     """保留诊断经验。只有实际执行、恢复和效果都核实的动作才可成为后续处置建议。"""
     if not snapshot["executed"]:
         detail = "审批未通过，未执行处置。" if snapshot["disposition"] == "rejected" else "未执行处置。"
         return "none", detail
     effective = (snapshot["effect"] is True and snapshot["recovery"] == "restored"
+                 and snapshot.get("paired_recovery") is True
                  and feedback.response == "correct" and feedback.outcome == "confirmed_attack")
     if snapshot.get("executed_action") in BLOCKS:
         receipt = snapshot.get("block_history")
@@ -127,8 +177,18 @@ def _reviewed_response(snapshot, feedback):
         if not effective or minutes != receipt["requested_minutes"] or seconds != minutes * 60:
             return "none", detail + "完整申请期限的效果未经核实。"
         return action, detail
-    if effective and snapshot.get("executed_action") == snapshot["recommended"] == "rate_limit":
-        return "rate_limit", "已核实限速效果与解除后的恢复情况。"
+    if snapshot.get("executed_action") == "rate_limit":
+        receipt = snapshot.get("rate_history")
+        if not receipt:
+            return "none", "限速已解除，缺少可核对的执行期限或处置回执。"
+        name = "先行限速" if receipt["provisional"] else "限速"
+        minutes, seconds = receipt["minutes"], receipt["active_seconds"]
+        detail = f"{name}期限 {minutes} 分钟，实际生效 {seconds} 秒后解除。"
+        if (effective and not receipt["provisional"] and seconds == minutes * 60
+                and snapshot["recommended"] == "rate_limit"
+                and feedback.diagnosis == feedback.evidence == "correct"):
+            return "rate_limit", detail + "同一接口的目标和对照访客均已恢复。"
+        return "none", detail + "仅保留本次记录，不复用常规限速建议。"
     return "none", "仅保留实际处置记录，不复用原建议。"
 
 
@@ -179,7 +239,7 @@ def inspect_case(root, case):
             or cited != {r["log_id"] for r in rows} or not cited.intersection(seed["evidence_log_ids"])
             or any(
                 r["asset_id"] != seed["asset_id"] or not re.fullmatch(r"STREAM-[0-9a-f]{24}", r["trace_id"])
-                or not start <= datetime.fromisoformat(r["timestamp"]) <= end
+                or not start <= datetime.fromisoformat(r["timestamp"]) < end
                 for r in rows
             )
         ):
@@ -197,7 +257,8 @@ def inspect_case(root, case):
     # 只修订被明确禁止的建议。人工拒批、等待回执和先行处置另按各自的事实复核。
     blocked_proposal = bool(
         stream and not correction_only and not result.get("action") and verdict["recommended_action"] != "none"
-        and disposition in {"blocked_by_policy", "shared_source", "control_source", "masked_source", "outside_scope"}
+        and disposition in {"blocked_by_policy", "shared_source", "control_source", "masked_source",
+                            "outside_scope", "scope_mismatch", "invalid_target"}
     )
     supplement = (result.get("stage_review") or {}).get("supplement") if stream else None
     if supplement is not None:
@@ -237,9 +298,11 @@ def inspect_case(root, case):
         "conclusion": verdict["attack_chain_summary"], "diagnosis": verdict["attack_type"],
         "executed": bool(result.get("action")), "effect": (result.get("post_check") or {}).get("passed"),
         "recovery": ((result.get("post_check") or {}).get("recovery") or {}).get("state"),
+        "paired_recovery": _paired_recovery(result) if stream else False,
         "recommended": verdict["recommended_action"],
         "executed_action": (result.get("action") or {}).get("action") if stream else None,
         "block_history": _block_history(result) if stream else None,
+        "rate_history": _rate_history(result) if stream else None,
         "evidence": [
             {**{k: r[k] for k in ("log_id", "timestamp", "src_ip", "uri_or_target", "status_code")},
              "log_source": r.get("log_source"), "action": r.get("action_or_method"),
@@ -411,7 +474,9 @@ def _publish(root, project, kb, item):
         }
         if response:
             review.update(recommended_action=response[0], response_summary=response[1])
-            if snapshot.get("executed_action") in BLOCKS and not snapshot.get("block_history"):
+            if (snapshot.get("executed_action") in BLOCKS and not snapshot.get("block_history")
+                    or snapshot.get("executed_action") == "rate_limit" and not snapshot.get("rate_history")
+                    or snapshot["executed"] and not snapshot["paired_recovery"]):
                 review["response_result"] = "unknown"
         if feedback.decision == "correct":
             review.update(error_reason=feedback.error_reason, corrected_steps=[feedback.next_step])
@@ -448,6 +513,8 @@ def _publish(root, project, kb, item):
         raise ValueError("案例引用与复核保留的证据不一致")
     if response and raw["recommended_action"] != response[0]:
         raise ValueError("拒绝发布与实际处置回执不一致的建议")
+    if response and not snapshot.get("blocked_proposal") and raw["case_details"]["response_summary"] != response[1]:
+        raise ValueError("案例处置说明与复核回执不符")
     if snapshot.get("blocked_proposal") and (
         raw["recommended_action"] != "none" or raw["card_type"] != "verified_error_revision"
     ):

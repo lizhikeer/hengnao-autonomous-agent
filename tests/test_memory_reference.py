@@ -36,6 +36,26 @@ def test_long_alert_keeps_original_text_and_only_uses_production_memory():
     assert kb.search.call_args.kwargs["filters"]["exclude_scenario_ids"] == ["original"]
 
 
+@pytest.mark.parametrize("mode", ["verified", "inactive", "wrong", "unverified", "private", "benign"])
+def test_agent_sees_only_verified_response_history(mode):
+    sample = card(4)
+    summary = "限速期限 30 分钟，实际生效 5 秒后解除。仅保留本次记录，不复用常规限速建议。"
+    sample["case_details"].update(
+        outcome="benign" if mode == "benign" else "confirmed_attack",
+        response_summary=summary + ("LOG-20261226-0005" if mode == "private" else ""),
+        response_result="not_executed" if mode == "inactive" else "effective",
+        dimension_labels={"response": "incorrect" if mode == "wrong" else "correct"},
+    )
+    if mode != "unverified":
+        sample["case_details"]["verification"]["method"] = "human_evidence_review"
+    seed = {"alert_summary": "核对限速"}
+    stream._attach_memory(seed, [sample])
+    note, = seed["memory"]
+    assert note.get("prior_response") == (summary if mode == "verified" else None)
+    assert ("独立核实目标" in seed["alert_summary"]) == (mode == "verified")
+    assert "LOG-" not in str(note) and note["revision"] == sample["error_revision_note"]
+
+
 def test_refresh_failure_does_not_reuse_stale_cards_and_recovers_next_poll(monkeypatch):
     kb = Mock()
     statuses = Mock(side_effect=[sqlite3.OperationalError(), {}, {"INV-OK": {"state": "published"}}])

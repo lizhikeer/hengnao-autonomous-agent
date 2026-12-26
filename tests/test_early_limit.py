@@ -84,7 +84,8 @@ def wire(monkeypatch, rows, maintenance=False):
             return {"verified": True}
         if tool == "response_receipt":
             assert body["case_id"] == requests[0]["case_id"]
-            return {"action": "rate_limit", "action_id": "ACT-1", "status": "revoked",
+            return {"case_id": body["case_id"], "asset_id": rows[0]["asset_id"], "provisional": True,
+                    "action": "rate_limit", "action_id": "ACT-1", "status": "revoked",
                     "target": rows[0]["src_ip"], "post_check": {"passed": True}}
         assert tool == "request_response" and body["provisional"] and token
         requests.append(body)

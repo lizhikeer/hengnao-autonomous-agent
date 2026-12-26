@@ -46,6 +46,34 @@ def test_first_abnormal_revisit_is_not_hidden_by_later_success(ip, status, state
     assert recovery(rows)["state"] == state
 
 
+@pytest.mark.parametrize("change", [{"uri_or_target": "/other"}, {"action_or_method": "POST"},
+                                     {"guard_id": "other"}, {"action_id": "another"}])
+def test_success_on_a_different_route_or_guard_does_not_prove_recovery(change):
+    other = {**row(CONTROL, -3), **change}
+    later = {**other, "timestamp": row(CONTROL, 2)["timestamp"]}
+    records = [row(TARGET, 2), later]
+    result = check._recovery(records, [row(TARGET, -2, 429)], [other], TARGET,
+                             END, END + timedelta(minutes=6), lambda *_: False)
+    assert result["state"] == "insufficient" and not result.get("paired")
+
+
+def test_pair_cannot_mix_interfaces_and_same_second_failure_has_priority():
+    initial = [row(TARGET, -1, 429), row(TARGET, -1, 429, "/other")]
+    controls = [row(CONTROL, -1), row(CONTROL, -1, uri="/other")]
+    visits = [row(TARGET, 2), row(CONTROL, 2, uri="/other")]
+
+    def observe():
+        return check._recovery(visits, initial, controls, TARGET, END, END + timedelta(seconds=30), lambda *_: False)
+
+    assert observe()["state"] == "waiting"
+    visits.append(row(CONTROL, 3))
+    assert observe()["paired"] is True
+    visits.append(row(TARGET, 3, 429))
+    assert observe()["state"] == "denied"
+    visits.reverse()
+    assert observe()["state"] == "denied"
+
+
 def test_reconciliation_tracks_revoked_case_until_pair_then_stops(tmp_path, monkeypatch):
     case = "INV-STREAM-" + "1" * 18
     folder = tmp_path / case
@@ -54,8 +82,10 @@ def test_reconciliation_tracks_revoked_case_until_pair_then_stops(tmp_path, monk
     queue.initialize(tmp_path)
     queue.register(tmp_path, {"case_id": case, "diagnosis": "Scan", "source": TARGET},
                    [{"log_id": "LOG-20261221-3706", "asset_id": "web-prod-01"}])
-    action = {"action_id": "ACT-1", "action": "rate_limit", "target": TARGET, "status": "revoked"}
-    result = {"case_id": case, "status": "needs_review", "disposition": action, "input": {"src_ip": TARGET}}
+    action = {"case_id": case, "asset_id": "web-prod-01", "action_id": "ACT-1",
+              "action": "rate_limit", "target": TARGET, "status": "revoked"}
+    result = {"case_id": case, "status": "needs_review", "disposition": action,
+              "input": {"src_ip": TARGET, "asset_id": "web-prod-01"}}
     queue.complete(tmp_path, case, result)
     stream_watch.write(folder / "result.json", result)
     calls = []

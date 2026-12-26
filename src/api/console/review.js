@@ -291,7 +291,7 @@ function description(r) {
     ["审核人",r.feedback?.reviewer],["收录编号",r.feedback?.card_id],
     ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
     ["申请时长上限",r.requested_duration_minutes?r.requested_duration_minutes+" 分钟":""],
-    ["批准时长",r.duration_minutes?r.duration_minutes+" 分钟":""],
+    [r.action==="rate_limit"?"限速期限":"批准时长",r.duration_minutes?r.duration_minutes+" 分钟":""],
     ["执行期限",r.max_duration_minutes?r.max_duration_minutes+" 分钟":""],
     ["封禁依据",r.block_basis?.join("、")],
     ["到期时间",date(r.expires_at)],["解除时间",date(r.revoked_at)],["解除人",label(r.revoked_by)],
@@ -394,6 +394,12 @@ async function decide(r,decision,title) {
     }
     $("details").append(el("b","模型初判"),el("p",r.detail.conclusion),el("b","本案证据"));
     const history=r.detail.block_history;
+    const rate=r.detail.rate_history;
+    if(rate){
+      $("details").append(el("p",(rate.provisional?"先行限速":"限速")+"期限 "+rate.minutes+" 分钟，实际生效 "+
+        rate.active_seconds+" 秒。"+(rate.provisional || rate.active_seconds!==rate.minutes*60 || !r.detail.paired_recovery?
+          "本次记录不能作为常规限速建议。":"")));
+    }
     if(history){
       $("details").append(el("p",label(history.action)+"批准 "+history.approved_minutes+
         " 分钟，按台账计生效 "+history.active_seconds+" 秒。"+

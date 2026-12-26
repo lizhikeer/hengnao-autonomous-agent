@@ -161,12 +161,19 @@ def verify(directory, rows, reviewer):
         stream_watch._context(kb, query, new_rows)
         if query["memory"][0]["card_id"] != feedback["card_id"]:
             raise RuntimeError("新调查未召回已审案例")
+        saved = kb.store.get("default", feedback["card_id"], 1)
+        history = snapshot.get("rate_history")
+        if (not history or history["active_seconds"] >= history["minutes"] * 60
+                or not snapshot["paired_recovery"] or saved["recommended_action"] != "none"
+                or query["memory"][0].get("prior_response") != saved["case_details"]["response_summary"]):
+            raise RuntimeError("提前解除应保留实际效果，不复用原限速期限")
         return {
             "time": datetime.now(UTC).isoformat(), "model": "fixed_verdict", "reviewer": "isolated_fixture",
             "http_evidence": len(snapshot["evidence"]), "actual_queries_verified": entry["registry_verified"],
             "polls": 2, "actions": len(state["revoked"]), "during": [r[0] for r in current], "after": after,
             "disposition": final["disposition"], "post_check": final["effect"], "index": kb.encoder.profile,
             "before_revisit": pending["recovery"]["state"], "recovery": final["recovery"],
+            "rate_history": history, "recommendation": saved["recommended_action"], "history_recalled": True,
             "same_evidence_excluded": True, "new_investigation_recall": True,
         }
     finally:

@@ -269,6 +269,18 @@ def test_lost_receipt_recovers_only_original_submission(fixture, client, monkeyp
         assert not after["action_id"] and not response_executor.list_actions()
 
 
+@pytest.mark.parametrize("reason", ["scope_mismatch", "invalid_target"])
+def test_invalid_target_is_a_response_error_not_a_success(fixture, client, monkeypatch, reason):
+    root, seed, rows, _, reviewer = fixture
+    queue.initialize(root)
+    monkeypatch.setattr(response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    monkeypatch.setattr(response, "submit", lambda *_: {"status": reason})
+    record = stream._run(seed, rows, {}, root, None)
+    assert record["disposition"]["status"] == reason and not record.get("action")
+    snapshot = client.get("/review/cases/" + seed["case_id"], headers=reviewer).json()
+    assert snapshot["blocked_proposal"] and not snapshot["executed"]
+
+
 def test_denied_limit_preserves_scan_diagnosis_as_correction_only(fixture, client, monkeypatch, tmp_path):
     from api.evidence_check import registry
 

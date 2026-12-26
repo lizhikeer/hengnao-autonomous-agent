@@ -112,11 +112,12 @@ def test_case_does_not_recommend_unverified_duration(minutes, seconds, expected)
     receipt = case_feedback._block_history(action_record(minutes, seconds))
     assert receipt["active_seconds"] == min(seconds, minutes * 60)
     snapshot = {"executed": True, "effect": True, "recovery": "restored", "recommended": "block_ip",
-                "executed_action": "block_ip_short_term", "block_history": receipt}
+                "executed_action": "block_ip_short_term", "block_history": receipt, "paired_recovery": True}
     feedback = SimpleNamespace(response="correct", outcome="confirmed_attack")
     recommendation, summary = case_feedback._reviewed_response(snapshot, feedback)
     assert recommendation == expected and f"{minutes} 分钟" in summary
     assert case_feedback._reviewed_response({**snapshot, "effect": False}, feedback)[0] == "none"
+    assert case_feedback._reviewed_response({**snapshot, "paired_recovery": False}, feedback)[0] == "none"
 
 
 @pytest.mark.parametrize("change", [
@@ -134,3 +135,73 @@ def test_approval_receipt_may_not_be_replaced_with_another_duration():
     record = action_record()
     record["action"] = action_record(240, 14400)["action"]
     assert case_feedback._block_history(record) is None
+
+
+def rate_record(minutes=30, seconds=1800, *, provisional=False):
+    end = NOW + timedelta(seconds=seconds)
+    visit = {"at": (end + timedelta(seconds=1)).isoformat(), "status": 200}
+    check = {"passed": True, "blocked": 2, "control_ok": 1, "recovery": {
+        "paired": True, "state": "restored", "ended_at": end.isoformat(), "target": visit, "control": dict(visit),
+    }}
+    item = {"status": "revoked", "case_id": "local" if provisional else "parent", "action_id": "first",
+            "action": "rate_limit", "duration_minutes": minutes, "provisional": provisional,
+            "asset_id": ASSET, "target": SOURCE, "executed_at": NOW.isoformat(), "revoked_at": end.isoformat(),
+            "expires_at": (NOW + timedelta(minutes=minutes)).isoformat(), "post_check": check}
+    if provisional:
+        item["local_case_id"] = "local"
+    return {"case_id": "parent", "input": {"src_ip": SOURCE, "asset_id": ASSET}, "action": item,
+            "disposition": deepcopy(item), "post_check": deepcopy(check)}
+
+
+@pytest.mark.parametrize(("minutes", "seconds", "provisional", "expected"), [
+    (30, 1800, False, "rate_limit"), (30, 2, False, "none"), (2, 120, True, "none"), (2, 1, True, "none"),
+])
+def test_rate_limit_reuse_depends_on_actual_scope_and_duration(minutes, seconds, provisional, expected):
+    result = rate_record(minutes, seconds, provisional=provisional)
+    snapshot = {"executed": True, "effect": True, "recovery": "restored", "recommended": "rate_limit",
+                "executed_action": "rate_limit", "rate_history": case_feedback._rate_history(result),
+                "paired_recovery": case_feedback._paired_recovery(result)}
+    feedback = SimpleNamespace(response="correct", outcome="confirmed_attack", diagnosis="correct", evidence="correct")
+    recommendation, summary = case_feedback._reviewed_response(snapshot, feedback)
+    assert recommendation == expected and f"{seconds} 秒" in summary
+    assert ("先行限速" in summary) == provisional
+    for change in ({"rate_history": None}, {"paired_recovery": False}, {"effect": False}, {"recommended": "none"}):
+        assert case_feedback._reviewed_response({**snapshot, **change}, feedback)[0] == "none"
+    feedback.evidence = "incorrect"
+    assert case_feedback._reviewed_response(snapshot, feedback)[0] == "none"
+
+
+@pytest.mark.parametrize("change", [
+    {"case_id": "other"}, {"action_id": "other"}, {"target": "192.0.2.8"}, {"asset_id": "other"},
+    {"provisional": True}, {"duration_minutes": True}, {"revoked_at": None}, {"expires_at": NOW.isoformat()},
+])
+def test_foreign_or_incomplete_limit_receipts_are_not_reusable(change):
+    result = rate_record()
+    result["action"].update(change)
+    assert case_feedback._rate_history(result) is None
+    assert not case_feedback._paired_recovery(result)
+
+
+@pytest.mark.parametrize("change", [{"status": 429}, {"at": NOW.isoformat()}, {"at": None},
+                                     {"at": (NOW + timedelta(hours=1)).isoformat()}])
+def test_both_revisits_must_be_successful_and_inside_recovery_window(change):
+    record = rate_record()
+    for obj in (record, record["action"], record["disposition"]):
+        obj["post_check"]["recovery"]["control"].update(change)
+    assert not case_feedback._paired_recovery(record)
+
+
+@pytest.mark.parametrize("change", [
+    {"case_id": "other"}, {"approval_id": "other"}, {"approval_id": None}, {"action_id": "unexpected"},
+    {"target": "192.0.2.81"}, {"action": "rate_limit"}, {"asset_id": "other"},
+])
+def test_rejected_approval_cannot_close_an_unrelated_order(monkeypatch, change):
+    record = {"input": {"src_ip": SOURCE, "asset_id": ASSET}, "case_id": "case",
+              "disposition": {"status": "approval_required", "approval_id": "expected", "action": "block_ip"}}
+    reply = {"case_id": "case", "approval_id": "expected", "action": "block_ip", "status": "rejected",
+             "asset_id": ASSET, "target": SOURCE}
+    monkeypatch.setenv("SECLOG_RESPONSE_SUBMIT_TOKEN", "fixture")
+    monkeypatch.setattr(stream_response, "call_api", lambda *_a, **_k: reply | change)
+    assert not stream_response.refresh(record) and record["disposition"]["status"] == "approval_required"
+    monkeypatch.setattr(stream_response, "call_api", lambda *_a, **_k: reply)
+    assert stream_response.refresh(record) and record["disposition"]["status"] == "rejected"

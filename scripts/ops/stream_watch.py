@@ -429,6 +429,19 @@ def _attach_memory(seed, cards):
             "reference": details["verification"]["reference"],
             "condition": card["trigger_conditions"][0], "steps": steps, "revision": reason,
         }
+        # 仅携带人工核实的实际处置结果，不传原申请、地址或执行单。容量不足时优先保留调查依据。
+        summary = details.get("response_summary")
+        if (details.get("response_result") == "effective" and details.get("outcome") == "confirmed_attack"
+                and (details.get("dimension_labels") or {}).get("response") == "correct"
+                and details["verification"].get("method") == "human_evidence_review"
+                and isinstance(summary, str) and re.fullmatch(
+                    r"(?:(?:先行)?限速期限|(?:短时|长效)封禁批准) [1-9][0-9]{0,4} 分钟，实际生效 [0-9]{1,7} 秒后解除。"
+                    r"(?:同一接口的目标和对照访客均已恢复。|仅保留本次记录，不复用常规限速建议。|完整申请期限的效果未经核实。)?",
+                    summary,
+                )):
+            historical = {**note, "prior_response": summary}
+            if len(json.dumps([*notes, historical], ensure_ascii=False)) <= 1800:
+                note = historical
         if len(json.dumps([*notes, note], ensure_ascii=False)) <= 1800:
             notes.append(note)
         if len(notes) == 3:
@@ -436,6 +449,8 @@ def _attach_memory(seed, cards):
     if notes:
         seed["memory"] = notes
         seed["alert_summary"] += MEMORY_INSTRUCTION
+        if any("prior_response" in note for note in notes):
+            seed["alert_summary"] += "prior_response 仅记录历史效果。本案须独立核实目标、授权和期限。"
 
 
 def _context(kb, seed, rows):

@@ -220,7 +220,8 @@ def _matches_submission(current, case, seed, latest):
     """查回的单据须与原请求逐项一致。先行限速使用独立调查编号，只能对应限速执行单。"""
     if (latest.get("request_ref") != current["request_ref"] or latest.get("case_id") != case
             or latest.get("action") != current["action"] or latest.get("target") != seed["src_ip"]
-            or latest.get("asset_id") != seed["asset_id"]):
+            or latest.get("asset_id") != seed["asset_id"]
+            or ("provisional" in latest and latest["provisional"] is not bool(current.get("local_case_id")))):
         return False
     if latest.get("status") in {"approval_required", "rejected"}:
         return bool(not current.get("local_case_id") and latest.get("approval_id") and not latest.get("action_id"))
@@ -263,15 +264,21 @@ def refresh(record):
         if latest.get("status") in {"approval_required", "rejected"}:
             record.update(disposition={**current, **latest}, approval_id=latest["approval_id"])
             return True
-    if latest.get("asset_id") and latest["asset_id"] != record["input"]["asset_id"]:
+    # 常规回读与丢包查单同样核对归属。拒批也必须匹配原审批单，不能提前结束其他申请。
+    if (latest.get("case_id") != body["case_id"] or latest.get("asset_id") != record["input"].get("asset_id")
+            or latest.get("target") != record["input"]["src_ip"] or latest.get("action") != current.get("action")
+            or (body["approval_id"] and latest.get("approval_id") != body["approval_id"])
+            or ("provisional" in latest and latest["provisional"] is not bool(current.get("local_case_id")))):
         return False
     if latest.get("status") == "rejected" and current["status"] == "approval_required":
+        if not body["approval_id"] or latest.get("action_id"):
+            return False
         current["status"] = "rejected"
         return True
     if (
-        latest.get("status") not in {"executed", "revoked"} or latest.get("action") != current["action"]
+        latest.get("status") not in {"executed", "revoked"}
         or (revoked and latest["status"] != "revoked")
-        or not latest.get("action_id") or latest.get("target") != record["input"]["src_ip"]
+        or not latest.get("action_id")
         or (body["action_id"] and latest["action_id"] != body["action_id"])
     ):
         return False

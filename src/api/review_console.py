@@ -339,7 +339,7 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
     if response_http.verify_enforced_submit(auth.credentials if auth else ""):
         raise HTTPException(401, "缺少有效的处置提交凭据")
     action_id, approval_id = req.action_id, req.approval_id
-    recovered = {}
+    recovered = {"case_id": req.case_id}
     if req.request_ref:
         if action_id or approval_id:
             raise HTTPException(422, "请求编号与单据编号须分开查询")
@@ -348,11 +348,9 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
             original = approval_ledger.submission(db, req.request_ref)
         if not original or original.get("case_id") != req.case_id:
             raise HTTPException(404, "未找到本案处置请求")
-        recovered = {"case_id": req.case_id, "request_ref": req.request_ref}
+        recovered["request_ref"] = req.request_ref
         approval_id = original.get("approval_id")
-        if approval_id:
-            recovered["approval_id"] = approval_id
-        else:
+        if not approval_id:
             action_id = original.get("action_id")
     if not action_id and not approval_id:
         raise HTTPException(422, "须指定处置单、审批单或原请求编号")
@@ -362,14 +360,18 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
             raise HTTPException(404, "未找到本案审批单")
         if action_id and order.get("action_id") != action_id:
             raise HTTPException(409, "处置单与审批单不一致")
+        recovered["approval_id"] = approval_id
         if order["status"] != executor.APPROVED:
-            if recovered:
-                recovered.update({key: order[key] for key in ("asset_id", "target", "action")})
+            recovered.update({key: order[key] for key in ("asset_id", "target", "action")})
             return {**recovered, "status": "rejected" if order["status"] == executor.REJECTED else "approval_required"}
         action_id = order["action_id"]
     action = next((a for a in executor.list_actions() if a["action_id"] == action_id and a.get("case_id") == req.case_id), None)
     if not action or (approval_id and action.get("approval_id") != approval_id):
         raise HTTPException(404, "未找到本案处置单")
+    if action.get("action") == "rate_limit":
+        # 先行限速和普通限速的生效上限不同，实际期限取自执行时写入的单据。
+        recovered.update(duration_minutes=action.get("max_duration_minutes"),
+                         provisional=action.get("provisional", False), revoked_at=action.get("revoked_at"))
     if action.get("action") in {"block_ip", "block_ip_short_term"}:
         # 读回审批单与执行记录，保留批准期限及实际解除时刻，不把二者混为同一时长。
         recovered.update(

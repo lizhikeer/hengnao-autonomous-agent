@@ -78,9 +78,10 @@ def _recovery(records, blocked, controls, target, end, now, controlled):
     def key(row):
         return row["src_ip"], row.get("action_or_method"), row.get("uri_or_target")
 
-    # 目标重访曾被拦截的接口，对照访客重访曾成功的接口。其他页面的成功响应不能证明恢复。
+    # 限制期间和解除后的四次访问必须指向同一个接口。其他页面正常不能证明该接口恢复。
     probes = {key(r) for r in blocked}
-    probes.update(key(r) for r in controls if r.get("status_code") == 200)
+    probes.update(key(r) for r in controls if r.get("status_code") == 200
+                  and not r.get("action_id") and not r.get("guard_id"))
     revisits = []
     for row in records:
         stamp = _parse_ts(row["timestamp"])
@@ -89,16 +90,23 @@ def _recovery(records, blocked, controls, target, end, now, controlled):
         if controlled(row["src_ip"], stamp):
             continue
         revisits.append((stamp, row))
-    for stamp, row in sorted(revisits, key=lambda pair: pair[0]):
+    pairs = {}
+    # 同秒的拒绝或服务错误优先于成功记录，避免文件行序决定核验结果。
+    for stamp, row in sorted(revisits, key=lambda pair: (pair[0], pair[1].get("status_code") == 200)):
         role = "target" if row["src_ip"] == target else "control"
         status = row.get("status_code")
         if status in (403, 429) or (status is not None and status >= 500):
             result[role] = {"status": status, "at": stamp.isoformat()}
             return {**result, "state": "denied" if role == "target" and status in (403, 429) else "impact"}
-        if status == 200:
-            result.setdefault(role, {"status": status, "at": stamp.isoformat()})
-        if "control" in result and "target" in result:
-            return {**result, "state": "restored"}
+        if status != 200 or row.get("action_id") or row.get("guard_id"):
+            continue
+        _, method, path = key(row)
+        if not method or not path:
+            continue
+        pair = pairs.setdefault((method, path), {})
+        pair.setdefault(role, {"status": status, "at": stamp.isoformat()})
+        if "control" in pair and "target" in pair:
+            return {**result, **pair, "state": "restored", "paired": True}
     return {**result, "state": "waiting" if now < deadline else "insufficient"}
 
 
