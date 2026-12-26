@@ -55,7 +55,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from operations import approval_ledger, mail_queue, rate_evidence
 
-from . import asset_context, datasource, knowledge_adapter, response_http, review_console
+from . import asset_context, datasource, knowledge_adapter, response_http, review_console, tool_history
 from .config import (
     ALLOWED_LOG_SOURCES,
     HIGH_RISK_ACTIONS,
@@ -240,6 +240,7 @@ def _timed_tool(function):
     def measured(req):
         if os.getenv("SECLOG_TOOL_TIMINGS") != "1":
             return function(req)
+        wall_started = time.time()
         start = time.monotonic()
         counts = {}
         token = _tool_counts.set(counts)
@@ -267,6 +268,7 @@ def _timed_tool(function):
             if isinstance(items, list):
                 record["returned"] = len(items)
             logging.getLogger("uvicorn.error").info("INVESTIGATION_TOOL %s", json.dumps(record))
+            tool_history.record(case, record, wall_started)
 
     return measured
 

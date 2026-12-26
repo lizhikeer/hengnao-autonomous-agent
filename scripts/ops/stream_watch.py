@@ -659,7 +659,7 @@ def _resume_guard(directory, case, state):
 
 
 def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, query=None,
-         queued_review=None, previous_review=None, lead=None, queued_guard=None):
+         queued_review=None, previous_review=None, lead=None, queued_guard=None, queue_seconds=None):
     case = seed["case_id"]
     folder = directory / case
     folder.mkdir(exist_ok=True)
@@ -688,6 +688,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 (early.get("action_id"), time.time(), json.dumps(early), json.dumps(local), case),
             )
     # 版本名保存在本地，模型只接收实际提示内容，保持与只读评测的输入方式一致。
+    model_started = time.time()
     started = time.monotonic()
     done = threading.Event()
     pending = queued_review if not local else None
@@ -707,10 +708,13 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             response = watch.post_to_hengnao(request, config)
             duration = time.monotonic() - started
     finally:
+        model_ended = time.time()
         done.set()
     # 注册核验与补查期间后台任务继续运行。两项核查不能在模型返回后分别再等待一整段时间。
     deadline = time.monotonic() + (DNS_REVIEW_WAIT if dns_check else REVIEW_WAIT_SECONDS)
     elapsed = round(duration, 3)
+    # 跨进程事件按同一系统时钟关联。单调时钟只计算等待时长，不能跨时钟相加推导结束时间。
+    timing = {"queue_seconds": queue_seconds, "started": model_started, "ended": model_ended}
     # 平台明确未受理才重试。服务超时、结论不确定和证据冲突不重复请求或自动处置。
     code = response.get("code")
     if (
@@ -721,6 +725,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             local = pending.result()
         return {
             "phase": "cooldown", "input": seed, "attempts": attempt, "platform_code": code, "lead": lead,
+            "model_timing": timing,
             **audit,
             "retry_at": time.time() + 30 * 2 ** (attempt - 1),
             "early": early, "local_review": local,
@@ -750,6 +755,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         "input": seed, "case_id": case, "status": "needs_review", "checked_at": time.time(), "lead": lead,
         "link_signals": stream_evidence.link_signals(seed, triggers, stream_ingest.asset_registry()),
         "attempts": attempt, "platform_code": code,
+        "model_timing": timing,
         "platform_category": response.get("category"), "http_status": response.get("http_status"),
         "model_wait_seconds": elapsed, "transport": response.get("transport"),
         "result": result if verified else None, "registry_verified": verified,
@@ -1164,7 +1170,12 @@ class Scheduler:
             if kb is not None and state["phase"] == "ready":
                 _context(kb, seed, records)
             attempt = state["attempts"] + 1
+            # 合并任务沿用最早入队时间。平台拒收后重试，只保留首次排队时长，退避时间不计入排队。
+            dispatch = time.time()
+            queued = (round(max(0, dispatch - state.get("queued_since", job["started"])), 3)
+                      if attempt == 1 else (state.get("model_timing") or {}).get("queue_seconds"))
             progress = {"phase": "running", "input": seed, "attempts": attempt, "lead": state.get("lead"),
+                        "model_timing": {"queue_seconds": queued, "started": dispatch},
                         "early": state.get("early"), "local_review": state.get("local_review"), **_prior_audit(state)}
             with queue.connect(directory) as db:
                 claimed = db.execute(
@@ -1176,6 +1187,7 @@ class Scheduler:
                 self.running[case] = self.workers.submit(
                     _run, seed, records, config, directory, None, attempt=attempt, can_defer=True, query=query,
                     queued_review=self.queued_reviews.pop(case, None), previous_review=state.get("local_review"),
+                    queue_seconds=queued,
                     lead=state.get("lead"),
                     queued_guard=state if state.get("guard_checked") or state.get("early") else None,
                 )

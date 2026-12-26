@@ -78,6 +78,27 @@ def test_mixed_patrol_binds_report_to_sampled_source_even_for_normal_activity(tm
     assert "多路径成功访问" not in prompt
 
 
+def test_single_homepage_patrol_preserves_history_and_requires_complete_results(tmp_path):
+    record = row(1)
+    patrol.schedule(tmp_path, [record], set())
+    seed = json.loads(queue.active(tmp_path)[0]["result"])["input"]
+    assert "覆盖全部日志源" in seed["alert_summary"] and "结果截断时继续调查" in seed["alert_summary"]
+    assert seed["evidence_log_ids"] == [record["log_id"]] and seed["subject_only"]
+    observed = datetime.fromisoformat(record["timestamp"]).replace(microsecond=0)
+    assert datetime.fromisoformat(seed["time_start"]) == observed - timedelta(minutes=15)
+
+
+@pytest.mark.parametrize("fields", [
+    {"log_source": "zeek_http"}, {"uri_or_target": "/account"}, {"uri_or_target": "/?query=test"},
+    {"status_code": 403}, {"action_or_method": "POST"}, {"user_agent": "scanner"}, {"user": "member"},
+    {"session_id": "session"}, {"payload_summary": "signal"}, {"capture_id": "a" * 64}, {},
+])
+def test_other_samples_do_not_request_shorter_query_sequence(tmp_path, fields):
+    patrol.schedule(tmp_path, [row(1, **fields)] if fields else [row(1), row(2)], set())
+    seed = json.loads(queue.active(tmp_path)[0]["result"])["input"]
+    assert "覆盖全部日志源" not in seed["alert_summary"]
+
+
 def test_site_patrol_keeps_history_and_excludes_later_arrivals(tmp_path):
     last = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=20)
     first = last - timedelta(minutes=2)

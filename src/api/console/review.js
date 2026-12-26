@@ -214,7 +214,17 @@ function description(r) {
     ["行为偏离",r.profile_deviations?.map(label).join("、")],
     ["恒脑调用次数",r.model_attempts],["平台返回码",r.platform_code],["计划重试",date(r.retry_at)],
     ["平台失败原因",label(r.platform_category)],["平台 HTTP 状态",r.http_status],
+    ["首次排队",r.queue_seconds!=null?r.queue_seconds+" 秒":""],
     ["本次恒脑等待",r.model_wait_seconds!=null?r.model_wait_seconds+" 秒":""],
+    ["已记录的 MCP 调用",r.tool_timing ? [
+      r.tool_timing.calls+" 次，耗时合计 "+r.tool_timing.active_seconds+" 秒",
+      "成功查日志 "+r.tool_timing.log_queries+" 次，空结果 "+r.tool_timing.empty+" 次，未新增编号 "+r.tool_timing.repeated+" 次",
+      "工具失败 "+r.tool_timing.failed+" 次"
+    ].join(" · "):""],
+    ["已记录的调用前后",r.tool_timing ? [
+      "首次调用前 "+r.tool_timing.first_seconds+" 秒","最长调用间隔 "+r.tool_timing.longest_gap+" 秒",
+      "末次调用后 "+r.tool_timing.tail_seconds+" 秒"
+    ].join(" · "):""],
     ["恒脑连接耗时",r.transport ? [
       ["connect","建立连接"],["send","发送正文"],["headers","等待响应头"],["body","接收正文"]
     ].filter(([key])=>Number.isFinite(r.transport[key])).map(([key,name])=>

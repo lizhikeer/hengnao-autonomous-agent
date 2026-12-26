@@ -4,6 +4,7 @@ services:
     environment:
       SECLOG_RESPONSE_OUTBOX: sqlite
       SECLOG_TOOL_TIMINGS: ${SECLOG_TOOL_TIMINGS:-0}
+      SECLOG_TOOL_HISTORY: /app/data/state/investigation-tools.sqlite3
       SECLOG_QUERY_PROGRESS: ${SECLOG_QUERY_PROGRESS:-off}
       SECLOG_DNS_POLICY_NOTES: ${SECLOG_DNS_POLICY_NOTES:-0}
       SECLOG_MCP_COMPACT: ${SECLOG_MCP_COMPACT:-0}
@@ -18,6 +19,7 @@ services:
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/schemas.py:/app/src/api/schemas.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/service.py:/app/src/api/service.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/review_console.py:/app/src/api/review_console.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/tool_history.py:/app/src/api/tool_history.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/console:/app/src/api/console:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro

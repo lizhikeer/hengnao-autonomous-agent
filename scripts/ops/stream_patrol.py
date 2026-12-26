@@ -137,5 +137,16 @@ def schedule(directory, rows, excluded, *, now=None):
         "首查使用 case_id、src_ip 和指定起止时间，至少引用一条已核对的样本编号。"
         "抽查回执的 attacker_ip 表示本次核查的来源。判为正常或证据不足时也原样填写输入的 src_ip。"
     )
+    # 单条首页访问仅调整查询顺序。完整时间窗里可能还有其他记录，不能预判正常或省略核查。
+    first = sample[0]
+    if (len(groups[source]) == 1 and not seed.get("related_asset_count")
+            and first.get("log_source") == "nginx_access" and first.get("action_or_method") == "GET"
+            and first.get("status_code") == 200 and first.get("uri_or_target") == "/"
+            and not any(first.get(k) for k in ("payload_summary", "user", "session_id", "user_agent", "capture_id"))):
+        seed["alert_summary"] += (
+            "首查 query_logs 只传 case_id、src_ip 和指定时段，覆盖全部日志源。"
+            "若返回结果完整、包含样本且所有记录均为首页 GET 200，无异常特征，不必再按单一日志源重复查询。"
+            "核对资产用途后引用对应编号给出判断。出现其他活动、证据缺失或结果截断时继续调查。"
+        )
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,
                    job={"phase": "ready", "input": seed, "attempts": 0})

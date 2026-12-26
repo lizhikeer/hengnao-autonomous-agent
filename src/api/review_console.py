@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from operations import approval_ledger, case_feedback, mail_queue
 from operations import response_executor as executor
 
-from . import response_http
+from . import response_http, tool_history
 
 router = APIRouter()
 bearer = HTTPBearer(auto_error=False)
@@ -120,6 +120,7 @@ def investigations(*, stream=False):
                                           "(SELECT case_id FROM investigations ORDER BY updated DESC LIMIT 60)")}
     recent = []
     signals = {}
+    calls = tool_history.recent([r["case_id"] for r in rows]) if stream else {}
     try:
         feedback = case_feedback.statuses()
     except (OSError, sqlite3.Error):
@@ -128,6 +129,10 @@ def investigations(*, stream=False):
     for row in rows:
         item = dict(row)
         result = json.loads(item.pop("result") or "{}")
+        timing = result.get("model_timing") or {}
+        if stream:
+            item["queue_seconds"] = timing.get("queue_seconds")
+            item["tool_timing"] = tool_history.summarize(calls.get(item["case_id"], ()), timing)
         if stream and result.get("link_signals"):
             signals[item["case_id"]] = result["link_signals"]
         model = (result.get("result") if stream else (result.get("hengnao") or {}).get("result")) or {}
