@@ -794,7 +794,61 @@ def _supported_web_prefix(verdict, timeline, rows, reason, triggers):
     return "_After_".join(previous)
 
 
-def review(verdict, rows, *, patrol=False, triggers=()):
+def _scan_coverage(seed, rows, local):
+    """授权只覆盖本地核实的同一来源、同一资产、同一时间窗内的扫描记录。"""
+    if (not local or local.get("verified") is not True or local.get("diagnosis") != "none"
+            or local.get("failures") or local.get("evidence_gap") or not local.get("authorized_scan_ids")):
+        return set()
+    ids = set(local["authorized_scan_ids"]).intersection(local.get("evidence_log_ids") or [])
+    start, end = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    if not start or not end or not ids.intersection(seed["evidence_log_ids"]):
+        return set()
+    return {r["log_id"] for r in rows if r["log_id"] in ids and r["src_ip"] == seed["src_ip"]
+            and r["asset_id"] == seed["asset_id"] and r["log_source"] in {"nginx_access", "zeek_http"}
+            and (not seed.get("dest_ip") or r.get("dest_ip") == seed["dest_ip"])
+            and (stamp := parse_ts(r["timestamp"])) and start <= stamp < end}
+
+
+def _unresolved_signals(seed, rows, local, authorized):
+    """独立复核正常结论。只展示异常编号，未被模型引用的记录不进入处置、评分或案例。"""
+    start, end = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    if not start or not end or start >= end:
+        return []
+    source = seed["src_ip"]
+    groups = defaultdict(list)
+    for row in rows:
+        if (row.get("asset_id") == seed["asset_id"] and row.get("src_ip") == source
+                and (not seed.get("dest_ip") or row.get("dest_ip") == seed["dest_ip"])
+                and (stamp := parse_ts(row.get("timestamp"))) and start <= stamp < end):
+            groups[row.get("dest_ip"), row.get("dest_port")].append(row)
+
+    issues = []
+    anchors = set(seed["evidence_log_ids"])
+    local_ids = set()
+    if (local and local.get("verified") is True and not local.get("evidence_gap")
+            and local.get("diagnosis") not in {None, "none", "insufficient_evidence"}):
+        local_ids = set(local.get("evidence_log_ids") or [])
+        if not local_ids.intersection(anchors):
+            local_ids.clear()
+    for group in groups.values():
+        # 一个服务内分别检查触发证据和本地实际查回的证据，不拼接两个不足阈值的集合。
+        for channel, keys in (("trigger", anchors), ("local", local_ids)):
+            matched = [r for r in group if r["log_id"] in keys and r["log_id"] not in authorized]
+            if not matched or (channel == "local" and not any(r["log_id"] not in anchors for r in matched)):
+                continue
+            check = stage_review({"victim_asset": seed["asset_id"], "attacker_ip": source,
+                                  "evidence_log_ids": [r["log_id"] for r in matched]}, matched)
+            for stage in check["stages"]:
+                if channel == "local" and set(stage["log_ids"]) <= anchors:
+                    continue
+                issues.append({"kind": stage["kind"], "log_ids": stage["log_ids"], "channel": channel})
+            for batch in check["object_access"]:
+                issues.append({"kind": "object_access", "log_ids": [*batch["log_ids"], *batch["operation_ids"]],
+                               "channel": channel})
+    return issues
+
+
+def review(verdict, rows, *, patrol=False, triggers=(), seed=None, local=None):
     """线上与离线采用相同的证据检查。检测到矛盾时保留原判供复核。"""
     reason = conflict(verdict, rows)
     timeline = stage_review(verdict, rows)
@@ -817,11 +871,23 @@ def review(verdict, rows, *, patrol=False, triggers=()):
         # 上传来源不是外连对端，授权仍按两段分别核查。仅保留有直接证据的上传判断。
         reason = "upload_outbound_review"
         timeline["supported_primary"] = "Malicious_Upload"
-    if not reason and patrol and verdict["attack_type"] == "none" and (timeline["omitted"] or timeline["object_access"]):
+    authorized = _scan_coverage(seed, rows, local) if seed else set()
+    if authorized:
+        timeline["authorized_scan_ids"] = sorted(authorized)
+    unexplained = [s for s in timeline["stages"] if not set(s["log_ids"]) <= authorized]
+    if (authorized and verdict.get("is_malicious") and timeline["stages"] and not unexplained
+            and not timeline["unsupported"] and not timeline["object_access"]):
+        reason = reason or "authorized_scan_conflict"
+    if not reason and (patrol or seed) and verdict["attack_type"] == "none" and (unexplained or timeline["object_access"]):
         reason = "unexplained_activity"
     # 批量提交后回查关联对象不证明越权，也不能仅凭成功响应确认业务正常。
     if not reason and verdict["attack_type"] == "none" and any(b.get("followups") for b in timeline["object_access"]):
         reason = "object_permission_unknown"
+    if seed and verdict["attack_type"] == "none":
+        issues = _unresolved_signals(seed, rows, local, authorized)
+        if issues:
+            timeline["unresolved_signals"] = issues
+            reason = reason or "unexplained_activity"
     if (reason == "object_permission_unknown" and verdict.get("is_malicious") and not timeline["order_conflict"]
             and "XSS" in verdict["attack_type"].split("_After_")):
         # 已引用的脚本提交有独立依据，后续对象归属仍待核查。继续保留冲突，禁止直接执行原建议。

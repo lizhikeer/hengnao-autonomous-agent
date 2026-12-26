@@ -174,8 +174,20 @@ def examine(seed, records, *, for_response=False, replay=False):
         if conflict:
             review["diagnosis"] = "insufficient_evidence"
             review["evidence_gap"] = conflict
+        # 只传回本地实际查过且逐条落在授权时段内的编号，不能凭一个白名单地址豁免整案。
+        elif not errors and verdict["attack_type"] == "none" and context.get("asset_id") == seed["asset_id"]:
+            auth = session.findings.get("authorization") or {}
+            proof = auth.get("evidence") or {}
+            if auth.get("authorized") and not proof.get("never_exempt_hits"):
+                covered = sorted({
+                    r["log_id"] for r in proof.get("authorized_scan_logs", [])
+                    if r.get("window") and r.get("log_id") in ids and r["log_id"] in observed
+                    and r["src_ip"] == seed["src_ip"] and r["asset_id"] == seed["asset_id"]
+                })
+                if covered:
+                    review["authorized_scan_ids"] = covered
         # 仅呈现已登记且核对通过的本地建议。模型失败时不代替它申请动作或发布记忆。
-        elif (not errors and session.retrieval_state == "ok" and context.get("asset_id") == seed["asset_id"]
+        if (not conflict and not errors and session.retrieval_state == "ok" and context.get("asset_id") == seed["asset_id"]
               and verdict["attack_type"] != "insufficient_evidence"):
             review["recommendation"] = verdict["recommended_action"]
             review["risk_level"] = verdict["risk_level"]

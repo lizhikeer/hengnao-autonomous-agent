@@ -831,7 +831,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         )
         # 复核仍只采信引用。保留同窗口内其他日志用于排除已归属其他会话的连接。
         scope = [r for r in relevant if r["log_id"] not in context_ids] if context_ids else relevant
-        conflict, record["stage_review"] = stream_evidence.review(result, scope, patrol=clear, triggers=triggers)
+        conflict, record["stage_review"] = stream_evidence.review(
+            result, scope, patrol=clear, triggers=triggers, seed=seed, local=local,
+        )
         # 只信任本次服务端回读。即使工作流仍返回校正前动作，也不进入执行、审批或正向案例流程。
         dns_policy = verification.get("dns_policy")
         if dns_policy:
@@ -915,7 +917,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         if disposition["status"] == "approval_required":
             record["approval_id"] = disposition["approval_id"]
         try:
-            if exercise or attempts or disposition["status"] in stream_response.BLOCK_DUPLICATES:
+            ungrounded = (result["recommended_action"] in stream_response.BLOCK_ACTIONS
+                          and disposition["status"] in {"stale", "no_direct_evidence", "no_block_trigger"})
+            if exercise or attempts or ungrounded or disposition["status"] in stream_response.BLOCK_DUPLICATES:
                 # 已拦截的尝试、重复申请和演练仅保留原始调查，不能直接当作成功处置经验。
                 write(folder / "evidence.json", evidence)
                 write(folder / "hengnao.json", result)

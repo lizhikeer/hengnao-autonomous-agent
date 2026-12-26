@@ -9,12 +9,14 @@ from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException
 from uuid import uuid4
 
+from scripts.ops import stream_evidence
 from scripts.ops.patrol_hengnao import write
 from src.operations import rate_evidence, response_executor, web_evidence
 from src.web_signals import audit_fact
 
 SERVICE = "api:8000"
 BLOCK_DUPLICATES = {"duplicate_pending_block", "duplicate_active_block"}
+BLOCK_ACTIONS = {"block_ip", "block_ip_short_term"}
 
 
 def restriction(verdict):
@@ -46,6 +48,24 @@ def call_api(tool, body, *, token=None):
         return {}
     finally:
         connection.close()
+
+
+def _block_triggers(verdict, rows, direct):
+    """封禁按末段实际行为计时。出现新访问或登录成功，不会刷新此前攻击证据的时间。"""
+    if not verdict.get("attack_type"):
+        return []
+    final = verdict["attack_type"].split("_After_")[0]
+    timeline = stream_evidence.stage_review(verdict, rows)
+    if timeline["unsupported"] or timeline["order_conflict"]:
+        return []
+    basis = {key for stage in timeline["stages"] if stage["kind"] == final
+             and stage["observation"] not in {"session_object_access", "denied_attempts", "denied_completed"}
+             for key in stage["log_ids"]}
+    matches = [r for r in direct if r["log_id"] in basis]
+    if final == "Brute_Force":
+        matches = [r for r in matches if (r["log_source"] == "auth_log" and r.get("action_or_method") == "login_failure")
+                   or (r["log_source"] == "nginx_access" and r.get("status_code") == 401)]
+    return matches
 
 
 def proposal(seed, verdict, rows, *, now):
@@ -80,6 +100,10 @@ def proposal(seed, verdict, rows, *, now):
     ]
     if not direct:
         return None, "no_direct_evidence"
+    if decision in BLOCK_ACTIONS:
+        direct = _block_triggers(verdict, rows, direct)
+        if not direct:
+            return None, "no_block_trigger"
     try:
         times = [datetime.fromisoformat(r["timestamp"]) for r in direct]
         fresh = 0 <= (now - max(times)).total_seconds() <= 300
@@ -94,7 +118,7 @@ def proposal(seed, verdict, rows, *, now):
         ids = rate_evidence.select((rate_evidence.event(r) for r in direct), now=now, category=verdict["attack_type"])
         if not ids:
             return None, "requires_review"
-    elif decision not in {"block_ip", "block_ip_short_term"} or not verdict["requires_human_approval"]:
+    elif decision not in BLOCK_ACTIONS or not verdict["requires_human_approval"]:
         return None, "requires_review"
     return {
         "case_id": seed["case_id"], "asset_id": seed["asset_id"], "action": decision,

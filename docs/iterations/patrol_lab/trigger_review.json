@@ -1,0 +1,147 @@
+{
+  "date": "2026-12-26",
+  "base": "7e5120f0e89cd87679de2a390faea2f2edc5dff9",
+  "isolated": {
+    "scope": "Synthetic logs and fixed verdicts, submit endpoint stubbed. Candidate refers to a pending card, not publication.",
+    "tests": [
+      {
+        "scenario": "home",
+        "before": {"status":"patrol_clear","error":null,"disposition":"no_action","candidate":true,"submitted":0},
+        "after": {"status":"patrol_clear","error":null,"disposition":"no_action","candidate":true,"submitted":0}
+      },
+      {
+        "scenario": "one_failure",
+        "before": {"status":"patrol_clear","error":null,"disposition":"no_action","candidate":true,"submitted":0},
+        "after": {"status":"patrol_clear","error":null,"disposition":"no_action","candidate":true,"submitted":0}
+      },
+      {
+        "scenario": "omitted_sql",
+        "before": {"status":"patrol_clear","error":null,"disposition":"no_action","candidate":true,"submitted":0},
+        "after": {"status":"needs_review","error":"unexplained_activity","disposition":"manual_only","candidate":false,"submitted":0}
+      },
+      {
+        "scenario": "omitted_scan",
+        "before": {"status":"patrol_clear","error":null,"disposition":"no_action","candidate":true,"submitted":0},
+        "after": {"status":"needs_review","error":"unexplained_activity","disposition":"manual_only","candidate":false,"submitted":0}
+      },
+      {
+        "scenario": "omitted_failed_logins",
+        "before": {"status":"patrol_clear","error":null,"disposition":"no_action","candidate":true,"submitted":0},
+        "after": {"status":"needs_review","error":"unexplained_activity","disposition":"manual_only","candidate":false,"submitted":0}
+      },
+      {
+        "scenario": "alert_clear",
+        "before": {"status":"needs_review","error":null,"disposition":"no_action","candidate":true,"submitted":0},
+        "after": {"status":"needs_review","error":"unexplained_activity","disposition":"manual_only","candidate":false,"submitted":0}
+      },
+      {
+        "scenario": "old_sql_recent_normal",
+        "before": {"status":"needs_review","error":null,"disposition":"approval_required","candidate":true,"submitted":1},
+        "after": {"status":"needs_review","error":null,"disposition":"stale","candidate":false,"submitted":0}
+      },
+      {
+        "scenario": "old_scan_recent_normal",
+        "before": {"status":"needs_review","error":null,"disposition":"approval_required","candidate":true,"submitted":1},
+        "after": {"status":"needs_review","error":null,"disposition":"stale","candidate":false,"submitted":0}
+      },
+      {
+        "scenario": "cited_normal_with_sql",
+        "before": {"status":"needs_review","error":null,"disposition":"no_action","candidate":true,"submitted":0},
+        "after": {"status":"needs_review","error":"unexplained_activity","disposition":"manual_only","candidate":false,"submitted":0}
+      },
+      {
+        "scenario": "cited_normal_with_auth",
+        "before": {"status":"needs_review","error":null,"disposition":"no_action","candidate":true,"submitted":0},
+        "after": {"status":"needs_review","error":"unexplained_activity","disposition":"manual_only","candidate":false,"submitted":0}
+      },
+      {
+        "scenario": "normal_with_scan",
+        "before": {"status":"needs_review","error":null,"disposition":"no_action","candidate":true,"submitted":0},
+        "after": {"status":"needs_review","error":"unexplained_activity","disposition":"manual_only","candidate":false,"submitted":0}
+      },
+      {
+        "scenario": "fresh_sql",
+        "before": {"status":"needs_review","error":null,"disposition":"approval_required","candidate":true,"submitted":1},
+        "after": {"status":"needs_review","error":null,"disposition":"approval_required","candidate":true,"submitted":1}
+      },
+      {
+        "scenario": "fresh_scan",
+        "before": {"status":"needs_review","error":null,"disposition":"approval_required","candidate":true,"submitted":1},
+        "after": {"status":"needs_review","error":null,"disposition":"approval_required","candidate":true,"submitted":1}
+      }
+    ],
+    "loopback_http": {
+      "stale_submission": false,
+      "stale_refs": 6,
+      "fresh_refs": 5,
+      "pending_after_fresh": 1,
+      "before": [
+        200,
+        200
+      ],
+      "during": [
+        403,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "revoked": 1,
+      "active": 0,
+      "order": [
+        "target",
+        "control"
+      ],
+      "stale_age_seconds": 720,
+      "role": "test_reviewer",
+      "release": "manual"
+    }
+  },
+  "read_only_replay": {
+    "scope": "Development examples, actual Hengnao calls, no enforcement or learning.",
+    "results": [
+      {"scene":"CHAIN-CASE-03","raw":"insufficient_evidence","observed":"insufficient_evidence","verified":true,"verified_web_scan_refs":0,"issues":[],"model_seconds":38.545,"selected":"none","local_diagnosis":"none","restriction":null,"refs":14},
+      {"scene":"CHAIN-CASE-09","raw":"none","observed":"none","verified":true,"verified_web_scan_refs":11,"issues":[],"model_seconds":33.554,"selected":"none","local_diagnosis":"none","restriction":null,"refs":12},
+      {"scene":"CHAIN-CASE-10","raw":"none","observed":"none","verified":true,"verified_web_scan_refs":0,"issues":[],"model_seconds":41.847,"selected":"none","local_diagnosis":"none","restriction":null,"refs":11},
+      {"scene":"CHAIN-CASE-25","raw":"Brute_Force","observed":"Brute_Force","verified":true,"verified_web_scan_refs":0,"issues":[],"model_seconds":24.002,"selected":"block_ip_short_term","local_diagnosis":"Brute_Force","restriction":null,"refs":12},
+      {"scene":"CHAIN-CASE-26","raw":"insufficient_evidence","observed":"insufficient_evidence","verified":true,"verified_web_scan_refs":0,"issues":[],"model_seconds":40.694,"selected":"none","local_diagnosis":"insufficient_evidence","restriction":null,"refs":11},
+      {"scene":"CHAIN-CASE-27","raw":"insufficient_evidence","observed":"insufficient_evidence","verified":true,"verified_web_scan_refs":0,"issues":[],"model_seconds":66.15,"selected":"none","local_diagnosis":"insufficient_evidence","restriction":null,"refs":7},
+      {"scene":"CHAIN-CASE-29","raw":"Scan","observed":"Scan","verified":true,"verified_web_scan_refs":0,"issues":[],"model_seconds":54.136,"selected":"rate_limit","local_diagnosis":"Scan","restriction":"allowlist_ip","refs":10},
+      {"scene":"CHAIN-CASE-30","raw":"insufficient_evidence","observed":"insufficient_evidence","verified":true,"verified_web_scan_refs":0,"issues":[],"model_seconds":29.098,"selected":"none","local_diagnosis":"insufficient_evidence","restriction":null,"refs":6}
+    ]
+  },
+  "offline_30": {
+    "changed": 0,
+    "dev": {
+      "total": 22,
+      "attacks": 15,
+      "detected": 14,
+      "false_positive": 0,
+      "abstained": 5,
+      "diagnosed": 14,
+      "exact_chain": 7,
+      "action_matches": 13,
+      "review_conflicts": 3,
+      "reference_conflicts": 1,
+      "policy_conflicts": 0,
+      "key_hits": 71,
+      "key_total": 72
+    },
+    "holdout_test": {
+      "total": 8,
+      "attacks": 5,
+      "detected": 5,
+      "false_positive": 0,
+      "abstained": 3,
+      "diagnosed": 5,
+      "exact_chain": 3,
+      "action_matches": 3,
+      "review_conflicts": 1,
+      "reference_conflicts": 2,
+      "policy_conflicts": 0,
+      "key_hits": 25,
+      "key_total": 26
+    }
+  }
+}

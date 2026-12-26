@@ -162,7 +162,7 @@ def review(request, scope, config):
         and bool(set(request["evidence_log_ids"]) & set(result["evidence_log_ids"]))
         and stream_response.call_api("verify_results", {"case_id": case, "results": result}).get("verified") is True
     )
-    conflict = stream_evidence.review(result, scope, patrol=True)[0] if verified else None
+    conflict = stream_evidence.review(result, scope, patrol=True, seed=request)[0] if verified else None
     return {
         "case_id": case, "seconds": round(time.monotonic() - started, 3), "verified": verified,
         "status": "verified" if verified and not conflict else "manual_only",

@@ -19,6 +19,7 @@ const labels = {
   duplicate_pending_block:"同一证据的封禁申请正在审批",
   duplicate_active_block:"同一证据的封禁已生效，未延长",
   missing_block_basis:"缺少本案目标的触发证据",
+  no_block_trigger:"封禁建议缺少支持末段攻击的同源触发记录",
   late_source_mismatch:"迟到回执的来源与本案不符",
   prechecking:"排队期间核验先行限速条件",
   effect_missing_pair:"同一接口缺少限速期间或解除后的目标与对照重访",
@@ -52,6 +53,7 @@ const labels = {
   dns_risk_review:"本地核实 DNS 通信异常，数据泄露待查",
   dns_pending:"周期性 DNS 通信待核对来源、解析器和共同引用",
   unexplained_activity:"正常判定仍有异常线索待核实",unverified_chain:"部分阶段或先后顺序缺少证据",
+  authorized_scan_conflict:"攻击判定与已核实的扫描授权冲突，暂停处置",
   distinct_probes:"多路径或多端口探测",login_after_failures:"失败后登录成功，需核实身份",
   protected_path_probe:"异常请求前出现多路径访问和敏感文件探测",
   denied_path_revisited:"多个敏感路径访问失败，随后回访其中一个路径",
@@ -159,6 +161,11 @@ function description(r) {
     ["分阶段证据",r.stage_review?.stages?.map(s=>[date(s.first),label(s.kind),label(s.observation),s.log_ids.join("、")].join(" · ")).join("；")],
     ["独立核实的阶段",r.stage_review?.supported_primary?.split("_After_").reverse().map(label).join(" → ")],
     ["待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
+    ["扫描授权覆盖",r.stage_review?.authorized_scan_ids?.join("、")],
+    ["正常结论待核查",r.stage_review?.unresolved_signals?.map(s=>[
+      s.channel==="trigger"?"触发记录":"本地复核",s.kind==="object_access"?"批量对象访问":label(s.kind),
+      s.log_ids.join("、")
+    ].join(" · ")).join("；")],
     ["前置访问与后续请求",r.stage_review?.probe_context?.map(v=>[
       v.probe_ids.length?"多路径访问":"单独线索，未计入扫描阶段",
       v.context_ids.join("、"),v.denied_id ? "同一路径 "+v.denied_id+" → "+v.followup_id : "后续 "+v.followup_id
