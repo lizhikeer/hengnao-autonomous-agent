@@ -54,6 +54,8 @@ REVIEW_WAIT_SECONDS = 2
 DNS_REVIEW_WAIT = REVIEW_WAIT_SECONDS
 # 补派只读核查前需要重新读取采集窗口。积压期间最多每秒为此额外唤醒一次。
 REVIEW_REFILL_SECONDS = 1
+# 首条异常直接派发。同接口重复请求可在首查进行中短暂接续，不能挤占新告警的第二个名额。
+WEB_FOLLOWUP_SECONDS = 5
 # 常规本地取证可能等待模型首答，认证记录回读不与它争用同一批线程。
 _local_workers = review_wait.ReviewPool("local-review", queued=2)
 _network_workers = review_wait.ReviewPool("network-review")
@@ -1081,6 +1083,7 @@ class Scheduler:
         self.queued_reviews = {}
         self.local_waiting = False
         self.refill_after = 0.0
+        self.followup_due = None
         self.guards = {}
         self.guard_waiting = False
         self.awaiting_logs = False
@@ -1127,6 +1130,8 @@ class Scheduler:
     def wait_for_poll(self, directory, interval=10):
         """处理任务完成与入库通知，保留定时轮询和原有补查时限。"""
         until = time.monotonic() + (min(interval, 2) if self.awaiting_logs else interval)
+        if self.followup_due is not None:
+            until = min(until, self.followup_due)
         while (remaining := until - time.monotonic()) > 0:
             tasks = [*self.running.values(), *(future for future, _ in self.guards.values())]
             if self.local_waiting:
@@ -1172,7 +1177,16 @@ class Scheduler:
         self.awaiting_logs = stream_investigation.awaiting_login_logs(rows)
         self.local_waiting = False
         self.refill_after = time.monotonic() + REVIEW_REFILL_SECONDS
+        self.followup_due = None
         jobs = sorted(queue.active(directory), key=investigation_order.queue_order)
+        running_web = defaultdict(list)
+        for job in jobs:
+            if job["case_id"] not in self.running:
+                continue
+            prior = json.loads(job["result"] or "{}")
+            series = prior.get("pending_series") or ""
+            if prior.get("phase") == "running" and series.startswith("web:"):
+                running_web[series].append(set(json.loads(job["evidence"])))
         active = {job["case_id"] for job in jobs}
         for case in self.queued_reviews.keys() - active:
             self.queued_reviews.pop(case).cancel()
@@ -1185,6 +1199,15 @@ class Scheduler:
                 continue
             seed = state["input"]
             busy = len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2
+            series = state.get("pending_series")
+            if (not busy and state["phase"] == "ready" and not state["attempts"] and series in running_web
+                    and any(previous < set(seed["evidence_log_ids"]) for previous in running_web[series])):
+                # 首查完成可提前接手。等待上限按第一份未发送记录算，持续到达的日志不能反复续期。
+                elapsed = max(0, time.time() - state.get("queued_since", job["started"]))
+                if elapsed < WEB_FOLLOWUP_SECONDS:
+                    due = time.monotonic() + WEB_FOLLOWUP_SECONDS - elapsed
+                    self.followup_due = min(self.followup_due or due, due)
+                    busy = True
             if busy and (seed.get("patrol") or state.get("local_review") or case in self.queued_reviews
                          or state["phase"] != "ready" or state.get("guard_checked")):
                 continue
@@ -1242,6 +1265,7 @@ class Scheduler:
                       if attempt == 1 else (state.get("model_timing") or {}).get("queue_seconds"))
             progress = {"phase": "running", "input": seed, "attempts": attempt, "lead": state.get("lead"),
                         "model_timing": {"queue_seconds": queued, "started": dispatch},
+                        "pending_series": series,
                         "local_alert": stream_investigation.current_alert(seed, state.get("local_review"), records),
                         "early": state.get("early"), "local_review": state.get("local_review"), **_prior_audit(state)}
             with queue.connect(directory) as db:
@@ -1251,6 +1275,8 @@ class Scheduler:
                     (json.dumps(progress, ensure_ascii=False), time.time(), case, job["result"]),
                 ).rowcount
             if claimed:
+                if series and series.startswith("web:"):
+                    running_web[series].append(set(seed["evidence_log_ids"]))
                 self.running[case] = self.workers.submit(
                     _run, seed, records, config, directory, None, attempt=attempt, can_defer=True, query=query,
                     queued_review=self.queued_reviews.pop(case, None), previous_review=state.get("local_review"),

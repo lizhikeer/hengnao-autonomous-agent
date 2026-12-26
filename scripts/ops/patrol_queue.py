@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -98,11 +99,12 @@ def _merge_pending(db, job, ids, now):
     seed = job["input"]
     selected = set(ids)
     series = job.get("pending_series")
+    web = job.get("lead") == "response_only" and re.fullmatch("web:[0-9a-f]{64}", series or "") is not None
     dns = job.get("lead") == "periodic_dns" and job.get("dns_peer")
     if (not selected or selected != set(seed["evidence_log_ids"]) or len(selected) != len(ids)
             or seed.get("patrol") or job["phase"] != "ready" or job["attempts"] != 0
             or job.get("early") or job.get("guard_checked")
-            or not dns and series not in {"login_failures", "login_result", "object_access"}):
+            or not dns and not web and series not in {"login_failures", "login_result", "object_access"}):
         return
     candidates = db.execute(
         """SELECT case_id,started,evidence,result FROM investigations
@@ -119,6 +121,8 @@ def _merge_pending(db, job, ids, now):
     for row in candidates:
         prior = json.loads(row["result"])
         old = prior["input"]
+        if web and (prior.get("lead") != job["lead"] or prior.get("pending_series") != series):
+            continue
         # 窗口滑动丢失一条旧证据、查询端点变化或收缩时间范围时，都保留原任务分别调查。
         earlier = set(json.loads(row["evidence"]))
         if (not earlier or earlier != set(old["evidence_log_ids"]) or not earlier < selected

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import defaultdict
 from datetime import timedelta
@@ -16,7 +17,12 @@ from src.ai_engine.behavior_rules import (
 )
 from src.operations import web_evidence
 from src.operations.rate_evidence import protected_source
-from src.web_signals import object_evidence, upload_pairs
+from src.web_signals import (
+    confirmed_types,
+    object_evidence,
+    probe_subject,
+    upload_pairs,
+)
 
 # 优先级只抵扣排队时间，最多提前一分钟。后到的高优先级任务无法一直挤占老任务。
 CREDIT = {
@@ -57,6 +63,34 @@ def _single_login_result(rows):
     )
 
 
+def _web_series(seed, rows):
+    """只接续同一访客在一分钟内对同一接口发出的同类请求。摘要留在队列内。"""
+    start, end = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    if not start or not end:
+        return None
+    groups = set()
+    times = []
+    for row in rows:
+        origin = probe_subject(row)
+        method, code = row.get("action_or_method"), row.get("status_code")
+        path = (row.get("uri_or_target") or "").partition("?")[0]
+        stamp = parse_ts(row.get("timestamp"))
+        if (not origin or row.get("log_source") != "nginx_access" or not row.get("dest_ip")
+                or not row.get("dest_port") or not path.startswith("/") or not stamp or not start <= stamp < end
+                or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"} or code != 200
+                or row.get("capture_id") or evidence.audit_fact(row)):
+            return None
+        kinds = confirmed_types(row)
+        if len(kinds) != 1 or not kinds <= {"SQL_Injection", "XSS", "Path_Traversal_Privilege"}:
+            return None
+        groups.add((origin, method, path, row.get("user_agent") or "", next(iter(kinds))))
+        times.append(stamp)
+    if len(groups) != 1 or max(times) - min(times) > timedelta(minutes=1):
+        return None
+    data = json.dumps([seed["asset_id"], next(iter(groups))], separators=(",", ":"))
+    return "web:" + hashlib.sha256(data.encode()).hexdigest()
+
+
 def pending_series(seed, rows, lead):
     """只标记能够由整组触发日志独立重建的单一事件。标记仅用于排队，不交给模型。"""
     ids = set(seed["evidence_log_ids"])
@@ -65,6 +99,9 @@ def pending_series(seed, rows, lead):
             or seed.get("related_asset_count") or seed.get("upload_followup")
             or any(r["asset_id"] != seed["asset_id"] or r.get("src_ip") != seed["src_ip"] for r in rows)):
         return None
+    if lead == "response_only" and len(ids) <= 50 and not seed.get("profile_only"):
+        # 单次默认查询可容纳 50 条。更大的案件需要独立检查分页与引用覆盖。
+        return _web_series(seed, rows)
     if lead == "login_after_failures" and not protected_source(seed["src_ip"]) and _single_login_result(rows):
         # 新旧证据严格包含且各自只有一条成功回执，因而引用的一定是同一条成功记录。
         return "login_result"
