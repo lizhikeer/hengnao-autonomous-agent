@@ -2,14 +2,18 @@
 
 import json
 import secrets
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from api import review_console
 from scripts.ops import (
     investigation_order,
     stream_evidence,
     stream_ingest,
+    stream_investigation,
+    stream_response,
     stream_watch,
 )
 from src.ai_engine.behavior_rules import detect_parameter_enumeration
@@ -118,6 +122,124 @@ def test_ambiguous_operations_do_not_claim_followup():
     rows[7] = request(7, "/api/coupon/redeem", body="coupon_id=801223&order_id=916746")
     batch, = detect_parameter_enumeration(rows)
     assert not batch.get("followups")
+
+
+@pytest.mark.parametrize("seconds", [1, 75, 800, 1260])
+def test_other_submission_even_outside_the_read_batch_disqualifies_link(seconds):
+    rows = sequence()
+    seed, _, _ = investigation_order.rank(stream_watch.cases(rows), {})[0]
+    other = request(10, "/api/coupon/redeem", body="coupon_id=801999&order_id=916746", seconds=seconds)
+    scope = [*rows, other]
+    batch, = detect_parameter_enumeration(scope)
+    assert not batch.get("followups")
+    assert investigation_order.rank([(seed, scope)], {})[0][2] == "object_operation"
+    # 恒脑可能只引用第一笔提交。未引用的竞争记录只能排除关联，不能补作证据。
+    verdict = {"victim_asset": seed["asset_id"], "attacker_ip": seed["src_ip"],
+               "evidence_log_ids": seed["evidence_log_ids"], "attack_type": "insufficient_evidence"}
+    timeline = stream_evidence.stage_review(verdict, scope)
+    assert timeline["object_access"][0]["followups"] == []
+
+
+@pytest.fixture
+def object_case(tmp_path, monkeypatch):
+    rows = sequence()
+    seed, _, lead = investigation_order.rank(stream_watch.cases(rows), {})[0]
+    assert lead == "object_followup"
+    stream_watch.queue.initialize(tmp_path)
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.sqlite3"))
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    monkeypatch.delenv("SECLOG_LATE_REVIEW", raising=False)
+    monkeypatch.setattr(stream_watch, "_early_check", lambda *_: (None, None))
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("权限未知时禁止申请处置"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("未核实的批量访问不能生成案例"))
+    context = {"asset_id": seed["asset_id"], "role": "web", "ip": "10.0.0.15",
+               "whitelisted": False, "in_maintenance_window": False}
+    query = {"meta": {"data_source": "clickhouse", "total": len(rows)}, "items": rows}
+
+    def api(name, args, **_):
+        if name == "query_logs":
+            return query
+        if name == "get_context":
+            return {"asset_context": context}
+        if name == "search_knowledge":
+            return {"meta": {"total": 1, "retrieval_mode": "hybrid", "degraded": False},
+                    "items": [{"card_id": "KB-FIXTURE", "version": 1}]}
+        assert name == "verify_results"
+        return {"verified": True}
+
+    monkeypatch.setattr(stream_response, "call_api", api)
+    return seed, rows, query, context
+
+
+@pytest.mark.parametrize("mode", [
+    "valid", "single", "truncated", "maintenance", "unknown", "whitelisted", "changed", "duplicate", "foreign", "missing",
+])
+def test_object_notice_requires_complete_registered_window(object_case, mode):
+    seed, rows, query, context = object_case
+    if mode == "single":
+        rows.pop(7)
+        query["meta"]["total"] = len(rows)
+        seed["evidence_log_ids"] = [r["log_id"] for r in rows]
+    if mode == "truncated":
+        query["meta"]["total"] += 1
+    if mode == "maintenance":
+        context["in_maintenance_window"] = True
+    if mode == "unknown":
+        context.pop("whitelisted")
+    if mode == "whitelisted":
+        context["whitelisted_ips"] = [seed["src_ip"]]
+    review = stream_investigation.examine(seed, rows)
+    if mode == "missing":
+        review["alert"].pop("risk")
+    if mode == "changed":
+        rows[-1]["user"] = "changed"
+    if mode == "foreign":
+        seed["case_id"] += "-other"
+    if mode == "duplicate":
+        rows.append(request(10, "/api/coupon/redeem", body="coupon_id=801999&order_id=916746", seconds=100))
+    signal = stream_investigation.current_alert(seed, review, rows)
+    if mode != "valid":
+        assert signal is None
+        return
+    assert signal and signal["diagnosis"] == review["diagnosis"] == "insufficient_evidence"
+    assert signal["operations"] == 2 and signal["reads"] == 6 and len(signal["followups"]) == 1
+    assert set(signal["log_ids"]) == set(seed["evidence_log_ids"]) and not review.get("proposal")
+    assert "key" not in signal and "916746" not in json.dumps(signal)
+
+
+@pytest.mark.parametrize("kind", ["TimeoutError", "none", "insufficient_evidence", "Path_Traversal_Privilege"])
+def test_early_object_notice_does_not_confirm_breach_or_trigger_action(object_case, tmp_path, monkeypatch, kind):
+    seed, rows, _, _ = object_case
+    stream_watch.queue.register(tmp_path, {"case_id": seed["case_id"], "source": seed["src_ip"],
+                                "diagnosis": "unknown"}, rows,
+                                job={"phase": "running", "input": seed, "lead": "object_followup", "attempts": 1})
+    monkeypatch.setattr(stream_watch, "LOCAL_REVIEW_DELAY", 60)
+
+    progress = threading.Event()
+
+    def model(*_):
+        for _ in range(100):
+            item, = review_console.investigations(stream=True)
+            if item["local_alert"]:
+                break
+            progress.wait(0.02)
+        assert item["local_alert"]["observation"] == "object_followup" and not item["registry_verified"]
+        if kind == "TimeoutError":
+            return {"status": "failed", "error": kind}
+        return {"status": "sent", "result": {
+            "case_id": seed["case_id"], "is_malicious": kind == "Path_Traversal_Privilege",
+            "risk_level": "MEDIUM" if kind == "Path_Traversal_Privilege" else "LOW", "recommended_action": "none",
+            "attack_type": kind, "attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"],
+            "requires_human_approval": kind != "none", "evidence_log_ids": seed["evidence_log_ids"],
+            "attack_chain_summary": "批量读取后提交并回查。", "unknown_items": "核实授权。",
+        }}
+
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", model)
+    record = stream_watch._run(seed, rows, {}, tmp_path, None, can_defer=True, lead="object_followup")
+    assert record["diagnosis"] == "insufficient_evidence" and record["disposition"]["status"] == "manual_only"
+    assert record["error"] in {"TimeoutError", "object_permission_unknown", "unexplained_activity"}
+    assert record["registry_verified"] == (kind != "TimeoutError")
+    assert record["local_alert"]["observation"] == "object_followup" and not record.get("candidate")
 
 
 def test_same_subnet_not_the_same_visitor():

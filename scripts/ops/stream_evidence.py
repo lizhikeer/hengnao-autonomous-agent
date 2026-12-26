@@ -617,6 +617,16 @@ def upload_followup(seed, source, rows):
     return bool(_upload_outbound(pairs, records, seed["asset_id"]))
 
 
+def object_batches(cited, scope, *, sessions=None):
+    """引用决定哪些记录能作为证据，完整窗口只用于剔除有歧义的关联。"""
+    batches = detect_parameter_enumeration(cited, sessions=sessions)
+    if any(b.get("followups") for b in batches):
+        links = [link for b in detect_parameter_enumeration(scope) for link in b.get("followups", [])]
+        for batch in batches:
+            batch["followups"] = [link for link in batch.get("followups", []) if link in links]
+    return batches
+
+
 def stage_review(verdict, rows):
     """对本案已核验的引用分段取证。只展示有直接依据的阶段，不把同一资产的不同访客串成一人。"""
     cited = set(verdict["evidence_log_ids"])
@@ -661,7 +671,7 @@ def stage_review(verdict, rows):
     batches = [
         {"log_ids": batch["log_ids"], "pivot_id": batch.get("pivot_id"), "script_id": batch.get("script_id"),
          "operation_ids": batch.get("operation_ids", []), "followups": batch.get("followups", [])}
-        for batch in detect_parameter_enumeration(cited_rows, sessions=sessions) if batch["src_ip"] == actor
+        for batch in object_batches(cited_rows, rows, sessions=sessions) if batch["src_ip"] == actor
     ]
     for kind in sorted(WEB_TYPES):
         hits = [r for r in web if _supports_request(r, kind)]

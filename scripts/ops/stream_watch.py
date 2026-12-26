@@ -49,7 +49,7 @@ MEMORY_UNAVAILABLE = object()
 LOCAL_REVIEW_DELAY = 3
 # 已经有明确触发行为的调查立即只读取证。普通抽查仍为恒脑快速返回预留时间。
 PRIORITY_REVIEW = {"distinct_probes", "failed_logins", "login_after_failures", "followup_login",
-                   "response_only", "same_file_accessed", "outbound_pattern", "periodic_dns"}
+                   "response_only", "same_file_accessed", "outbound_pattern", "periodic_dns", "object_followup"}
 REVIEW_WAIT_SECONDS = 2
 DNS_REVIEW_WAIT = REVIEW_WAIT_SECONDS
 # 补派只读核查前需要重新读取采集窗口。积压期间最多每秒为此额外唤醒一次。
@@ -802,7 +802,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     if exercise:
         record["audit_exercise"] = True
     fallback = not verified and not early and (can_defer or response.get("status") == "failed")
-    decision_pending = verified and priority and result.get("attack_type") in {"none", "insufficient_evidence"}
+    # 恒脑直接判为越权时仍需展示已核实的操作范围，和正常判定共用同一个截止时间。
+    decision_pending = verified and priority and (
+        lead == "object_followup" or result.get("attack_type") in {"none", "insufficient_evidence"}
+    )
     if not local and pending is not None and (pending.done() or fallback or dns_check or decision_pending):
         local = review_wait.collect(pending, "local", deadline, directory, record)
     if not local and "local" not in record.get("review_status", {}):
@@ -864,7 +867,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             result, scope, patrol=clear, triggers=triggers, seed=seed, local=local,
         )
         if signal and result["attack_type"] in {"none", "insufficient_evidence"}:
-            conflict = conflict or "local_alert_review"
+            if signal.get("observation") == "object_followup":
+                conflict = conflict or "object_permission_unknown"
+            else:
+                conflict = conflict or "local_alert_review"
         # 只信任本次服务端回读。即使工作流仍返回校正前动作，也不进入执行、审批或正向案例流程。
         dns_policy = verification.get("dns_policy")
         if dns_policy:

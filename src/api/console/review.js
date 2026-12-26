@@ -128,6 +128,7 @@ async function api(url,body) {
   return json;
 }
 function description(r) {
+  const batch=r.local_alert?.observation==="object_followup" ? r.local_alert : null;
   const fields=[
     ["调查编号",r.case_id],["审批单",r.approval_id],["处置单",r.action_id],
     ["调查来源",r.scheduled_patrol?"定时抽查":""],["恒脑引用日志",r.cited_log_ids?.join("、")],
@@ -136,7 +137,10 @@ function description(r) {
     ["调查结论",r.diagnosis_source==="local"?"本地告警待复核":
       r.local_alert && r.state==="investigating" && r.diagnosis==="unknown"?"等待恒脑回执":label(r.diagnosis)],
     ["恒脑原判",label(r.model_diagnosis)],
-    ["独立核验的本地告警",r.local_alert?[
+    ["批量操作待核实",batch?
+      `同一来源读取 ${batch.reads} 个对象，提交 ${batch.operations} 笔操作，随后查询关联对象。请核对账号权限、对象归属和事务结果。`:""],
+    ["本地读取、提交与回查",batch?.followups.map(v=>[v.read_id,v.operation_id,v.followup_id].join(" → ")).join("、")],
+    ["独立核验的本地告警",r.local_alert && !batch?[
       label(r.local_alert.diagnosis),label(r.local_alert.risk),r.local_alert.log_ids.join("、")
     ].join(" · "):""],
     ["补判阶段",r.stage_review?.supplement ? label(r.stage_review.supplement.added)+" · "+r.stage_review.supplement.log_ids.join("、") : ""],
@@ -439,7 +443,11 @@ function render() {
     if(r.expired || r.status==="failed" || tab==="pending" || (r.state==="needs_review" && !r.feedback)) badge.className="attention";
     const localAlert=r.local_alert && (r.diagnosis_source==="local" ||
       (r.state==="investigating" && (!r.diagnosis || r.diagnosis==="unknown")));
-    const title=localAlert ? "本地告警 · "+label(r.local_alert.diagnosis) : r.event_title || label(r.action || r.diagnosis);
+    const pendingObjects=r.local_alert?.observation==="object_followup" &&
+      (localAlert || r.diagnosis==="insufficient_evidence");
+    if(pendingObjects && !r.feedback) badge.className="attention";
+    const title=pendingObjects ? "批量提交后回查关联对象 · 权限待核实" :
+      localAlert ? "本地告警 · "+label(r.local_alert.diagnosis) : r.event_title || label(r.action || r.diagnosis);
     summary.append(badge,el("code",r.case_id || r.action_id),el("span",title),el("code",r.created ? date(r.created) : r.target || r.source));
     d.append(summary,description(r));
     const actions=el("div");actions.className="actions";

@@ -150,8 +150,9 @@ def _reason(rows, ids):
         return "periodic_dns"
     if any(item.corroborated and any(row["log_id"] in ids for row in item.logs) for item in assess_outbound(rows)):
         return "outbound_pattern"
-    rows = [r for r in rows if r["log_id"] in ids]
-    objects = evidence.detect_parameter_enumeration(rows)
+    scope = rows
+    rows = [r for r in scope if r["log_id"] in ids]
+    objects = evidence.object_batches(rows, scope)
     if any(item.get("followups") for item in objects):
         return "object_followup"
     if any(

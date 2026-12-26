@@ -531,8 +531,13 @@ def object_windows(events, window=timedelta(minutes=5), threshold=5):
     hits = {}
     active = {}
     references = {}
+    # 同一订单还可能被另一笔未进入批量读取窗口的提交引用。按完整来源记录所有关联提交。
+    submissions = {}
     seen = set()
-    for stamp, row in sorted(((t, r) for t, r in events if t), key=lambda item: (item[0], item[1].get("log_id") or "")):
+    # 日志只精确到秒。同秒存在另一笔提交时，先消除歧义，不能让日志编号决定回查归属。
+    for stamp, row in sorted(((t, r) for t, r in events if t), key=lambda item: (
+        item[0], item[1].get("action_or_method") == "GET", item[1].get("log_id") or "",
+    )):
         asset, source, key = row.get("asset_id"), row.get("src_ip"), row.get("log_id")
         if not key or key in seen or not source or not asset or asset == "unknown" or row.get("log_source") != "nginx_access":
             continue
@@ -551,6 +556,10 @@ def object_windows(events, window=timedelta(minutes=5), threshold=5):
                    row.get("user") or "", row.get("session_id") or "")
         if operation_info := _operation(row, path):
             operation, related = operation_info
+            if related:
+                previous = submissions.get((subject, related))
+                submissions[subject, related] = stamp
+                references.pop((subject, related), None)
             parent = (*subject, path.rpartition("/")[0], "id")
             if parent in active:
                 end, trigger, objects, writes = active[parent]
@@ -559,11 +568,8 @@ def object_windows(events, window=timedelta(minutes=5), threshold=5):
                         continue
                     writes.setdefault(operation, key)
                     hits[trigger]["operation_ids"] = list(writes.values())
-                    if related:
-                        # 多次提交指向同一关联对象时，不能凭一次查询确认是哪次提交的后续行为。
-                        previous = references.get((subject, related))
-                        unique = writes[operation] == key and (not previous or stamp - previous[0] > timedelta(minutes=30))
-                        references[subject, related] = (stamp, trigger, objects[operation][1], key, unique)
+                    if related and writes[operation] == key and (not previous or stamp - previous > timedelta(minutes=30)):
+                        references[subject, related] = (stamp, trigger, objects[operation][1], key)
             # 一条操作记录不能同时充当一次独立读取。
             continue
         if trace.startswith("STREAM-"):
@@ -580,15 +586,15 @@ def object_windows(events, window=timedelta(minutes=5), threshold=5):
             identity = _object_digest(asset, path, field, value)
         # 分开统计不同资产、账号和会话。缺少会话时只能确认同一个来源键出现多次。
         if row.get("action_or_method") == "GET" and (link := references.get((subject, identity))):
-            submitted, trigger, read_id, operation_id, unique = link
+            submitted, trigger, read_id, operation_id = link
             # 仅引用首次回查，后续刷新页面不能反复创建新调查。
-            if unique and timedelta() < stamp - submitted <= timedelta(minutes=30):
+            if timedelta() < stamp - submitted <= timedelta(minutes=30):
                 batch = hits[trigger]
                 if len(object_evidence(batch)) < 100:
                     batch.setdefault("followups", []).append({
                         "read_id": read_id, "operation_id": operation_id, "followup_id": key,
                     })
-                references[subject, identity] = (submitted, trigger, read_id, operation_id, False)
+                del references[subject, identity]
         scope = (*subject, path, field.lower())
         recent = groups[scope]
         while recent and stamp - next(iter(recent.values()))[0] > window:

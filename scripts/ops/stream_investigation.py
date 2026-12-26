@@ -14,6 +14,7 @@ from scripts.ops import stream_evidence, stream_response
 from src import investigation_scope
 from src.ai_engine.investigation import InvestigationSession
 from src.operations import rate_evidence, web_evidence
+from src.web_signals import object_evidence
 
 
 def scan_window(rows, seed):
@@ -88,6 +89,23 @@ def _local_alert(seed, verdict, observed, known, context):
     return alert
 
 
+def _object_notice(seed, rows):
+    """只提示已观察到的批量操作。缺少应用授权时保留原来的证据不足结论。"""
+    triggers = set(seed["evidence_log_ids"])
+    for batch in stream_evidence.detect_parameter_enumeration(rows, sessions=[]):
+        operations = batch.get("operation_ids", [])
+        links = batch.get("followups")
+        if not links or len(operations) < 2:
+            continue
+        # 读取、两次不同对象的提交和关联回查必须同属本次触发，排除普通浏览后单次下单。
+        ids = object_evidence(batch)
+        if set(ids) <= triggers:
+            return {"observation": "object_followup", "diagnosis": "insufficient_evidence", "risk": None,
+                    "log_ids": ids, "reads": len(batch["log_ids"]), "operations": len(operations),
+                    "followups": links}
+    return None
+
+
 def current_alert(seed, local, records):
     """对排队时提前完成的本地结果复核案件、时间、来源和证据快照，只向界面返回必要字段。"""
     if (not local or local.get("verified") is not True or local.get("failures") or local.get("evidence_gap")
@@ -95,8 +113,8 @@ def current_alert(seed, local, records):
         return None
     proof = local.get("alert")
     if (not isinstance(proof, dict) or not proof.get("key") or not proof.get("log_ids")
-            or not local.get("evidence_log_ids") or proof.get("diagnosis") != local.get("diagnosis")
-            or not proof.get("risk") or proof["risk"] != local.get("risk_level")
+            or "risk" not in proof or not proof.get("diagnosis") or proof["diagnosis"] != local.get("diagnosis")
+            or not local.get("evidence_log_ids")
             or seed.get("network_support") or seed.get("profile_only")):
         return None
     ids = set(local["evidence_log_ids"])
@@ -108,6 +126,14 @@ def current_alert(seed, local, records):
                    or (seed.get("dest_ip") and r.get("dest_ip") != seed["dest_ip"])
                    or not (at := stream_evidence.parse_ts(r.get("timestamp"))) or not start <= at < end for r in rows)
             or proof["key"] != _alert_key(seed, local["case_id"], proof, rows)):
+        return None
+    if proof.get("observation") == "object_followup":
+        # 排队后可能新增同一订单的其他提交，重新排除歧义。只展示独立查询已登记的证据。
+        scope = [r for r in records if r.get("asset_id") == seed["asset_id"] and r.get("src_ip") == seed["src_ip"]
+                 and (stamp := stream_evidence.parse_ts(r.get("timestamp"))) and start <= stamp < end]
+        notice = _object_notice(seed, scope)
+        return notice if notice and {**notice, "key": proof["key"]} == proof else None
+    if not proof.get("risk") or proof["risk"] != local.get("risk_level"):
         return None
     return {k: proof[k] for k in ("diagnosis", "risk", "log_ids")}
 
@@ -131,6 +157,7 @@ def examine(seed, records, *, for_response=False, replay=False):
     errors = []
     citations = []
     observed = {}
+    complete_subject = False
     scan_ids = set()
     login_ids = web_evidence.early_login_ids(seed, records, now=datetime.now(UTC)) if for_response else set()
     context = {}
@@ -183,6 +210,7 @@ def examine(seed, records, *, for_response=False, replay=False):
         return result
 
     def query(args):
+        nonlocal complete_subject
         result = request("query_logs", {
             "case_id": local_id, "src_ip": seed["src_ip"], "time_start": seed["time_start"],
             **({"dest_ip": seed["dest_ip"]} if seed.get("dest_ip") else {}),
@@ -203,6 +231,10 @@ def examine(seed, records, *, for_response=False, replay=False):
             if same_event(source, row):
                 rows.append(row)
                 observed[row["log_id"]] = row
+        if args.get("log_source", "all") == "all":
+            # 截断或缺行时，另一笔同订单提交可能未进入本地复核。
+            complete_subject = (result["meta"].get("total") == len(result["items"]) == len(rows) == len(known)
+                                and {r["log_id"] for r in rows} == set(known))
         if login_ids and args.get("log_source", "all") == "all":
             # 按查询原结果核对。不能先排除初筛后才到达的成功或其他访问。
             current = web_evidence.early_login_ids(seed, result.get("items", []), now=datetime.now(UTC))
@@ -243,6 +275,16 @@ def examine(seed, records, *, for_response=False, replay=False):
         if conflict:
             review["diagnosis"] = "insufficient_evidence"
             review["evidence_gap"] = conflict
+        elif (verdict["attack_type"] == "insufficient_evidence" and complete_subject and not errors
+              and session.retrieval_state == "ok" and context.get("asset_id") == seed["asset_id"]
+              and context.get("role") == "web" and context.get("ip")
+              and context.get("in_maintenance_window") is False and context.get("whitelisted") is False
+              and seed["src_ip"] not in context.get("whitelisted_ips", [])
+              and (notice := _object_notice(seed, list(observed.values())))
+              and set(notice["log_ids"]) <= set(ids) <= observed.keys()
+              and all(observed[k].get("dest_ip") == context["ip"] for k in notice["log_ids"])):
+            notice["key"] = _alert_key(seed, local_id, notice, [known[k] for k in set(ids)])
+            review["alert"] = notice
         # 只传回本地实际查过且逐条落在授权时段内的编号，不能凭一个白名单地址豁免整案。
         elif not errors and verdict["attack_type"] == "none" and context.get("asset_id") == seed["asset_id"]:
             auth = session.findings.get("authorization") or {}
