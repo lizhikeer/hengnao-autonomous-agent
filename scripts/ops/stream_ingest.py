@@ -8,7 +8,7 @@ import ipaddress
 import json
 import os
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -69,7 +69,10 @@ def _web_summary(message, row, file=None):
         parts = message.split('"', 2)[1].split(" ")
         uri = parts[1] if len(parts) >= 2 else ""
     body = row.get("payload_summary") if row["log_source"] == "nginx_access" else None
-    summary = summarize(row["asset_id"], row["uri_or_target"] or "", uri.partition("?")[2], body or "")
+    link_objects = (row["log_source"] == "nginx_access" and row.get("status_code") == 200
+                    and _object_links_enabled(row["timestamp"]))
+    summary = summarize(row["asset_id"], row["uri_or_target"] or "", uri.partition("?")[2], body or "",
+                        link_objects=link_objects)
     if row["log_source"] == "zeek_http" and re.fullmatch(r"request_body_len=\d{1,20}", row["payload_summary"] or ""):
         if not summary:
             return row["payload_summary"]
@@ -77,6 +80,43 @@ def _web_summary(message, row, file=None):
         fields["web_v1"]["request_body_len"] = int(row["payload_summary"].partition("=")[2])
         return json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
     return summary
+
+
+@lru_cache(maxsize=1)
+def _object_config(filename, since):
+    key = Path(filename).read_bytes()
+    start = datetime.fromisoformat(since)
+    if len(key) != 32 or not start.tzinfo:
+        raise ValueError("对象来源核对需要对象审计密钥和带时区的启用时间")
+    # 用途独立于应用审计签名。调查端只接收摘要。
+    return hmac.digest(key, b"web-object-origin-v1", "sha256"), start
+
+
+def _object_links_enabled(timestamp):
+    since = os.getenv("SECLOG_OBJECT_LINK_SINCE")
+    if not since:
+        return False
+    _, start = _object_config(os.environ["SECLOG_OBJECT_KEY"], since)
+    return datetime.fromisoformat(timestamp) >= start
+
+
+def _bind_object_origin(row, source):
+    """只为参与对象关联的公网访问生成当天、该资产内的来源标记。历史事件保持原入库内容。"""
+    payload = row.get("payload_summary") or ""
+    if (not source or row["log_source"] != "nginx_access" or not payload.startswith('{"web_v1":')
+            or row.get("status_code") != 200 or not _object_links_enabled(row["timestamp"])):
+        return
+    data = json.loads(payload)["web_v1"]
+    if not ("对象摘要" in data or "操作对象摘要" in data):
+        return
+    origin = ipaddress.ip_address(source)
+    if not origin.is_global:
+        return
+    key, _ = _object_config(os.environ["SECLOG_OBJECT_KEY"], os.environ["SECLOG_OBJECT_LINK_SINCE"])
+    day = datetime.fromisoformat(row["timestamp"]).astimezone(UTC).date().isoformat()
+    identity = json.dumps([row["asset_id"], day, str(origin)]).encode()
+    data["对象来源摘要"] = hmac.digest(key, identity, "sha256").hex()[:32]
+    row["payload_summary"] = json.dumps({"web_v1": data}, ensure_ascii=False, separators=(",", ":"))
 
 
 @lru_cache(maxsize=1)
@@ -162,6 +202,7 @@ def parse_event(event):
     if source in {"nginx_access", "zeek_http"}:
         row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
         row["payload_summary"] = _web_summary(message, row, file)
+        _bind_object_origin(row, original_source)
         _bind_upload_origin(row, original_source)
         agent = re.search(r"(?i)nikto|dirsearch|sqlmap|nuclei|nmap|nessus", row["user_agent"] or "")
         row["user_agent"] = agent.group().lower() if agent else None
@@ -271,6 +312,8 @@ def flink():
     )
 
     # 启动时先校验配置，避免配置错误被当成单条脏数据而提交消费进度。
+    if since := os.getenv("SECLOG_OBJECT_LINK_SINCE"):
+        _object_config(os.environ["SECLOG_OBJECT_KEY"], since)
     if key_path := os.getenv("SECLOG_UPLOAD_KEY"):
         _upload_config(key_path, os.environ["SECLOG_UPLOAD_SINCE"])
     env = StreamExecutionEnvironment.get_execution_environment()

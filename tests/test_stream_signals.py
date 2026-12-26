@@ -180,9 +180,13 @@ def test_session_chain_requires_submission_then_view_and_new_source():
     detail = stream_evidence.stage_review(verdict, rows)
     assert detail["object_access"][0]["script_id"] == submission["log_id"]
     assert not detail["order_conflict"] and not detail["unsupported"]
-    assert stream_evidence.conflict({**verdict, "recommended_action": "block_ip"}, rows) == "object_permission_unknown"
+    proposed = {**verdict, "recommended_action": "block_ip"}
+    reason, reviewed = stream_evidence.review(proposed, rows)
+    assert reason == "object_permission_unknown" and reviewed["supported_primary"] == "XSS"
+    partial = {**proposed, "evidence_log_ids": verdict["evidence_log_ids"][1:]}
+    assert "supported_primary" not in stream_evidence.review(partial, rows)[1]
     for change in ({"uri_or_target": "/other"}, {"timestamp": "2026-12-21T10:00:09Z"},
-                   {"asset_id": "other"}, {"src_ip": "192.0.2.55"}, {"status_code": 403}):
+                   {"asset_id": "other"}, {"src_ip": "192.0.2.55"}, {"status_code": 403}, {"dest_port": 8443}):
         session.logs = [{**submission, **change}, viewed, *reads]
         assert "Path_Traversal_Privilege" not in session.build_results().attack_type
 

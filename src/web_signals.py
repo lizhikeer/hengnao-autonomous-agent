@@ -276,7 +276,23 @@ def _operation_digest(asset, path, body):
     return None
 
 
-def summarize(asset: str, path: str, query: str, body: str) -> str | None:
+def _related_digest(asset, path, body):
+    """只关联同一 API 命名空间内唯一明确的关联对象，如优惠券提交中的订单。"""
+    parent = path.rpartition("/")[0]
+    namespace, _, name = parent.rpartition("/")
+    item = _object_field(body, OBJECT_FIELDS - {"id", name.lower() + "_id"})
+    if not item or not namespace:
+        return None
+    resource = item[0].removesuffix("_id")
+    return _object_digest(asset, f"{namespace}/{resource}", "id", item[1])
+
+
+def _resource_field(path, field):
+    # 只有本资源的显式主键与 id 同义。订单页的 user_id 仍是用户筛选条件。
+    return "id" if field == path.rsplit("/", 1)[-1].lower() + "_id" else field
+
+
+def summarize(asset: str, path: str, query: str, body: str, *, link_objects=False) -> str | None:
     data = {}
     if body and (name := _submitted_file(asset, body)):
         data["上传文件摘要"] = name
@@ -293,10 +309,13 @@ def summarize(asset: str, path: str, query: str, body: str) -> str | None:
         data["结构"] = sorted(structures)
     # 明文对象编号不进入事实库。按资产与接口隔离，摘要只用于窗口内对不同对象计数。
     if query and re.fullmatch(r"/api/[a-zA-Z0-9_/-]+", path) and (item := _object_field(query, OBJECT_FIELDS)):
-        data["字段"] = item[0]
-        data["对象摘要"] = _object_digest(asset, path, *item)
+        field = _resource_field(path, item[0]) if link_objects else item[0]
+        data["字段"] = field
+        data["对象摘要"] = _object_digest(asset, path, field, item[1])
     if operation := _operation_digest(asset, path, body):
         data["操作对象摘要"] = operation
+        if link_objects and (related := _related_digest(asset, path, body)):
+            data["关联对象摘要"] = related
     return json.dumps({"web_v1": data}, ensure_ascii=False, separators=(",", ":")) if data else None
 
 
@@ -325,15 +344,42 @@ def _operation(row, path):
         return None
     trace, body = row.get("trace_id") or "", row.get("payload_summary") or ""
     if not trace.startswith("STREAM-"):
-        return _operation_digest(row["asset_id"], path, body)
+        operation = _operation_digest(row["asset_id"], path, body)
+        return (operation, _related_digest(row["asset_id"], path, body)) if operation else None
     if re.fullmatch(r"STREAM-[0-9a-f]{24}", trace) and body.startswith('{"web_v1":'):
         try:
-            digest = json.loads(body)["web_v1"]["操作对象摘要"]
+            data = json.loads(body)["web_v1"]
+            digest = data["操作对象摘要"]
             if re.fullmatch("[a-f0-9]{32}", digest):
-                return digest
+                related = data.get("关联对象摘要")
+                return digest, related if isinstance(related, str) and re.fullmatch("[a-f0-9]{32}", related) else None
         except (KeyError, ValueError, TypeError):
             return None
     return None
+
+
+def _object_source(row):
+    """脱敏网段内必须有采集端生成的来源标记。完整地址仍按原地址和账户、会话分别核对。"""
+    try:
+        address = ip_address(row["src_ip"])
+    except (TypeError, ValueError):
+        return None
+    if not address.is_global or address != ip_network((address, 24 if address.version == 4 else 64),
+                                                      strict=False).network_address:
+        return ""
+    if not re.fullmatch("STREAM-[a-f0-9]{24}", row.get("trace_id") or ""):
+        return None
+    try:
+        tag = json.loads(row.get("payload_summary") or "{}")["web_v1"]["对象来源摘要"]
+    except (KeyError, TypeError, ValueError):
+        return None
+    return tag if isinstance(tag, str) and re.fullmatch("[a-f0-9]{32}", tag) else None
+
+
+def object_evidence(batch):
+    """汇总本批读取、操作及后续关联查询，引用编号去重。"""
+    extra = [item["followup_id"] for item in batch.get("followups", [])]
+    return list(dict.fromkeys(batch["log_ids"] + batch.get("operation_ids", []) + extra))
 
 
 def object_windows(events, window=timedelta(minutes=5), threshold=5):
@@ -341,10 +387,13 @@ def object_windows(events, window=timedelta(minutes=5), threshold=5):
     groups = defaultdict(OrderedDict)
     hits = {}
     active = {}
-    for stamp, row in sorted(((t, r) for t, r in events if t), key=lambda item: item[0]):
+    references = {}
+    seen = set()
+    for stamp, row in sorted(((t, r) for t, r in events if t), key=lambda item: (item[0], item[1].get("log_id") or "")):
         asset, source, key = row.get("asset_id"), row.get("src_ip"), row.get("log_id")
-        if not key or not source or not asset or asset == "unknown" or row.get("log_source") != "nginx_access":
+        if not key or key in seen or not source or not asset or asset == "unknown" or row.get("log_source") != "nginx_access":
             continue
+        seen.add(key)
         if str(row.get("status_code")) != "200":
             continue
         uri = row.get("uri_or_target") or ""
@@ -352,14 +401,26 @@ def object_windows(events, window=timedelta(minutes=5), threshold=5):
         if not re.fullmatch(r"/api/[a-zA-Z0-9_/-]+", path):
             continue
         trace = row.get("trace_id") or ""
-        account = (row.get("user") or "", row.get("session_id") or "")
-        if operation := _operation(row, path):
-            parent = (asset, source, path.rpartition("/")[0], "id", *account)
+        origin = _object_source(row)
+        if origin is None:
+            continue
+        subject = (asset, source, origin, row.get("dest_ip"), row.get("dest_port"),
+                   row.get("user") or "", row.get("session_id") or "")
+        if operation_info := _operation(row, path):
+            operation, related = operation_info
+            parent = (*subject, path.rpartition("/")[0], "id")
             if parent in active:
                 end, trigger, objects, writes = active[parent]
                 if operation in objects and end < stamp <= end + window and objects[operation][0] < stamp:
+                    if len(object_evidence(hits[trigger])) >= 100:
+                        continue
                     writes.setdefault(operation, key)
                     hits[trigger]["operation_ids"] = list(writes.values())
+                    if related:
+                        # 多次提交指向同一关联对象时，不能凭一次查询确认是哪次提交的后续行为。
+                        previous = references.get((subject, related))
+                        unique = writes[operation] == key and (not previous or stamp - previous[0] > timedelta(minutes=30))
+                        references[subject, related] = (stamp, trigger, objects[operation][1], key, unique)
             # 一条操作记录不能同时充当一次独立读取。
             continue
         if trace.startswith("STREAM-"):
@@ -372,9 +433,20 @@ def object_windows(events, window=timedelta(minutes=5), threshold=5):
             if not item:
                 continue
             field, value = item
+            field = _resource_field(path, field)
             identity = _object_digest(asset, path, field, value)
         # 分开统计不同资产、账号和会话。缺少会话时只能确认同一个来源键出现多次。
-        scope = (asset, source, path, field.lower(), *account)
+        if row.get("action_or_method") == "GET" and (link := references.get((subject, identity))):
+            submitted, trigger, read_id, operation_id, unique = link
+            # 仅引用首次回查，后续刷新页面不能反复创建新调查。
+            if unique and timedelta() < stamp - submitted <= timedelta(minutes=30):
+                batch = hits[trigger]
+                if len(object_evidence(batch)) < 100:
+                    batch.setdefault("followups", []).append({
+                        "read_id": read_id, "operation_id": operation_id, "followup_id": key,
+                    })
+                references[subject, identity] = (submitted, trigger, read_id, operation_id, False)
+        scope = (*subject, path, field.lower())
         recent = groups[scope]
         while recent and stamp - next(iter(recent.values()))[0] > window:
             recent.popitem(last=False)
@@ -390,7 +462,8 @@ def object_windows(events, window=timedelta(minutes=5), threshold=5):
             end, trigger, objects, _ = active[scope]
             # 触发仍要求五分钟内出现五个对象。后续同组读取沿用原调查的十五分钟取证范围。
             first = next(iter(objects.values()))[0]
-            if identity not in objects and stamp <= first + timedelta(minutes=15) and len(objects) < 50:
+            if (identity not in objects and stamp <= first + timedelta(minutes=15)
+                    and 2 * (len(objects) + 1) + len(hits[trigger].get("followups", [])) <= 100):
                 # 新读取也属于本批。预留同等数量的提交引用，控制在一次查询的 100 条上限内。
                 objects[identity] = (stamp, key)
                 hits[trigger]["log_ids"].append(key)
@@ -411,6 +484,7 @@ def script_before_view(records, batch):
         return None
     for key, row in records.items():
         if (row.get("asset_id") != pivot["asset_id"] or row.get("src_ip") != batch["src_ip"]
+                or any(row.get(k) != pivot.get(k) for k in ("dest_ip", "dest_port"))
                 or row.get("log_source") != "nginx_access" or row.get("action_or_method") not in {"POST", "PUT", "PATCH"}
                 or (row.get("uri_or_target") or "").partition("?")[0] != path or row.get("status_code") != 200):
             continue

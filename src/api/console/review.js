@@ -39,6 +39,7 @@ const labels = {
   audit_ip_action:"按请求号核查事务，缺少封禁地址的依据",audit_missed:"恒脑漏判或漏引越权执行记录",
   audit_mismatch:"审计记录不支持该攻击判断",
   session_object_access:"会话切换来源后访问多个对象，疑似越权",
+  object_operation:"批量访问后提交对象",object_followup:"提交后回查关联对象",
   unconfirmed_remote_endpoint:"无法核实外连对端",
   upload_outbound_review:"上传来源与外连对端不同，需核实外连进程与文件执行记录",
   outbound_after_access:"同名文件访问后主机出现异常外连",
@@ -166,6 +167,9 @@ function description(r) {
       v.pivot_id?"同一会话此前的来源记录 "+v.pivot_id:"",v.log_ids.length+" 个对象",v.log_ids.join("、"),
       v.operation_ids?.length?"后续提交 "+v.operation_ids.join("、"):""
     ].filter(Boolean).join(" · ")).join("；")],
+    ["关联对象回查",r.stage_review?.object_access?.flatMap(v=>(v.followups || []).map(item=>
+      "读取 "+item.read_id+" → 提交 "+item.operation_id+" → 回查 "+item.followup_id
+    )).join("；")],
     ["额外观察",r.stage_review?.omitted?.filter(v=>v!==r.stage_review.supplement?.added).map(label).join("、")],
     ["时间顺序",r.stage_review?.order_conflict?"证据时间与阶段顺序不符或重叠":""],
     ["恒脑原建议",label(r.dns_policy?.original_action || r.recommendation)],

@@ -33,7 +33,7 @@ from scripts.ops.patrol_hengnao import write
 from scripts.ops.propose_case_memory import propose_case_memory
 from src.ai_engine.verify import verify_triage
 from src.operations import case_feedback
-from src.web_signals import access_key, upload_key, upload_links
+from src.web_signals import access_key, object_evidence, upload_key, upload_links
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
@@ -212,7 +212,9 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 # 原会话来源只解释触发原因，调查与处置证据限于后续来源自身的请求。
                 groups[batch["src_ip"]].append({
                     "attack_type": "Object_Access", "src_ip": batch["src_ip"],
-                    "related_event_ids": batch["log_ids"] + batch.get("operation_ids", []),
+                    "related_event_ids": object_evidence(batch),
+                    "evidence": {"subsequent_operations": len(batch.get("operation_ids", [])),
+                                 "related_reads": len(batch.get("followups", []))},
                     "reason_codes": ["idor_enumeration"], "risk_level": "medium",
                     "rule_hits": ["账号会话切换来源后访问多个对象"],
                 })
@@ -303,10 +305,15 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                     context += "同一账号的会话近期变更了来源，请核实会话归属和正常网络切换。"
                 context += (
                     "同一接口短时返回多个不同对象的成功响应。核对账号、会话、对象归属及批量任务授权。"
-                    "对象摘要只用于去重。只有访问记录时保留证据缺口，不据此封禁。"
+                    "对象摘要用于去重和关联，授权依据缺失时保留待核实，不据此封禁。"
                 )
                 if any((c.get("evidence") or {}).get("subsequent_operations") for c in clues):
-                    context += "同一来源随后提交了已访问对象，请按时间和操作对象摘要核对提交记录及应用处理结果。"
+                    context += "按操作对象摘要比对提交记录和先前的查询。"
+                if any((c.get("evidence") or {}).get("related_reads") for c in clues):
+                    context += (
+                        "随后还查询了提交中关联的另一类对象。请按时间引用读取、提交、回查的完整日志编号，"
+                        "用应用审计核实授权决定和事务结果。"
+                    )
             if any(clue.get("attack_type") == "Port_Probe" for clue in clues):
                 context += "按目标地址和不同端口核对 zeek_conn 连接状态，查明是否有授权探测和后续成功连接。"
             if any(clue.get("attack_type") == "DNS_Query_Burst" for clue in clues):

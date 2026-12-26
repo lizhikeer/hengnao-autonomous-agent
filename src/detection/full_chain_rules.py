@@ -35,6 +35,7 @@ from src.web_signals import (
     SQLI_PATTERN,
     TRAVERSAL_PATTERN,
     XSS_PATTERN,
+    object_evidence,
     object_windows,
     probe_windows,
 )
@@ -185,6 +186,7 @@ def detect_supplementary(
     windows = object_windows((
         (log.event_time, {
             "log_id": log.event_id, "asset_id": log.host, "src_ip": log.src_ip, "log_source": log.log_type,
+            "dest_ip": log.dst_ip, "dest_port": log.dst_port,
             "user": log.user_id, "session_id": log.session_id, "uri_or_target": log.resource,
             "status_code": getattr(log, "status_code", None), "trace_id": log.trace_id,
             "payload_summary": getattr(log, "payload_summary", None),
@@ -193,7 +195,7 @@ def detect_supplementary(
     ), timedelta(minutes=scan_window_minutes), IDOR_DISTINCT_THRESHOLD)
     # 以最后一条关联记录的时间生成汇总告警，避免较早的告警引用未来证据。
     stamps = {log.event_id: log.event_time for log in logs}
-    objects = {max(item["log_ids"] + item.get("operation_ids", []), key=stamps.__getitem__): item
+    objects = {max(object_evidence(item), key=stamps.__getitem__): item
                for item in windows.values()}
 
     for log in logs:
@@ -227,13 +229,14 @@ def detect_supplementary(
             events.append(builder.build(
                 log=log,
                 rule_hits=["批量访问后提交了已访问对象" if batch.get("operation_ids") else "同一接口短时间内成功请求多个不同业务对象"],
-                related_event_ids=batch["log_ids"] + batch.get("operation_ids", []),
+                related_event_ids=object_evidence(batch),
                 reason_codes=["idor_enumeration"],
                 evidence={
                     "src_ip": log.src_ip, "api_path": batch["path"], "param": batch["parameter"],
                     "distinct_ids_in_window": IDOR_DISTINCT_THRESHOLD, "window_minutes": scan_window_minutes,
                     "distinct_ids_observed": len(batch["log_ids"]),
                     "subsequent_operations": len(batch.get("operation_ids", [])),
+                    "related_reads": len(batch.get("followups", [])),
                 },
                 attack_type="Path_Traversal_Privilege",
                 risk_component_overrides={"rule_strength": 20},

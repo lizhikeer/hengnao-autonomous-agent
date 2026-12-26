@@ -21,7 +21,7 @@ CREDIT = {
     "followup_login": 60, "login_after_failures": 60, "same_file_accessed": 60,
     "denied_completed": 60,
     "periodic_dns": 45, "outbound_pattern": 45, "response_only": 30,
-    "failed_logins": 20, "distinct_probes": 10, "activity": 0,
+    "object_followup": 35, "object_operation": 20, "failed_logins": 20, "distinct_probes": 10, "activity": 0,
 }
 
 
@@ -39,6 +39,9 @@ def _reason(rows, ids):
     auth = assess_authentication(rows)
     if auth.brute_force and auth.success_logs and ids.intersection(auth.evidence_ids):
         return "login_after_failures"
+    objects = evidence.detect_parameter_enumeration([r for r in rows if r["log_id"] in ids])
+    if any(item.get("followups") for item in objects):
+        return "object_followup"
     if any(ids.intersection(item["query_ids"]) for item in dns_channels(rows)):
         return "periodic_dns"
     if any(item.corroborated and any(row["log_id"] in ids for row in item.logs) for item in assess_outbound(rows)):
@@ -52,6 +55,8 @@ def _reason(rows, ids):
         return "response_only"
     if (auth.brute_force and ids.intersection(auth.evidence_ids)) or any(evidence.authentication_leads(rows)):
         return "failed_logins"
+    if any(item.get("operation_ids") for item in objects):
+        return "object_operation"
     if evidence._scan_refs(rows):
         return "distinct_probes"
     return "activity"

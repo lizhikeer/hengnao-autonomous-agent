@@ -596,7 +596,7 @@ def stage_review(verdict, rows):
     pairs = [step for step in steps if not step["gap"]]
     batches = [
         {"log_ids": batch["log_ids"], "pivot_id": batch.get("pivot_id"), "script_id": batch.get("script_id"),
-         "operation_ids": batch.get("operation_ids", [])}
+         "operation_ids": batch.get("operation_ids", []), "followups": batch.get("followups", [])}
         for batch in detect_parameter_enumeration(list(records.values())) if batch["src_ip"] == actor
     ]
     for kind in sorted(WEB_TYPES):
@@ -747,6 +747,16 @@ def review(verdict, rows, *, patrol=False, triggers=()):
         timeline["supported_primary"] = "Malicious_Upload"
     if not reason and patrol and verdict["attack_type"] == "none" and (timeline["omitted"] or timeline["object_access"]):
         reason = "unexplained_activity"
+    # 批量提交后回查关联对象不证明越权，也不能仅凭成功响应确认业务正常。
+    if not reason and verdict["attack_type"] == "none" and any(b.get("followups") for b in timeline["object_access"]):
+        reason = "object_permission_unknown"
+    if (reason == "object_permission_unknown" and verdict.get("is_malicious") and not timeline["order_conflict"]
+            and "XSS" in verdict["attack_type"].split("_After_")):
+        # 已引用的脚本提交有独立依据，后续对象归属仍待核查。继续保留冲突，禁止直接执行原建议。
+        scripts = {b.get("script_id") for b in timeline["object_access"] if b.get("script_id")}
+        if any(s["kind"] == "XSS" and s["observation"] == "response_only" and scripts.intersection(s["log_ids"])
+               for s in timeline["stages"]):
+            timeline["supported_primary"] = "XSS"
     if not reason and verdict.get("is_malicious") and (timeline["unsupported"] or timeline["order_conflict"]):
         reason = "unverified_chain"
         # 前置探测未被证实时仍保留直接观察到的末段。该独立判断不构成复合结论的处置授权。

@@ -1030,9 +1030,9 @@ def detect_session_reuse(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def detect_parameter_enumeration(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """复用采集端的对象去重规则，向研判层返回计数依据和对应日志。"""
     if __package__ == "src.ai_engine":
-        from src.web_signals import object_windows, script_before_view
+        from src.web_signals import object_evidence, object_windows, script_before_view
     else:
-        from web_signals import object_windows, script_before_view
+        from web_signals import object_evidence, object_windows, script_before_view
 
     indexed = {row["log_id"]: row for row in logs if row.get("log_id")}
     hits = object_windows((parse_ts(row.get("timestamp")), row) for row in indexed.values())
@@ -1047,6 +1047,7 @@ def detect_parameter_enumeration(logs: list[dict[str, Any]]) -> list[dict[str, A
         anchor = prior[-1]
         start = parse_ts(anchor.get("timestamp"))
         linked = [r for r in session["logs"] if r.get("user") == anchor["user"]
+                  and all(r.get(k) == anchor.get(k) for k in ("dest_ip", "dest_port"))
                   and (stamp := parse_ts(r.get("timestamp"))) and start < stamp <= start + timedelta(minutes=15)]
         for item in object_windows(((parse_ts(r["timestamp"]), r) for r in linked), threshold=3).values():
             existing = next((covered[k] for k in item["log_ids"] if k in covered), None)
@@ -1057,7 +1058,7 @@ def detect_parameter_enumeration(logs: list[dict[str, Any]]) -> list[dict[str, A
             item["pivot_id"] = anchor["log_id"]
             if script_id := script_before_view(indexed, item):
                 item["script_id"] = script_id
-    return [{**item, "logs": [indexed[key] for key in item["log_ids"] + item.get("operation_ids", [])]}
+    return [{**item, "logs": [indexed[key] for key in object_evidence(item)]}
             for item in hits.values()]
 
 

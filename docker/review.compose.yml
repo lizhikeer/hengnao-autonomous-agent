@@ -27,6 +27,7 @@ services:
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/web_signals.py:/app/src/web_signals.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/response_step.py:/app/src/operations/response_step.py:ro
       - review_patrol:/patrol:ro
       - case_feedback:/feedback

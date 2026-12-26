@@ -37,7 +37,7 @@ from ai_engine.redaction import redact_text  # noqa: E402
 from ai_engine import attack_types  # noqa: E402
 from ai_engine import behavior_rules  # noqa: E402
 from ai_engine.results_schema import AgentResults, build_insufficient_evidence  # noqa: E402
-from web_signals import SQLI_PATTERN, audit_fact, confirmed_types, probe_windows, upload_pairs, web_probe_context
+from web_signals import SQLI_PATTERN, audit_fact, confirmed_types, object_evidence, probe_windows, upload_pairs, web_probe_context
 
 #: 内部/保留地址段，不当作攻击源
 _PRIVATE_PREFIXES = ("10.", "127.", "192.168.", "169.254.")
@@ -628,6 +628,7 @@ class InvestigationSession:
         }
         enumerations = behavior_rules.detect_parameter_enumeration(self.logs)
         enum_ids = {str(log.get("log_id")) for item in enumerations for log in item["logs"]}
+        submitted_ids = {key for item in enumerations if item.get("operation_ids") for key in object_evidence(item)}
         linked_ids = {key for batch in enumerations if batch.get("script_id") for key in batch["log_ids"]}
 
         failure_ids = {str(log.get("log_id")) for log in auth.failure_logs if log.get("log_id")}
@@ -751,7 +752,8 @@ class InvestigationSession:
                     responded.append(log)
             elif log_id in unsupported:
                 unexplained.append(log)
-            elif log_id in enum_ids and (self._is_external(log.get("src_ip")) or log_id in takeover_ids):
+            elif log_id in enum_ids and (self._is_external(log.get("src_ip")) or log_id in takeover_ids
+                                         or log_id in submitted_ids):
                 # HTTP 200 只能证明请求收到响应。对象归属和授权需另查，不能据此自动封禁。
                 unexplained.append(log)
             elif log_id in takeover_ids or log_id in pivot_ids:
@@ -1358,9 +1360,13 @@ class InvestigationSession:
             missing.append("应用已拒绝操作，需核对来源和访问意图")
         if "audit_uncertain" in audits.values():
             missing.append("应用授权或执行结果缺失或不一致，需补查原始事务")
-        if facts.get("enumerations"):
-            missing.append("同一接口返回多个对象的成功响应，需核对账号授权、对象归属和应用审计")
-        if not auth["available"]:
+        batches = facts.get("enumerations") or []
+        if batches:
+            if any(not r.get("user") for item in batches for r in item["logs"]):
+                missing.append("对象请求缺少操作账号，需按请求编号补查应用登录会话")
+            missing.append("核实对象归属、访问授权和提交的事务结果" if any(b.get("operation_ids") for b in batches)
+                           else "核实对象归属、访问权限和批量任务授权")
+        elif not auth["available"]:
             missing.append("上下文不可用，无法判断该行为是否属授权范围")
         else:
             if auth["failed"]:
@@ -1369,11 +1375,11 @@ class InvestigationSession:
                 missing.append("；".join(auth["notes"]))
         for log_id, reason in self.findings.get("request_target_errors", {}).items():
             missing.append(f"{log_id}：{reason}，保留待查")
-        if unresolved:
+        if unresolved and not batches:
             missing.append(
                 f"{len(unresolved)} 条日志存在未解释的行为，无攻击载荷特征，需核实请求身份和服务异常"
             )
-        elif not auth["authorized"]:
+        elif not batches and not auth["authorized"]:
             missing.append("无攻击载荷特征，现有证据也未能确认业务授权")
         if self.round >= self.max_rounds:
             missing.append("调查达到轮次上限，尚不能确认不存在攻击")
@@ -1381,6 +1387,15 @@ class InvestigationSession:
             missing.append("证据不足以判定该行为是否恶意")
 
         abstain_summary = "未确认攻击成立，也未取得充分的授权依据，不判定为正常，交人工复核。"
+        if batches:
+            batch = max(batches, key=lambda b: (len(b.get("followups", [])), len(b.get("operation_ids", [])),
+                                                len(b["log_ids"])))
+            abstain_summary = f"同一接口返回 {len(batch['log_ids'])} 个不同对象的成功响应。"
+            if submitted := batch.get("operation_ids"):
+                abstain_summary += f"随后提交了其中 {len(submitted)} 个对象。"
+            if links := batch.get("followups"):
+                abstain_summary += f"还有 {len(links)} 次查询与提交中引用的其他对象匹配。"
+            abstain_summary += "需核实提交权限和事务结果。" if submitted else "需核实访问权限。"
         self._record_conclusion_basis(
             facts,
             attack_type="insufficient_evidence",
@@ -1507,7 +1522,7 @@ class InvestigationSession:
             subjects = {(row.get("asset_id"), row.get("src_ip")) for row in facts["attack"]}
             for batch in facts.get("enumerations", []):
                 if (batch["logs"][0].get("asset_id"), batch["src_ip"]) in subjects:
-                    plan.append(("object_access", batch["log_ids"] + batch.get("operation_ids", [])))
+                    plan.append(("object_access", object_evidence(batch)))
             if facts["impact"]:
                 plan.append(("impact", self._ordered_ids(facts["impact"])))
             correlated = self._correlated_attempt_logs(facts)
@@ -1532,17 +1547,20 @@ class InvestigationSession:
             ]
 
         unresolved = facts["unexplained"]
+        batches = facts.get("enumerations") or []
+        plan = [("object_access", object_evidence(batch)) for batch in batches]
         if unresolved:
-            return [("unexplained", self._ordered_ids(unresolved))]
+            return [*plan, ("unexplained", self._ordered_ids(unresolved))]
 
-        # 判正常：用账号行为 + 大流量传输（正常批量备份/导出的可核验依据）
-        plan = []
-        account = [log for log in self.logs if log.get("user") and log.get("log_id")]
+        # 批量任务仍要核对同源的账号和传输记录，其他访客的登录不能证明本批已获授权。
+        subjects = {(item["logs"][0]["asset_id"], item["src_ip"]) for item in batches}
+        context = [r for r in self.logs if not subjects or (r.get("asset_id"), r.get("src_ip")) in subjects]
+        account = [log for log in context if log.get("user") and log.get("log_id")]
         if account:
             plan.append(("account_activity", self._ordered_ids(account)[:8]))
         bulk = [
             log
-            for log in self.logs
+            for log in context
             if isinstance(log.get("bytes_out"), (int, float)) and log.get("bytes_out") >= 1_000_000
         ]
         if bulk:
