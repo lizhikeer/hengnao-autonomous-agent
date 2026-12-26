@@ -50,6 +50,7 @@ const labels = {
   unexplained_activity:"正常判定仍有异常线索待核实",unverified_chain:"部分阶段或先后顺序缺少证据",
   distinct_probes:"多路径或多端口探测",login_after_failures:"失败后登录成功，需核实身份",
   protected_path_probe:"异常请求前出现多路径访问和敏感文件探测",
+  denied_path_revisited:"多个敏感路径访问失败，随后回访其中一个路径",
   followup_login:"端口探测后同一服务出现多账号认证失败",activity:"常规线索",
   target_type_not_allowed:"该资产类型无此处置权限",asset_type_mismatch:"资产角色与台账不符",
   protected_asset:"目标是受保护资产本身",policy_unavailable:"授权策略不可用",
@@ -154,7 +155,7 @@ function description(r) {
     ["待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
     ["前置访问与后续请求",r.stage_review?.probe_context?.map(v=>[
       v.probe_ids.length?"多路径访问":"单独线索，未计入扫描阶段",
-      v.context_ids.join("、"),"后续 "+v.followup_id
+      v.context_ids.join("、"),v.denied_id ? "同一路径 "+v.denied_id+" → "+v.followup_id : "后续 "+v.followup_id
     ].join(" · ")).join("；")],
     ["文件访问记录",r.stage_review?.upload_steps?.map(v=>[
       v.entry?"读取上传入口 "+v.entry:"","提交 "+v.upload,"访问同名文件 "+v.access,
@@ -300,6 +301,10 @@ async function decide(r,decision,title) {
     if(supplement){
       $("destination").textContent="请核对各阶段的来源、账号和时间顺序。采纳补判时请选择修订后收录，并标记原诊断错误。";
       $("details").append(el("b","待核对的攻击顺序"),el("p",label(supplement.diagnosis)));
+      if(supplement.path_revisit){
+        const link=supplement.path_revisit;
+        $("details").append(el("b","同一路径的拒绝与回访"),el("p",link.denied_id+" → "+link.followup_id));
+      }
       if(supplement.login_pairs?.length){
         $("details").append(el("b","登录提交与认证失败"),el("p",
           supplement.login_pairs.map(pair=>pair.request_id+" ↔ "+pair.failure_id).join("、")));

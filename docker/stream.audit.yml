@@ -7,6 +7,7 @@ services:
     environment:
       SECLOG_OBJECT_KEY: /run/secrets/object_audit
       SECLOG_OBJECT_LINK_SINCE: ${SECLOG_OBJECT_LINK_SINCE:-}
+      SECLOG_PATH_LINK_SINCE: ${SECLOG_PATH_LINK_SINCE:-}
     volumes:
       - ../scripts/ops/object_audit.py:/app/scripts/ops/object_audit.py:ro
       - ../scripts/ops/stream_ingest.py:/app/scripts/ops/stream_ingest.py:ro

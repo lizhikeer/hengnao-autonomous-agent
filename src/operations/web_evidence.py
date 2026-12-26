@@ -1,4 +1,4 @@
-"""核对网站登录提交、认证回执与前后请求。巡检和案例审核使用相同的证据约束。"""
+"""核对网站登录、认证回执与敏感路径回访。巡检和案例审核使用相同的证据约束。"""
 
 from __future__ import annotations
 
@@ -13,10 +13,22 @@ from .rate_evidence import protected_source
 
 if __package__ == "src.operations":
     from src.ai_engine.behavior_rules import parse_ts
-    from src.web_signals import SIGNAL_TYPES, STRUCTURES, confirmed_types, probe_windows
+    from src.web_signals import (
+        SIGNAL_TYPES,
+        STRUCTURES,
+        confirmed_types,
+        path_revisits,
+        probe_windows,
+    )
 else:
     from ai_engine.behavior_rules import parse_ts
-    from web_signals import SIGNAL_TYPES, STRUCTURES, confirmed_types, probe_windows
+    from web_signals import (
+        SIGNAL_TYPES,
+        STRUCTURES,
+        confirmed_types,
+        path_revisits,
+        probe_windows,
+    )
 
 
 def supports_request(row, kind):
@@ -137,6 +149,32 @@ def early_login_ids(seed, rows, *, now):
     if len(pairs) < threshold or len(pairs) * 2 != len(ids):
         return set()
     return ids if {r["log_id"] for pair in pairs for r in pair} == ids else set()
+
+
+def revisit_supplement(seed, verdict, timeline, rows):
+    """仅在模型已确认目录遍历且完整引用同一路径回访的情况下，补入前置探测。"""
+    actor = seed.get("src_ip")
+    stages = timeline.get("stages") or []
+    if (not verdict.get("is_malicious") or verdict.get("attack_type") != "Path_Traversal_Privilege"
+            or actor != verdict.get("attacker_ip") or seed.get("asset_id") != verdict.get("victim_asset")
+            or seed.get("network_support") or protected_source(actor)
+            or timeline.get("omitted") != ["Scan"] or timeline.get("unsupported") or timeline.get("order_conflict")
+            or [(s["kind"], s["observation"]) for s in stages] != [
+                ("Scan", "denied_path_revisited"), ("Path_Traversal_Privilege", "response_only")]):
+        return None
+    cited = set(verdict["evidence_log_ids"])
+    proof = [r for r in rows if r.get("log_id") in cited and r.get("asset_id") == seed["asset_id"]
+             and r.get("src_ip") == actor]
+    links = path_revisits(proof)
+    if len(links) != 1:
+        return None
+    link = links[0]
+    followup = link["followup_id"]
+    if (link["probe_ids"] != stages[0]["log_ids"] or followup not in stages[1]["log_ids"]
+            or followup not in seed["evidence_log_ids"]):
+        return None
+    return {"diagnosis": "Path_Traversal_Privilege_After_Scan", "added": "Scan",
+            "log_ids": [*link["probe_ids"], followup], "path_revisit": link}
 
 
 def login_supplement(seed, verdict, timeline, rows):

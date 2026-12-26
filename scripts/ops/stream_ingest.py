@@ -14,7 +14,7 @@ from pathlib import Path
 
 from scripts import ingest_clickhouse as ch
 from scripts.log_cleaners import normalize_logs as logs
-from src.web_signals import access_key, summarize, upload_key
+from src.web_signals import access_key, path_observation, summarize, upload_key
 
 BROKER = "kafka:9092"
 SOURCES = {
@@ -82,14 +82,14 @@ def _web_summary(message, row, file=None):
     return summary
 
 
-@lru_cache(maxsize=1)
-def _object_config(filename, since):
+@lru_cache(maxsize=2)
+def _object_config(filename, since, purpose=b"web-object-origin-v1"):
     key = Path(filename).read_bytes()
     start = datetime.fromisoformat(since)
     if len(key) != 32 or not start.tzinfo:
         raise ValueError("对象来源核对需要对象审计密钥和带时区的启用时间")
     # 用途独立于应用审计签名。调查端只接收摘要。
-    return hmac.digest(key, b"web-object-origin-v1", "sha256"), start
+    return hmac.digest(key, purpose, "sha256"), start
 
 
 def _object_links_enabled(timestamp):
@@ -116,6 +116,24 @@ def _bind_object_origin(row, source):
     day = datetime.fromisoformat(row["timestamp"]).astimezone(UTC).date().isoformat()
     identity = json.dumps([row["asset_id"], day, str(origin)]).encode()
     data["对象来源摘要"] = hmac.digest(key, identity, "sha256").hex()[:32]
+    row["payload_summary"] = json.dumps({"web_v1": data}, ensure_ascii=False, separators=(",", ":"))
+
+
+def _bind_path_origin(row, source):
+    """仅为可能参与路径回访核对的脱敏来源生成当天标记，旧事件重放沿用原记录。"""
+    since = os.getenv("SECLOG_PATH_LINK_SINCE")
+    payload = row.get("payload_summary") or ""
+    if (not since or not source or (payload and not payload.startswith('{"web_v1":'))
+            or not path_observation(row) or not ipaddress.ip_address(source).is_global):
+        return
+    key, start = _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-path-origin-v1")
+    stamp = datetime.fromisoformat(row["timestamp"])
+    if stamp < start:
+        return
+    day = stamp.astimezone(UTC).date().isoformat()
+    identity = json.dumps([row["asset_id"], day, str(ipaddress.ip_address(source))]).encode()
+    data = json.loads(payload)["web_v1"] if payload else {}
+    data["路径来源摘要"] = hmac.digest(key, identity, "sha256").hex()[:32]
     row["payload_summary"] = json.dumps({"web_v1": data}, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -248,6 +266,7 @@ def parse_event(event):
         row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
         row["payload_summary"] = _web_summary(message, row, file)
         _bind_object_origin(row, original_source)
+        _bind_path_origin(row, original_source)
         _bind_upload_origin(row, original_source)
         agent = re.search(r"(?i)nikto|dirsearch|sqlmap|nuclei|nmap|nessus", row["user_agent"] or "")
         row["user_agent"] = agent.group().lower() if agent else None
@@ -361,6 +380,8 @@ def flink():
         _port_start(port_since)
     if since := os.getenv("SECLOG_OBJECT_LINK_SINCE"):
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since)
+    if since := os.getenv("SECLOG_PATH_LINK_SINCE"):
+        _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-path-origin-v1")
     if key_path := os.getenv("SECLOG_UPLOAD_KEY"):
         _upload_config(key_path, os.environ["SECLOG_UPLOAD_SINCE"])
     env = StreamExecutionEnvironment.get_execution_environment()

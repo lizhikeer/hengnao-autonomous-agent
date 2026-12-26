@@ -150,6 +150,12 @@ def inspect_case(root, case):
         added = supplement.get("added")
         refs = supplement.get("log_ids") or []
         expected = verdict["attack_type"] + "_After_" + str(added)
+        if ("path_revisit" in supplement or any(stage.get("observation") == "denied_path_revisited"
+                                                 for stage in result["stage_review"].get("stages", []))):
+            from .web_evidence import revisit_supplement
+
+            if revisit_supplement(seed, verdict, result["stage_review"], rows) != supplement:
+                raise ValueError("路径回访补判与原始证据不一致")
         if ("login_pairs" in supplement or any(
                 r["log_id"] in refs and r.get("log_source") == "auth_log" for r in rows)):
             # 重新读取原始日志核对每次登录提交与失败回执，拒绝单独改写阶段顺序或证据编号。

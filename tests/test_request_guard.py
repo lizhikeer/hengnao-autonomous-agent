@@ -3,6 +3,8 @@
 import json
 import threading
 
+import pytest
+
 from operations.lab_target import TargetApp
 from scripts.ops import patrol_queue
 from scripts.ops.lab_target_server import make_server
@@ -37,3 +39,16 @@ def test_guard_preserves_health_and_never_saves_upload(tmp_path):
     assert not list(tmp_path.iterdir())
     assert app.handle("POST", "/upload", "127.0.0.3", {"Content-Type": "text/plain"}, b"\x00")[0] == 403
     assert [p.name for p in tmp_path.iterdir()] == ["access.log"]
+
+
+@pytest.mark.parametrize("path", ["/.env", "/.git/config", "/.svn/entries", "/site/.env", "/docs/.git/config"])
+def test_configuration_file_access_is_rejected_per_request(tmp_path, path):
+    log = tmp_path / "access.log"
+    app = TargetApp(access_log=log, request_guard=True, actions_fn=lambda _: [])
+    assert app.handle("GET", path, "127.0.0.4")[0] == 403
+    blocked = json.loads(log.read_text("utf-8"))
+    assert blocked["guard_rule"] == "path" and blocked["guard_id"] and not blocked.get("action_id")
+    for allowed in ("/", "/.well-known/security.txt", "/docs/config", "/.env.example", "/docs?file=.env"):
+        assert app.handle("GET", allowed, "127.0.0.4")[0] == 200
+    assert app.handle("GET", "/healthz", "127.0.0.8")[0] == 200
+    assert len(log.read_text("utf-8").splitlines()) == 6

@@ -52,6 +52,43 @@ def fixture(tmp_path, monkeypatch):
     return root, seed, records, verdict, {"Authorization": "Bearer " + reviewer}
 
 
+def test_path_supplement_is_rechecked_before_card_review(fixture, client, monkeypatch):
+    root, seed, rows, verdict, reviewer = fixture
+    queue.initialize(root)
+    stamp = datetime.fromisoformat(rows[0]["timestamp"])
+    paths = ["/.git/config", "/demo/../../fixture/red", "/demo/../../fixture/blue", "/demo/../../fixture/red"]
+    rows = rows[:4]
+    for i, row in enumerate(rows):
+        row.update(uri_or_target=paths[i], timestamp=(stamp + timedelta(seconds=10 * i)).isoformat(),
+                   status_code=(404, 403, 403, 200)[i], dest_port=443)
+    ids = [row["log_id"] for row in rows]
+    seed.update(evidence_log_ids=ids)
+    verdict.update(attack_type="Path_Traversal_Privilege", evidence_log_ids=ids, recommended_action="none",
+                   attack_chain_summary="回访路径返回成功响应，需补查文件访问记录。")
+    monkeypatch.setattr(response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    sent = []
+
+    def submit(folder, actual_seed, original, evidence):
+        sent.append((original["attack_type"], original["recommended_action"]))
+        return {"status": "no_action"}
+
+    monkeypatch.setattr(response, "submit", submit)
+    result = stream._run(seed, rows, {}, root, None)
+    assert sent == [("Path_Traversal_Privilege", "none")]
+    assert result["diagnosis"] == "Path_Traversal_Privilege_After_Scan" and result["result"] == verdict
+    case = seed["case_id"]
+    snapshot = client.get("/review/cases/" + case, headers=reviewer).json()
+    assert snapshot["supplement"]["path_revisit"]["denied_id"] == ids[1]
+    assert snapshot["supplement"]["log_ids"] == ids
+    path = root / case / "evidence.json"
+    changed = json.loads(path.read_text("utf-8"))
+    changed[-1]["dest_port"] = 8080
+    path.write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ValueError, match="路径回访补判"):
+        case_feedback.inspect_case(root, case)
+    assert not case_feedback.statuses()
+
+
 @pytest.mark.parametrize("paired", [False, True])
 def test_login_supplement_is_reviewed_separately_from_the_model_receipt(fixture, client, tmp_path, monkeypatch, paired):
     root, seed, rows, verdict, reviewer = fixture

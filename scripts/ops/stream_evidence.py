@@ -24,6 +24,7 @@ from src.ai_engine.behavior_rules import (
 from src.operations import web_evidence
 from src.web_signals import (
     audit_fact,
+    path_revisits,
     probe_windows,
     upload_links,
     upload_pairs,
@@ -362,6 +363,9 @@ def web_stage_note(rows, seed):
             and any(_supports_request(r, kind) for kind in WEB_TYPES)]
     if not hits:
         return ""
+    if any(step["followup_id"] in triggers and set(step["probe_ids"]) <= triggers for step in path_revisits(direct)):
+        return ("先核对配置文件探测和两个不同目录外目标的失败记录，再引用同一路径的失败与回访编号。"
+                "区分多路径探测、目录遍历尝试和文件实际读取。响应码变化需结合文件访问审计或响应内容核实。")
     earliest = min(parse_ts(r["timestamp"]) for r in hits)
     prior = [r for r in direct if parse_ts(r["timestamp"]) < earliest]
     targets = {(r["dest_ip"], r["dest_port"]) for r in hits
@@ -589,8 +593,13 @@ def stage_review(verdict, rows):
 
     scan_ids = _scan_refs(direct)
     sequences = web_probe_context(web)
+    revisits = path_revisits(web) if not scan_ids else []
+    denied = {key for item in revisits for key in item["probe_ids"]}
     add("Scan", scan_ids, "distinct_probes")
-    if not scan_ids:
+    if denied:
+        sequences = revisits
+        add("Scan", denied, "denied_path_revisited")
+    elif not scan_ids:
         add("Scan", [key for item in sequences for key in item["probe_ids"]], "protected_path_probe")
     audits = {r["log_id"]: fact for r in direct if (fact := audit_fact(r))}
     add("Path_Traversal_Privilege", [k for k, v in audits.items() if v == "denied_completed"], "denied_completed")
@@ -607,6 +616,8 @@ def stage_review(verdict, rows):
     ]
     for kind in sorted(WEB_TYPES):
         hits = [r for r in web if _supports_request(r, kind)]
+        if kind == "Path_Traversal_Privilege" and denied:
+            hits = [r for r in hits if r["log_id"] not in denied]
         if kind == "Malicious_Upload" and pairs:
             add(kind, [step[k] for step in pairs for k in ("upload", "access")], "same_file_accessed")
         elif kind == "Path_Traversal_Privilege" and not hits:
@@ -678,6 +689,8 @@ def web_chain_supplement(seed, verdict, timeline, rows):
             or (address.is_global and address == subnet.network_address)):
         return None
 
+    if any(step.get("denied_id") for step in timeline.get("probe_context", [])):
+        return web_evidence.revisit_supplement(seed, verdict, timeline, rows)
     # 认证服务给出失败回执时，逐条核对网站提交。该阶段可以位于探测与后续请求之间。
     if paired := web_evidence.login_supplement(seed, verdict, timeline, rows):
         return paired

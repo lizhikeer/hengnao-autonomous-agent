@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import posixpath
 import re
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
@@ -71,10 +73,111 @@ def probe_windows(
     return hits
 
 
+_CONFIG_PATHS = {"/.env", "/.git/config", "/.svn/entries"}
+
+
+def protected_config_path(path):
+    """核对已解码的请求路径。只匹配配置文件本身，公开说明页和近似文件名仍可访问。"""
+    key = posixpath.normpath(path.replace("\\", "/")).lower()
+    return any(key.endswith(name) for name in _CONFIG_PATHS)
+
+
+def path_observation(row):
+    """只识别路径本身的访问事实。查询参数、请求正文和客户端标识不能代替目标路径。"""
+    if (row.get("log_source") != "nginx_access" or row.get("action_or_method") != "GET"
+            or not row.get("dest_ip") or not row.get("dest_port") or row.get("status_code") not in {403, 404, 200}
+            or (row.get("payload_summary") or "").startswith('{"object_audit_v1":')):
+        return None
+    path = unquote((row.get("uri_or_target") or "").partition("?")[0].partition("#")[0])
+    if not path.startswith("/") or "\x00" in path or "\ufffd" in path:
+        return None
+    if protected_config_path(path) and ".." not in path.replace("\\", "/").split("/"):
+        return ("config", path) if row["status_code"] in {403, 404} else None
+    path = path.replace("\\", "/")
+    if ".." not in path.split("/") or not STRUCTURES["上级目录或系统文件引用"].search(path):
+        return None
+    # 正常相对导航也会回退多级。只有路径尝试越过 URI 根目录时才计入这条线索。
+    depth = 0
+    for segment in path.split("/"):
+        if segment in {"", "."}:
+            continue
+        depth += -1 if segment == ".." else 1
+        if depth < 0:
+            break
+    else:
+        return None
+    if posixpath.normpath(path) == "/" or protected_config_path(path):
+        return None
+    return ("revisit" if row["status_code"] == 200 else "denied"), path
+
+
+def path_revisits(rows):
+    """五分钟内先探测配置文件，再访问两个不同的目录外目标，随后回访其中一个被拒路径。"""
+    groups = defaultdict(list)
+    shared = {ip.strip() for ip in os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1").split(",")}
+    seen = set()
+    for row in rows:
+        observation = path_observation(row)
+        ident = row.get("log_id")
+        if not observation or not ident or row.get("asset_id") in {None, "", "unknown"}:
+            continue
+        if ident in seen:
+            return []
+        seen.add(ident)
+        try:
+            stamp = datetime.fromisoformat(row["timestamp"])
+            source = ip_address(row["src_ip"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if not stamp.tzinfo or source.is_multicast or source.is_unspecified or str(source) in shared:
+            continue
+        origin = None
+        if source.is_global and source == ip_network(
+            (source, 24 if source.version == 4 else 64), strict=False
+        ).network_address:
+            origin = _source_tag(row, "路径来源摘要")
+            if not origin:
+                continue
+        key = (row["asset_id"], source, origin, row["dest_ip"], row["dest_port"],
+               row.get("user") or "", row.get("session_id") or "", row.get("user_agent") or "")
+        groups[key].append((stamp, ident, *observation))
+
+    result = []
+    for events in groups.values():
+        config = None
+        denied = OrderedDict()
+        for stamp, ident, kind, path in sorted(events):
+            if config and stamp - config[0] > timedelta(minutes=5):
+                config = None
+                denied.clear()
+            if kind == "config":
+                if not denied:
+                    config = (stamp, ident)
+                continue
+            if not config or stamp <= config[0]:
+                continue
+            # 规范化只用于排除同一目标的不同写法。回访还须匹配解码后的完整路径。
+            target = posixpath.normpath(path)
+            if kind == "denied":
+                denied[target] = (stamp, ident, path)
+                denied.move_to_end(target)
+                continue
+            prior = denied.get(target)
+            if not prior or prior[2] != path or prior[0] >= stamp:
+                continue
+            other = next((item for name, item in reversed(denied.items())
+                          if name != target and item[0] < stamp and item[0] != prior[0]), None)
+            if other:
+                ids = [config[1], *(item[1] for item in sorted([other, prior]))]
+                result.append({"probe_ids": ids, "context_ids": ids, "denied_id": prior[1], "followup_id": ident})
+                break
+    return result
+
+
 def _probe_references(paths, path, stamp):
     """选取不同时间的敏感路径、回访接口和第三条路径，避免正常访问挤占证据名额。"""
     denied = [(t, ident) for name, (t, ident, status) in paths.items()
-              if name in {"/.env", "/.git/config", "/.svn/entries"} and t < stamp
+              if name in _CONFIG_PATHS and t < stamp
               and name != path and status in {403, 404}]
     visited = paths.get(path)
     if visited and visited[0] < stamp:
@@ -182,11 +285,11 @@ def access_key(row):
     return _file_key(row.get("asset_id"), name[1]) if name else None
 
 
-def _source_tag(row):
+def _source_tag(row, field="上传来源摘要"):
     if not re.fullmatch(r"STREAM-[a-f0-9]{24}", row.get("trace_id") or ""):
         return None
     try:
-        token = json.loads(row.get("payload_summary") or "{}")["web_v1"]["上传来源摘要"]
+        token = json.loads(row.get("payload_summary") or "{}")["web_v1"][field]
     except (TypeError, KeyError, ValueError):
         return None
     return token if isinstance(token, str) and re.fullmatch("[a-f0-9]{32}", token) else None

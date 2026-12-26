@@ -33,7 +33,13 @@ from scripts.ops.patrol_hengnao import write
 from scripts.ops.propose_case_memory import propose_case_memory
 from src.ai_engine.verify import verify_triage
 from src.operations import case_feedback
-from src.web_signals import access_key, object_evidence, upload_key, upload_links
+from src.web_signals import (
+    access_key,
+    object_evidence,
+    path_revisits,
+    upload_key,
+    upload_links,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "work/stream"
@@ -276,6 +282,10 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                         f"网站30秒内记录{len(misses)}次403或404，涉及{len(paths)}个不同路径。"
                         "请复核路径去重、是否授权、是否为单一失效链接重试，区分探测行为和后续利用。"
                     )
+            # 同一被拒路径随后出现成功响应时，把独立的配置文件探测一并交给调查器核实。
+            for link in path_revisits(related):
+                if link["followup_id"] in ids:
+                    ids = sorted(set(ids) | set(link["probe_ids"]))
             fingerprint = json.dumps([asset, source, ids]).encode()
             alert.update(case_id="INV-STREAM-" + hashlib.sha256(fingerprint).hexdigest()[:18], evidence_log_ids=ids)
             seed = watch.investigation_input(alert, related)
@@ -353,7 +363,8 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 # 同名访问后出现独立外连时追加一次调查。后续同类连接不再反复改变案件编号。
                 seed["upload_followup"] = True
                 seed["case_id"] = "INV-STREAM-" + hashlib.sha256(fingerprint + b":egress").hexdigest()[:18]
-            seed["alert_summary"] += stream_evidence.web_stage_note(related, seed)
+            # 冻结日志保留原地址，现场日志已脱敏。只在本地用当前分组的来源核对，提示里不写入地址。
+            seed["alert_summary"] += stream_evidence.web_stage_note(related, {**seed, "src_ip": source})
             stream_recheck.focus_audit(seed, rows + extra)
             yield seed, records + extra
 

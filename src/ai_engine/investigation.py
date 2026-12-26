@@ -20,11 +20,11 @@
 
 from __future__ import annotations
 
+import datetime as _dt
+import ipaddress
 import os
 import sys
-import ipaddress
 from dataclasses import dataclass, field
-import datetime as _dt
 from typing import Any, Callable, Optional
 from urllib.parse import unquote_plus
 
@@ -33,11 +33,19 @@ _SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
+from ai_engine import attack_types, behavior_rules  # noqa: E402
 from ai_engine.redaction import redact_text  # noqa: E402
-from ai_engine import attack_types  # noqa: E402
-from ai_engine import behavior_rules  # noqa: E402
 from ai_engine.results_schema import AgentResults, build_insufficient_evidence  # noqa: E402
-from web_signals import SQLI_PATTERN, audit_fact, confirmed_types, object_evidence, probe_windows, upload_pairs, web_probe_context
+from web_signals import (
+    SQLI_PATTERN,
+    audit_fact,
+    confirmed_types,
+    object_evidence,
+    path_revisits,
+    probe_windows,
+    upload_pairs,
+    web_probe_context,
+)
 
 #: 内部/保留地址段，不当作攻击源
 _PRIVATE_PREFIXES = ("10.", "127.", "192.168.", "169.254.")
@@ -561,14 +569,23 @@ class InvestigationSession:
     def _correlate_probes(self, attack, log_kinds, confirmed, authorized_scans):
         """复合链中的探测需有独立行为依据，孤立的敏感资源访问仍作为待查记录保留。"""
         if not any(set(kinds) - {"Scan"} for kinds in log_kinds.values()):
-            return [], []
+            return [], [], []
         authorized = {r["log"].get("log_id") for r in authorized_scans}
         context = []
         linked = set()
-        for sequence in web_probe_context(self.logs):
+        revisits = []
+        for sequence in [*web_probe_context(self.logs), *path_revisits(self.logs)]:
             if (authorized.intersection(sequence["context_ids"])
                     or not set(log_kinds.get(sequence["followup_id"], [])) & self._EXPLOIT_KINDS):
                 continue
+            if sequence.get("denied_id"):
+                # 探测阶段只计被拒绝的请求。后续回访单独佐证目录遍历尝试。
+                if "Path_Traversal_Privilege" not in log_kinds[sequence["followup_id"]]:
+                    continue
+                revisits.append(sequence)
+                for key in sequence["probe_ids"]:
+                    if log_kinds.get(key) == ["Path_Traversal_Privilege"]:
+                        log_kinds[key] = ["Scan"]
             linked.update(sequence["probe_ids"])
             context.extend(sequence["context_ids"])
         tentative = []
@@ -583,7 +600,7 @@ class InvestigationSession:
                 del log_kinds[ident]
         if tentative:
             attack[:] = [row for row in attack if row.get("log_id") in log_kinds]
-        return list(dict.fromkeys(context)), tentative
+        return list(dict.fromkeys(context)), tentative, revisits
 
     def _behavior_facts(self) -> dict[str, Any]:
         """从日志事实提取攻击证据，**不以人工阶段标签为依据**。
@@ -767,7 +784,7 @@ class InvestigationSession:
             elif signals["weak"]:
                 leads.append(log)
 
-        probe_context, tentative = self._correlate_probes(
+        probe_context, tentative, revisits = self._correlate_probes(
             attack, log_kinds, probe_ids | prior_probes | followup_probes, authorized_scans,
         )
         kinds = list(dict.fromkeys(kind for codes in log_kinds.values() for kind in codes))
@@ -797,6 +814,7 @@ class InvestigationSession:
             "log_kinds": log_kinds,
             "has_attack": bool(attack),
             "probe_context": probe_context,
+            "path_revisits": revisits,
             "tentative_probes": tentative,
             "error_attempts": error_attempts,
             # 确认影响：外连建立、会话被复用、失陷后对外通信或批量导出
@@ -1969,6 +1987,9 @@ class InvestigationSession:
                 f"观测到 {group['distinct']} 个不同长标签，典型间隔 {group['interval']:.0f} 秒。"
                 f"{support}疑似 DNS 隧道通信，需核实进程和授权。"
             )
+        if facts.get("path_revisits") and set(per_kind) == {"Scan", "Path_Traversal_Privilege"}:
+            return (f"{asset} 先记录了配置文件探测和两个不同目录外目标的访问失败。"
+                    "同一来源随后回访被拒绝的路径，网站返回 200。已观察到目录遍历尝试，文件读取结果待核实。")
         text = f"攻击源 {attacker or '未确定'} 对 {asset} 实施：" + "，".join(seg)
         if facts.get("c2"):
             text += "；已建立对外连接"
@@ -2066,6 +2087,8 @@ class InvestigationSession:
             missing.append("网络记录只用于核对端点和时间，登录结果以认证服务记录为准。")
         if facts.get("enumerations"):
             missing.append("需核对会话归属、对象访问授权和应用处理结果。")
+        if facts.get("path_revisits"):
+            missing.append("核对回访请求对应的文件访问审计及响应内容，确认是否读取了目录外文件。")
         if facts.get("dns_channels"):
             missing.append("目的地址仅标识 DNS 对端。需核实解析器授权、进程来源与实际传输内容，尚未确认数据泄露。")
         if facts.get("tentative_probes") or (facts.get("probe_context") and "Scan" not in facts["kinds"]):

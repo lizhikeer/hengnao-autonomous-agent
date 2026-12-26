@@ -10,6 +10,7 @@ from src.web_signals import (
     SQLI_PATTERN,
     TRAVERSAL_PATTERN,
     XSS_PATTERN,
+    protected_config_path,
 )
 
 MAX_BODY = 1024 * 1024
@@ -21,7 +22,7 @@ def check(method, target, headers, body):
         return "size"
     path, _, query = target.partition("?")
     path = unquote(path).lower()
-    if TRAVERSAL_PATTERN.search(path) or "\x00" in path:
+    if TRAVERSAL_PATTERN.search(path) or "\x00" in path or protected_config_path(path):
         return "path"
     # 上传区只提供静态文件。即使外部写入了脚本，也不允许经 Web 入口访问。
     if re.search(r"/uploads?/.*\.(?:php\d*|phtml|aspx?|jspx?|cgi|sh)(?:$|[;/])", path):
