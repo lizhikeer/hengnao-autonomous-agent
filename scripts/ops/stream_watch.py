@@ -24,6 +24,7 @@ from scripts.ops import (
     stream_ingest,
     stream_investigation,
     stream_patrol,
+    stream_receipts,
     stream_recheck,
     stream_response,
     stream_wakeup,
@@ -1117,10 +1118,11 @@ def _finish(directory, case, record):
 
 
 class Scheduler:
-    """并行度固定为两个工作线程。主循环负责轮询、索引与回执，不在模型请求上等待。"""
+    """恒脑并发上限为二。模型、本地核查与查单使用独立线程池，主循环负责调度与写回。"""
 
     def __init__(self, workers):
         self.workers = workers
+        self.receipts = stream_receipts.ReceiptTracker()
         self.running = {}
         self.queued_reviews = {}
         self.local_waiting = False
@@ -1138,6 +1140,7 @@ class Scheduler:
             self.wakeup.begin()
 
     def collect(self, directory):
+        self.receipts.collect(directory)
         self._collect_guards(directory)
         for case, future in list(self.running.items()):
             if not future.done():
@@ -1176,6 +1179,7 @@ class Scheduler:
             until = min(until, self.followup_due)
         while (remaining := until - time.monotonic()) > 0:
             tasks = [*self.running.values(), *(future for future, _ in self.guards.values())]
+            tasks.extend(self.receipts.running.values())
             if self.local_waiting:
                 checks = [future for future in self.queued_reviews.values() if not future.done()]
                 if len(checks) >= 2:
@@ -1296,6 +1300,9 @@ class Scheduler:
                 )
                 if task is not None:
                     self.queued_reviews[case] = task
+                else:
+                    # 运行中的调查也占用本地线程。名额用完时按补查周期重试，避免空等十秒。
+                    self.local_waiting = True
                 continue
             # Qdrant Local 和 SQLite 检索连接只在主线程访问。补交沿用首次输入。
             if kb is not None and state["phase"] == "ready":
@@ -1380,7 +1387,9 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
     if scheduler:
         scheduler.begin_poll()
         scheduler.collect(directory)
-    reconcile(directory)
+        scheduler.receipts.schedule(directory)
+    else:
+        reconcile(directory)
     rows = record_gate_decisions(directory, recent(query))
     try:
         uploads = prior_uploads(query, rows)
@@ -1435,57 +1444,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
 
 
 def reconcile(directory):
-    """即使没有新日志，也继续追踪已有处置结果，凭据不写入调查记录。"""
-    with queue.connect(directory) as db:
-        pending = db.execute(
-            """SELECT case_id,result FROM investigations WHERE state='investigating'
-               AND json_extract(result,'$.early.status')='executed'"""
-        ).fetchall()
-        cases = db.execute(
-            """SELECT case_id,result FROM investigations WHERE json_extract(result,'$.disposition.status')
-               IN ('approval_required','executed') OR (json_extract(result,'$.disposition.status')='revoked'
-               AND coalesce(json_extract(result,'$.post_check.recovery.state'),'waiting')='waiting')"""
-        ).fetchall()
-        # 每轮最多额外查回一张未知单据。正常审批及执行后的回读不受丢包积压影响。
-        missing = db.execute(
-            """SELECT case_id,result,state FROM investigations
-               WHERE json_extract(result,'$.early.status')='unknown' AND state='investigating'
-                 AND json_extract(result,'$.early.request_ref') IS NOT NULL
-                 AND coalesce(json_extract(result,'$.early.lookup_after'),0)<=?
-               OR state!='investigating' AND json_extract(result,'$.disposition.status')='unknown'
-                 AND json_extract(result,'$.disposition.request_ref') IS NOT NULL
-                 AND coalesce(json_extract(result,'$.disposition.lookup_after'),0)<=?
-               ORDER BY updated LIMIT 1""", (time.time(), time.time()),
-        ).fetchone()
-        if missing:
-            (pending if missing["state"] == "investigating" else cases).append(missing)
-    for item in pending:
-        state = json.loads(item["result"])
-        check = {"case_id": item["case_id"], "input": state["input"], "disposition": dict(state["early"])}
-        was_unknown = state["early"].get("status") == "unknown"
-        if stream_response.refresh(check) and (was_unknown or check["disposition"].get("status") == "revoked"):
-            # 只更新同一份先行回执，保留恒脑进度和独立证据。尚无最终调查文件。
-            updated = check["disposition"]
-            with queue.connect(directory) as db:
-                db.execute(
-                    """UPDATE investigations SET result=json_set(result,'$.early',json(?)),updated=?,
-                       action_id=coalesce(?,action_id)
-                       WHERE case_id=? AND state='investigating' AND json_extract(result,'$.early')=json(?)""",
-                    (json.dumps(updated), time.time(), updated.get("action_id"), item["case_id"],
-                     json.dumps(state["early"], ensure_ascii=False)),
-                )
-    for item in cases:
-        case = item["case_id"]
-        folder = directory / case
-        record = json.loads((folder / "result.json").read_text(encoding="utf-8"))
-        # 文件先于台账落盘。进程在两次写入之间退出时，继续同步已经落盘的终态。
-        if not stream_response.refresh(record) and record == json.loads(item["result"]):
-            continue
-        write(folder / "result.json", record)
-        with queue.connect(directory) as db:
-            db.execute("UPDATE investigations SET action_id=?,result=?,updated=? WHERE case_id=?",
-                       (record["disposition"].get("action_id"), json.dumps(record, ensure_ascii=False), time.time(), case))
-        write(directory / (case + ".json"), record)
+    stream_receipts.reconcile(directory)
 
 
 def memory():
