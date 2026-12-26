@@ -93,27 +93,36 @@ def record_blocks(root, receipts):
                 })
 
 
-def _merge_dns(db, job, ids, now):
+def _merge_pending(db, job, ids, now):
     """新任务和旧任务的接续关系同事务写入。已发给恒脑的调查、重试和先行处置保持原样。"""
     seed = job["input"]
     selected = set(ids)
-    if (not selected or selected != set(seed["evidence_log_ids"]) or seed.get("patrol")
-            or job["phase"] != "ready" or job["attempts"] != 0):
+    series = job.get("pending_series")
+    dns = job.get("lead") == "periodic_dns" and job.get("dns_peer")
+    if (not selected or selected != set(seed["evidence_log_ids"]) or len(selected) != len(ids)
+            or seed.get("patrol") or job["phase"] != "ready" or job["attempts"] != 0
+            or job.get("early") or job.get("guard_checked")
+            or not dns and series not in {"login_failures", "object_access"}):
         return
     candidates = db.execute(
         """SELECT case_id,started,evidence,result FROM investigations
            WHERE source=? AND state='investigating' AND action_id IS NULL AND case_id<>?
            AND json_extract(result,'$.phase')='ready' AND json_extract(result,'$.attempts')=0
-           AND json_extract(result,'$.lead')='periodic_dns' AND json_extract(result,'$.dns_peer')=?
-           AND json_extract(result,'$.input.asset_id')=? AND json_extract(result,'$.early') IS NULL""",
-        (seed["src_ip"], seed["case_id"], job["dns_peer"], seed["asset_id"]),
+           AND json_extract(result,'$.input.asset_id')=? AND json_extract(result,'$.early') IS NULL
+           AND coalesce(json_extract(result,'$.guard_checked'),0)=0
+           AND (json_extract(result,'$.pending_series')=? OR
+                (json_extract(result,'$.lead')='periodic_dns' AND json_extract(result,'$.dns_peer')=?))""",
+        (seed["src_ip"], seed["case_id"], seed["asset_id"], None if dns else series, job.get("dns_peer") if dns else None),
     ).fetchall()
     earliest = now
     for row in candidates:
         prior = json.loads(row["result"])
         old = prior["input"]
         # 窗口滑动丢失一条旧证据、查询端点变化或收缩时间范围时，都保留原任务分别调查。
-        if (not set(json.loads(row["evidence"])) < selected
+        earlier = set(json.loads(row["evidence"]))
+        if (not earlier or earlier != set(old["evidence_log_ids"]) or not earlier < selected
+                or old["case_id"] != row["case_id"] or old.get("src_ip") != seed["src_ip"]
+                or old.get("run_mode") != seed.get("run_mode") or old.get("patrol")
                 or old.get("dest_ip") != seed.get("dest_ip") or old.get("subject_only") != seed.get("subject_only")
                 or datetime.fromisoformat(old["time_start"]) < datetime.fromisoformat(seed["time_start"])
                 or datetime.fromisoformat(old["time_end"]) > datetime.fromisoformat(seed["time_end"])):
@@ -155,9 +164,9 @@ def register(root, report, rows, *, job=None):
             "asset_id": rows[0]["asset_id"], "evidence_log_ids": ids,
         }
         _event(db, case, "alert", now, payload)
-        if (job and job.get("lead") == "periodic_dns" and job.get("dns_peer")
-                and job["input"]["case_id"] == case and not action):
-            _merge_dns(db, job, ids, now)
+        if (job and (job.get("pending_series") or job.get("dns_peer"))
+                and job["input"]["case_id"] == case and job["input"]["src_ip"] == report["source"] and not action):
+            _merge_pending(db, job, ids, now)
         if action.get("record", {}).get("event") == "executed":
             _event(db, case, "executed", now, {**payload, **action["record"]})
 

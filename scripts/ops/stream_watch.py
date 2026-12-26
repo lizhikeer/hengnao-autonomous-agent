@@ -249,14 +249,10 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                     "请核查账号授权、维护安排和关联操作，不能仅据画像偏离认定恶意。"
                 )
             if auth_ids or any(str(clue.get("attack_type", "")).lower() in {"brute_force", "credential_stuffing"} for clue in clues):
-                end = max(datetime.fromisoformat(r["timestamp"]) for r in related if r["log_id"] in ids)
-                attempts = [
-                    r for r in related if r["log_source"] == "auth_log"
-                    and r["action_or_method"] in {"login_failure", "login_success"}
-                    and 0 <= (end - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 300
-                ]
+                # 同批更晚的网站告警不能把此前的认证失败挤出调查。
+                attempts = stream_evidence.authentication_evidence(related, ids) | (auth_ids & set(ids))
                 if attempts:
-                    ids = sorted(set(ids) | {r["log_id"] for r in attempts})
+                    ids = sorted(set(ids) | attempts)
                     context += "请按账号、来源和事件时间核对认证失败、后续成功及会话活动，排除正常重试。"
             for item in clues:
                 if item["attack_type"] == "Paired_Authentication":
@@ -1186,6 +1182,8 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
                     channels[0]["query_ids"] + channels[0]["flow_ids"]
                 ):
                     job["dns_peer"] = channels[0]["dest_ip"]
+            elif series := investigation_order.pending_series(seed, triggers, reason):
+                job["pending_series"] = series
             queue.register(directory, {"case_id": seed["case_id"], "source": seed["src_ip"],
                                        "diagnosis": "unknown"}, triggers,
                            job=job)

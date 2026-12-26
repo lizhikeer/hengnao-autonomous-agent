@@ -92,11 +92,13 @@ def _infer_result(status_code: Any) -> LogResult:
 def _infer_action(log_source: str, uri: str, method: str) -> str:
     """推断业务动作。
 
-    认证日志直接视为 login（它的语义就是一次登录尝试）；
+    认证日志区分登录结果与会话生命周期；
     Web 日志先按 URI 关键词匹配，匹配不到再退化为 api_call。
     """
     if log_source == "auth_log":
-        return "login"
+        if method in {"login_success", "login_failure"}:
+            return "login"
+        return method if method in {"session_opened", "session_closed"} else "auth_event"
     if log_source == "zeek_conn":
         return "connect"
 
@@ -127,6 +129,9 @@ def to_normalized(row: dict[str, Any]) -> NormalizedLog:
         result = "error"
     else:
         result = _infer_result(row.get("status_code"))
+    # 网页送达成功只反映请求结果。认证成功由认证服务单独记录。
+    if log_source != "auth_log" and action == "login" and result == "success":
+        action = "login_request"
 
     return NormalizedLog(
         event_id=str(row.get("log_id") or row.get("event_id") or ""),

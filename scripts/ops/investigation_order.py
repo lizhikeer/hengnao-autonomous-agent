@@ -14,7 +14,8 @@ from src.ai_engine.behavior_rules import (
     dns_channels,
     parse_ts,
 )
-from src.web_signals import upload_pairs
+from src.operations.rate_evidence import protected_source
+from src.web_signals import object_evidence, upload_pairs
 
 # 优先级只抵扣排队时间，最多提前一分钟。后到的高优先级任务无法一直挤占老任务。
 CREDIT = {
@@ -31,6 +32,33 @@ def queue_order(job):
     return started - CREDIT.get(state.get("lead"), 0), started
 
 
+def pending_series(seed, rows, lead):
+    """只标记能够由整组触发日志独立重建的单一事件。标记仅用于排队，不交给模型。"""
+    ids = set(seed["evidence_log_ids"])
+    if (not 1 <= len(ids) <= 100 or len(rows) != len(ids) or {r["log_id"] for r in rows} != ids
+            or seed.get("patrol") or seed.get("profile_deviations") or seed.get("network_support")
+            or seed.get("related_asset_count") or seed.get("upload_followup")
+            or any(r["asset_id"] != seed["asset_id"] or r.get("src_ip") != seed["src_ip"] for r in rows)):
+        return None
+    if lead == "failed_logins" and not protected_source(seed["src_ip"]):
+        # 限定一个账号、一个服务和五分钟内的失败。出现登录成功或多账号尝试时重新调查。
+        if not all(r.get("log_source") == "auth_log" and r.get("action_or_method") == "login_failure"
+                   and r.get("user") and r.get("dest_ip") for r in rows):
+            return None
+        targets = {(r["user"], r["dest_ip"], r.get("dest_port"), r.get("uri_or_target")) for r in rows}
+        stamps = [parse_ts(r["timestamp"]) for r in rows]
+        if len(targets) == 1 and all(stamps) and max(stamps) - min(stamps) <= timedelta(minutes=5):
+            return "login_failures"
+    if lead in {"activity", "object_operation", "object_followup"} and all(
+        r.get("log_source") == "nginx_access" and not any(evidence._supports_request(r, k) for k in evidence.WEB_TYPES)
+        for r in rows
+    ):
+        batches = evidence.detect_parameter_enumeration(rows)
+        if len(batches) == 1 and not batches[0].get("pivot_id") and set(object_evidence(batches[0])) == ids:
+            return "object_access"
+    return None
+
+
 def _reason(rows, ids):
     if any(r["log_id"] in ids and evidence.audit_fact(r) == "denied_completed" for r in rows):
         return "denied_completed"
@@ -39,14 +67,14 @@ def _reason(rows, ids):
     auth = assess_authentication(rows)
     if auth.brute_force and auth.success_logs and ids.intersection(auth.evidence_ids):
         return "login_after_failures"
-    objects = evidence.detect_parameter_enumeration([r for r in rows if r["log_id"] in ids])
-    if any(item.get("followups") for item in objects):
-        return "object_followup"
     if any(ids.intersection(item["query_ids"]) for item in dns_channels(rows)):
         return "periodic_dns"
     if any(item.corroborated and any(row["log_id"] in ids for row in item.logs) for item in assess_outbound(rows)):
         return "outbound_pattern"
     rows = [r for r in rows if r["log_id"] in ids]
+    objects = evidence.detect_parameter_enumeration(rows)
+    if any(item.get("followups") for item in objects):
+        return "object_followup"
     if any(
         row.get("log_source") in {"nginx_access", "zeek_http"} and 200 <= (row.get("status_code") or 0) < 300
         and any(evidence._supports_request(row, kind) for kind in evidence.WEB_TYPES)

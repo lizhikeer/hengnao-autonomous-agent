@@ -247,6 +247,34 @@ def review_dns(seed, verdict, local, evidence):
     }
 
 
+def authentication_evidence(rows, triggers):
+    """用认证事件定位失败窗口，保留同一时刻同一接口的提交及后续登录回执。"""
+    auth = [r for r in rows if r["log_source"] == "auth_log"]
+    assessment = assess_authentication(auth)
+    confirmed = set(assessment.evidence_ids)
+    if not confirmed.intersection(triggers):
+        return set()
+    confirmed.update(r["log_id"] for r in assessment.success_logs)
+
+    def endpoint(row):
+        return (row["asset_id"], row["src_ip"], row.get("dest_ip"), row.get("dest_port"), row.get("user"),
+                (row.get("uri_or_target") or "").partition("?")[0], parse_ts(row["timestamp"]))
+
+    # 相同用户名或近似时间不能指向一次请求。只保留唯一匹配的登录提交，HTTP 响应不计作另一次认证。
+    targets = defaultdict(int)
+    for r in auth:
+        if (r["log_id"] in confirmed and r.get("user") and (r.get("uri_or_target") or "").startswith("/")
+                and r.get("dest_ip") and r.get("dest_port")):
+            targets[endpoint(r)] += 1
+    requests = defaultdict(list)
+    for row in rows:
+        if row["log_source"] == "nginx_access" and row.get("action_or_method") == "POST":
+            key = endpoint(row)
+            if targets.get(key) == 1:
+                requests[key].append(row["log_id"])
+    return confirmed | {ids[0] for ids in requests.values() if len(ids) == 1}
+
+
 def authentication_leads(rows, prior=()):
     """发现跨窗口的多账号失败。只作调查入口，不改变自动限速要求。"""
     current = {r["log_id"] for r in rows}

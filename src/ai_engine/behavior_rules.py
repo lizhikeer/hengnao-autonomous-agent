@@ -67,13 +67,6 @@ _FAILURE_MARKERS = (
 #: 自动化口令工具 UA：出现即视为脚本爆破，不再要求次数门槛
 _AUTOMATION_UA = ("hydra", "medusa", "ncrack", "patator", "crackmapexec")
 
-#: 登录成功特征
-_SUCCESS_MARKERS = ("login_success", "session_opened", "login success", "accepted password", "登录成功")
-
-#: 登录接口路径特征（用于识别 Web 登录请求）
-_LOGIN_PATH_HINTS = ("login", "signin", "sign_in", "auth", "session", "logon")
-
-
 _MAX_FAILURE_SPAN_SECONDS = 300     # 同账号口令猜测的短窗口
 _MAX_MULTI_ACCOUNT_SPAN = 900       # 多账号试探的观察窗
 _MULTI_ACCOUNT_MIN_USERS = 3
@@ -174,6 +167,8 @@ def _is_failure_log(log: dict[str, Any]) -> bool:
     """
     source = log.get("log_source")
     if source == "auth_log":
+        if log.get("action_or_method") in {"login_success", "session_opened", "session_closed"}:
+            return False
         text = _text(log, "payload_summary", "action_or_method").lower()
         return any(marker in text for marker in _FAILURE_MARKERS)
     if source == "nginx_access":
@@ -181,32 +176,20 @@ def _is_failure_log(log: dict[str, Any]) -> bool:
     return False
 
 
-#: Web 侧"带攻击语法的登录请求"不能当作登录成功（注入绕过 ≠ 正常登录）
-_ATTACK_SYNTAX = ("union select", "sleep(", "benchmark(", "<script", "../", "..%2f", "cmd=", "or 1=1", "' or ")
-
-
-def _is_login_success(log: dict[str, Any], failure_seconds: Optional[set[int]] = None) -> bool:
-    """是否为成功的登录。
-
-    nginx 200 不能单独当成功：不少应用把认证失败也返回 200，正常请求里也可能
-    带着注入语法。因此只有"显式成功标记"，或"登录路径 200 且同一秒没有认证失败记录、
-    请求不带攻击语法"才算成功。
-    """
-    text = _text(log, "payload_summary", "action_or_method").lower()
-    if any(marker in text for marker in _SUCCESS_MARKERS):
-        return True
-    if log.get("log_source") != "nginx_access" or log.get("status_code") != 200:
+def _login_after(failure, success):
+    """认证日志确认登录，关联失败记录须核对来源、账号或会话、服务端点及时间顺序。"""
+    if (success.get("log_source") != "auth_log" or success.get("action_or_method") != "login_success"
+            or not failure.get("src_ip") or failure["src_ip"] != success.get("src_ip")):
         return False
-    uri = str(log.get("uri_or_target") or "")
-    if not any(hint in uri.lower() for hint in _LOGIN_PATH_HINTS):
+    if failure.get("user") and success.get("user"):
+        if failure["user"] != success["user"]:
+            return False
+    elif not failure.get("session_id") or failure["session_id"] != success.get("session_id"):
         return False
-    joined = _text(log, "uri_or_target", "payload_summary").lower()
-    if any(token in joined for token in _ATTACK_SYNTAX):
+    if any(failure.get(k) and success.get(k) and failure[k] != success[k] for k in ("dest_ip", "dest_port")):
         return False
-    stamp = parse_ts(log.get("timestamp"))
-    if stamp is not None and failure_seconds and int(stamp.timestamp()) in failure_seconds:
-        return False
-    return True
+    before, after = (parse_ts(row.get("timestamp")) for row in (failure, success))
+    return bool(before and after and 0 < (after - before).total_seconds() <= _LOGIN_SUCCESS_LOOKAHEAD)
 
 
 def _is_automated_credential_tool(log: dict[str, Any]) -> bool:
@@ -520,22 +503,9 @@ def _assess_auth_asset(logs: list[dict[str, Any]]) -> AuthAssessment:
         # 只关联触发爆破规则的来源，避免把同案正常用户重试后的成功算作失陷。
         attacker_sources = assessment.brute_sources
         for log in logs:
-            src = log.get("src_ip")
-            if src not in attacker_sources or not _is_login_success(log):
+            if log.get("src_ip") not in attacker_sources or log.get("action_or_method") != "login_success":
                 continue
-            matching_failures = [
-                row for row in matched
-                if row.get("src_ip") == src
-                and ((row.get("user") and log.get("user") == row["user"])
-                     or (row.get("session_id") and row.get("session_id") == log.get("session_id")
-                         and not (row.get("user") and log.get("user"))))
-                and not (log.get("dest_ip") and row.get("dest_ip") and log["dest_ip"] != row["dest_ip"])
-            ]
-            times = [stamp for row in matching_failures if (stamp := parse_ts(row.get("timestamp")))]
-            if not times or not _is_login_success(log, {int(stamp.timestamp()) for stamp in times}):
-                continue
-            stamp = parse_ts(log.get("timestamp"))
-            if stamp and any(0 <= (stamp - t).total_seconds() <= _LOGIN_SUCCESS_LOOKAHEAD for t in times):
+            if any(_login_after(row, log) for row in matched):
                 assessment.success_logs.append(log)
         assessment.compromise = bool(assessment.success_logs)
         return assessment
@@ -551,18 +521,9 @@ def _assess_auth_asset(logs: list[dict[str, Any]]) -> AuthAssessment:
             (parse_ts(row.get("timestamp")) for row in assessment.failure_logs if parse_ts(row.get("timestamp"))),
             default=None,
         )
-        failure_seconds = {
-            int(stamp.timestamp())
-            for stamp in (parse_ts(row.get("timestamp")) for row in assessment.failure_logs)
-            if stamp is not None
-        }
+        latest = [r for r in assessment.failure_logs if parse_ts(r.get("timestamp")) == last_failure]
         for log in logs:
-            if not _is_login_success(log, failure_seconds):
-                continue
-            if str(log.get("src_ip") or "") != src or str(log.get("user") or "") not in {"", user}:
-                continue
-            stamp = parse_ts(log.get("timestamp"))
-            if last_failure and stamp and 0 <= (stamp - last_failure).total_seconds() <= _LOGIN_SUCCESS_LOOKAHEAD:
+            if any(_login_after(row, log) for row in latest):
                 assessment.success_logs.append(log)
         if assessment.success_logs:
             assessment.benign_retry = True

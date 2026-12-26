@@ -830,27 +830,35 @@ class InvestigationSession:
         successes = [log for log in auth.success_logs if log.get("log_id")]
         if not successes:
             return {"established": False}
-        subject_src = str(successes[0].get("src_ip") or "")
-        subject_user = str(successes[0].get("user") or "")
-        last_success = max(
-            (behavior_rules.parse_ts(log.get("timestamp")) for log in successes
-             if behavior_rules.parse_ts(log.get("timestamp"))),
-            default=None,
-        )
+        login = max(successes, key=self._event_time)
+        subject_src = str(login.get("src_ip") or "")
+        subject_user = str(login.get("user") or "")
+        if not subject_user or not login.get("asset_id") or login["asset_id"] == "unknown":
+            return {"established": False}
+        last_success = self._event_time(login)
+        # 登录页响应可以辅助定位会话。成功依据来自认证服务，正常业务须在它之后另有记录。
+        requests = []
         activity: list[dict[str, Any]] = []
         for log in self.logs:
-            if str(log.get("src_ip") or "") != subject_src:
+            if (log.get("log_source") != "nginx_access" or not log.get("log_id")
+                    or any(log.get(k) != login.get(k) for k in ("src_ip", "asset_id", "user"))
+                    or not 200 <= int(log.get("status_code") or 0) < 300):
                 continue
-            if str(log.get("log_id")) in {str(item.get("log_id")) for item in auth.failure_logs + successes}:
+            if any(login.get(k) and login[k] != log.get(k) for k in ("session_id", "dest_ip")):
                 continue
-            stamp = behavior_rules.parse_ts(log.get("timestamp"))
-            if last_success is None or stamp is None or (stamp - last_success).total_seconds() < 0:
-                continue
-            if 200 <= int(log.get("status_code") or 0) < 300:
+            seconds = (self._event_time(log) - last_success).total_seconds()
+            path = (log.get("uri_or_target") or "").partition("?")[0].lower()
+            if any(marker in path for marker in ("login", "signin", "logout", "signout")):
+                if seconds == 0 and log.get("action_or_method") == "POST":
+                    requests.append(log)
+            elif 0 < seconds <= 900 and log.get("action_or_method") == "GET" and path:
                 activity.append(log)
+        login_sessions = {r["session_id"] for r in requests if r.get("session_id")}
+        if login_sessions:
+            activity = [r for r in activity if len(login_sessions) == 1 and r.get("session_id") in login_sessions]
         if not activity:
             return {"established": False}
-        anchors = [log for log in auth.failure_logs + successes if log.get("log_id")]
+        anchors = [log for log in auth.failure_logs + successes + requests if log.get("log_id")]
         return {
             "established": True,
             "subject_src": subject_src,

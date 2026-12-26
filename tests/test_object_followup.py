@@ -150,3 +150,24 @@ def test_explicit_primary_key_and_query_id_match():
     rows[-1] = request(8, "/api/order?order_id=916746", seconds=1260)
     batch, = detect_parameter_enumeration(rows)
     assert batch["followups"][0]["read_id"] == rows[2]["log_id"]
+
+
+def test_object_queue_preserves_the_whole_batch_and_original_wait(tmp_path):
+    rows = sequence()
+    stream_watch.queue.initialize(tmp_path)
+    for end in range(5, len(rows) + 1):
+        seed, _, lead = investigation_order.rank(stream_watch.cases(rows[:end]), {})[0]
+        series = investigation_order.pending_series(seed, rows[:end], lead)
+        assert series == "object_access"
+        stream_watch.queue.register(
+            tmp_path, {"case_id": seed["case_id"], "source": seed["src_ip"], "diagnosis": "unknown"}, rows[:end],
+            job={"input": seed, "lead": lead, "phase": "ready", "attempts": 0, "pending_series": series},
+        )
+        current, = stream_watch.queue.active(tmp_path)
+        if end == 5:
+            first = current
+    state = json.loads(current["result"])
+    assert state["queued_since"] == pytest.approx(first["started"], rel=0, abs=0.0001)
+    assert state["lead"] == "object_followup" and len(state["input"]["evidence_log_ids"]) == 9
+    changed = {**rows[-1], "session_id": "different"}
+    assert investigation_order.pending_series(seed, [*rows[:-1], changed], lead) is None

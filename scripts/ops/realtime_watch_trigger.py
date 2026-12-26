@@ -273,6 +273,11 @@ def _run_clickhouse_ingest(records: list[dict[str, Any]], project_root: Path) ->
 def run_detection(records: list[dict[str, Any]], project_root: Path, *, history=None) -> list[dict[str, Any]]:
     if not records:
         return []
+    # 实时巡检显式传入独立历史（可以为空）。检测整个窗口，避免离线命令的默认条数截掉最新日志。
+    if history is not None and project_root.resolve() == ROOT:
+        from scripts.ops.stream_detection import detector
+
+        return detector.run(records, history)
     script = project_root / "scripts" / "detect_clues.py"
     with tempfile.TemporaryDirectory(prefix="lab_target_detect_") as temp_dir:
         current_dir = Path(temp_dir) / "current"
@@ -295,6 +300,8 @@ def run_detection(records: list[dict[str, Any]], project_root: Path, *, history=
                 str(script),
                 "--from-files",
                 str(current_dir),
+                "--limit",
+                "0",
                 *history_args,
                 "--output",
                 str(output),
