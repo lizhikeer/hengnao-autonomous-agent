@@ -169,12 +169,27 @@ def test_guard_recovery_preserves_uncertain_submission(sample, tmp_path, monkeyp
     assert actual["disposition"] == {"status": "unknown"}
 
 
-def test_revocation_while_waiting_survives_late_result(sample, tmp_path, monkeypatch):
+@pytest.mark.parametrize("lost", [False, True])
+def test_revocation_while_waiting_survives_late_result(sample, tmp_path, monkeypatch, lost):
     seed, rows = sample
     case = seed["case_id"]
     enqueue(tmp_path, seed, rows)
     calls = wire(monkeypatch, rows)
     waiting, release = threading.Event(), threading.Event()
+    if lost:
+        original = response.call_api
+
+        def dropped(tool, body, **opts):
+            reply = original(tool, body, **opts)
+            if tool == "request_response":
+                return {}
+            if tool == "response_receipt" and body.get("request_ref"):
+                assert body["request_ref"] == calls[0]["request_ref"]
+                return {**reply, "case_id": body["case_id"], "request_ref": body["request_ref"],
+                        "asset_id": seed["asset_id"], "status": "executed"}
+            return reply
+
+        monkeypatch.setattr(response, "call_api", dropped)
 
     def delayed(*_):
         waiting.set()
@@ -188,6 +203,11 @@ def test_revocation_while_waiting_survives_late_result(sample, tmp_path, monkeyp
         try:
             assert waiting.wait(3)
             stream.reconcile(tmp_path)
+            if lost:
+                confirmed, = queue.active(tmp_path)
+                assert json.loads(confirmed["result"])["early"]["recovered"]
+                assert confirmed["action_id"] == "ACT-1"
+                stream.reconcile(tmp_path)
             progress = json.loads(queue.active(tmp_path)[0]["result"])
             assert progress["phase"] == "running" and progress["early"]["status"] == "revoked"
             assert not (tmp_path / case / "result.json").exists()

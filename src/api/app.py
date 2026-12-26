@@ -351,6 +351,7 @@ def _request_response_enforced(req: RequestResponseRequest, *, authenticated=Fal
         case_id=req.case_id,
         authenticated=authenticated,
         provisional=req.provisional,
+        request_ref=req.request_ref,
     )
     state = result.get("status")
     payload = {

@@ -15,6 +15,19 @@ def database(audit: Path) -> Path:
     return audit.with_name(audit.name + ".sqlite3")
 
 
+def submission(db, request_ref):
+    """原始提交只对应一张审批单或一条自动执行记录。审批后仍按原审批单找到执行单。"""
+    records = db.execute(
+        """SELECT payload FROM approvals WHERE json_extract(payload,'$.request_ref')=?
+           UNION ALL
+           SELECT payload FROM action_events WHERE event='executed' AND json_extract(payload,'$.request_ref')=?
+           LIMIT 2""", (request_ref, request_ref),
+    ).fetchall()
+    if len(records) > 1:
+        raise RuntimeError("处置请求编号对应多张单据，须人工核查")
+    return json.loads(records[0][0]) if records else None
+
+
 def save(db, order):
     fields = {k: v for k, v in order.items() if k != "deadline_at"}
     values = (
@@ -107,6 +120,10 @@ def transaction(audit: Path):
         db.execute("CREATE INDEX IF NOT EXISTS approvals_status ON approvals(status)")
         db.execute("""CREATE TABLE IF NOT EXISTS action_events(
             action_id TEXT, event TEXT, payload TEXT NOT NULL, PRIMARY KEY(action_id,event))""")
+        db.execute("""CREATE INDEX IF NOT EXISTS approval_reference ON approvals(json_extract(payload,'$.request_ref'))
+                      WHERE json_extract(payload,'$.request_ref') IS NOT NULL""")
+        db.execute("""CREATE INDEX IF NOT EXISTS execution_reference ON action_events(json_extract(payload,'$.request_ref'))
+                      WHERE event='executed' AND json_extract(payload,'$.request_ref') IS NOT NULL""")
         db.execute("CREATE TABLE IF NOT EXISTS audit_cursor(id INTEGER PRIMARY KEY, pos INTEGER NOT NULL)")
         if mail_queue.enabled():
             mail_queue.initialize(db)

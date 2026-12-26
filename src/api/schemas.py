@@ -433,6 +433,9 @@ class RequestResponseRequest(BaseModel):
         examples=["EVAL-CHAIN-001"],
     )
     provisional: bool = Field(default=False, strict=True, description="仅用于本地查证后的先行限速，最长两分钟。")
+    request_ref: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{32}$", description="巡检端在提交前持久化的请求编号，仅用于防重和回执查询。",
+    )
     action: Literal[
         "block_ip", "block_ip_short_term", "rate_limit", "none", "isolate_account"
     ] = Field(

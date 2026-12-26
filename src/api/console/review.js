@@ -171,6 +171,8 @@ function description(r) {
     ["处置复核",r.dns_policy?"不执行地址处置，转人工核查。"+label(r.dns_policy.reason):""],
     ["本地核验",check(r.effect)],
     ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],
+    ["处置回执",r.receipt_conflict?"回执与原申请不符，需核对原单":r.receipt_recovered?"已按原请求找回":
+      r.receipt_lookup?"正在查回原单，未重复提交":""],
     ["同来源涉及资产数",r.related_asset_count],["本案目标地址",r.scope_destination],
     ["关联调查",Object.entries(r.related_cases || {}).sort((a,b)=>a[1].time.localeCompare(b[1].time))
       .map(([id,v])=>[date(v.time),v.asset,v.stage==="probe"?"此前端口探测":"后续认证失败",

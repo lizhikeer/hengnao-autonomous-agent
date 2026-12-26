@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import secrets
@@ -17,7 +18,7 @@ from scripts.ops import verify_review as lab
 from src.operations import case_feedback
 
 
-def run(root):
+def run(root, *, lose_reply=False):
     token = secrets.token_hex(24)
     reviewer = secrets.token_hex(24)
     directory = root / "stream"
@@ -53,13 +54,46 @@ def run(root):
             if len(rows) != 5 or misses != [404] * 5:
                 raise RuntimeError("访问日志采集不完整")
             (logs / "events.json").write_text(json.dumps(rows), encoding="utf-8")
-            with lab.service():
-                return verify(directory, rows, reviewer)
+            with lab.service() as first:
+                if not lose_reply:
+                    investigate(directory, rows, reviewer, polls=2)
+                    return verify(directory, rows, reviewer)
+                sent = []
+                call = stream_response.call_api
+
+                def drop_receipt(tool, body, **options):
+                    reply = call(tool, body, **options)
+                    if tool == "request_response":
+                        sent.append(reply.get("action_id"))
+                        return {}
+                    return reply
+
+                with patch.object(stream_response, "call_api", drop_receipt):
+                    investigate(directory, rows, reviewer, polls=1)
+                before, = lab.api("/review/state", reviewer)["stream"]
+                if not before["receipt_lookup"] or len(sent) != 1 or not sent[0]:
+                    raise RuntimeError("未能复现执行完成后丢失回执")
+            # API 重启清空内存登记，巡检端只能用磁盘上的请求编号查回，不允许再次申请。
+            with lab.service() as second:
+                def read_only(tool, body, **options):
+                    if tool == "request_response":
+                        raise RuntimeError("重启后重复申请处置")
+                    return call(tool, body, **options)
+
+                with patch.object(stream_response, "call_api", read_only):
+                    stream_watch.recover(directory)
+                    investigate(directory, rows, reviewer, polls=1)
+                    after, = lab.api("/review/state", reviewer)["stream"]
+                    if first == second or after["action_id"] != sent[0] or not after["receipt_recovered"]:
+                        raise RuntimeError("重启后未查到原处置单")
+                    report = verify(directory, rows, reviewer)
+                    return {**report, "lost_reply": True, "api_restarted": True, "submissions": len(sent),
+                            "original_action_matched": True}
         finally:
             target.shutdown()
 
 
-def verify(directory, rows, reviewer):
+def investigate(directory, rows, reviewer, *, polls):
     def fixture(seed, config):
         evidence = lab.api("/tools/query_logs", reviewer, {
             k: seed[k] for k in ("case_id", "src_ip", "time_start", "time_end")
@@ -72,8 +106,11 @@ def verify(directory, rows, reviewer):
         }}
 
     with patch.object(stream_watch.watch, "post_to_hengnao", fixture):
-        for _ in range(2):
+        for _ in range(polls):
             stream_watch.poll(lambda _: "\n".join(map(json.dumps, rows)), {}, directory)
+
+
+def verify(directory, rows, reviewer):
     entry, = lab.api("/review/state", reviewer)["stream"]
     case = entry["case_id"]
     if not entry["candidate"] or entry["disposition"] != "executed":
@@ -137,7 +174,10 @@ def verify(directory, rows, reviewer):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lose-reply", action="store_true", help="丢弃已执行回执并重启隔离 API")
+    args = parser.parse_args()
     work = stream_watch.ROOT / "work"
     work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work) as directory:
-        print(json.dumps(run(Path(directory))))
+        print(json.dumps(run(Path(directory), lose_reply=args.lose_reply)))

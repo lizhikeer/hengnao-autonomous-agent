@@ -152,6 +152,9 @@ def investigations(*, stream=False):
             audit_violation_ids=result.get("audit_violation_ids") if stream else None,
             audit_exercise=result.get("audit_exercise") if stream else None,
             disposition=disposition.get("status"),
+            receipt_recovered=disposition.get("recovered") is True,
+            receipt_lookup=disposition.get("status") == "unknown" and bool(disposition.get("request_ref")),
+            receipt_conflict=disposition.get("lookup_conflict") is True,
             local_action_case=disposition.get("local_case_id"),
             early_agreement=result.get("early_agreement") if result.get("registry_verified") else None,
             supplemental_ids=result.get("supplemental_ids", []),
@@ -302,6 +305,7 @@ class ReceiptQuery(BaseModel):
     case_id: str = Field(pattern=r"^INV-STREAM-[0-9a-f]{18}$")
     action_id: str | None = Field(default=None, max_length=128)
     approval_id: str | None = Field(default=None, max_length=128)
+    request_ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
 @router.post("/tools/response_receipt", tags=["处置工作台"])
@@ -311,26 +315,44 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
         raise HTTPException(503, "未开启授权处置")
     if response_http.verify_enforced_submit(auth.credentials if auth else ""):
         raise HTTPException(401, "缺少有效的处置提交凭据")
-    if not req.action_id and not req.approval_id:
-        raise HTTPException(422, "须指定处置单或审批单")
-    action_id = req.action_id
-    if req.approval_id:
-        order = executor.get_pending(req.approval_id)
+    action_id, approval_id = req.action_id, req.approval_id
+    recovered = {}
+    if req.request_ref:
+        if action_id or approval_id:
+            raise HTTPException(422, "请求编号与单据编号须分开查询")
+        # 回程丢包后仍须同时持有提交凭据、调查编号和原请求编号。禁止按目标地址猜测单据。
+        with approval_ledger.transaction(executor.enforcement_log_path()) as db:
+            original = approval_ledger.submission(db, req.request_ref)
+        if not original or original.get("case_id") != req.case_id:
+            raise HTTPException(404, "未找到本案处置请求")
+        recovered = {"case_id": req.case_id, "request_ref": req.request_ref}
+        approval_id = original.get("approval_id")
+        if approval_id:
+            recovered["approval_id"] = approval_id
+        else:
+            action_id = original.get("action_id")
+    if not action_id and not approval_id:
+        raise HTTPException(422, "须指定处置单、审批单或原请求编号")
+    if approval_id:
+        order = executor.get_pending(approval_id)
         if not order or order["case_id"] != req.case_id:
             raise HTTPException(404, "未找到本案审批单")
         if action_id and order.get("action_id") != action_id:
             raise HTTPException(409, "处置单与审批单不一致")
         if order["status"] != executor.APPROVED:
-            return {"status": "rejected" if order["status"] == executor.REJECTED else "approval_required"}
+            if recovered:
+                recovered.update({key: order[key] for key in ("asset_id", "target", "action")})
+            return {**recovered, "status": "rejected" if order["status"] == executor.REJECTED else "approval_required"}
         action_id = order["action_id"]
     action = next((a for a in executor.list_actions() if a["action_id"] == action_id and a.get("case_id") == req.case_id), None)
-    if not action:
+    if not action or (approval_id and action.get("approval_id") != approval_id):
         raise HTTPException(404, "未找到本案处置单")
     from scripts.ops.lab_target_post_check import run_target_post_check
 
     target_asset = os.getenv("LAB_TARGET_ASSET_ID", "web-prod-01")
     if action.get("asset_id") and action["asset_id"] != target_asset:
         return {
+            **recovered,
             "status": "revoked" if action["lifecycle"] == executor.REVOKED else "executed",
             "action_id": action_id, "action": action["action"], "target": action["target"],
             "asset_id": action["asset_id"], "executed_at": action["executed_at"],
@@ -339,6 +361,7 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
     check = run_target_post_check(action_id, asset_id=target_asset)
     observed = bool(check["blocked_retries"] and check["business_impact"].get("normal_successes"))
     return {
+        **recovered,
         "status": "revoked" if action["lifecycle"] == executor.REVOKED else "executed",
         "action_id": action_id, "action": action["action"], "target": action["target"],
         "asset_id": action.get("asset_id"),

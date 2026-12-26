@@ -140,6 +140,71 @@ def test_response_gates_and_repeat_suppression(fixture, monkeypatch):
     assert os.environ["SECLOG_RESPONSE_SUBMIT_TOKEN"] not in (root / "disposition.json").read_text()
 
 
+@pytest.mark.parametrize("mode", ["executed", "revoked", "pending", "approved", "rejected"])
+def test_lost_receipt_recovers_only_original_submission(fixture, client, monkeypatch, tmp_path, mode):
+    from api.evidence_check import registry
+
+    root, seed, rows, verdict, reviewer = fixture
+    case = seed["case_id"]
+    approval = mode in {"pending", "approved", "rejected"}
+    if approval:
+        verdict.update(recommended_action="block_ip_short_term", requires_human_approval=True)
+    registry.register(seed["evidence_log_ids"], case_id=case, query_params={"data_source": "clickhouse"},
+                      facts={r["log_id"]: (r["asset_id"], (r["src_ip"], r["dest_ip"]), None) for r in rows})
+    sent = []
+    headers = {"Authorization": "Bearer " + os.environ["SECLOG_RESPONSE_SUBMIT_TOKEN"]}
+    monkeypatch.setenv("LAB_TARGET_ACCESS_LOG", str(tmp_path / "visits.log"))
+
+    def lose_first_reply(tool, body, *, token=None):
+        reply = client.post("/tools/" + tool, json=body, headers=headers if token else {})
+        assert reply.status_code == 200
+        if tool == "request_response":
+            saved = json.loads((root / case / "disposition.json").read_text(encoding="utf-8"))
+            assert saved["status"] == "unknown" and saved["request_ref"] == body["request_ref"]
+            sent.append((body, reply.json()))
+            return {}
+        return reply.json()
+
+    monkeypatch.setattr(response, "call_api", lose_first_reply)
+    stream.poll(lambda _: "\n".join(map(json.dumps, rows)), {}, root)
+    (body, issued), = sent
+    assert issued["status"] == ("approval_required" if approval else "executed")
+    before, = client.get("/review/state", headers=reviewer).json()["stream"]
+    assert before["receipt_lookup"] and before["disposition"] == "unknown" and not before["receipt_recovered"]
+    assert client.post("/tools/request_response", json=body, headers=headers).json()["status"] == "blocked_by_policy"
+    url = "/tools/response_receipt"
+    query = {"case_id": case, "request_ref": body["request_ref"]}
+    assert client.post(url, json=query).status_code == 401
+    assert client.post(url, headers=reviewer, json=query).status_code == 401
+    for changes, expected in [
+        ({"request_ref": "0" * 32}, 404), ({"case_id": "INV-STREAM-" + "e" * 18}, 404),
+        ({"action_id": "ACT-another"}, 422), ({"approval_id": "APR-another"}, 422),
+        ({"request_ref": "short"}, 422), ({"request_ref": None}, 422),
+    ]:
+        assert client.post(url, headers=headers, json=query | changes).status_code == expected
+    if mode in {"approved", "rejected"}:
+        approval_id = issued["approval_id"]
+        payload = {"approval_id": approval_id, "case_id": case, "reason": "仅用于本地测试",
+                   "decision": "approve" if mode == "approved" else "reject",
+                   "expected_effect": "核对目标的访问状态", "rollback_plan": "完成后立即解除"}
+        assert client.post("/tools/approve_response", headers=reviewer, json=payload).status_code == 200
+    if mode == "revoked":
+        response_executor.revoke_action(issued["action_id"], case_id=case, reviewer="test", reason="核实解除")
+    stream.recover(root)
+    stream.reconcile(root)
+    after, = client.get("/review/state", headers=reviewer).json()["stream"]
+    assert after["receipt_recovered"] and not after["receipt_lookup"]
+    assert after["disposition"] == {"approved": "executed", "pending": "approval_required"}.get(mode, mode)
+    assert len(sent) == 1
+    if approval:
+        assert after["approval_id"] == issued["approval_id"] and len(response_executor.approval_history()) == 1
+    if mode in {"executed", "approved", "revoked"}:
+        action, = response_executor.list_actions()
+        assert after["action_id"] == action["action_id"]
+    else:
+        assert not after["action_id"] and not response_executor.list_actions()
+
+
 def test_registry_is_mandatory(fixture, monkeypatch):
     root, seed, rows, _, _ = fixture
     queue.initialize(root)

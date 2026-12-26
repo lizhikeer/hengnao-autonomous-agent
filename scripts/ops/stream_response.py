@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException
 from ipaddress import ip_address, ip_network
+from uuid import uuid4
 
 from scripts.ops.patrol_hengnao import write
 from src.ai_engine.behavior_rules import assess_authentication
@@ -49,7 +51,7 @@ def call_api(tool, body, *, token=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    connection = HTTPConnection(SERVICE, timeout=12)
+    connection = HTTPConnection(SERVICE, timeout=2 if tool == "response_receipt" and body.get("request_ref") else 12)
     try:
         connection.request("POST", "/tools/" + tool, body=json.dumps(body).encode(), headers=headers)
         response = connection.getresponse()
@@ -150,25 +152,30 @@ def submit(folder, seed, verdict, rows, *, provisional=False):
     token = os.getenv("SECLOG_RESPONSE_SUBMIT_TOKEN", "")
     if not token:
         return {"status": "unconfigured"}
-    # 在网络请求前持久标记。若进程在收到回执前退出，转人工核对，不盲目重发动作。
+    # 先落盘再发送。即使进程未收到单据编号，也只能按这次请求查回，不能重发处置。
     path = folder / "disposition.json"
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
+    body["request_ref"] = uuid4().hex
+    marker = {"status": "unknown", "action": body["action"], "request_ref": body["request_ref"]}
+    if provisional:
+        marker["local_case_id"] = seed["case_id"]
     try:
         with path.open("x", encoding="utf-8") as handle:
-            json.dump({"status": "unknown", **({"local_case_id": seed["case_id"]} if provisional else {})}, handle)
+            json.dump(marker, handle)
             handle.flush()
             os.fsync(handle.fileno())
     except FileExistsError:
         return {"status": "unknown"}
     response = call_api("request_response", body, token=token)
-    receipt = {"status": "unknown"}
     if response.get("status") == "executed" and response.get("executed") is True and response.get("action_id"):
         receipt = {k: response.get(k) for k in ("status", "action_id", "expires_at")}
     elif response.get("status") == "approval_required" and response.get("approval_id"):
         receipt = {"status": "approval_required", "approval_id": response["approval_id"]}
     elif response.get("status") in {"blocked_by_policy", "rejected"}:
         receipt = {"status": response["status"]}
+    else:
+        return marker
     receipt["action"] = body["action"]
     if provisional:
         receipt["local_case_id"] = seed["case_id"]
@@ -176,11 +183,26 @@ def submit(folder, seed, verdict, rows, *, provisional=False):
     return receipt
 
 
+def _matches_submission(current, case, seed, latest):
+    """查回的单据须与原请求逐项一致。先行限速使用独立调查编号，只能对应限速执行单。"""
+    if (latest.get("request_ref") != current["request_ref"] or latest.get("case_id") != case
+            or latest.get("action") != current["action"] or latest.get("target") != seed["src_ip"]
+            or latest.get("asset_id") != seed["asset_id"]):
+        return False
+    if latest.get("status") in {"approval_required", "rejected"}:
+        return bool(not current.get("local_case_id") and latest.get("approval_id") and not latest.get("action_id"))
+    return latest.get("status") in {"executed", "revoked"} and bool(latest.get("action_id"))
+
+
 def refresh(record):
     """用后台回执更新审批、执行与解除状态；缺失回执时不推定处置已生效。"""
     current = record.get("disposition") or {}
+    unknown = current.get("status") == "unknown"
     revoked = current.get("status") == "revoked"
-    if revoked:
+    if unknown:
+        if not current.get("request_ref") or not current.get("action") or current.get("lookup_after", 0) > time.time():
+            return False
+    elif revoked:
         recovery = (record.get("post_check") or {}).get("recovery") or {}
         if recovery.get("state") not in {None, "waiting"}:
             return False
@@ -191,7 +213,23 @@ def refresh(record):
         return False
     body = {"case_id": current.get("local_case_id") or record["case_id"], "action_id": current.get("action_id"),
             "approval_id": current.get("approval_id")}
+    if unknown:
+        body["request_ref"] = current["request_ref"]
     latest = call_api("response_receipt", body, token=token)
+    if unknown:
+        if not _matches_submission(current, body["case_id"], record["input"], latest):
+            # 只读查单退避至五分钟，避免单条异常记录始终占用下轮查单名额。
+            attempts = current.get("lookup_attempts", 0) + 1
+            delay = min(300, 10 * 2 ** min(attempts - 1, 5))
+            current.update(lookup_attempts=attempts, lookup_after=time.time() + delay)
+            if latest:
+                current["lookup_conflict"] = True
+            return True
+        current = {k: v for k, v in current.items() if not k.startswith("lookup_")}
+        current["recovered"] = True
+        if latest.get("status") in {"approval_required", "rejected"}:
+            record.update(disposition={**current, **latest}, approval_id=latest["approval_id"])
+            return True
     if latest.get("asset_id") and latest["asset_id"] != record["input"]["asset_id"]:
         return False
     if latest.get("status") == "rejected" and current["status"] == "approval_required":
@@ -207,5 +245,7 @@ def refresh(record):
     updated = {**current, **latest}
     if updated == current:
         return False
+    if updated.get("approval_id"):
+        record["approval_id"] = updated["approval_id"]
     record.update(action=updated, disposition=updated, post_check=updated.get("post_check"))
     return True

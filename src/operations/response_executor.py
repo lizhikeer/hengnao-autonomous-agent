@@ -680,6 +680,7 @@ def evaluate_action(
     now: Optional[datetime] = None,
     authenticated: bool = False,
     provisional: bool = False,
+    request_ref: str | None = None,
 ) -> Dict[str, Any]:
     """处置决策入口：先过 ABAC 网关，再按风险/自动执行标记流转状态。
 
@@ -760,6 +761,11 @@ def evaluate_action(
             max_duration_minutes=duration,
         )
         with approval_ledger.transaction(enforcement_log_path()) as db:
+            if request_ref:
+                # 同一写事务内查重。先写 JSONL 后意外退出时，台账会从原执行记录恢复编号。
+                if approval_ledger.submission(db, request_ref):
+                    return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:duplicate_request"}
+                record["request_ref"] = request_ref
             if provisional:
                 # 多个窗口同时触发同源限速时，检查和写入共用审批台账的写事务。
                 if any(
@@ -801,6 +807,10 @@ def evaluate_action(
         "required_fields": _required_fields(canonical),
     }
     with approval_ledger.transaction(enforcement_log_path()) as db:
+        if request_ref:
+            if approval_ledger.submission(db, request_ref):
+                return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:duplicate_request"}
+            pending["request_ref"] = request_ref
         approval_ledger.save(db, pending)
     return {
         "status": PENDING_APPROVAL,

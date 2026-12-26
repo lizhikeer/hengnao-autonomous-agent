@@ -927,12 +927,15 @@ def recover(directory):
 def _finish(directory, case, record):
     # 先行处置可能已在排队或等待模型时解除。迟到的旧执行回执不能把处置重新标为生效。
     receipt = record.get("early") or record.get("disposition") or {}
-    if receipt.get("local_case_id") and receipt.get("status") == "executed":
+    if receipt.get("local_case_id") and receipt.get("status") in {"executed", "unknown"}:
         with queue.connect(directory) as db:
             snapshot = db.execute("SELECT result FROM investigations WHERE case_id=?", (case,)).fetchone()
         current = (json.loads(snapshot[0] or "{}").get("early") or {}) if snapshot else {}
-        if (current.get("status") == "revoked" and current.get("action_id") == receipt.get("action_id")
-                and current.get("local_case_id") == receipt["local_case_id"]):
+        released = (receipt.get("action_id") and current.get("action_id") == receipt["action_id"]
+                    and current.get("status") == "revoked")
+        recovered = (receipt.get("status") == "unknown" and receipt.get("request_ref")
+                     and current.get("request_ref") == receipt["request_ref"] and current.get("recovered"))
+        if (released or recovered) and current.get("local_case_id") == receipt["local_case_id"]:
             if record.get("phase") == "cooldown":
                 record["early"] = current
             else:
@@ -1204,16 +1207,33 @@ def reconcile(directory):
                IN ('approval_required','executed') OR (json_extract(result,'$.disposition.status')='revoked'
                AND coalesce(json_extract(result,'$.post_check.recovery.state'),'waiting')='waiting')"""
         ).fetchall()
+        # 每轮最多额外查回一张未知单据。正常审批及执行后的回读不受丢包积压影响。
+        missing = db.execute(
+            """SELECT case_id,result,state FROM investigations
+               WHERE json_extract(result,'$.early.status')='unknown' AND state='investigating'
+                 AND json_extract(result,'$.early.request_ref') IS NOT NULL
+                 AND coalesce(json_extract(result,'$.early.lookup_after'),0)<=?
+               OR state!='investigating' AND json_extract(result,'$.disposition.status')='unknown'
+                 AND json_extract(result,'$.disposition.request_ref') IS NOT NULL
+                 AND coalesce(json_extract(result,'$.disposition.lookup_after'),0)<=?
+               ORDER BY updated LIMIT 1""", (time.time(), time.time()),
+        ).fetchone()
+        if missing:
+            (pending if missing["state"] == "investigating" else cases).append(missing)
     for item in pending:
         state = json.loads(item["result"])
-        check = {"case_id": item["case_id"], "input": state["input"], "disposition": state["early"]}
-        if stream_response.refresh(check) and check["disposition"].get("status") == "revoked":
-            # 只更新当前任务的先行回执，保留恒脑进度和独立证据。尚无最终调查文件。
+        check = {"case_id": item["case_id"], "input": state["input"], "disposition": dict(state["early"])}
+        was_unknown = state["early"].get("status") == "unknown"
+        if stream_response.refresh(check) and (was_unknown or check["disposition"].get("status") == "revoked"):
+            # 只更新同一份先行回执，保留恒脑进度和独立证据。尚无最终调查文件。
+            updated = check["disposition"]
             with queue.connect(directory) as db:
                 db.execute(
-                    """UPDATE investigations SET result=json_set(result,'$.early',json(?)),updated=?
-                       WHERE case_id=? AND state='investigating' AND result=?""",
-                    (json.dumps(check["disposition"]), time.time(), item["case_id"], item["result"]),
+                    """UPDATE investigations SET result=json_set(result,'$.early',json(?)),updated=?,
+                       action_id=coalesce(?,action_id)
+                       WHERE case_id=? AND state='investigating' AND json_extract(result,'$.early')=json(?)""",
+                    (json.dumps(updated), time.time(), updated.get("action_id"), item["case_id"],
+                     json.dumps(state["early"], ensure_ascii=False)),
                 )
     for item in cases:
         case = item["case_id"]
