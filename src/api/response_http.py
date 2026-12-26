@@ -197,6 +197,33 @@ def _provisional_allowed(req, asset, records, target_ip):
     return len(paths) >= 5
 
 
+def dns_restriction(records, asset_id, target, ids):
+    """同一调查中解析器不得作为处置对象。客户端若有独立的非 DNS 证据，按原策略继续核查。"""
+    def address(value):
+        try:
+            ip = ip_address(value.strip())
+            return getattr(ip, "ipv4_mapped", None) or ip
+        except (ValueError, AttributeError):
+            return None
+
+    actor = address(target)
+    selected = set(ids)
+    dns = False
+    direct = False
+    for record in records:
+        if record.asset_id != asset_id:
+            continue
+        if record.dns_peer and actor and address(record.dns_peer) == actor:
+            return "dns_peer_only"
+        if record.log_id not in selected:
+            continue
+        if record.dns_peer:
+            dns = True
+        elif actor and any(address(value) == actor for value in record.addresses):
+            direct = True
+    return "dns_source_only" if dns and not direct else None
+
+
 def bound_target(req: RequestResponseRequest):
     """核对请求与本次查回的事实，排除猜测的主机、脱敏网段、受保护资产自身及跨资产引用。"""
     records = {r.log_id: r for r in registry.snapshot(case_id=req.case_id)}
@@ -218,6 +245,8 @@ def bound_target(req: RequestResponseRequest):
         if address.is_unspecified or address.is_multicast or getattr(address, "scope_id", None):
             return None
         target_ip = str(address)
+        if dns_restriction(records.values(), asset["asset_id"], target_ip, req.evidence_log_ids):
+            return None
         if target_ip == asset.get("ip"):
             return None
         network = ip_network((address, 24 if address.version == 4 else 64), strict=False)

@@ -100,7 +100,7 @@ def free_seed(rows, *, prompt="baseline"):
     }
 
 
-def verify_references(case_id, result):
+def verification_receipt(case_id, result):
     """只核对工具调用已登记的证据，不补查日志。失败时保留原回执供排查。"""
     request = urllib.request.Request(
         "http://api:8000/tools/verify_results",
@@ -109,9 +109,10 @@ def verify_references(case_id, result):
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
-            return json.load(response).get("verified") is True
+            body = json.load(response)
+            return body if isinstance(body, dict) else {}
     except (OSError, ValueError, AttributeError):
-        return False
+        return {}
 
 
 def replay(trace, folder, config):
@@ -133,15 +134,19 @@ def investigate(seed, rows, config, path, *, stream=False):
     receipt = watch.post_to_hengnao(seed, config, stream=stream)
     result = receipt.get("result", {})
     ids = result.get("evidence_log_ids", [])
+    elapsed = round(time.monotonic() - started, 2)
+    verification = verification_receipt(seed["case_id"], result) if result else {}
     record = {
         "seed": seed,
         "checked_at": datetime.now(UTC).isoformat(),
-        "seconds": round(time.monotonic() - started, 2),
+        "seconds": elapsed,
         "receipt": receipt,
-        "verified_by_registry": bool(result) and verify_references(seed["case_id"], result),
+        "verified_by_registry": verification.get("verified") is True,
         "ids_in_trace": bool(ids) and len(set(ids)) == len(ids)
         and set(ids) <= {row["log_id"] for row in rows},
     }
+    if record["verified_by_registry"] and verification.get("dns_policy"):
+        record["dns_policy"] = verification["dns_policy"]
     write(path, record)
     print(path.stem, receipt["status"], record["ids_in_trace"], record["verified_by_registry"], flush=True)
     return record

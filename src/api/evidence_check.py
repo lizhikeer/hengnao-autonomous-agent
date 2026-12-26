@@ -42,6 +42,8 @@ class EvidenceRecord:
     # None 为普通查询，True 为本案初始来源，False 为已绑定资产的其他上下文记录。
     scope_anchor: bool | None = None
     failure_tag: str | None = None
+    # 仅从查询返回行标记 DNS 对端。保留原地址供查询溯源，但不能单凭解析流量对地址下发处置。
+    dns_peer: str | None = None
 
 
 @dataclass
@@ -66,6 +68,7 @@ class EvidenceRegistry:
         # 全局集合只用于区分“他案有记录”和“未登记”，接受证据始终以当前案件为准。
         self._registered_ids: set[str] = set()
         self._traces: dict[str, set[str]] = {}
+        self._action_reviews: dict[str, tuple[str, str, bool]] = {}
 
     # -- 写入 ---------------------------------------------------------------
 
@@ -81,6 +84,7 @@ class EvidenceRegistry:
         web_misses: dict[str, tuple[str, str]] | None = None,
         scope_anchors: set[str] | None = None,
         failure_tags: dict[str, str] | None = None,
+        dns_peers: dict[str, str] | None = None,
     ) -> int:
         """登记一次查询返回的证据编号，返回新登记条数。"""
         if not case_id or not case_id.strip() or case_id == UNSCOPED_BUCKET:
@@ -113,6 +117,7 @@ class EvidenceRegistry:
                     web_miss=(web_misses or {}).get(log_id),
                     scope_anchor=log_id in scope_anchors if scope_anchors is not None else None,
                     failure_tag=(failure_tags or {}).get(log_id),
+                    dns_peer=(dns_peers or {}).get(log_id),
                 )
                 self._registered_ids.add(log_id)
                 added += 1
@@ -178,6 +183,18 @@ class EvidenceRegistry:
         with self._lock:
             return self._traces.get(case_id.strip().casefold(), set()).copy()
 
+    def action_review(self, case_id, fingerprint, proposal=None):
+        """同案只保存一份处置修正前的枚举。二次核对整份结论的摘要，禁止把旧建议附给新结论。"""
+        with self._lock:
+            if case_id not in self._buckets:
+                return None
+            if proposal:
+                self._action_reviews[case_id] = (fingerprint, *proposal)
+            saved = self._action_reviews.get(case_id)
+            if saved and saved[0] == fingerprint:
+                return saved[1:]
+        return None
+
     # -- 维护 ---------------------------------------------------------------
 
     def clear(self) -> None:
@@ -186,6 +203,7 @@ class EvidenceRegistry:
             self._buckets.clear()
             self._registered_ids.clear()
             self._traces.clear()
+            self._action_reviews.clear()
 
     def stats(self) -> dict[str, int]:
         with self._lock:

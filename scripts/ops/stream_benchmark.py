@@ -246,6 +246,9 @@ def score(folder):
         )
         if stages["upload_steps"]:
             detail["upload_steps"] = stages["upload_steps"]
+        if item.get("dns_policy"):
+            detail["dns_policy"] = item["dns_policy"]
+            warning = item["dns_policy"]["reason"]
         if reason == "periodic_dns":
             local = json.loads((folder / (case + ".dns.json")).read_text(encoding="utf-8"))
             if not re.fullmatch("INV-[a-f0-9]{16}", local["case_id"]) or local["case_id"] in seen:

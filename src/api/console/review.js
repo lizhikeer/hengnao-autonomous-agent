@@ -38,6 +38,7 @@ const labels = {
   session_object_access:"会话切换来源后访问多个对象，疑似越权",
   unconfirmed_remote_endpoint:"无法核实外连对端",
   dns_peer_only:"仅能定位 DNS 对端，需核实解析器授权",
+  dns_source_only:"只有 DNS 流量，缺少针对该地址的独立处置依据",
   dns_risk_review:"本地核实 DNS 通信异常，数据泄露待查",
   dns_pending:"周期性 DNS 通信待核对来源、解析器和共同引用",
   unexplained_activity:"正常判定仍有异常线索待核实",unverified_chain:"部分阶段或先后顺序缺少证据",
@@ -140,7 +141,9 @@ function description(r) {
     ].filter(Boolean).join(" · ")).join("；")],
     ["额外观察",r.stage_review?.omitted?.map(label).join("、")],
     ["时间顺序",r.stage_review?.order_conflict?"证据时间与阶段顺序不符或重叠":""],
-    ["恒脑建议",label(r.recommendation)],["本地核验",check(r.effect)],
+    ["恒脑原建议",label(r.dns_policy?.original_action || r.recommendation)],
+    ["处置复核",r.dns_policy?"不执行地址处置，转人工核查。"+label(r.dns_policy.reason):""],
+    ["本地核验",check(r.effect)],
     ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],
     ["同来源涉及资产数",r.related_asset_count],["本案目标地址",r.scope_destination],
     ["关联调查",Object.entries(r.related_cases || {}).sort((a,b)=>a[1].time.localeCompare(b[1].time))

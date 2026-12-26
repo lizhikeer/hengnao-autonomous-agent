@@ -691,6 +691,11 @@ def query_logs(req: QueryLogsRequest):
         case_id=req.case_id,
         scope_anchors=anchors,
         failure_tags=failure_tags,
+        dns_peers={
+            row.log_id: row.dest_ip for row in validated_items
+            if row.dest_ip and (row.log_source == "zeek_dns"
+                                or (row.log_source == "zeek_conn" and row.dest_port == 53))
+        },
         captures={
             row.log_id: row.capture_id for row in validated_items
             if row.capture_id and row.log_source in {"zeek_conn", "zeek_http", "zeek_dns"}
@@ -1026,6 +1031,16 @@ def request_response(req: RequestResponseRequest, *, _auth_verified: bool = Fals
             mock=True,
         )
 
+    if req.target_ip:
+        # 旧版登记允许省略资产。按实际引用归属逐个核查，避免由调用方选错资产而漏掉解析器。
+        records = registry.snapshot(case_id=req.case_id)
+        cited = set(req.evidence_log_ids)
+        assets = {row.asset_id for row in records if row.log_id in cited}
+        if any(response_http.dns_restriction(records, asset, req.target_ip, cited) for asset in assets):
+            return RequestResponseResponse(status="blocked_by_policy", policy_reason="dns_review_only",
+                                           detail="DNS 角色不支持此地址处置，需核实真实通信方。",
+                                           executed=False, mock=True)
+
     # --- 程序校验二：高危动作必须有程序化审批回执 ---
     # 本周权限网关未接入，恒脑【交互节点】的审批结果也没有回传通道，
     # 因此任何处置动作都只能登记为待审批。注意：模型自称"已审批"不进入此分支。
@@ -1321,6 +1336,27 @@ def settle_expired() -> SweepExpiredResponse:
 # ---------------------------------------------------------------------------
 
 
+def _review_dns_action(reply, verdict, records):
+    """将解析器误封建议降为只读复核。保留原诊断、证据和原建议，恒脑仍接收约定的 11 个字段。"""
+    reason = response_http.dns_restriction(
+        records, verdict.victim_asset, verdict.attacker_ip, verdict.evidence_log_ids,
+    )
+    if not reason:
+        return
+    proposal = None
+    if verdict.recommended_action != "none":
+        proposal = (verdict.recommended_action, verdict.requires_human_approval)
+        reply["triage"] = {**reply["triage"], "recommended_action": "none", "requires_human_approval": True}
+    # 恒脑工作流会把校验后的结论发回巡检器。仅在同案、同结论时回读修正前建议，避免二次核验丢失原判。
+    fingerprint = hashlib.sha256(json.dumps(reply["triage"], sort_keys=True).encode()).hexdigest()
+    saved = registry.action_review(verdict.case_id, fingerprint, proposal)
+    if saved:
+        reply["dns_policy"] = {"reason": reason, "original_action": saved[0],
+                               "original_requires_approval": saved[1], "effective_action": "none"}
+        if proposal:
+            _audit("verify_results:dns_review", {"case_id": verdict.case_id, **reply["dns_policy"]})
+
+
 @app.post("/tools/verify_results", tags=["调查校验"])
 @_timed_tool
 def verify_results(req: VerifyResultsRequest):
@@ -1346,6 +1382,8 @@ def verify_results(req: VerifyResultsRequest):
         result.ok = False
         result.problems.append(str(exc))
     reply = {"verified": result.ok, "verify_msg": result.summary(), "triage": result.data}
+    if result.ok and verdict.evidence_log_ids:
+        _review_dns_action(reply, verdict, records)
     if result.ok and verdict.attack_type in {"insufficient_evidence", "Brute_Force", "Brute_Force_After_Scan"}:
         from src import investigation_scope
 

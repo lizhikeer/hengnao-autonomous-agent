@@ -672,9 +672,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     check = verify_triage(result, evidence_log_ids=known, case_id=case)
     gap = _evidence_gap(seed, result, known, check.ok) if response.get("status") == "sent" else None
     in_scope = response.get("status") == "sent" and gap is None
-    verified = in_scope and stream_response.call_api(
+    verification = stream_response.call_api(
         "verify_results", {"case_id": case, "results": result}
-    ).get("verified") is True
+    ) if in_scope else {}
+    verified = verification.get("verified") is True
     record = {
         "input": seed, "case_id": case, "status": "needs_review", "checked_at": time.time(), "lead": lead,
         "link_signals": stream_evidence.link_signals(seed, triggers, stream_ingest.asset_registry()),
@@ -744,6 +745,11 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
         conflict, record["stage_review"] = stream_evidence.review(result, evidence, patrol=clear, triggers=triggers)
+        # 只信任本次服务端回读。即使工作流仍返回校正前动作，也不进入执行、审批或正向案例流程。
+        dns_policy = verification.get("dns_policy")
+        if dns_policy:
+            record["dns_policy"] = dns_policy
+            conflict = dns_policy["reason"]
         dns = stream_evidence.review_dns(seed, result, local, evidence)
         if dns:
             record["dns_review"] = dns
@@ -772,7 +778,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 record["diagnosis"] = link["finding"]
             if breaches:
                 record["diagnosis"] = "Path_Traversal_Privilege"
-            if dns and conflict in {"dns_peer_only", "dns_risk_review", "unconfirmed_remote_endpoint"}:
+            if dns and conflict in {"dns_peer_only", "dns_source_only", "dns_risk_review", "unconfirmed_remote_endpoint"}:
                 # 两次查询共同支持通信异常。保留模型原判，不把解析器当成封禁目标或确认已泄露。
                 record["diagnosis"] = "C2_Exfiltration"
             record["disposition"] = early or {"status": "manual_only"}
