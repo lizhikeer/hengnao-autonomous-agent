@@ -836,6 +836,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             write(folder / "hengnao.json", result)
             write(folder / "result.json", record)
             return record
+        # 在处置前算完可选的补充说明，处置模块始终收到已登记的原始回执。
+        supplement = None if exercise else stream_evidence.web_chain_supplement(
+            seed, result, record["stage_review"], direct,
+        )
         if early:
             # 恒脑结果只用于复核，不能重复申请、延长时限或把本地动作升级为封禁。
             disposition = early
@@ -850,6 +854,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         else:
             disposition = stream_response.submit(folder, seed, result, evidence)
         record.update(diagnosis=result["attack_type"], disposition=disposition)
+        if supplement:
+            record["stage_review"]["supplement"] = supplement
+            record["diagnosis"] = supplement["diagnosis"]
         if disposition["status"] == "executed":
             record["action"] = disposition
         if disposition["status"] == "approval_required":

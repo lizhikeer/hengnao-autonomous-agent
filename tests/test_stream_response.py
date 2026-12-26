@@ -51,6 +51,74 @@ def fixture(tmp_path, monkeypatch):
     return root, seed, records, verdict, {"Authorization": "Bearer " + reviewer}
 
 
+def test_login_supplement_is_reviewed_separately_from_the_model_receipt(fixture, client, tmp_path, monkeypatch):
+    root, seed, rows, verdict, reviewer = fixture
+    queue.initialize(root)
+    base = datetime.fromisoformat(rows[0]["timestamp"])
+    for offset, row in enumerate(rows):
+        row.update(timestamp=(base + timedelta(seconds=offset * 10)).isoformat(), status_code=401,
+                   action_or_method="POST", dest_port=443, uri_or_target="/signin", user="service-user")
+    marker = {"参数": ["SQL 语句结构"], "结构": ["SQL 语句结构"]}
+    rows.append({**rows[0], "log_id": "LOG-20261221-3005", "trace_id": "STREAM-" + "e" * 24,
+                 "timestamp": (base + timedelta(seconds=72)).isoformat(), "status_code": 200,
+                 "uri_or_target": "/catalog", "payload_summary": json.dumps({"web_v1": marker}, separators=(",", ":"))})
+    seed["evidence_log_ids"] = [rows[-1]["log_id"]]
+    verdict.update(attack_type="SQL_Injection", recommended_action="none",
+                   attack_chain_summary="请求中有异常查询结构，需核对数据库审计。", evidence_log_ids=[r["log_id"] for r in rows])
+    sent = []
+    monkeypatch.setattr(response, "call_api", lambda tool, *_: {"verified": tool == "verify_results"})
+
+    def observe_submission(folder, actual_seed, value, evidence):
+        sent.append(value["attack_type"])
+        return {"status": "no_action"}
+
+    monkeypatch.setattr(response, "submit", observe_submission)
+    record = stream._run(seed, rows, {}, root, None)
+    assert sent == ["SQL_Injection"] and record["diagnosis"] == "SQL_Injection_After_Brute_Force"
+    assert record["result"] == verdict and record["result"]["attack_type"] == "SQL_Injection"
+    case = seed["case_id"]
+    url = "/review/cases/" + case
+    snapshot = client.get(url, headers=reviewer).json()
+    assert snapshot["supplement"]["added"] == "Brute_Force" and snapshot["diagnosis"] == "SQL_Injection"
+    body = {
+        "snapshot": snapshot["snapshot"], "decision": "correct", "outcome": "confirmed_attack",
+        "category": "Brute_Force", "diagnosis": "incorrect", "response": "not_applicable", "evidence": "correct",
+        "title": "同一登录入口连续认证失败后出现异常查询",
+        "condition": "同一来源短时多次提交登录请求，随后同站查询参数带有异常结构。",
+        "conclusion": "先出现口令尝试，随后出现 SQL 注入请求，执行结果待查。",
+        "error_reason": "原判遗漏查询前的连续认证失败。",
+        "next_step": "核对登录账号、失败次数、后续查询参数和数据库操作审计。",
+    }
+    for change in ({}, {"stage_decision": "exclude"},
+                   {"stage_decision": "include", "diagnosis": "correct", "decision": "confirm", "error_reason": ""},
+                   {"stage_decision": "include", "evidence": "incorrect", "retained_evidence": seed["evidence_log_ids"]}):
+        assert client.post(url, headers=reviewer, json=body | change).status_code == 422
+    assert not case_feedback.statuses()
+    case_feedback.validate(snapshot, case_feedback.Feedback(**(body | {
+        "stage_decision": "exclude", "decision": "confirm", "diagnosis": "correct",
+        "category": "SQL_Injection", "error_reason": "",
+    })))
+    response_body = client.post(url, headers=reviewer, json=body | {"stage_decision": "include"})
+    assert response_body.json()["state"] == "queued"
+    kb = KnowledgeService(KnowledgeConfig(sqlite_path=str(tmp_path / "cards.db"),
+                                         qdrant_path=str(tmp_path / "index")), encoder=FakeEncoder())
+    try:
+        case_feedback.process_one(root, tmp_path, kb, stream=True)
+        receipt = case_feedback.statuses()[case]
+        assert receipt["state"] == "published"
+        card = kb.store.get("default", receipt["card_id"], 1)
+        assert card["card_type"] == "verified_error_revision"
+        assert card["attack_category"] == "Brute_Force" and card["related_attack_categories"] == ["SQL_Injection"]
+        for category in ("Brute_Force", "SQL_Injection"):
+            matches = kb.search(body["condition"], filters={"attack_category": category})
+            assert matches and matches[0]["card_id"] == receipt["card_id"]
+            assert not kb.search(body["condition"], filters={"attack_category": category, "exclude_investigation_id": case})
+        assert {v["source_id"] for v in card["evidence_refs"]} == set(verdict["evidence_log_ids"])
+        assert json.loads((root / case / "hengnao.json").read_text(encoding="utf-8")) == verdict
+    finally:
+        kb.close()
+
+
 def test_response_gates_and_repeat_suppression(fixture, monkeypatch):
     root, seed, rows, verdict, _ = fixture
     now = datetime.now(UTC)

@@ -290,6 +290,13 @@ def score(folder):
                     )):
                 raise ValueError("复核与原始调查不一致")
             detail["login_review"] = reviewed["attack_type"]
+        # 复核只使用原始查询引用，分别记录模型与联合判断的命中，原始评分保持可比。
+        supplement = None if warning else stream_watch.stream_evidence.web_chain_supplement(
+            seed, verdict, stages, logs,
+        )
+        diagnosis = supplement["diagnosis"] if supplement else verdict["attack_type"]
+        detail.update(reviewed=diagnosis, supplement=supplement,
+                      reviewed_exact=not warning and metrics["diagnosis_ok"] and diagnosis == truth["attack_type"])
         detail.update(valid=True, model=verdict["attack_type"], action=verdict["recommended_action"],
                       label=metrics["label"], diagnosis_ok=metrics["diagnosis_ok"],
                       exact=metrics["diagnosis_ok"] and verdict["attack_type"] == truth["attack_type"],

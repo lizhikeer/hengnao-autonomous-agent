@@ -28,6 +28,7 @@ class Feedback(BaseModel):
     conclusion: str = Field(min_length=5, max_length=400)
     next_step: str = Field(default="", max_length=300)
     error_reason: str = Field(default="", max_length=300)
+    stage_decision: Literal["include", "exclude"] | None = None
     retained_evidence: list[str] | None = Field(default=None, min_length=1, max_length=200)
     category: Literal[
         "Scan", "Brute_Force", "SQL_Injection", "XSS", "Path_Traversal_Privilege",
@@ -137,10 +138,20 @@ def inspect_case(root, case):
         raise ValueError("仅支持同源隔离靶机访问证据")
     if json.loads((folder / "hengnao.json").read_text(encoding="utf-8")) != verdict:
         raise ValueError("模型回执发生变化")
+    supplement = (result.get("stage_review") or {}).get("supplement") if stream else None
+    if supplement is not None:
+        # 复核对象仍是模型原判。补判必须以同一快照内已登记的引用为依据。
+        added = supplement.get("added")
+        refs = supplement.get("log_ids") or []
+        if (added not in {"Brute_Force", "Scan"} or not refs or not set(refs) <= cited
+                or len(refs) != len(set(refs)) or added in verdict["attack_type"].split("_After_")
+                or supplement.get("diagnosis") != verdict["attack_type"] + "_After_" + added
+                or result.get("diagnosis") != supplement["diagnosis"] or result.get("error")):
+            raise ValueError("补判阶段与原始证据不一致")
     digest = hashlib.sha256(json.dumps([result, card, rows], sort_keys=True).encode()).hexdigest()
     return {
         "case_id": case, "snapshot": digest, "candidate": candidate,
-        "correction_only": correction_only,
+        "correction_only": correction_only, "supplement": supplement,
         "correction_anchors": [
             r["log_id"] for r in rows if r["log_id"] in seed["evidence_log_ids"] and r["src_ip"] == seed["src_ip"]
         ] if correction_only else [],
@@ -164,6 +175,18 @@ def validate(snapshot, feedback):
         raise ValueError("证据已经变化，请重新查看后复核")
     if feedback.decision == "reject":
         return
+    supplement = snapshot.get("supplement")
+    if bool(supplement) != bool(feedback.stage_decision):
+        raise ValueError("请按本案证据确认是否采纳补判阶段")
+    if feedback.stage_decision == "exclude" and feedback.category == supplement["added"]:
+        raise ValueError("不采纳的补判阶段不能用作案例类别")
+    if feedback.stage_decision == "include":
+        if (feedback.decision != "correct" or feedback.diagnosis != "incorrect"
+                or feedback.outcome != "confirmed_attack"
+                or feedback.category not in supplement["diagnosis"].split("_After_")):
+            raise ValueError("采纳补判请修订原诊断，选择对应攻击类别并说明漏判原因")
+        if feedback.retained_evidence is not None and not set(supplement["log_ids"]) <= set(feedback.retained_evidence):
+            raise ValueError("采纳补判须保留对应的前置与后续证据")
     if snapshot.get("correction_only") and (
         feedback.decision != "correct" or feedback.diagnosis != "incorrect" or feedback.outcome != "benign"
         or feedback.category != snapshot["diagnosis"].split("_After_")[0]
@@ -303,6 +326,10 @@ def _publish(root, project, kb, item):
         }
         if feedback.decision == "correct":
             review.update(error_reason=feedback.error_reason, corrected_steps=[feedback.next_step])
+        if feedback.stage_decision == "include":
+            # 复核人选择主类别，其余已确认阶段保留为关联类别，供按另一阶段查找同类案例。
+            stages = snapshot["supplement"]["diagnosis"].split("_After_")
+            review["attack_category"] = "_After_".join(dict.fromkeys([feedback.category, *stages]))
         if feedback.outcome == "benign":
             review["risk_level"] = "low"
         stream_options = {}

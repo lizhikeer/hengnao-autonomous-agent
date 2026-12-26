@@ -146,3 +146,47 @@ def test_unrelated_401_responses_do_not_add_login_evidence(change):
     rows[0].update(change)
     assert not stage_note([*rows, signal(70)])
     assert not stage_note([{**r, **change} for r in rows] + [signal(70)])
+
+
+def supplement(rows, *, actor="192.0.2.44", refs=None):
+    seed = {"asset_id": "web-prod-01", "src_ip": actor, "evidence_log_ids": [rows[-1]["log_id"]]}
+    result = {"attacker_ip": actor, "victim_asset": seed["asset_id"], "is_malicious": True,
+              "attack_type": "SQL_Injection", "evidence_log_ids": refs or [r["log_id"] for r in rows]}
+    reason, timeline = evidence.review(result, rows)
+    return None if reason else evidence.web_chain_supplement(seed, result, timeline, rows)
+
+
+@pytest.mark.parametrize("kind", ["Scan", "Brute_Force"])
+def test_supplement_only_uses_cited_prior_stage(kind):
+    rows = sequence() if kind == "Scan" else [*login_rows(), signal(70)]
+    ids = [r["log_id"] for r in rows]
+    expected = {"added": kind, "diagnosis": "SQL_Injection_After_" + kind, "log_ids": ids}
+    assert supplement([*rows[:-1][::-1], rows[-1]]) == expected
+    for key in ids:
+        assert not supplement(rows, refs=[i for i in ids if i != key])
+    assert not supplement([rows[0], *rows])
+    assert not supplement([*rows[:-1], signal(70, 403)])
+
+
+@pytest.mark.parametrize("change", [
+    {"action_or_method": "GET"}, {"status_code": 403}, {"uri_or_target": "/profile"},
+    {"user": None}, {"user": "unrelated"}, {"dest_ip": "10.0.0.99"},
+    {"timestamp": request(20)["timestamp"]},
+    {"timestamp": request(70)["timestamp"]}, {"timestamp": request(90)["timestamp"]},
+    {"asset_id": "web-prod-02"}, {"src_ip": "192.0.2.111"}, {"dest_port": 8443},
+])
+def test_supplement_requires_coherent_login_window(change):
+    rows = [*login_rows(), signal(70)]
+    rows[0].update(change)
+    assert not supplement(rows)
+
+
+def test_supplement_excludes_shared_sources_masked_networks_and_ambiguous_sessions(monkeypatch):
+    rows = [*login_rows(), signal(70)]
+    assert not supplement([dict(r, user="-") for r in rows])
+    for actor in ("8.8.8.0", "2606:4700:4700::"):
+        assert not supplement([{**r, "src_ip": actor} for r in rows], actor=actor)
+    assert not supplement([{**r, "session_id": "first"} for r in rows[:-1]] + [dict(rows[-1], session_id="second")])
+    assert not supplement([*login_rows(), signal(400)])
+    monkeypatch.setenv("SECLOG_SHARED_SOURCES", "192.0.2.44")
+    assert not supplement(rows)

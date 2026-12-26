@@ -74,7 +74,8 @@ const labels = {
   Malicious_Upload:"恶意上传",C2_Exfiltration:"可疑外连"
 };
 let credential = "", data, tab = "patrol", current, generation = 0, busy = false;
-const label = x => Object.hasOwn(labels,x) ? labels[x] : x;
+const label = x => Object.hasOwn(labels,x) ? labels[x] :
+  typeof x==="string" && x.includes("_After_") ? x.split("_After_").reverse().map(label).join(" → ") : x;
 const date = x => x ? new Date(typeof x === "number" ? x*1000 : x).toLocaleString("zh-CN",{hour12:false}) : "";
 const check = x => x === true ? "通过" : x === false ? "未通过" : "";
 const recoveryStates = {
@@ -113,7 +114,8 @@ function description(r) {
     ["调查来源",r.scheduled_patrol?"定时抽查":""],["恒脑引用日志",r.cited_log_ids?.join("、")],
     ["调查提示词",label(r.request_prompt)],
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
-    ["初查结论",label(r.diagnosis)],["恒脑原判",label(r.model_diagnosis)],
+    ["调查结论",label(r.diagnosis)],["恒脑原判",label(r.model_diagnosis)],
+    ["补判阶段",r.stage_review?.supplement ? label(r.stage_review.supplement.added)+" · "+r.stage_review.supplement.log_ids.join("、") : ""],
     ["调查排序依据",label(r.lead)],
     ["接续调查编号",r.merged_into],
     ["跨采集点核对",r.network_review?[
@@ -154,7 +156,7 @@ function description(r) {
       v.pivot_id?"同一会话此前的来源记录 "+v.pivot_id:"",v.log_ids.length+" 个对象",v.log_ids.join("、"),
       v.operation_ids?.length?"后续提交 "+v.operation_ids.join("、"):""
     ].filter(Boolean).join(" · ")).join("；")],
-    ["额外观察",r.stage_review?.omitted?.map(label).join("、")],
+    ["额外观察",r.stage_review?.omitted?.filter(v=>v!==r.stage_review.supplement?.added).map(label).join("、")],
     ["时间顺序",r.stage_review?.order_conflict?"证据时间与阶段顺序不符或重叠":""],
     ["恒脑原建议",label(r.dns_policy?.original_action || r.recommendation)],
     ["处置复核",r.dns_policy?"不执行地址处置，转人工核查。"+label(r.dns_policy.reason):""],
@@ -240,6 +242,15 @@ $("editEvidence").onclick=()=>{
   $("details").querySelector(".keep-log").focus({preventScroll:true});
 };
 $("choice").onchange=adjustForm;
+$("review").elements.stage_decision.onchange=event=>{
+  // 采纳补判意味着原诊断漏报。其余决定保留复核人已填写的评分。
+  const fields=$("review").elements;
+  if(event.target.value==="include"){
+    fields.decision.value="correct";
+    fields.diagnosis.value="incorrect";
+  }
+  adjustForm();
+};
 $("review").elements.evidence.onchange=adjustForm;
 async function decide(r,decision,title) {
   const candidate=decision==="feedback";
@@ -259,6 +270,12 @@ async function decide(r,decision,title) {
   $("reason").hidden=$("reason").querySelector("textarea").disabled=candidate;
   if(candidate){
     const correction=r.detail.correction_only, fields=$("review").elements;
+    const supplement=r.detail.supplement;
+    $("stageChoice").hidden=fields.stage_decision.disabled=!supplement;
+    if(supplement){
+      $("destination").textContent="核实前置阶段与后续请求是否来自同一主体。采纳补判时请选择修订后收录，并标记原诊断错误。";
+      $("details").append(el("b","待核对的攻击顺序"),el("p",label(supplement.diagnosis)));
+    }
     for(const [field,allowed] of Object.entries({
       decision:["correct","reject"],outcome:["benign"],diagnosis:["incorrect"],
       response:["not_applicable"],category:[r.detail.diagnosis.split("_After_")[0]]
@@ -278,7 +295,8 @@ async function decide(r,decision,title) {
       tick.onchange=adjustForm;
       tick.setAttribute("aria-label","保留 "+row.log_id);
       line.append(tick,el("span",[row.log_id,date(row.timestamp),row.log_source,row.src_ip,row.action,row.uri_or_target,row.status_code,
-        row.cited?"已引用":"未引用",r.detail.correction_anchors?.includes(row.log_id)?"调查触发记录":""]
+        row.cited?"已引用":"未引用",r.detail.correction_anchors?.includes(row.log_id)?"调查触发记录":"",
+        supplement?.log_ids.includes(row.log_id)?"补判证据":""]
         .filter(x=>x!=null && x!=="").join(" · ")));
       $("details").append(line);
       if(row.capture_id)$("details").append(el("code","PCAP · "+row.capture_id));

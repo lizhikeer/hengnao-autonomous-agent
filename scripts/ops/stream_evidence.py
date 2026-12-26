@@ -300,8 +300,8 @@ def _scan_refs(direct):
     return ids
 
 
-def _prior_login_note(prior, targets, earliest):
-    """只概括相同服务、相同登录入口的失败记录。原始账号和请求内容留在采集端。"""
+def _prior_login_groups(prior, targets, earliest):
+    """同一登录入口的失败记录分组，供告警提示和事后引用复核分别调用。"""
     groups = defaultdict(list)
     for row in prior:
         service = row.get("dest_ip"), row.get("dest_port")
@@ -316,12 +316,18 @@ def _prior_login_note(prior, targets, earliest):
         auth, supported = _auth_support(group)
         failures = [r for r in auth.failure_logs if r["log_id"] in supported]
         if auth.brute_force and len(failures) >= 5 and len({parse_ts(r["timestamp"]) for r in failures}) >= 3:
-            return (
-                f"异常输入出现前，同一来源对同一登录入口提交了{len(failures)}次认证请求，均返回401。"
-                "请先核对失败编号、账号、频次及后续登录结果，判断是否存在口令猜测。"
-                "登录失败与路径探测分别计证，按时间顺序报告已核实的阶段。"
-            )
-    return ""
+            yield failures
+
+
+def _prior_login_note(prior, targets, earliest):
+    failures = next(_prior_login_groups(prior, targets, earliest), None)
+    if not failures:
+        return ""
+    return (
+        f"异常输入出现前，同一来源对同一登录入口提交了{len(failures)}次认证请求，均返回401。"
+        "请先核对失败编号、账号、频次及后续登录结果，判断是否存在口令猜测。"
+        "登录失败与路径探测分别计证，按时间顺序报告已核实的阶段。"
+    )
 
 
 def web_stage_note(rows, seed):
@@ -624,6 +630,78 @@ def stage_review(verdict, rows):
         "omitted": sorted(observed - set(claimed)),
         "order_conflict": order_conflict,
     }
+
+
+def web_chain_supplement(seed, verdict, timeline, rows):
+    """从本案已核验的引用重建漏报的前置阶段。保留原判、末段和处置建议，拒绝跨主体拼接。"""
+    missing = timeline["omitted"]
+    if (not verdict.get("is_malicious") or timeline["unsupported"] or timeline["order_conflict"]
+            or missing not in (["Brute_Force"], ["Scan"]) or seed.get("network_support")
+            or seed.get("asset_id") != verdict["victim_asset"] or seed.get("src_ip") != verdict["attacker_ip"]):
+        return None
+    actor = seed["src_ip"]
+    shared = {s.strip() for s in os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1").split(",")}
+    try:
+        address = ip_address(actor)
+    except ValueError:
+        return None
+    subnet = ip_network((address, 24 if address.version == 4 else 64), strict=False)
+    if (actor in shared or address.is_unspecified or address.is_multicast
+            or (address.is_global and address == subnet.network_address)):
+        return None
+
+    # 只有模型已报告的后续阶段都按顺序得到确认，才考虑补回前置行为。
+    stages = timeline["stages"]
+    claimed = verdict["attack_type"].split("_After_")
+    if (not set(claimed) <= WEB_TYPES or [s["kind"] for s in stages] != missing + claimed[::-1]
+            or any(s["observation"] not in {"response_only", "same_file_accessed"} for s in stages[1:])):
+        return None
+    first, following = stages[:2]
+    start = parse_ts(following["first"])
+    if any(parse_ts(a["last"]) >= parse_ts(b["first"]) for a, b in pairwise(stages)):
+        return None
+    ids = {k for step in stages for k in step["log_ids"]}
+    if not set(seed["evidence_log_ids"]).intersection(ids):
+        return None
+    prefix_ids = set(first["log_ids"])
+    if missing == ["Scan"]:
+        # 需要补足同一客户端访问过的接口和第三个路径。孤立 404 及无关端口探测不参与。
+        links = [s for s in timeline["probe_context"] if s["probe_ids"] == first["log_ids"]
+                 and s["followup_id"] in following["log_ids"]]
+        if first["observation"] != "protected_path_probe" or len(links) != 1:
+            return None
+        prefix_ids.update(links[0]["context_ids"])
+        ids.update(prefix_ids)
+    elif first["observation"] != "failed_logins":
+        return None
+
+    cited = set(verdict["evidence_log_ids"])
+    proof = [r for r in rows if r["log_id"] in ids and r["log_id"] in cited]
+    if (len(proof) != len(ids) or {r["log_id"] for r in proof} != ids
+            or any(r["src_ip"] != actor or r["asset_id"] != seed["asset_id"]
+                   or r["log_source"] not in {"nginx_access", "zeek_http"}
+                   or not r.get("dest_ip") or not r.get("dest_port")
+                   or (r["log_id"] not in prefix_ids and not 200 <= (r.get("status_code") or 0) < 300)
+                   for r in proof)):
+        return None
+    services = {(r["dest_ip"], r["dest_port"]) for r in proof}
+    if len(services) != 1 or any(len({r[k] for r in proof if r.get(k)}) > 1 for k in ("user", "session_id")):
+        return None
+    prior = [r for r in proof if parse_ts(r["timestamp"]) < start]
+    if {r["log_id"] for r in prior} != prefix_ids:
+        return None
+    if missing == ["Brute_Force"]:
+        groups = list(_prior_login_groups(prior, services, start))
+        # 网关重放、同秒批量请求以及缺失账号的 401 不能独立补成口令攻击。
+        if (len(groups) != 1 or len({parse_ts(r["timestamp"]).replace(microsecond=0) for r in prior}) < 5
+                or any((r.get("user") or "").strip().lower() in {"", "-", "unknown"} for r in prior)
+                or {r["log_id"] for r in groups[0]} != set(first["log_ids"])):
+            return None
+    ordered = sorted(proof, key=lambda r: (parse_ts(r["timestamp"]), r["log_id"]))
+    if parse_ts(ordered[-1]["timestamp"]) - parse_ts(ordered[0]["timestamp"]) > timedelta(minutes=15):
+        return None
+    return {"diagnosis": verdict["attack_type"] + "_After_" + missing[0], "added": missing[0],
+            "log_ids": [r["log_id"] for r in ordered]}
 
 
 def review(verdict, rows, *, patrol=False, triggers=()):
