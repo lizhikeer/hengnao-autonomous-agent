@@ -1,4 +1,4 @@
-"""巡检端登记只读调查的对象和时间窗，API 端仅能读取。登记不包含日志、结论或标准答案。"""
+"""巡检端登记只读调查的对象、时间窗和触发编号，API 端只读。登记不包含日志正文、结论或答案。"""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ class Scope:
     start: datetime
     end: datetime
     subject_only: bool = False
+    trigger_ids: tuple[str, ...] = ()
 
     def contains(self, item, host):
         stamp = datetime.fromisoformat(item.timestamp)
@@ -53,6 +54,8 @@ def initialize(db):
     # 保留原表列数，兼容仍在运行的采集进程。只给单来源抽查附加约束。
     db.execute("CREATE TABLE IF NOT EXISTS direct_queries (case_id TEXT PRIMARY KEY)")
     db.execute("CREATE TABLE IF NOT EXISTS login_checks (case_id TEXT PRIMARY KEY, summary TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS replay_formats (case_id TEXT PRIMARY KEY, view TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS stream_triggers (case_id TEXT PRIMARY KEY, ids TEXT NOT NULL)")
 
 
 def failure_tag(row):
@@ -83,9 +86,14 @@ def _login_summary(seed, observations):
                        "service_port": support["port"], "elapsed_seconds": support["elapsed_seconds"]}, sort_keys=True)
 
 
-def bind(seed, *, verified_rows=None):
+def bind(seed, *, verified_rows=None, replay_format=None):
     """固定同一编号的范围。重复受理只能复用原范围，禁止先查证据再扩大范围。"""
     path = os.getenv("SECLOG_SCOPE_DATABASE")
+    if replay_format is not None and (
+        replay_format not in {"full", "compact"} or not path or seed.get("trace_id")
+        or seed.get("run_mode") != "evaluation" or not re.fullmatch(r"INV-[0-9a-f]{16}", seed.get("case_id", ""))
+    ):
+        raise ValueError("格式对照仅用于独立只读回放")
     if not path or seed.get("run_mode") != "evaluation" or seed.get("trace_id"):
         return
     case = seed.get("case_id", "")
@@ -98,9 +106,21 @@ def bind(seed, *, verified_rows=None):
     fields = (asset, source, start.isoformat(), end.isoformat())
     summary = _login_summary(seed, verified_rows) if verified_rows is not None else None
     direct = seed.get("subject_only") is True
+    triggers = ()
+    if case.startswith("INV-STREAM-") and seed.get("evidence_log_ids"):
+        refs = seed["evidence_log_ids"]
+        if not isinstance(refs, list) or not all(
+            isinstance(key, str) and re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", key) for key in refs
+        ):
+            raise ValueError("巡检触发编号无效")
+        triggers = tuple(sorted(set(refs)))
     with _writer, closing(sqlite3.connect(path, timeout=3)) as db, db:
         initialize(db)
         now = int(time.time())
+        db.execute("DELETE FROM stream_triggers WHERE case_id IN (SELECT case_id FROM scopes WHERE created < ?)",
+                   (now - 7 * 86400,))
+        db.execute("DELETE FROM replay_formats WHERE case_id IN (SELECT case_id FROM scopes WHERE created < ?)",
+                   (now - 7 * 86400,))
         db.execute("DELETE FROM login_checks WHERE case_id IN (SELECT case_id FROM scopes WHERE created < ?)",
                    (now - 7 * 86400,))
         db.execute("DELETE FROM direct_queries WHERE case_id IN (SELECT case_id FROM scopes WHERE created < ?)",
@@ -113,10 +133,38 @@ def bind(seed, *, verified_rows=None):
         bound = db.execute("SELECT 1 FROM direct_queries WHERE case_id=?", (case,)).fetchone()
         if current != fields or bool(bound) != direct:
             raise ValueError("调查编号已经绑定其他范围")
+        if triggers:
+            packed = json.dumps(triggers)
+            if added:
+                db.execute("INSERT INTO stream_triggers VALUES (?,?)", (case, packed))
+            saved = db.execute("SELECT ids FROM stream_triggers WHERE case_id=?", (case,)).fetchone()
+            if saved != (packed,):
+                raise ValueError("同一调查的触发编号不可替换")
+        if replay_format:
+            # 先登记再提交，平台重复绑定只读范围时不得覆盖已经分配的格式。
+            if added:
+                db.execute("INSERT INTO replay_formats VALUES (?,?)", (case, replay_format))
+            if db.execute("SELECT view FROM replay_formats WHERE case_id=?", (case,)).fetchone() != (replay_format,):
+                raise ValueError("同一调查的回放格式不可替换")
         if summary:
             db.execute("INSERT OR IGNORE INTO login_checks VALUES (?,?)", (case, summary))
             if db.execute("SELECT summary FROM login_checks WHERE case_id=?", (case,)).fetchone()[0] != summary:
                 raise ValueError("同一调查的登录核验结果不可替换")
+
+
+def replay_format(case):
+    """只从独立评测库读取预登记的格式，不信任工具参数，也不影响现场案件。"""
+    path = os.getenv("SECLOG_EVAL_SCOPE_DATABASE")
+    if not path or not re.fullmatch(r"INV-[0-9a-f]{16}", case or ""):
+        return None
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='replay_formats'").fetchone():
+            return None
+        row = db.execute(
+            "SELECT view FROM replay_formats JOIN scopes USING(case_id) WHERE case_id=? AND created>=?",
+            (case, int(time.time()) - 7 * 86400),
+        ).fetchone()
+    return row[0] if row else None
 
 
 def login_receipt(case, asset, source, cited_tags):
@@ -153,9 +201,17 @@ def lookup(case):
             """SELECT asset,source,start,end,d.case_id IS NOT NULL
                FROM scopes s LEFT JOIN direct_queries d USING(case_id) WHERE s.case_id=?""", (case,)
         ).fetchone()
-    if not row:
-        return None
-    return Scope(row[0], row[1], _utc(row[2]), _utc(row[3]), bool(row[4]))
+        if not row:
+            return None
+        triggers = ()
+        # 旧版只读库没有该表，仍按原来的范围查询。数据库异常由调用方拒绝，不能退回无范围查询。
+        if case.startswith("INV-STREAM-") and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stream_triggers'"
+        ).fetchone():
+            record = db.execute("SELECT ids FROM stream_triggers WHERE case_id=?", (case,)).fetchone()
+            if record:
+                triggers = tuple(json.loads(record[0]))
+    return Scope(row[0], row[1], _utc(row[2]), _utc(row[3]), bool(row[4]), triggers)
 
 
 if __name__ == "__main__":

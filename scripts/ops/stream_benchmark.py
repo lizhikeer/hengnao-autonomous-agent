@@ -135,7 +135,17 @@ def _version(timeline):
             "patrol_asset": os.getenv("SECLOG_STREAM_PATROL_ASSET"), "timeline": timeline}
 
 
-def collect(*, preflight=False, timeline=False):
+def _paired_jobs(jobs):
+    """同案紧邻运行，相邻场景轮换先后顺序，不向模型传递分组或场景名。"""
+    for index, (seed, *rest) in enumerate(jobs):
+        order = ("compact", "full") if index % 2 else ("full", "compact")
+        for view in order:
+            yield view, ({**seed, "case_id": "INV-" + uuid4().hex[:16]}, *rest)
+
+
+def collect(*, preflight=False, timeline=False, paired_formats=False):
+    if timeline and paired_formats:
+        raise ValueError("格式对照只比较首查")
     cfg = gate.replay.watch.openapi_config()
     if (not cfg or cfg["base_url"] != "https://www.das-ai.com"
             or os.getenv("SECLOG_SCOPE_DATABASE") != "/evaluation-scopes/cases.sqlite3"
@@ -177,25 +187,37 @@ def collect(*, preflight=False, timeline=False):
         return
     folder = gate.ROOT / "work" / ("stream-check-" + uuid4().hex[:12])
     folder.mkdir(mode=0o700)
-    gate.replay.write(folder / "run.json", _version(timeline))
+    if paired_formats:
+        for view in ("full", "compact"):
+            (folder / view).mkdir(mode=0o700)
+            gate.replay.write(folder / view / "run.json", {**_version(False), "format": view})
+    else:
+        gate.replay.write(folder / "run.json", _version(timeline))
     print(folder, flush=True)
 
-    def run(job):
+    def run(job, view=None):
         seed, rows, scene, verified, reason, phase = job
         case = scene if phase == "first" else scene + ".followup"
-        investigation_scope.bind(seed, verified_rows=verified)
+        destination = folder / view if view else folder
+        investigation_scope.bind(seed, verified_rows=verified, replay_format=view)
         if reason == "periodic_dns":
             local = stream_watch.stream_investigation.examine(seed, rows, replay=True)
-            gate.replay.write(folder / (case + ".dns.json"), local)
-        item = gate.replay.investigate(seed, rows, cfg, folder / (case + ".json"))
+            gate.replay.write(destination / (case + ".dns.json"), local)
+        item = gate.replay.investigate(seed, rows, cfg, destination / (case + ".json"))
         if verified and item["verified_by_registry"] and item["ids_in_trace"]:
             result = item["receipt"]["result"]
             link = stream_watch.stream_evidence.network_review(seed, rows, result, rechecked=True)
             reviewed = stream_watch._review_login(result, link)
             if reviewed:
                 # 保留原始回执，离线报告单列独立复核，绝不计入模型首次命中。
-                gate.replay.write(folder / (case + ".review.json"), reviewed)
+                gate.replay.write(destination / (case + ".review.json"), reviewed)
 
+    if paired_formats:
+        # 一次只占用一个平台请求名额，给现场告警留出并发能力。
+        for view, job in _paired_jobs(jobs):
+            print(view, job[2], flush=True)
+            run(job, view)
+        return
     with ThreadPoolExecutor(max_workers=2) as workers:
         # 同案先收首查回执再运行后续调查，避免模型并发看到两个时段的记录。
         for phase in ("first", "followup"):
@@ -205,7 +227,10 @@ def collect(*, preflight=False, timeline=False):
 def score(folder):
     versions = json.loads((folder / "run.json").read_text(encoding="utf-8"))
     timeline = versions.get("timeline") is True
-    if versions != _version(timeline):
+    expected = _version(timeline)
+    if folder.name in {"full", "compact"}:
+        expected["format"] = folder.name
+    if versions != expected:
         raise ValueError("巡检评测配置不一致")
     seen, results = set(), []
     for entry, rows, seed, reason, phase in list(prepare(gate.manifest(), timeline=timeline)):
@@ -280,8 +305,9 @@ if __name__ == "__main__":
     mode.add_argument("--score", type=Path)
     mode.add_argument("--preflight", action="store_true")
     cli.add_argument("--timeline", action="store_true", help="新证据能与首查串联时单列一次后续调查")
+    cli.add_argument("--paired-formats", action="store_true", help="在同一批首查中轮换完整和精简的 MCP 响应")
     args = cli.parse_args()
     if args.score:
         print(json.dumps(score(args.score)))
     else:
-        collect(preflight=args.preflight, timeline=args.timeline)
+        collect(preflight=args.preflight, timeline=args.timeline, paired_formats=args.paired_formats)

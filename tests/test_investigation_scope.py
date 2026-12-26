@@ -138,6 +138,97 @@ def test_compact_scoped_logs_keep_ids_and_zero_values(source, monkeypatch, clien
     assert app.registry.known_log_ids(case_id=SEED["case_id"]) == {ROW["log_id"]}
 
 
+def test_pair_format_cannot_change_live_queries_or_reassign_a_session(source, monkeypatch, caplog):
+    from api.schemas import LogItem
+
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    monkeypatch.setenv("SECLOG_MCP_COMPACT", "0")
+    with pytest.raises(ValueError, match="独立只读"):
+        scope.bind(SEED, replay_format="compact")
+    seed = {**SEED, "case_id": "INV-" + "7" * 16}
+    scope.bind(seed, replay_format="compact")
+    scope.bind(seed)
+    with pytest.raises(ValueError, match="不可替换"):
+        scope.bind(seed, replay_format="full")
+    assert scope.replay_format(seed["case_id"]) == "compact" and not scope.replay_format(SEED["case_id"])
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        result = seclog_query_logs(case_id=seed["case_id"], src_ip=seed["src_ip"])
+    assert "capture_id" not in result["items"][0]
+    assert LogItem.model_validate(result["items"][0]).log_id == ROW["log_id"]
+    event, = [json.loads(r.getMessage().split(" ", 1)[1]) for r in caplog.records
+              if r.getMessage().startswith("INVESTIGATION_VIEW ")]
+    assert event["returned"] < event["original"] and event["format"] == "compact"
+    assert ROW["log_id"] not in str(event) and seed["case_id"] not in str(event)
+    assert app.replay_tool_format.get() is None
+    assert "capture_id" in seclog_query_logs(case_id=SEED["case_id"], src_ip=seed["src_ip"])["items"][0]
+
+
+@pytest.mark.parametrize("view", ["full", "compact"])
+def test_both_format_arms_use_same_live_knowledge_filter(source, monkeypatch, view):
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    case = "INV-" + "4" * 16
+    scope.bind({**SEED, "case_id": case}, replay_format=view)
+    card = {"card_id": "KB-1", "card_type": "security_knowledge", "title": "登录", "score": 0}
+    search = Mock(return_value=([card, {**card, "card_type": "verified_correct_case"}], {}))
+    monkeypatch.setattr(app.knowledge_adapter, "search", search)
+    result = seclog_search_knowledge(query="登录核查", case_id=case, trace_id="test")
+    assert search.call_args.kwargs["filters"]["knowledge_only"]
+    assert len(result["items"]) == 1 and ("mitre_id" in result["items"][0]) == (view == "full")
+    assert app.replay_tool_format.get() is None
+
+
+def test_only_registered_stream_triggers_can_take_priority(source, client):
+    seed = {**SEED, "case_id": "INV-STREAM-" + "e" * 18, "evidence_log_ids": [ROW["log_id"]]}
+    scope.bind(seed)
+    scope.bind(seed)
+    assert scope.lookup(seed["case_id"]).trigger_ids == (ROW["log_id"],)
+    with pytest.raises(ValueError, match="不可替换"):
+        scope.bind({**seed, "evidence_log_ids": ["LOG-20261222-8111"]})
+    with pytest.raises(ValueError, match="触发编号"):
+        scope.bind({**seed, "evidence_log_ids": ["not-a-log-id"]})
+    rows, backend = source
+    backend.side_effect = lambda _: datasource.LogQueryResult(items=rows, total=50, data_source="clickhouse")
+    response = client.post("/tools/query_logs", json={
+        "case_id": seed["case_id"], "src_ip": seed["src_ip"], "limit": 1,
+    })
+    assert response.status_code == 200
+    assert backend.call_args.args[0].trigger_ids == (ROW["log_id"],)
+    assert "保留 1 条" in "".join(response.json()["meta"]["notes"])
+    assert not scope.lookup(SEED["case_id"]).trigger_ids
+
+
+def test_trigger_priority_does_not_grant_evidence_before_it_is_read(source):
+    seed = {**SEED, "case_id": "INV-STREAM-" + "d" * 18, "evidence_log_ids": ["LOG-20261222-8112"]}
+    scope.bind(seed)
+    assert not app.registry.known_log_ids(case_id=seed["case_id"])
+    seclog_query_logs(case_id=seed["case_id"], src_ip=seed["src_ip"])
+    assert app.registry.known_log_ids(case_id=seed["case_id"]) == {ROW["log_id"]}
+
+
+def test_scoped_page_prioritizes_then_restores_chronology(source):
+    backend = datasource.ClickHouseLogSource()
+    db = Mock()
+    backend._client = db
+    trigger = {**ROW, "log_id": "LOG-20261222-1199", "timestamp": "2026-12-22T10:11:25Z"}
+    db.query.return_value.named_results.return_value = [trigger, ROW]
+    db.query.return_value.first_row = (93,)
+    s = scope.lookup(SEED["case_id"])
+    query = datasource.LogQuery(case_id=SEED["case_id"], start_time=s.start, end_time=s.end, scope_asset=s.asset,
+                                scope_source=s.source, scope_host=ROW["dest_ip"], scope_end=s.end,
+                                trigger_ids=(trigger["log_id"],), limit=2)
+    result = backend.query(query)
+    assert [row["log_id"] for row in result.items] == [ROW["log_id"], trigger["log_id"]]
+    assert result.total == 93
+    read, count = db.query.call_args_list
+    assert "has({trigger_ids:Array(String)},log_id)" in read.args[0]
+    assert read.kwargs["parameters"]["trigger_ids"] == [trigger["log_id"]]
+    assert trigger["log_id"] not in read.args[0] and "trigger_ids" not in count.args[0]
+    query.scope_asset = None
+    with pytest.raises(ValueError, match="绑定"):
+        backend.query(query)
+
+
 def test_scope_binding_is_immutable_and_cannot_be_set_from_query(source):
     scope.bind(SEED)
     with pytest.raises(ValueError, match="绑定"):

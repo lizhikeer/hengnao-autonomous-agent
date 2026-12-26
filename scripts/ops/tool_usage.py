@@ -13,16 +13,24 @@ from datetime import datetime
 from pathlib import Path
 
 MARKER = "INVESTIGATION_TOOL "
+VIEW_MARKER = "INVESTIGATION_VIEW "
 
 
 def _events(lines):
     for line in lines:
-        if MARKER not in line:
+        marker = MARKER if MARKER in line else VIEW_MARKER
+        if marker not in line:
             continue
-        prefix, _, raw = line.partition(MARKER)
+        prefix, _, raw = line.partition(marker)
         try:
             event = json.loads(raw)
-            if not isinstance(event, dict) or event.get("channel") not in {"mcp", "api"} or not event.get("case"):
+            if marker == VIEW_MARKER:
+                if event["tool"] not in {"query_logs", "search_knowledge"}:
+                    continue
+                event["channel"] = "view"
+            elif not isinstance(event, dict) or event.get("channel") not in {"mcp", "api"}:
+                continue
+            if not event.get("case"):
                 continue
             if event.get("tool") not in {"query_logs", "search_knowledge", "get_context", "verify_results"}:
                 continue
@@ -30,12 +38,12 @@ def _events(lines):
             if not stamp.tzinfo:
                 raise ValueError("缺少日志时区")
             yield stamp.timestamp(), event
-        except (ValueError, TypeError, IndexError):
+        except (ValueError, TypeError, IndexError, KeyError):
             # 容器日志还可能包含异常栈和其他进程的输出，不能把它们计作工具事件。
             continue
 
 
-def _measure(receipt, events):
+def _measure(receipt, events, *, view=None):
     seconds = receipt["seconds"]
     end = datetime.fromisoformat(receipt["checked_at"])
     if not end.tzinfo or not math.isfinite(seconds) or seconds < 0:
@@ -85,6 +93,21 @@ def _measure(receipt, events):
             # 仅与上次成功的卡片版本集合比较。零命中、缺测和降级不算重复。
             metrics["repeat_card_calls"] += int(new == 0)
     metrics["tool_ms"] = round(total_ms, 2)
+    if view:
+        sizes = [e for _, e in selected if e["channel"] == "view"]
+        for item in sizes:
+            if (item.get("format") != view or type(item.get("original")) is not int
+                    or type(item.get("returned")) is not int or not 0 < item["returned"] <= item["original"]
+                    or (view == "full" and item["returned"] != item["original"])):
+                raise ValueError("实际返回格式或字符数与评测组不符")
+        complete = all(sum(item["tool"] == tool for item in sizes) == metrics[key] for tool, key in (
+            ("query_logs", "log_calls"), ("search_knowledge", "knowledge_calls"),
+        ))
+        # 缺少送达记录时仍保留失败和耗时，避免把未执行的工具算成节省了上下文。
+        metrics["view_verified"] = bool(sizes) and complete and metrics["log_calls"] > 0
+        if metrics["view_verified"]:
+            metrics["original_chars"] = sum(e["original"] for e in sizes)
+            metrics["returned_chars"] = sum(e["returned"] for e in sizes)
     metrics["api_log_calls"] = sum(e["tool"] == "query_logs" for e in api)
     metrics["api_verifications"] = sum(e["tool"] == "verify_results" for e in api)
     metrics["api_repeat_logs"] = sum(e["tool"] == "query_logs" and e.get("status") == 200
@@ -106,6 +129,10 @@ def _measure(receipt, events):
 
 
 def report(folder, lines):
+    meta = folder / "run.json"
+    view = json.loads(meta.read_text(encoding="utf-8")).get("format") if meta.is_file() else None
+    if view is not None and (view not in {"compact", "full"} or view != folder.name):
+        raise ValueError("评测格式与目录不一致")
     by_case = defaultdict(list)
     cases = set()
     for path in sorted(folder.glob("CHAIN-CASE-*.json")):
@@ -128,7 +155,7 @@ def report(folder, lines):
     results = []
     for key, group in by_case.items():
         scene, item = group[0]
-        results.append(dict(scene=scene, session=item["seed"]["case_id"], **_measure(item, calls[key])))
+        results.append(dict(scene=scene, session=item["seed"]["case_id"], **_measure(item, calls[key], view=view)))
     return results
 
 

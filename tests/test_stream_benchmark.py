@@ -95,6 +95,18 @@ def test_offline_review_accepts_legacy_single_run(tmp_path):
     assert all(item["error"] == "missing" for item in result["details"])
 
 
+def test_paired_format_order_alternates_and_only_session_changes():
+    seed = {"case_id": "source", "alert_summary": "查证", "evidence_log_ids": ["LOG-20261201-0012"]}
+    pairs = list(bench._paired_jobs([(seed, "one"), (seed, "two")]))
+    assert [(view, case) for view, (_, case) in pairs] == [
+        ("full", "one"), ("compact", "one"), ("compact", "two"), ("full", "two"),
+    ]
+    assert len({request["case_id"] for _, (request, _) in pairs}) == 4
+    assert all({**request, "case_id": "source"} == seed for _, (request, _) in pairs)
+    with pytest.raises(ValueError, match="首查"):
+        bench.collect(paired_formats=True, timeline=True)
+
+
 def test_changed_protocol_refuses_scoring(tmp_path):
     gate.replay.write(tmp_path / "run.json", {"source": "changed"})
     with pytest.raises(ValueError, match="配置"):

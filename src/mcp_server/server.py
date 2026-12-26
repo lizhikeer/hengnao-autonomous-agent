@@ -23,7 +23,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import sys
 from typing import Any, Optional
@@ -59,13 +61,24 @@ mcp = FastMCP(
 
 def _read_tool(function, request):
     """标记 MCP 工具入口，和同案的服务端复核分别计时。"""
+    case = request.case_id or ""
+    view = None
+    if os.getenv("SECLOG_EVAL_SCOPE_DATABASE") and case.startswith("INV-") and not case.startswith("INV-STREAM-"):
+        from src import investigation_scope
+
+        view = investigation_scope.replay_format(case)
     token = api_app.tool_channel.set("mcp")
+    view_token = api_app.replay_tool_format.set(view)
     try:
         result = function(request)
         data = _unwrap(result)
-        if (os.getenv("SECLOG_MCP_COMPACT") == "1" and (request.case_id or "").startswith("INV-STREAM-")
-                and isinstance(result, (QueryLogsResponse, SearchKnowledgeResponse))
-                and not result.meta.mock and result.meta.backend_available):
+        compact = (case.startswith("INV-STREAM-") and os.getenv("SECLOG_MCP_COMPACT") == "1") or view == "compact"
+        eligible = (isinstance(result, (QueryLogsResponse, SearchKnowledgeResponse))
+                    and not result.meta.mock and result.meta.backend_available)
+        measure = eligible and view and os.getenv("SECLOG_TOOL_TIMINGS") == "1"
+        if measure:
+            original = len(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+        if eligible and compact:
             # 只省略可由响应契约原样还原的空字段，保留全部排名、编号、零值及规则中的嵌套数据。
             for item, row in zip(result.items, data["items"], strict=True):
                 for name, field in type(item).model_fields.items():
@@ -73,8 +86,15 @@ def _read_tool(function, request):
                         continue
                     if row.get(name) == field.get_default(call_default_factory=True):
                         row.pop(name, None)
+        if measure:
+            logging.getLogger("uvicorn.error").info("INVESTIGATION_VIEW %s", json.dumps({
+                "case": hashlib.sha256(case.encode()).hexdigest()[:16], "tool": function.__name__,
+                "format": view, "original": original,
+                "returned": len(json.dumps(data, ensure_ascii=False, separators=(",", ":"))),
+            }))
         return data
     finally:
+        api_app.replay_tool_format.reset(view_token)
         api_app.tool_channel.reset(token)
 
 

@@ -47,6 +47,25 @@ def test_late_mcp_calls_never_count_as_on_time_results(tmp_path):
     assert stats["first_late_verification_s"] == 45
 
 
+def test_format_metrics_require_matching_log_and_knowledge_receipts(tmp_path):
+    folder = tmp_path / "compact"
+    folder.mkdir()
+    (folder / "run.json").write_text('{"format":"compact"}', encoding="utf-8")
+    (folder / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+    logs = line(1, format="compact", original=310, returned=250).replace(tool_usage.MARKER, tool_usage.VIEW_MARKER)
+    cards = line(4, tool="search_knowledge", format="compact", original=870, returned=807).replace(
+        tool_usage.MARKER, tool_usage.VIEW_MARKER,
+    )
+    events = [line(1), line(4, tool="search_knowledge", new_card_versions=3), logs]
+    incomplete, = tool_usage.report(folder, events)
+    assert not incomplete["view_verified"] and "returned_chars" not in incomplete
+    item, = tool_usage.report(folder, [*events, cards])
+    assert item["view_verified"] and item["original_chars"] == 1180 and item["returned_chars"] == 1057
+    assert item["calls"] == 2 and item["tool_ms"] == 30
+    with pytest.raises(ValueError, match="评测组"):
+        tool_usage.report(folder, [*events, cards.replace("compact", "full")])
+
+
 def test_report_rejects_session_reuse_and_impossible_totals(tmp_path):
     for n in (1, 2):
         (tmp_path / f"CHAIN-CASE-{n:02}.json").write_text(json.dumps(RECEIPT), encoding="utf-8")

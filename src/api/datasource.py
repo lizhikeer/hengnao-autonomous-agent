@@ -29,6 +29,8 @@ from typing import Any, Iterable, Optional, Protocol
 
 from ai_engine.redaction import redact_text
 
+from .config import LIMIT_MAX
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATASET_DIR = PROJECT_ROOT / "data" / "full_chain_logs"
 
@@ -90,6 +92,8 @@ class LogQuery:
     subject_only: bool = False
     scope_host: str | None = None
     scope_end: datetime | None = None
+    # 仅由服务端从已绑定的现场调查读取，不是对外查询参数或额外授权。
+    trigger_ids: tuple[str, ...] = ()
 
     @property
     def scenario_key(self) -> Optional[str]:
@@ -552,12 +556,21 @@ class ClickHouseLogSource:
         columns = ", ".join(
             "user_name AS user" if f == "user" else f for f in CONTRACT_FIELDS
         )
+        order = "timestamp ASC"
+        if q.trigger_ids:
+            if not stream or not q.scope_asset or not q.scope_source:
+                raise ValueError("触发编号优先仅适用于绑定的现场调查")
+            # 先按原始资产、时间和端点筛选。仅在分页时优先保留本案触发记录，绝不扩大查询范围。
+            # 传入编号受单页上限约束，避免大流量告警生成过长的查询参数。
+            params["trigger_ids"] = list(q.trigger_ids[:LIMIT_MAX])
+            order = ("(src_ip = {scope_source:String} AND has({trigger_ids:Array(String)},log_id)) DESC, "
+                     "timestamp ASC, log_id ASC")
         if stream:
             columns += f", if({network}, {capture}, '') AS capture_id"
         try:
             rows = client.query(
                 f"SELECT {columns} FROM log_ai.full_chain_logs WHERE {where_sql} "
-                "ORDER BY timestamp ASC LIMIT {limit:UInt32}",
+                f"ORDER BY {order} LIMIT {{limit:UInt32}}",
                 parameters=params,
             ).named_results()
             total = client.query(
@@ -577,6 +590,9 @@ class ClickHouseLogSource:
             if stream and row.get("capture_id"):
                 item["capture_id"] = row["capture_id"]
             items.append(item)
+        if q.trigger_ids:
+            # 排序优先级只决定留在页面内的证据。恢复时间顺序，避免误读为告警先于背景访问发生。
+            items.sort(key=lambda item: (_parse_ts(item["timestamp"]), item["log_id"]))
         return LogQueryResult(
             items=items,
             total=int(total),

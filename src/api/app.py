@@ -181,6 +181,7 @@ def _audit(event: str, payload: dict[str, Any]) -> None:
 
 # 同一进程同时处理恒脑的 MCP 调用、平台校验和本地复核。请求结束即恢复上下文，避免线程复用串案。
 tool_channel = ContextVar("tool_channel", default="api")
+replay_tool_format = ContextVar("replay_tool_format", default=None)
 _tool_counts = ContextVar("tool_counts", default=None)
 
 
@@ -629,6 +630,7 @@ def query_logs(req: QueryLogsRequest):
                 capture_asset=anchor.asset_id if anchor else None,
                 scope_asset=scope.asset if scope else None,
                 scope_source=scope.source if scope else None,
+                trigger_ids=scope.trigger_ids if scope else (),
                 subject_only=bool(scope and scope.subject_only),
                 scope_host=host,
                 scope_end=scope.end if scope else None,
@@ -682,6 +684,10 @@ def query_logs(req: QueryLogsRequest):
     notes = list(result.notes or [])
     if scope:
         anchors = {item.log_id for item in validated_items if item.src_ip == scope.source}
+        if scope.trigger_ids and result.total > len(validated_items):
+            hits = len(anchors.intersection(scope.trigger_ids))
+            notes.append(f"当前条件命中 {result.total} 条，本批保留 {hits} 条同来源触发记录。"
+                         "时间线已截断，请缩短时间窗或按来源补查，再判断前后阶段。")
         for item in validated_items:
             if item.log_id in anchors and item.log_source == "auth_log":
                 tag = investigation_scope.failure_tag(item.model_dump())
@@ -920,7 +926,8 @@ def search_knowledge(req: SearchKnowledgeRequest):
     # 当前案例的经验与答案必须留在评测或审核端。
     scope = {"knowledge_only": True}
     case_id = (req.case_id or "").strip()
-    live = case_id.upper().startswith("INV-STREAM-")
+    # 对照两组统一按现场规则检索，只比较工具返回格式。
+    live = case_id.upper().startswith("INV-STREAM-") or replay_tool_format.get() is not None
     if case_id:
         traces = registry.trace_ids(case_id)
         if req.trace_id and req.trace_id.strip():
