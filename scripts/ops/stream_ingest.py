@@ -157,6 +157,49 @@ def _bind_upload_origin(row, source):
     row["payload_summary"] = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
+@lru_cache(maxsize=1)
+def _port_start(value):
+    stamp = datetime.fromisoformat(value)
+    if not stamp.tzinfo:
+        raise ValueError("服务端口启用时间必须包含时区")
+    return stamp
+
+
+def _server_port(message, row):
+    """仅接收服务端明确记录的监听端口。旧事件重放不改变已入库的字段。"""
+    since = os.getenv("SECLOG_WEB_PORT_SINCE")
+    if not since or datetime.fromisoformat(row["timestamp"]) < _port_start(since):
+        return None
+    if row["log_source"] == "nginx_access":
+        if not message.lstrip().startswith("{"):
+            return None
+        # 仅取顶层字段，拒绝重复键。Host、请求参数和自报的转发头不参与取证。
+        entries = json.loads(message, object_pairs_hook=list)
+        values = [v for k, v in entries if k == "server_port"]
+        if len(values) != 1:
+            return None
+        value = str(values[0])
+    else:
+        # 应用认证格式为时间、主机、进程和独立的键值字段。系统登录没有网站服务端口。
+        if row.get("action_or_method") not in {"login_failure", "login_success"}:
+            return None
+        match = re.fullmatch(r"\S+ +\S+ +[\w.-]+(?:\[\d+\])?: +([^\r\n]+)", message)
+        if not match:
+            return None
+        fields = {}
+        for token in match[1].split():
+            key, sep, value = token.partition("=")
+            if not sep or not re.fullmatch("[a-z_]+", key) or key in fields or "=" in value:
+                return None
+            fields[key] = value
+        if fields.get("auth_event") != row["action_or_method"] or not fields.get("uri", "").startswith("/"):
+            return None
+        value = fields.get("dest_port", "")
+    if re.fullmatch("[1-9][0-9]{0,4}", value) and int(value) <= 65535:
+        return int(value)
+    return None
+
+
 def parse_event(event):
     file = event["log"]["file"]["path"]
     offset = int(event["log"]["offset"])
@@ -196,6 +239,8 @@ def parse_event(event):
     key = hashlib.sha256(identity).hexdigest()
     original_source = row["src_ip"]
     row.update(src_ip=_ip(row["src_ip"]), dest_ip=_ip(row["dest_ip"]), trace_id="STREAM-" + key[:24])
+    if source in {"nginx_access", "auth_log"} and not row.get("dest_port"):
+        row["dest_port"] = _server_port(message, row)
     if row["session_id"]:
         row["session_id"] = hashlib.sha256(row["session_id"].encode()).hexdigest()[:24]
     # 仅保留请求路径及工具特征，不转发查询参数、请求正文、凭据或完整 User-Agent。
@@ -312,6 +357,8 @@ def flink():
     )
 
     # 启动时先校验配置，避免配置错误被当成单条脏数据而提交消费进度。
+    if port_since := os.getenv("SECLOG_WEB_PORT_SINCE"):
+        _port_start(port_since)
     if since := os.getenv("SECLOG_OBJECT_LINK_SINCE"):
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since)
     if key_path := os.getenv("SECLOG_UPLOAD_KEY"):

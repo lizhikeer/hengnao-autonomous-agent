@@ -797,7 +797,6 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             seed.get("patrol") and result["is_malicious"] is False and result["attack_type"] == "none"
             and result["recommended_action"] == "none" and not result["requires_human_approval"]
         )
-        direct = [r for r in evidence if r["log_id"] not in context_ids] if context_ids else evidence
         # 复核仍只采信引用。保留同窗口内其他日志用于排除已归属其他会话的连接。
         scope = [r for r in relevant if r["log_id"] not in context_ids] if context_ids else relevant
         conflict, record["stage_review"] = stream_evidence.review(result, scope, patrol=clear, triggers=triggers)
@@ -857,7 +856,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             return record
         # 在处置前算完可选的补充说明，处置模块始终收到已登记的原始回执。
         supplement = None if exercise else stream_evidence.web_chain_supplement(
-            seed, result, record["stage_review"], direct,
+            seed, result, record["stage_review"], scope,
         )
         if early:
             # 恒脑结果只用于复核，不能重复申请、延长时限或把本地动作升级为封禁。

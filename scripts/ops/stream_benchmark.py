@@ -130,7 +130,7 @@ def _version(timeline):
     # 输入、证据核验和排序代码均影响复现，禁止只核对命令入口。
     modules = (stream_watch, stream_watch.stream_evidence, stream_watch.stream_patrol,
                stream_watch.stream_investigation, web_signals, investigation_order, gate, gate.dns_policy,
-               gate.replay, gate.eval_runner)
+               stream_watch.stream_evidence.web_evidence, gate.replay, gate.eval_runner)
     return {"manifest": gate.digest(gate.MANIFEST), "source": gate.digest(Path(__file__)),
             "dependencies": {m.__name__: gate.digest(Path(m.__file__)) for m in modules},
             "patrol_asset": os.getenv("SECLOG_STREAM_PATROL_ASSET"), "timeline": timeline}

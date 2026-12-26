@@ -1,0 +1,263 @@
+{
+  "date": "2026-12-26",
+  "baseline": "937d0685b076be149eea37a7df4b38fd9947bdd3",
+  "mode": "read_only_clickhouse_replay",
+  "scene": "CHAIN-CASE-01",
+  "frozen_label": "SQL_Injection_After_Brute_Force",
+  "stage_order": ["Scan", "Brute_Force", "SQL_Injection"],
+  "observed_stages": [
+    {
+      "kind": "Scan",
+      "observation": "distinct_probes",
+      "ids": ["0102", "0103", "0105", "0106", "0107"]
+    },
+    {
+      "kind": "Brute_Force",
+      "observation": "failed_logins",
+      "ids": ["0113", "0115", "0117", "0119", "0121"]
+    },
+    {
+      "kind": "SQL_Injection",
+      "observation": "response_only",
+      "ids": ["0126"]
+    }
+  ],
+  "reviewed_references": ["0102", "0103", "0105", "0106", "0107", "0112", "0113", "0114", "0115", "0116", "0117", "0118", "0119", "0120", "0121", "0126"],
+  "calls": [
+    {
+      "group": "previous",
+      "seconds": 51.559,
+      "cited_trigger_count": 17,
+      "trigger_total": 17,
+      "model": "SQL_Injection_After_Scan",
+      "review": "SQL_Injection_After_Brute_Force_After_Scan",
+      "proof_count": 16,
+      "verified": true
+    },
+    {
+      "group": "previous",
+      "seconds": 48.306,
+      "cited_trigger_count": 17,
+      "trigger_total": 17,
+      "model": "SQL_Injection_After_Brute_Force_After_Scan",
+      "review": "SQL_Injection_After_Brute_Force_After_Scan",
+      "proof_count": 0,
+      "verified": true
+    },
+    {
+      "group": "paired",
+      "seconds": 60.146,
+      "cited_trigger_count": 17,
+      "trigger_total": 17,
+      "model": "SQL_Injection_After_Brute_Force_After_Scan",
+      "review": "SQL_Injection_After_Brute_Force_After_Scan",
+      "proof_count": 0,
+      "verified": true
+    },
+    {
+      "group": "paired",
+      "seconds": 66.907,
+      "cited_trigger_count": 17,
+      "trigger_total": 17,
+      "model": "SQL_Injection_After_Brute_Force_After_Scan",
+      "review": "SQL_Injection_After_Brute_Force_After_Scan",
+      "proof_count": 0,
+      "verified": true
+    },
+    {
+      "group": "control",
+      "seconds": 64.055,
+      "cited_trigger_count": 17,
+      "trigger_total": 17,
+      "model": "SQL_Injection_After_Brute_Force_After_Scan",
+      "review": "SQL_Injection_After_Brute_Force_After_Scan",
+      "proof_count": 0,
+      "verified": true
+    },
+    {
+      "group": "control",
+      "seconds": 56.686,
+      "cited_trigger_count": 17,
+      "trigger_total": 17,
+      "model": "SQL_Injection_After_Scan",
+      "review": "SQL_Injection_After_Brute_Force_After_Scan",
+      "proof_count": 16,
+      "verified": true
+    },
+    {
+      "group": "control",
+      "seconds": 51.227,
+      "cited_trigger_count": 17,
+      "trigger_total": 17,
+      "model": "SQL_Injection_After_Brute_Force_After_Scan",
+      "review": "SQL_Injection_After_Brute_Force_After_Scan",
+      "proof_count": 0,
+      "verified": true
+    },
+    {
+      "group": "paired",
+      "seconds": 42.506,
+      "cited_trigger_count": 17,
+      "trigger_total": 17,
+      "model": "SQL_Injection_After_Brute_Force_After_Scan",
+      "review": "SQL_Injection_After_Brute_Force_After_Scan",
+      "proof_count": 0,
+      "verified": true
+    }
+  ],
+  "live_actions": 0,
+  "production_memory_writes": 0,
+  "ingestion": {
+    "source": "synthetic",
+    "before": {
+      "same": {
+        "logs_with_port": 0,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "other_port": {
+        "logs_with_port": 0,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "connection": {
+        "logs_with_port": 0,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "conflict": {
+        "logs_with_port": 0,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "duplicate": {
+        "logs_with_port": 0,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "not_cited": {
+        "logs_with_port": 0,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "pre_activation": {
+        "logs_with_port": 0,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      }
+    },
+    "after": {
+      "same": {
+        "logs_with_port": 16,
+        "paired": 5,
+        "added": "Brute_Force",
+        "proof": 16
+      },
+      "other_port": {
+        "logs_with_port": 16,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "connection": {
+        "logs_with_port": 16,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "conflict": {
+        "logs_with_port": 16,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "duplicate": {
+        "logs_with_port": 17,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "not_cited": {
+        "logs_with_port": 16,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      },
+      "pre_activation": {
+        "logs_with_port": 0,
+        "paired": 0,
+        "added": null,
+        "proof": 0
+      }
+    }
+  },
+  "memory": {
+    "encoder": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "pending_hidden": true,
+    "original_excluded": true,
+    "matched": ["SQL_Injection", "Brute_Force", "Scan"],
+    "paired": 5,
+    "references": 16,
+    "type": "verified_error_revision"
+  },
+  "isolated_actions": {
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "actions": 1,
+    "during": [429, 200],
+    "after": [200, 200],
+    "disposition": "revoked",
+    "post_check": true,
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  },
+  "local_review_score": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "summary": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 13,
+        "review_conflicts": 3,
+        "reference_conflicts": 1,
+        "policy_conflicts": 0,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "reference_conflicts": 2,
+        "policy_conflicts": 0,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "changed_scenes": 0,
+    "changed_trigger_sets": 0
+  }
+}

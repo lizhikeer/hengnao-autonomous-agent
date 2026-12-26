@@ -38,6 +38,7 @@ services:
       - ../src/detection/full_chain_rules.py:/app/src/detection/full_chain_rules.py:ro
       - ../src/detection/from_full_chain.py:/app/src/detection/from_full_chain.py:ro
       - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
+      - ../src/operations/web_evidence.py:/app/src/operations/web_evidence.py:ro
       - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=84m
@@ -66,6 +67,7 @@ services:
       - ../src/detection/full_chain_rules.py:/app/src/detection/full_chain_rules.py:ro
       - ../src/detection/from_full_chain.py:/app/src/detection/from_full_chain.py:ro
       - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
+      - ../src/operations/web_evidence.py:/app/src/operations/web_evidence.py:ro
       - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
       - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
       - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro

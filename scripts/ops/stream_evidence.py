@@ -10,7 +10,6 @@ from collections import OrderedDict, defaultdict
 from datetime import timedelta
 from ipaddress import ip_address, ip_network
 from itertools import pairwise
-from urllib.parse import unquote_plus
 
 from src.ai_engine.behavior_rules import (
     assess_authentication,
@@ -22,11 +21,9 @@ from src.ai_engine.behavior_rules import (
     parse_ts,
     unsupported_multi_user_failures,
 )
+from src.operations import web_evidence
 from src.web_signals import (
-    SIGNAL_TYPES,
-    STRUCTURES,
     audit_fact,
-    confirmed_types,
     probe_windows,
     upload_links,
     upload_pairs,
@@ -35,6 +32,7 @@ from src.web_signals import (
 )
 
 WEB_TYPES = {"SQL_Injection", "XSS", "Path_Traversal_Privilege", "Malicious_Upload"}
+_supports_request = web_evidence.supports_request
 
 
 AUDIT_PROMPT = (
@@ -256,23 +254,8 @@ def authentication_evidence(rows, triggers):
         return set()
     confirmed.update(r["log_id"] for r in assessment.success_logs)
 
-    def endpoint(row):
-        return (row["asset_id"], row["src_ip"], row.get("dest_ip"), row.get("dest_port"), row.get("user"),
-                (row.get("uri_or_target") or "").partition("?")[0], parse_ts(row["timestamp"]))
-
-    # 相同用户名或近似时间不能指向一次请求。只保留唯一匹配的登录提交，HTTP 响应不计作另一次认证。
-    targets = defaultdict(int)
-    for r in auth:
-        if (r["log_id"] in confirmed and r.get("user") and (r.get("uri_or_target") or "").startswith("/")
-                and r.get("dest_ip") and r.get("dest_port")):
-            targets[endpoint(r)] += 1
-    requests = defaultdict(list)
-    for row in rows:
-        if row["log_source"] == "nginx_access" and row.get("action_or_method") == "POST":
-            key = endpoint(row)
-            if targets.get(key) == 1:
-                requests[key].append(row["log_id"])
-    return confirmed | {ids[0] for ids in requests.values() if len(ids) == 1}
+    posts = web_evidence.login_posts(rows)
+    return confirmed | {post["log_id"] for key, post in posts.items() if key in confirmed}
 
 
 def authentication_leads(rows, prior=()):
@@ -303,18 +286,6 @@ def authentication_leads(rows, prior=()):
             "related_event_ids": [r["log_id"] for r in selected[-32:]],
             "rule_hits": ["同一来源在多个账号上认证失败"], "risk_level": "medium",
         }
-
-
-def _supports_request(row, kind):
-    """实采与历史数据都须有对应请求结构，历史明文只在本地检查。"""
-    if kind in confirmed_types(row):
-        return True
-    if str(row.get("trace_id", "")).startswith("STREAM-"):
-        return False
-    text = unquote_plus(str(row.get("uri_or_target") or "") + " " + str(row.get("payload_summary") or ""))
-    if kind == "Malicious_Upload" and row.get("action_or_method") not in {"POST", "PUT", "PATCH"}:
-        return False
-    return any(SIGNAL_TYPES[name] == kind and pattern.search(text) for name, pattern in STRUCTURES.items())
 
 
 def web_failure_note(rows, ids):
@@ -396,6 +367,13 @@ def web_stage_note(rows, seed):
     targets = {(r["dest_ip"], r["dest_port"]) for r in hits
                if r.get("dest_ip") and r.get("dest_port") and parse_ts(r["timestamp"]) == earliest}
     login = _prior_login_note(prior, targets, earliest)
+    if not login and not web_evidence.protected_source(seed["src_ip"]):
+        pairs = web_evidence.failure_pairs(prior, triggers)
+        if pairs and (pairs[0][0]["dest_ip"], pairs[0][0]["dest_port"]) in targets:
+            login = (
+                f"同一账号有{len(pairs)}组登录提交与认证失败记录，按时间和接口逐对引用，每组只计一次。"
+                "登录页返回200时以认证回执为准。请按发生顺序分别报告已核实的阶段。"
+            )
     for step in web_probe_context(direct):
         if step["probe_ids"] and step["followup_id"] in triggers:
             return login + (
@@ -683,7 +661,7 @@ def stage_review(verdict, rows):
 
 
 def web_chain_supplement(seed, verdict, timeline, rows):
-    """从本案已核验的引用重建漏报的前置阶段。保留原判、末段和处置建议，拒绝跨主体拼接。"""
+    """从已核验的引用补回一个阶段。原判与处置建议保持不变。"""
     missing = timeline["omitted"]
     if (not verdict.get("is_malicious") or timeline["unsupported"] or timeline["order_conflict"]
             or missing not in (["Brute_Force"], ["Scan"]) or seed.get("network_support")
@@ -700,7 +678,10 @@ def web_chain_supplement(seed, verdict, timeline, rows):
             or (address.is_global and address == subnet.network_address)):
         return None
 
-    # 只有模型已报告的后续阶段都按顺序得到确认，才考虑补回前置行为。
+    # 认证服务给出失败回执时，逐条核对网站提交。该阶段可以位于探测与后续请求之间。
+    if paired := web_evidence.login_supplement(seed, verdict, timeline, rows):
+        return paired
+    # 仅有网站访问证据时，仍按原有规则核对 401 或有客户端标识的前置探测。
     stages = timeline["stages"]
     claimed = verdict["attack_type"].split("_After_")
     if (not set(claimed) <= WEB_TYPES or [s["kind"] for s in stages] != missing + claimed[::-1]

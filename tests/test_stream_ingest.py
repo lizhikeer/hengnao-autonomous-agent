@@ -9,6 +9,7 @@ import pytest
 from scripts.ops import stream_ingest as stream
 from scripts.ops import stream_watch
 from scripts.ops.verify_stream import recorded, samples
+from src.operations.web_evidence import login_posts
 
 
 def test_samples():
@@ -17,6 +18,63 @@ def test_samples():
     assert {"nginx_access", "auth_log", "zeek_conn", "zeek_http"} <= counts.keys()
     assert all(set(row) == set(stream.logs.FIELD_ORDER) for row in rows)
     assert len({r["trace_id"] for r in rows}) == len(rows)
+
+
+def login_events():
+    stamp = "2026-12-26T05:00:00Z"
+    base = {"@timestamp": stamp, "fields": {"asset_id": "web-prod-01", "asset_ip": "10.0.0.15"}}
+    post = {
+        **base, "log": {"file": {"path": "/logs/access.log"}, "offset": 20},
+        "message": json.dumps({"time_iso8601": stamp, "remote_addr": "192.0.2.22", "remote_port": "41111",
+                               "server_port": "443", "status": 200, "request": "POST /signin HTTP/1.1"}),
+    }
+    receipt = {
+        **base, "log": {"file": {"path": "/logs/auth.log"}, "offset": 40},
+        "message": (stamp + " web-prod-01 app[415]: auth_event=login_failure user=member src_ip=192.0.2.22 "
+                    "src_port=41111 dest_port=443 uri=/signin result=fail"),
+    }
+    return post, receipt
+
+
+def test_login_ports_match_server_records_without_guessing_account(monkeypatch):
+    events = login_events()
+    monkeypatch.delenv("SECLOG_WEB_PORT_SINCE", raising=False)
+    previous = [stream.parse_event(r) for r in events]
+    monkeypatch.setenv("SECLOG_WEB_PORT_SINCE", "2026-12-26T05:00:01Z")
+    assert previous == [stream.parse_event(r) for r in events]
+    monkeypatch.setenv("SECLOG_WEB_PORT_SINCE", "2026-12-26T05:00:00Z")
+    post, receipt = [{**stream.parse_event(r)["row"], "log_id": f"L{i}"} for i, r in enumerate(events)]
+    assert post["dest_port"] == receipt["dest_port"] == 443
+    assert post["user"] is None and login_posts([post, receipt]) == {"L1": post}
+    for change in ({"src_port": None}, {"src_port": 41112}, {"user": "other"}, {"dest_port": 8443},
+                   {"dest_port": None}, {"src_ip": "192.0.2.44"}, {"src_port": True}):
+        assert not login_posts([{**post, **change}, receipt])
+    assert not login_posts([post, receipt, dict(post, log_id="another")])
+    assert not login_posts([dict(r, src_ip="8.8.8.0") for r in (post, receipt)])
+
+
+@pytest.mark.parametrize("port", [None, True, 0, 65536, -1, 443.0, "22:443", "443x", "00001"])
+def test_service_port_cannot_come_from_request_or_invalid_field(monkeypatch, port):
+    monkeypatch.setenv("SECLOG_WEB_PORT_SINCE", "2026-12-25T00:00:00Z")
+    web, auth = login_events()
+    data = json.loads(web["message"])
+    data.update(request="POST /signin?server_port=443 HTTP/1.1", request_body="dest_port=443",
+                server_port=port, http_host="example.test:443")
+    web["message"] = json.dumps(data)
+    auth["message"] = auth["message"].replace("dest_port=443", f"dest_port={port}")
+    assert stream.parse_event(web)["row"]["dest_port"] is None
+    assert stream.parse_event(auth)["row"]["dest_port"] is None
+
+
+def test_duplicate_port_or_unzoned_activation_is_rejected(monkeypatch):
+    monkeypatch.setenv("SECLOG_WEB_PORT_SINCE", "2026-12-25T00:00:00Z")
+    web, auth = login_events()
+    web["message"] = web["message"][:-1] + ', "server_port":"8443"}'
+    auth["message"] += " dest_port=8443"
+    assert stream.parse_event(web)["row"]["dest_port"] is None
+    assert stream.parse_event(auth)["row"]["dest_port"] is None
+    with pytest.raises(ValueError, match="时区"):
+        stream._port_start("2026-12-26T00:00:00")
 
 
 def test_recorded_auth_audit():

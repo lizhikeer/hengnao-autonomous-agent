@@ -52,7 +52,8 @@ def fixture(tmp_path, monkeypatch):
     return root, seed, records, verdict, {"Authorization": "Bearer " + reviewer}
 
 
-def test_login_supplement_is_reviewed_separately_from_the_model_receipt(fixture, client, tmp_path, monkeypatch):
+@pytest.mark.parametrize("paired", [False, True])
+def test_login_supplement_is_reviewed_separately_from_the_model_receipt(fixture, client, tmp_path, monkeypatch, paired):
     root, seed, rows, verdict, reviewer = fixture
     queue.initialize(root)
     base = datetime.fromisoformat(rows[0]["timestamp"])
@@ -66,6 +67,18 @@ def test_login_supplement_is_reviewed_separately_from_the_model_receipt(fixture,
     seed["evidence_log_ids"] = [rows[-1]["log_id"]]
     verdict.update(attack_type="SQL_Injection", recommended_action="none",
                    attack_chain_summary="请求中有异常查询结构，需核对数据库审计。", evidence_log_ids=[r["log_id"] for r in rows])
+    if paired:
+        # 模型只给出首尾阶段。每次提交返回 200，同一时刻的认证服务另有失败回执。
+        for row in rows[:-1]:
+            row.update(status_code=200)
+        rows[-1]["uri_or_target"] = "/signin"
+        for i, post in enumerate(rows[:-1]):
+            rows.append({**post, "log_id": f"LOG-20261221-400{i}", "trace_id": f"STREAM-{10+i:024x}",
+                         "action_or_method": "login_failure", "log_source": "auth_log", "status_code": None})
+            rows.append({**post, "timestamp": (base - timedelta(seconds=20-i)).isoformat(),
+                         "log_id": f"LOG-20261221-500{i}", "trace_id": f"STREAM-{20+i:024x}",
+                         "status_code": 404, "action_or_method": "GET", "uri_or_target": f"/fictional/page-{i}"})
+        verdict.update(attack_type="SQL_Injection_After_Scan", evidence_log_ids=[r["log_id"] for r in rows])
     sent = []
     monkeypatch.setattr(response, "call_api", lambda tool, *_: {"verified": tool == "verify_results"})
 
@@ -75,12 +88,23 @@ def test_login_supplement_is_reviewed_separately_from_the_model_receipt(fixture,
 
     monkeypatch.setattr(response, "submit", observe_submission)
     record = stream._run(seed, rows, {}, root, None)
-    assert sent == ["SQL_Injection"] and record["diagnosis"] == "SQL_Injection_After_Brute_Force"
-    assert record["result"] == verdict and record["result"]["attack_type"] == "SQL_Injection"
+    suffix = "_After_Scan" if paired else ""
+    assert sent == ["SQL_Injection" + suffix] and record["diagnosis"] == "SQL_Injection_After_Brute_Force" + suffix
+    assert record["result"] == verdict and record["result"]["attack_type"] == "SQL_Injection" + suffix
     case = seed["case_id"]
     url = "/review/cases/" + case
     snapshot = client.get(url, headers=reviewer).json()
-    assert snapshot["supplement"]["added"] == "Brute_Force" and snapshot["diagnosis"] == "SQL_Injection"
+    assert snapshot["supplement"]["added"] == "Brute_Force" and snapshot["diagnosis"] == "SQL_Injection" + suffix
+    if paired:
+        assert len(snapshot["supplement"]["login_pairs"]) == 5
+        path = root / case / "result.json"
+        original = path.read_bytes()
+        changed = json.loads(original)
+        changed["stage_review"]["supplement"]["login_pairs"][0]["request_id"] = rows[1]["log_id"]
+        path.write_text(json.dumps(changed), encoding="utf-8")
+        with pytest.raises(ValueError, match="登录补判"):
+            case_feedback.inspect_case(root, case)
+        path.write_bytes(original)
     body = {
         "snapshot": snapshot["snapshot"], "decision": "correct", "outcome": "confirmed_attack",
         "category": "Brute_Force", "diagnosis": "incorrect", "response": "not_applicable", "evidence": "correct",
@@ -109,8 +133,9 @@ def test_login_supplement_is_reviewed_separately_from_the_model_receipt(fixture,
         assert receipt["state"] == "published"
         card = kb.store.get("default", receipt["card_id"], 1)
         assert card["card_type"] == "verified_error_revision"
-        assert card["attack_category"] == "Brute_Force" and card["related_attack_categories"] == ["SQL_Injection"]
-        for category in ("Brute_Force", "SQL_Injection"):
+        related = ["SQL_Injection", "Scan"] if paired else ["SQL_Injection"]
+        assert card["attack_category"] == "Brute_Force" and card["related_attack_categories"] == related
+        for category in ("Brute_Force", *related):
             matches = kb.search(body["condition"], filters={"attack_category": category})
             assert matches and matches[0]["card_id"] == receipt["card_id"]
             assert not kb.search(body["condition"], filters={"attack_category": category, "exclude_investigation_id": case})

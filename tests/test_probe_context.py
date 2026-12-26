@@ -190,3 +190,86 @@ def test_supplement_excludes_shared_sources_masked_networks_and_ambiguous_sessio
     assert not supplement([*login_rows(), signal(400)])
     monkeypatch.setenv("SECLOG_SHARED_SOURCES", "192.0.2.44")
     assert not supplement(rows)
+
+
+def paired_rows():
+    rows = [request(i, f"/not-found/{i}", 404) for i in range(5)]
+    for i in range(10, 60, 10):
+        post = request(i, "/signin", action_or_method="POST", user="member")
+        receipt = request(i + 1, "/signin", None, action_or_method="login_failure", log_source="auth_log",
+                          timestamp=post["timestamp"], user="member")
+        rows.extend([post, receipt])
+    rows.append({**signal(480), "uri_or_target": "/signin", "user": "member", "action_or_method": "POST"})
+    return rows
+
+
+def review_pairs(rows, *, attack="SQL_Injection_After_Scan", refs=None, **scope):
+    seed = {"asset_id": "web-prod-01", "src_ip": "192.0.2.44", "evidence_log_ids": [rows[-1]["log_id"]], **scope}
+    result = {"attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"], "is_malicious": True,
+              "attack_type": attack, "evidence_log_ids": refs or [r["log_id"] for r in rows]}
+    reason, timeline = evidence.review(result, rows)
+    return None if reason else evidence.web_chain_supplement(seed, result, timeline, rows)
+
+
+@pytest.mark.parametrize("attack,added", [
+    ("SQL_Injection_After_Scan", "Brute_Force"), ("SQL_Injection_After_Brute_Force", "Scan"),
+])
+def test_pairs_rebuild_one_missing_stage_from_registered_ids(attack, added):
+    rows = paired_rows()
+    ids = [r["log_id"] for r in rows]
+    item = review_pairs([*rows[:-1][::-1], rows[-1]], attack=attack)
+    assert item["diagnosis"] == "SQL_Injection_After_Brute_Force_After_Scan" and item["added"] == added
+    assert item["log_ids"] == ids
+    assert item["login_pairs"] == [{"request_id": ids[i], "failure_id": ids[i + 1]} for i in range(5, 15, 2)]
+    for missing in ids:
+        assert not review_pairs(rows, attack=attack, refs=[k for k in ids if k != missing])
+    assert not review_pairs(rows, attack=item["diagnosis"])
+    assert not review_pairs(rows, attack="SQL_Injection")
+
+
+@pytest.mark.parametrize("position,change", [
+    (0, {"dest_port": 8080}), (0, {"status_code": 200}), (0, {"action_or_method": "POST"}),
+    (1, {"timestamp": request(12)["timestamp"]}), (1, {"uri_or_target": "/not-found/0"}),
+    (5, {"user": "other"}), (5, {"src_ip": "192.0.2.45"}), (5, {"dest_port": 8443}),
+    (5, {"asset_id": "other"}), (5, {"action_or_method": "GET"}), (5, {"status_code": 503}),
+    (5, {"timestamp": request(11)["timestamp"]}), (5, {"uri_or_target": "/profile"}),
+    (6, {"action_or_method": "login_success"}), (6, {"user": ""}), (6, {"dest_ip": "10.0.0.71"}),
+    (-1, {"timestamp": request(50)["timestamp"]}), (-1, {"timestamp": request(901)["timestamp"]}),
+    (-1, {"uri_or_target": "/other"}), (-1, {"user": "other"}), (-1, {"status_code": 403}),
+])
+def test_ambiguous_or_unrelated_evidence_cannot_insert_stage(position, change):
+    rows = paired_rows()
+    rows[position].update(change)
+    assert not review_pairs(rows)
+
+
+def test_unquoted_rows_can_prevent_but_never_supply_supplement(monkeypatch):
+    rows = paired_rows()
+    refs = [r["log_id"] for r in rows]
+    for index in (5, 6):
+        extra = {**rows[index], "log_id": "unrelated"}
+        assert not review_pairs([extra, *rows], refs=refs)
+    success = request(75, "/signin", None, log_source="auth_log", action_or_method="login_success", user="member")
+    assert not review_pairs([success, *rows], refs=refs)
+    assert not review_pairs(rows, network_support={"pairs": 5})
+    assert not review_pairs(rows, evidence_log_ids=["unrelated"])
+    rows[5].update(session_id="one")
+    rows[6].update(session_id="other")
+    assert not review_pairs(rows)
+    monkeypatch.setenv("SECLOG_SHARED_SOURCES", "192.0.2.44")
+    assert not review_pairs(paired_rows())
+    assert not review_pairs([{**r, "src_ip": "8.8.8.0"} for r in paired_rows()], src_ip="8.8.8.0")
+
+
+def test_401_and_authentication_failure_are_one_attempt():
+    rows = paired_rows()
+    for i in range(5, 15, 2):
+        rows[i]["status_code"] = 401
+    item = review_pairs(rows)
+    assert item and len(item["login_pairs"]) == 5
+    assert not review_pairs(rows[:5] + rows[7:])
+    rows[5]["timestamp"] = rows[6]["timestamp"] = rows[7]["timestamp"]
+    assert not review_pairs(rows)
+    rows = paired_rows()
+    rows[13]["timestamp"] = rows[14]["timestamp"] = request(311)["timestamp"]
+    assert not review_pairs(rows)

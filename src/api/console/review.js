@@ -125,6 +125,8 @@ function description(r) {
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["调查结论",label(r.diagnosis)],["恒脑原判",label(r.model_diagnosis)],
     ["补判阶段",r.stage_review?.supplement ? label(r.stage_review.supplement.added)+" · "+r.stage_review.supplement.log_ids.join("、") : ""],
+    ["登录提交与认证失败",r.stage_review?.supplement?.login_pairs?.map(
+      pair=>pair.request_id+" ↔ "+pair.failure_id).join("、")],
     ["调查排序依据",label(r.lead)],
     ["接续调查编号",r.merged_into],
     ["跨采集点核对",r.network_review?[
@@ -290,8 +292,12 @@ async function decide(r,decision,title) {
     const supplement=r.detail.supplement;
     $("stageChoice").hidden=fields.stage_decision.disabled=!supplement;
     if(supplement){
-      $("destination").textContent="核实前置阶段与后续请求是否来自同一主体。采纳补判时请选择修订后收录，并标记原诊断错误。";
+      $("destination").textContent="请核对各阶段的来源、账号和时间顺序。采纳补判时请选择修订后收录，并标记原诊断错误。";
       $("details").append(el("b","待核对的攻击顺序"),el("p",label(supplement.diagnosis)));
+      if(supplement.login_pairs?.length){
+        $("details").append(el("b","登录提交与认证失败"),el("p",
+          supplement.login_pairs.map(pair=>pair.request_id+" ↔ "+pair.failure_id).join("、")));
+      }
     }
     for(const [field,allowed] of Object.entries({
       decision:["correct","reject"],outcome:["benign"],diagnosis:["incorrect"],

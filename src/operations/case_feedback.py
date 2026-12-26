@@ -149,9 +149,19 @@ def inspect_case(root, case):
         # 复核对象仍是模型原判。补判必须以同一快照内已登记的引用为依据。
         added = supplement.get("added")
         refs = supplement.get("log_ids") or []
+        expected = verdict["attack_type"] + "_After_" + str(added)
+        if ("login_pairs" in supplement or any(
+                r["log_id"] in refs and r.get("log_source") == "auth_log" for r in rows)):
+            # 重新读取原始日志核对每次登录提交与失败回执，拒绝单独改写阶段顺序或证据编号。
+            from .web_evidence import login_supplement
+
+            rebuilt = login_supplement(seed, verdict, result["stage_review"], rows)
+            if not rebuilt or rebuilt != supplement:
+                raise ValueError("登录补判与认证证据不一致")
+            expected = rebuilt["diagnosis"]
         if (added not in {"Brute_Force", "Scan"} or not refs or not set(refs) <= cited
                 or len(refs) != len(set(refs)) or added in verdict["attack_type"].split("_After_")
-                or supplement.get("diagnosis") != verdict["attack_type"] + "_After_" + added
+                or supplement.get("diagnosis") != expected
                 or result.get("diagnosis") != supplement["diagnosis"] or result.get("error")):
             raise ValueError("补判阶段与原始证据不一致")
     digest = hashlib.sha256(json.dumps([result, card, rows], sort_keys=True).encode()).hexdigest()
@@ -192,7 +202,7 @@ def validate(snapshot, feedback):
                 or feedback.category not in supplement["diagnosis"].split("_After_")):
             raise ValueError("采纳补判请修订原诊断，选择对应攻击类别并说明漏判原因")
         if feedback.retained_evidence is not None and not set(supplement["log_ids"]) <= set(feedback.retained_evidence):
-            raise ValueError("采纳补判须保留对应的前置与后续证据")
+            raise ValueError("采纳补判须保留各阶段的对应证据")
     if snapshot.get("correction_only") and (
         feedback.decision != "correct" or feedback.diagnosis != "incorrect" or feedback.outcome != "benign"
         or feedback.category != snapshot["diagnosis"].split("_After_")[0]

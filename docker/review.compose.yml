@@ -23,6 +23,7 @@ services:
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/operations/web_evidence.py:/app/src/operations/web_evidence.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
