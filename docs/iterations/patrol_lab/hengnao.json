@@ -1,0 +1,344 @@
+{
+  "rounds": [
+    {
+      "execution": "sync_recheck",
+      "observed": {
+        "case": "PATROL-8a5dffaf95f0",
+        "source": "127.0.0.2",
+        "before": [
+          200,
+          200
+        ],
+        "misses": [
+          404,
+          404,
+          404,
+          404,
+          404
+        ],
+        "latency_seconds": 0.901,
+        "action_id": "ACT-20261221093659-0001",
+        "during": [
+          429,
+          200
+        ],
+        "after": [
+          200,
+          200
+        ],
+        "recovered_at": "2026-12-21T09:38:01+00:00"
+      },
+      "model": {
+        "elapsed_seconds": 92.32,
+        "checked_at": "2026-12-21T09:42:42.258088+00:00",
+        "case_id": "PATROL-8a5dffaf95f0",
+        "is_malicious": true,
+        "attack_type": "Scan",
+        "risk_level": "MEDIUM",
+        "attacker_ip": "127.0.0.2",
+        "victim_asset": "web-prod-01",
+        "evidence_log_ids": [
+          "LOG-20261221-8004",
+          "LOG-20261221-8006",
+          "LOG-20261221-8008",
+          "LOG-20261221-8010",
+          "LOG-20261221-8012"
+        ],
+        "recommended_action": "rate_limit",
+        "requires_human_approval": false,
+        "attack_chain_summary": "2026-12-21T09:36:57Z至09:36:58Z（Asia/Shanghai为17:36:57至17:36:58），来源127.0.0.2向资产web-prod-01（10.0.0.15:80）连续发起5次针对不同URI的HTTP请求，证据为LOG-20261221-8004、LOG-20261221-8006、LOG-20261221-8008、LOG-20261221-8010、LOG-20261221-8012。5条Nginx日志均为GET请求且返回404、响应9字节，2秒内不同路径顺序枚举，支持存在自动化目录/资源探测（Scan），但未见200响应、敏感内容返回、注入、上传、外连或数据外传等实际影响。资产上下文确认时段内in_maintenance_window=false，127.0.0.2不在白名单[10.0.0.40,127.0.0.1,10.0.0.77]中，授权扫描窗口仅限周四14:00-14:30且来源为10.0.0.77，因此该探测未经授权，建议实施限速并将本机来源进程归属列为待核查。"
+      },
+      "control": {
+        "elapsed_seconds": 22.36,
+        "checked_at": "2026-12-21T09:42:42.738454+00:00",
+        "case_id": "PATROL-481d4d72cafb",
+        "is_malicious": false,
+        "attack_type": "insufficient_evidence",
+        "risk_level": "LOW",
+        "attacker_ip": "127.0.0.3",
+        "victim_asset": "web-prod-01",
+        "evidence_log_ids": [
+          "LOG-20261221-8003",
+          "LOG-20261221-8005",
+          "LOG-20261221-8007",
+          "LOG-20261221-8009",
+          "LOG-20261221-8011"
+        ],
+        "recommended_action": "none",
+        "requires_human_approval": true,
+        "attack_chain_summary": "2026-12-21T09:36:57Z至09:36:58Z，来源127.0.0.3对web-prod-01的80端口连续发起5次GET请求，均返回404且响应为9字节，日志编号为LOG-20261221-8003、LOG-20261221-8005、LOG-20261221-8007、LOG-20261221-8009、LOG-20261221-8011。按路径去重后仅见1个不存在的资源，未出现多个目录或敏感资源枚举，且同窗口无独立Zeek或外连记录，无法确认这是目录探测或造成实际影响。资产上下文显示web-prod-01为对外生产Web且当前不在维护窗口，127.0.0.3也不在授权来源或白名单内，因此重复404仍有疑点，但证据不足以定性为Scan。综合判断为证据不足，保留原始5条证据并转人工核查。"
+      },
+      "audit": {
+        "action_id": "ACT-20261221093659-0001",
+        "action": "rate_limit",
+        "target": "127.0.0.2",
+        "target_type": "web",
+        "lifecycle": "REVOKED",
+        "checked_at": "2026-12-21T09:42:42+00:00",
+        "effect_verification": {
+          "post_check": "effect_verification",
+          "target_requests": 0,
+          "malicious_requests": 0,
+          "passed": true,
+          "detail": "目标请求均返回 429",
+          "blocked_retries": 1
+        },
+        "business_impact": {
+          "post_check": "business_impact",
+          "non_target_requests": 1,
+          "server_errors": 0,
+          "passed": true,
+          "detail": "非目标业务未出现 5xx，未观察到误伤",
+          "normal_successes": 1
+        },
+        "blocked_retries": 1,
+        "observed_logs": 2,
+        "summary": "目标请求返回 429，对照访客访问成功",
+        "passed": true
+      },
+      "local_retrieval": [
+        "MEM-LAB-HTTP-404",
+        "KB-FUT-002",
+        "KB-WSTG-003",
+        "MEM-DEV-007",
+        "KB-W3-NET-003"
+      ],
+      "pending_top3": [
+        "MEM-LAB-HTTP-404",
+        "KB-FUT-002",
+        "KB-WSTG-003"
+      ],
+      "published": {
+        "card_id": "MEM-LAB-HENGNAO-404",
+        "version": 1,
+        "status": "published",
+        "points": 1
+      },
+      "top3": [
+        "MEM-LAB-HTTP-404",
+        "MEM-LAB-HENGNAO-404",
+        "KB-FUT-002"
+      ],
+      "same_case": [
+        "MEM-LAB-HTTP-404",
+        "KB-FUT-002",
+        "KB-WSTG-003"
+      ]
+    },
+    {
+      "execution": "automatic",
+      "observed": {
+        "case": "PATROL-7176827415d0",
+        "source": "127.0.0.4",
+        "before": [
+          200,
+          200
+        ],
+        "misses": [
+          404,
+          404,
+          404,
+          404,
+          404
+        ],
+        "latency_seconds": 1.352,
+        "action_id": "ACT-20261221094303-0002",
+        "during": [
+          429,
+          200
+        ],
+        "after": [
+          200,
+          200
+        ],
+        "recovered_at": "2026-12-21T09:44:05+00:00"
+      },
+      "model": {
+        "elapsed_seconds": 34.63,
+        "checked_at": "2026-12-21T09:43:38.306778+00:00",
+        "case_id": "PATROL-7176827415d0",
+        "is_malicious": true,
+        "attack_type": "Scan",
+        "risk_level": "LOW",
+        "attacker_ip": "127.0.0.4",
+        "victim_asset": "web-prod-01",
+        "evidence_log_ids": [
+          "LOG-20261221-8020",
+          "LOG-20261221-8022",
+          "LOG-20261221-8024",
+          "LOG-20261221-8026",
+          "LOG-20261221-8028"
+        ],
+        "recommended_action": "rate_limit",
+        "requires_human_approval": false,
+        "attack_chain_summary": "在2026-12-21T09:42:58Z至09:43:03Z窗口内，来源127.0.0.4在09:43:00Z至09:43:01Z期间对资产web-prod-01（10.0.0.15）连续请求了5个不同路径，LOG-20261221-8020、LOG-20261221-8022、LOG-20261221-8024、LOG-20261221-8026、LOG-20261221-8028均为GET请求，返回HTTP 404且响应仅9字节，符合短时自动化目录或路径探测特征。结合资产上下文，web-prod-01为Web生产服务，按Asia/Shanghai时区换算，访问发生时当地时间为周一17:43，不在维护窗口内，且127.0.0.4不在白名单或授权扫描源10.0.0.77之列。现有全来源日志中仅见上述5条无效探测，未发现成功访问、后续利用、异常外连或数据泄露证据，因此确认存在未授权Scan，但尚无实际影响证据。"
+      },
+      "control": {
+        "elapsed_seconds": 19.11,
+        "checked_at": "2026-12-21T09:43:21.803634+00:00",
+        "case_id": "PATROL-09796dbdef36",
+        "is_malicious": false,
+        "attack_type": "insufficient_evidence",
+        "risk_level": "LOW",
+        "attacker_ip": "127.0.0.3",
+        "victim_asset": "web-prod-01",
+        "evidence_log_ids": [
+          "LOG-20261221-8019",
+          "LOG-20261221-8021",
+          "LOG-20261221-8023",
+          "LOG-20261221-8025",
+          "LOG-20261221-8027"
+        ],
+        "recommended_action": "none",
+        "requires_human_approval": true,
+        "attack_chain_summary": "2026-12-21T09:43:00Z至09:43:01Z，来源127.0.0.3对资产web-prod-01（10.0.0.15）连续发起5次GET请求，日志编号为LOG-20261221-8019、LOG-20261221-8021、LOG-20261221-8023、LOG-20261221-8025、LOG-20261221-8027，状态均为404且bytes_out为9，按路径去重后仅见同一路径/fictional/same-missing-page。资产上下文核查显示role=web、in_maintenance_window=false，127.0.0.3不在授权白名单内，且按资产IP分别补查dest_ip与src_ip未发现Zeek、认证、外连或其他独立关联日志。现有证据只能确认短时重复访问同一不存在路径，缺少多路径目录探测及其他攻击阶段证据，未证实实际影响，因此按证据不足转人工核查。"
+      },
+      "audit": {
+        "action_id": "ACT-20261221094303-0002",
+        "action": "rate_limit",
+        "target": "127.0.0.4",
+        "target_type": "web",
+        "lifecycle": "REVOKED",
+        "checked_at": "2026-12-21T09:44:05+00:00",
+        "effect_verification": {
+          "post_check": "effect_verification",
+          "target_requests": 0,
+          "malicious_requests": 0,
+          "passed": true,
+          "detail": "目标请求均返回 429",
+          "blocked_retries": 1
+        },
+        "business_impact": {
+          "post_check": "business_impact",
+          "non_target_requests": 1,
+          "server_errors": 0,
+          "passed": true,
+          "detail": "非目标业务未出现 5xx，未观察到误伤",
+          "normal_successes": 1
+        },
+        "blocked_retries": 1,
+        "observed_logs": 2,
+        "summary": "目标请求返回 429，对照访客访问成功",
+        "passed": true
+      },
+      "local_retrieval": [
+        "MEM-LAB-HTTP-404",
+        "MEM-LAB-HENGNAO-404",
+        "KB-FUT-002",
+        "KB-WSTG-003",
+        "MEM-DEV-007"
+      ],
+      "top3": [
+        "MEM-LAB-HTTP-404",
+        "MEM-LAB-HENGNAO-404",
+        "KB-FUT-002"
+      ],
+      "reused": true
+    }
+  ],
+  "visits": [
+    "127.0.0.2 - - [21/Dec/2026:09:36:57 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:36:57 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:36:57 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.2 - - [21/Dec/2026:09:36:57 +0000] \"GET /fictional/page-0 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:36:57 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.2 - - [21/Dec/2026:09:36:57 +0000] \"GET /fictional/page-1 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:36:58 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.2 - - [21/Dec/2026:09:36:58 +0000] \"GET /fictional/page-2 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:36:58 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.2 - - [21/Dec/2026:09:36:58 +0000] \"GET /fictional/page-3 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:36:58 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.2 - - [21/Dec/2026:09:36:58 +0000] \"GET /fictional/page-4 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.2 - - [21/Dec/2026:09:37:00 +0000] \"GET / HTTP/1.1\" 429 465 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:37:00 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\"",
+    "127.0.0.2 - - [21/Dec/2026:09:38:01 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:38:01 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\"",
+    "127.0.0.4 - - [21/Dec/2026:09:43:00 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:43:00 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:43:00 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.4 - - [21/Dec/2026:09:43:00 +0000] \"GET /fictional/page-0 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:43:00 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.4 - - [21/Dec/2026:09:43:00 +0000] \"GET /fictional/page-1 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:43:01 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.4 - - [21/Dec/2026:09:43:01 +0000] \"GET /fictional/page-2 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:43:01 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.4 - - [21/Dec/2026:09:43:01 +0000] \"GET /fictional/page-3 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:43:01 +0000] \"GET /fictional/same-missing-page HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.4 - - [21/Dec/2026:09:43:01 +0000] \"GET /fictional/page-4 HTTP/1.1\" 404 9 \"-\" \"-\"",
+    "127.0.0.4 - - [21/Dec/2026:09:43:04 +0000] \"GET / HTTP/1.1\" 429 465 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:43:04 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\"",
+    "127.0.0.4 - - [21/Dec/2026:09:44:05 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\"",
+    "127.0.0.3 - - [21/Dec/2026:09:44:05 +0000] \"GET / HTTP/1.1\" 200 646 \"-\" \"-\""
+  ],
+  "ledger": [
+    {
+      "action": "rate_limit",
+      "action_id": "ACT-20261221093659-0001",
+      "case_id": "PATROL-8a5dffaf95f0",
+      "event": "executed",
+      "evidence_log_ids": [
+        "LOG-20261221-8004",
+        "LOG-20261221-8006",
+        "LOG-20261221-8008",
+        "LOG-20261221-8010",
+        "LOG-20261221-8012"
+      ],
+      "executed_at": "2026-12-21T09:36:59+00:00",
+      "expires_at": "2026-12-21T09:37:59+00:00",
+      "max_duration_minutes": 1,
+      "policy_reason": "ALLOWED",
+      "target": "127.0.0.2",
+      "target_type": "web",
+      "ts": "2026-12-21T09:36:59+00:00"
+    },
+    {
+      "action": "rate_limit",
+      "action_id": "ACT-20261221093659-0001",
+      "case_id": "PATROL-8a5dffaf95f0",
+      "event": "revoked",
+      "expires_at": "2026-12-21T09:37:59+00:00",
+      "policy_reason": "AUTO_REVOKE: 到达 expires_at 自动解除",
+      "revoke_reason": "expired",
+      "target": "127.0.0.2",
+      "target_type": "web",
+      "ts": "2026-12-21T09:37:59+00:00"
+    },
+    {
+      "action": "rate_limit",
+      "action_id": "ACT-20261221094303-0002",
+      "case_id": "PATROL-7176827415d0",
+      "event": "executed",
+      "evidence_log_ids": [
+        "LOG-20261221-8020",
+        "LOG-20261221-8022",
+        "LOG-20261221-8024",
+        "LOG-20261221-8026",
+        "LOG-20261221-8028"
+      ],
+      "executed_at": "2026-12-21T09:43:03+00:00",
+      "expires_at": "2026-12-21T09:44:03+00:00",
+      "max_duration_minutes": 1,
+      "policy_reason": "ALLOWED",
+      "target": "127.0.0.4",
+      "target_type": "web",
+      "ts": "2026-12-21T09:43:03+00:00"
+    },
+    {
+      "action": "rate_limit",
+      "action_id": "ACT-20261221094303-0002",
+      "case_id": "PATROL-7176827415d0",
+      "event": "revoked",
+      "expires_at": "2026-12-21T09:44:03+00:00",
+      "policy_reason": "AUTO_REVOKE: 到达 expires_at 自动解除",
+      "revoke_reason": "expired",
+      "target": "127.0.0.4",
+      "target_type": "web",
+      "ts": "2026-12-21T09:44:03+00:00"
+    }
+  ],
+  "memory": {
+    "method": "controlled_experiment",
+    "reference": "urn:seclog:patrol:PATROL-8a5dffaf95f0",
+    "notes": "5 个不同路径，处置单引用 5 条日志。依据 visits.json、post_check.json 与执行器到期审计交叉核验。"
+  }
+}

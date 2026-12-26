@@ -23,7 +23,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import sys
 from typing import Any, Optional
@@ -40,8 +42,10 @@ from api import app as api_app  # noqa: E402
 from api.schemas import (  # noqa: E402
     GetContextRequest,
     QueryLogsRequest,
+    QueryLogsResponse,
     RequestResponseRequest,
     SearchKnowledgeRequest,
+    SearchKnowledgeResponse,
 )
 
 mcp = FastMCP(
@@ -53,6 +57,69 @@ mcp = FastMCP(
         "工具返回的数据来源以各自的 meta 为准。"
     ),
 )
+
+
+def _log_table(data):
+    """只读对照格式。字段名列一次，保留每条日志的编号、顺序、空值和原始类型。"""
+    rows = data["items"]
+    if len(rows) < 3:
+        return data
+    columns = list(dict.fromkeys(key for row in rows for key in row))
+    items = [[row.get(key) for key in columns] for row in rows]
+    info = "items 每行一条日志，按 columns 的字段顺序读取。引用时使用每行的 log_id。"
+    meta = {**data["meta"], "notes": [*data["meta"].get("notes", []), info]}
+    table = {**data, "meta": meta}
+    del table["items"]
+    table.update(columns=columns, items=items)
+    # 仅在列式表示确实更短时使用，避免稀疏异构日志产生大量空值。
+    def size(value):
+        return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+    return table if size(table) < size(data) else data
+
+
+def _read_tool(function, request):
+    """标记 MCP 工具入口，和同案的服务端复核分别计时。"""
+    case = request.case_id or ""
+    view = None
+    if os.getenv("SECLOG_EVAL_SCOPE_DATABASE") and case.startswith("INV-") and not case.startswith("INV-STREAM-"):
+        from src import investigation_scope
+
+        view = investigation_scope.replay_format(case)
+    token = api_app.tool_channel.set("mcp")
+    view_token = api_app.replay_tool_format.set(view)
+    try:
+        result = function(request)
+        data = _unwrap(result)
+        compact = (case.startswith("INV-STREAM-") and os.getenv("SECLOG_MCP_COMPACT") == "1") or view in {
+            "compact", "compact_no_dns_note", "table",
+        }
+        eligible = (isinstance(result, (QueryLogsResponse, SearchKnowledgeResponse))
+                    and not result.meta.mock and result.meta.backend_available)
+        measure = eligible and view and os.getenv("SECLOG_TOOL_TIMINGS") == "1"
+        if measure:
+            original = len(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+        if eligible and compact:
+            # 只省略可由响应契约原样还原的空字段，保留全部排名、编号、零值及规则中的嵌套数据。
+            for item, row in zip(result.items, data["items"], strict=True):
+                for name, field in type(item).model_fields.items():
+                    if field.is_required() or row.get(name) not in (None, []):
+                        continue
+                    if row.get(name) == field.get_default(call_default_factory=True):
+                        row.pop(name, None)
+            if view == "table" and isinstance(result, QueryLogsResponse):
+                data = _log_table(data)
+        if measure:
+            logging.getLogger("uvicorn.error").info("INVESTIGATION_VIEW %s", json.dumps({
+                "case": hashlib.sha256(case.encode()).hexdigest()[:16], "tool": function.__name__,
+                "format": view, "original": original,
+                "table": "columns" in data,
+                "returned": len(json.dumps(data, ensure_ascii=False, separators=(",", ":"))),
+            }))
+        return data
+    finally:
+        api_app.replay_tool_format.reset(view_token)
+        api_app.tool_channel.reset(token)
 
 
 def _unwrap(result: Any) -> dict[str, Any]:
@@ -85,7 +152,10 @@ def seclog_health() -> dict[str, Any]:
     name="seclog_query_logs",
     description=(
         "查询全链路关联安全日志（认证日志/Web 访问/网络流）。"
-        "至少提供 src_ip、dest_ip、trace_id 或 log_source 之一。"
+        "nginx_error 可核对网站错误类型，实际 HTTP 响应码请从 nginx_access 或 zeek_http 查询。"
+        "查询本案全部来源时传 case_id、src_ip、time_start、time_end。log_source=all 仍须提供地址或线索编号。"
+        "若记录包含 capture_id，可用本条 log_id 填写 capture_log_id，保留 case_id，默认沿用原时间窗，"
+        "补查同一抓包、资产和通信端点的连接、HTTP 或 DNS 日志。"
         "返回的 log_id 是后续提交处置时可引用的唯一合法证据编号。"
         "用于处置的查询必须带 case_id；省略时只查询、不登记证据。"
         "复核历史场景请用 time_start/time_end（ISO8601 UTC 绝对时间窗，"
@@ -103,9 +173,11 @@ def seclog_query_logs(
     time_start: Optional[str] = None,
     time_end: Optional[str] = None,
     limit: int = 50,
+    capture_log_id: Optional[str] = None,
 ) -> dict[str, Any]:
     req = QueryLogsRequest(
         case_id=case_id,
+        capture_log_id=capture_log_id,
         src_ip=src_ip,
         dest_ip=dest_ip,
         trace_id=trace_id,
@@ -115,14 +187,17 @@ def seclog_query_logs(
         time_end=time_end,
         limit=limit,
     )
-    return _unwrap(api_app.query_logs(req))
+    return _read_tool(api_app.query_logs, req)
 
 
 @mcp.tool(
     name="seclog_get_context",
     description=(
         "查询目标账号的行为基线（活跃时段、常用源 IP、账号类型）"
-        "与目标资产的上下文（重要性等级、维护窗口、是否白名单）。user 与 asset_id 至少填一项。"
+        "与目标资产的上下文（重要性等级、维护窗口、是否白名单）。可提供 user 或 asset_id。"
+        "补查登录时只需传 case_id 和 login_log_id。后者取本案 auth_log 中有账号的登录成功或失败记录编号。"
+        "服务端按该次登录的账号、资产和时间核对前 30 个完整 UTC 日"
+        "的成功次数、来源、时段与此前 24 小时的失败次数。历史统计不代表授权。"
         "asset_id 也可填资产 IP。at_time 填被调查日志的时间，用于判断是否落在维护窗口内。"
     ),
 )
@@ -130,10 +205,11 @@ def seclog_get_context(
     user: Optional[str] = None,
     asset_id: Optional[str] = None,
     at_time: Optional[str] = None,
+    case_id: str | None = None,
+    login_log_id: str | None = None,
 ) -> dict[str, Any]:
-    return _unwrap(
-        api_app.get_context(GetContextRequest(user=user, asset_id=asset_id, at_time=at_time))
-    )
+    req = GetContextRequest(user=user, asset_id=asset_id, at_time=at_time, case_id=case_id, login_log_id=login_log_id)
+    return _read_tool(api_app.get_context, req)
 
 
 @mcp.tool(
@@ -153,7 +229,7 @@ def seclog_search_knowledge(
     req = SearchKnowledgeRequest(
         query=query, attack_category=attack_category, limit=limit, case_id=case_id, trace_id=trace_id
     )
-    return _unwrap(api_app.search_knowledge(req))
+    return _read_tool(api_app.search_knowledge, req)
 
 
 @mcp.tool(

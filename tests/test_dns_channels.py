@@ -1,0 +1,156 @@
+"""检查周期性 DNS 异常的跨日志支持，以及共享解析器、网段和授权业务保护。"""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from scripts.ops import stream_evidence
+from src.ai_engine.behavior_rules import assess_outbound, dns_channels
+from src.ai_engine.investigation import InvestigationSession
+
+
+def event(i, *, query=False, peer="192.0.2.78", **changes):
+    return {
+        "log_id": f"LOG-20261222-{1000 * int(query) + i:04d}",
+        "log_source": "zeek_dns" if query else "zeek_conn",
+        "timestamp": (datetime(2026, 12, 22, tzinfo=UTC) + timedelta(minutes=i)).isoformat(),
+        "src_ip": "10.0.0.15", "asset_id": "web-prod-01", "dest_ip": peer, "dest_port": 53,
+        "session_id": f"session-{i}", "action_or_method": "DNS" if query else "udp",
+        "payload_summary": (
+            f"qtype=TXT;query=sampledata{i:04d}.lab.test;rcode=NOERROR;answer_count=1"
+            if query else "conn_state=SF;duration=0.002"
+        ),
+        **changes,
+    }
+
+
+def session(rows):
+    investigation = InvestigationSession(case_id="demo", tools={}, seed_asset_id="web-prod-01")
+    investigation.logs = rows
+    investigation.evidence_ids = [r["log_id"] for r in rows]
+    return investigation
+
+
+def evidence_pair():
+    records = [event(i, query=True) for i in range(8)] + [event(i) for i in (1, 3, 5)]
+    subject = records[0]["src_ip"]
+    ids = [r["log_id"] for r in records]
+    seed = {"case_id": "INV-STREAM-" + "e" * 18, "asset_id": "web-prod-01", "src_ip": subject,
+            "time_start": "2026-12-21T23:59:00Z", "time_end": "2026-12-22T00:09:00Z",
+            "evidence_log_ids": ids}
+    verdict = {"case_id": seed["case_id"], "attack_type": "insufficient_evidence", "is_malicious": False,
+               "evidence_log_ids": ids, "victim_asset": seed["asset_id"], "attacker_ip": subject,
+               "recommended_action": "none", "risk_level": "LOW", "requires_human_approval": True,
+               "attack_chain_summary": "多次查询，缺少终端证据。", "unknown_items": "进程未核查。"}
+    local = {"case_id": "INV-STREAM-" + "b" * 18, "diagnosis": "C2_Exfiltration",
+             "verified": True, "recommendation": "none", "failures": [], "retrieval": "ok",
+             "dns_peer": records[0]["dest_ip"], "evidence_log_ids": ids}
+    return seed, records, verdict, local
+
+
+@pytest.mark.parametrize("change", [
+    {"verified": False}, {"case_id": "INV-STREAM-" + "e" * 18}, {"failures": ["query_logs"]},
+    {"dns_peer": "192.0.2.111"}, {"retrieval": "degraded"}, {"recommendation": "block_ip"},
+    {"diagnosis": "none"}, {"evidence_log_ids": []},
+])
+def test_dns_review_refuses_partial_or_reused_context(change):
+    seed, records, verdict, local = evidence_pair()
+    assert stream_evidence.review_dns(seed, verdict, {**local, **change}, records) is None
+
+
+def test_dns_summary_recomputes_only_common_citations():
+    seed, records, verdict, local = evidence_pair()
+    check = stream_evidence.review_dns(seed, verdict, local, records)
+    assert (check["distinct"], check["connections"], check["interval"]) == (8, 3, 60)
+    assert len(check["session_pairs"]) == 3
+    assert all(set(p.values()) <= set(check["common_ids"]) for p in check["session_pairs"])
+    assert not check["model_peer_match"] and "sampledata" not in str(check)
+    verdict["evidence_log_ids"] = verdict["evidence_log_ids"][:-1]
+    assert stream_evidence.review_dns(seed, verdict, local, records) is None
+
+
+def test_verified_dns_risk_survives_abstention_without_blocking_or_learning(tmp_path, monkeypatch):
+    from scripts.ops import stream_watch as watch
+
+    seed, records, verdict, local = evidence_pair()
+    watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(watch.stream_response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    monkeypatch.setattr(watch.stream_response, "submit", lambda *_: pytest.fail("不可封禁解析器"))
+    monkeypatch.setattr(watch, "_candidate", lambda *_: pytest.fail("不可自动生成案例"))
+    record = watch._run(seed, records, {}, tmp_path, None, previous_review=local)
+    assert record["result"] == verdict and record["diagnosis"] == "C2_Exfiltration"
+    assert record["error"] == "dns_risk_review" and record["disposition"]["status"] == "manual_only"
+    assert record["dns_review"]["connections"] == 3 and "candidate" not in record
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_dns_review_never_loses_a_fast_reply_or_learns_without_evidence(tmp_path, monkeypatch, late):
+    from concurrent.futures import Future
+
+    from scripts.ops import stream_watch as watch
+
+    seed, records, verdict, local = evidence_pair()
+    watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(watch.stream_response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    monkeypatch.setattr(watch.stream_response, "submit", lambda *_: pytest.fail("不能提交处置"))
+    monkeypatch.setattr(watch, "_candidate", lambda *_: pytest.fail("不能生成候选案例"))
+    monkeypatch.setattr(watch, "LOCAL_REVIEW_DELAY", 90)
+    monkeypatch.setattr(watch, "_read_only_review", lambda *_: local)
+    if late:
+        monkeypatch.setattr(watch, "DNS_REVIEW_WAIT", 0)
+    record = watch._run(seed, records, {}, tmp_path, None, lead="periodic_dns", can_defer=True,
+                        queued_review=Future() if late else None)
+    assert record["error"] == ("dns_pending" if late else "dns_risk_review")
+    assert record["result"] == verdict and record["disposition"]["status"] == "manual_only"
+    assert ("dns_review" in record) is not late
+
+
+def test_dns_capture_and_connections_do_not_authorize_intervention():
+    rows = [event(i, query=True) for i in range(8)] + [event(i) for i in (1, 3, 5)]
+    item = session(rows)
+    verdict = item.build_results()
+    assert verdict.attack_type == "C2_Exfiltration" and verdict.is_malicious
+    assert set(verdict.evidence_log_ids) == set(item.evidence_ids)
+    assert verdict.recommended_action == "none" and verdict.requires_human_approval
+    assert "疑似 DNS 隧道" in verdict.attack_chain_summary
+    assert "尚未确认数据泄露" in verdict.unknown_items
+    alert = next(stream_evidence.dns_leads(rows))
+    assert set(alert["related_event_ids"]) == set(item.evidence_ids)
+    assert alert["dns_statistics"] == {"distinct": 8, "interval": 60, "connections": 3}
+    assert "sampledata" not in str(alert)
+    assert stream_evidence.conflict(verdict.model_dump(), rows) is None
+    assert stream_evidence.conflict({**verdict.model_dump(), "recommended_action": "block_ip"}, rows) == "dns_peer_only"
+    item.findings["context"] = {"asset_context": {"whitelisted_ips": [rows[0]["dest_ip"]]}}
+    assert not item._behavior_facts()["dns_channels"]
+
+
+@pytest.mark.parametrize("override", [
+    {"asset_id": "other"}, {"dest_ip": "192.0.2.47"}, {"src_ip": "10.0.0.20"},
+    {"dest_port": 80}, {"session_id": "one"}, {"payload_summary": "conn_state=S0"},
+])
+def test_dns_unrelated_flows_do_not_confirm_activity(override):
+    queries = [event(i, query=True) for i in range(8)]
+    assert not dns_channels(queries)
+    assert not dns_channels(queries + [event(i, **override) for i in (1, 3, 5)])
+
+
+def test_masked_resolver_must_have_matching_sessions():
+    peer = "192.0.2.0"
+    queries = [event(i, query=True, peer=peer) for i in range(8)]
+    flows = [event(i, peer=peer) for i in (1, 3, 5)]
+    assert len(dns_channels(queries + flows)) == 1
+    assert not dns_channels(queries + [{**r, "session_id": "different-" + r["session_id"]} for r in flows])
+    assert not dns_channels([{**r, "payload_summary": queries[0]["payload_summary"]} for r in queries] + flows)
+    assert not dns_channels(queries + [event(i, peer=peer) for i in (100, 102, 104)])
+
+
+def test_connections_to_one_destination_cannot_combine_different_clients():
+    rows = [event(i, src_ip=f"10.0.0.{i}", dest_port=4444) for i in (1, 2, 3)]
+    groups = assess_outbound(rows)
+    assert len(groups) == 3 and not any(g.corroborated for g in groups)
+    rows.extend([event(i, src_ip="10.0.0.1", dest_port=4444) for i in (2, 3)])
+    groups = assess_outbound(rows)
+    confirmed, = [g for g in groups if g.corroborated]
+    assert {r["src_ip"] for r in confirmed.logs} == {"10.0.0.1"}

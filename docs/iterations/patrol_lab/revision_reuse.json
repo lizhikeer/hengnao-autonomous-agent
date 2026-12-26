@@ -1,0 +1,93 @@
+{
+  "input": {
+    "source": "INV-STREAM-4ebd7b15b5dfedf3fe",
+    "new_case": "INV-STREAM-64320165b0cc09bea4",
+    "verification": "isolated_review_fixture",
+    "original": 16,
+    "retained": 15,
+    "excluded": "LOG-20261222-4786",
+    "same_case_excluded": true,
+    "excluded_trace_blocked": true,
+    "base": 77,
+    "memory": [
+      {
+        "card_id": "MEM-HUMAN-INV-STREAM-4ebd7b15b5dfedf3fe",
+        "version": 1,
+        "reference": "urn:seclog:feedback:dee21de0cb46d35bc32510140b5ef83479b9e5a25e9a975d00b8671453a8a40c",
+        "condition": "同一来源短时访问多个不同路径收到 404，之后出现 429。",
+        "steps": [
+          "按时间和路径核对网站与 Zeek 日志。同一请求只计一次，将后续 429 与初始 404 分开统计。"
+        ],
+        "revision": "统计探测次数时混入限速后的 429 重访会重复计算。"
+      }
+    ]
+  },
+  "read_only_replays": [
+    {
+      "time": "2026-12-22T06:38:05.530584+00:00",
+      "replay": "INV-STREAM-a8141b4a1d77413a9e",
+      "mode": "read_only",
+      "error": null,
+      "registered": true,
+      "references": [
+        "MEM-HUMAN-INV-STREAM-4ebd7b15b5dfedf3fe@v1"
+      ],
+      "log_ids": [
+        "LOG-20261222-2434",
+        "LOG-20261222-4420",
+        "LOG-20261222-1113",
+        "LOG-20261222-2230",
+        "LOG-20261222-6835",
+        "LOG-20261222-7391",
+        "LOG-20261222-3389",
+        "LOG-20261222-9870",
+        "LOG-20261222-2261",
+        "LOG-20261222-0955",
+        "LOG-20261222-0057",
+        "LOG-20261222-7358",
+        "LOG-20261222-4509",
+        "LOG-20261222-4851",
+        "LOG-20261222-2141",
+        "LOG-20261222-9986",
+        "LOG-20261222-4114"
+      ],
+      "diagnosis": "Scan"
+    },
+    {
+      "time": "2026-12-22T06:41:10.657806+00:00",
+      "replay": "INV-STREAM-bea0b7a7cc8a4b4ebb",
+      "mode": "read_only",
+      "error": null,
+      "registered": true,
+      "references": [
+        "MEM-HUMAN-INV-STREAM-4ebd7b15b5dfedf3fe@v1"
+      ],
+      "log_ids": [
+        "LOG-20261222-2434",
+        "LOG-20261222-4420",
+        "LOG-20261222-1113",
+        "LOG-20261222-2230",
+        "LOG-20261222-6835",
+        "LOG-20261222-7391",
+        "LOG-20261222-3389",
+        "LOG-20261222-9870",
+        "LOG-20261222-2261",
+        "LOG-20261222-0955",
+        "LOG-20261222-0057",
+        "LOG-20261222-7358",
+        "LOG-20261222-4509",
+        "LOG-20261222-4851",
+        "LOG-20261222-2141",
+        "LOG-20261222-9986",
+        "LOG-20261222-4114",
+        "LOG-20261222-3311",
+        "LOG-20261222-7937",
+        "LOG-20261222-9346"
+      ],
+      "diagnosis": "Scan",
+      "corroborated_paths": 5,
+      "revisits": 2,
+      "summary_excerpt": "因此429不计入初始探测次数，初始行为是5次不同路径的404探测，并非单一失效链接重试。"
+    }
+  ]
+}

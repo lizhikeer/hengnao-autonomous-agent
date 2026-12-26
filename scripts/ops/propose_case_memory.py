@@ -201,6 +201,7 @@ def _snapshot_summary(row: dict[str, Any]) -> str:
         "dest_port",
         "action_or_method",
         "user",
+        "capture_id",
         "uri_or_target",
         "payload_summary",
         "status_code",
@@ -341,6 +342,7 @@ def build_card(
     dataset_split: Optional[str] = None,
     trace_path: Optional[Path] = None,
     review_path: Optional[Path] = None,
+    stream_bindings: Optional[dict[str, str]] = None,
 ) -> tuple[dict[str, Any], str]:
     """构建并校验一张 pending 候选案例卡，返回 ``(card, card_id)``。"""
     effective_output = Path(output_dir) if output_dir is not None else root / "data" / "case_memories_pending"
@@ -359,6 +361,14 @@ def build_card(
     if not isinstance(evidence_ids_raw, list) or not evidence_ids_raw:
         raise ValueError("调查输出与复核均未提供 evidence_log_ids，无法生成案例证据")
     evidence_ids = list(dict.fromkeys(str(item).strip() for item in evidence_ids_raw))
+    # 实流量演练通过独立回执核验后仍属开发样本。它和正式案例一样逐条绑定本案日志。
+    experiment = split == "development" and confirmed and review["verification"]["method"] == "controlled_experiment"
+    if stream_bindings is not None and (
+        (split != "production" and not experiment) or not re.fullmatch(r"INV-STREAM-[a-f0-9]{18}", case_id)
+        or set(stream_bindings) != set(evidence_ids)
+        or not all(re.fullmatch(r"STREAM-[0-9a-f]{24}", value) for value in stream_bindings.values())
+    ):
+        raise ValueError("实时调查的证据绑定不完整")
     raw_map = {}
     for row in rows:
         log_id = row.get("log_id")
@@ -366,7 +376,9 @@ def build_card(
             continue
         if log_id in raw_map:
             raise ValueError("原始日志存在重复证据编号")
-        if scenario_key(str(row.get("trace_id") or "")) != scenario_key(trace_id):
+        # 流式日志逐条编号，实际日志链必须与经服务端查询核对的逐条映射吻合。
+        expected = stream_bindings[log_id] if stream_bindings is not None else trace_id
+        if scenario_key(str(row.get("trace_id") or "")) != scenario_key(expected):
             raise ValueError("引用证据来自其他日志链")
         raw_map[log_id] = row
     missing = [log_id for log_id in evidence_ids if log_id not in raw_map]
@@ -608,7 +620,9 @@ def build_card(
     origin_raw = review.get("origin") if isinstance(review.get("origin"), dict) else {}
     if origin_raw.get("trace_id") and origin_raw["trace_id"] != trace_id:
         raise ValueError("复核来源与实际日志链不一致")
-    scenario_ids = list(dict.fromkeys([trace_id, *(origin_raw.get("scenario_ids") or [])]))
+    scenario_ids = list(dict.fromkeys([
+        trace_id, *(origin_raw.get("scenario_ids") or []), *(stream_bindings or {}).values(),
+    ]))
     origin = {
         "case_id": str(origin_raw.get("case_id") or case_id),
         "investigation_id": str(origin_raw.get("investigation_id") or review.get("investigation_id") or case_id),
@@ -797,6 +811,7 @@ def propose_case_memory(
     version: int = 1,
     output_dir: Optional[Path] = None,
     dataset_split: Optional[str] = None,
+    stream_bindings: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
     trace = json.loads(Path(trace_path).read_text(encoding="utf-8"))
     review = json.loads(Path(review_path).read_text(encoding="utf-8")) if review_path else {}
@@ -825,6 +840,7 @@ def propose_case_memory(
         dataset_split=dataset_split,
         trace_path=trace_path,
         review_path=review_path,
+        stream_bindings=stream_bindings,
     )
     report = write_pending_card(card, root=root, output_dir=output_dir)
     # 仅对本次复核的单张卡展示审批命令，禁止顺带发布同目录的其他候选。

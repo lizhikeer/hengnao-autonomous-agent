@@ -1,0 +1,141 @@
+{
+  "id": 1,
+  "time": "2026-12-22T07:12:43.026465+00:00",
+  "previous": "baseline",
+  "decision": "retain",
+  "active": "baseline",
+  "comparison": {
+    "baseline": {
+      "versions": {
+        "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+        "policy": "9493be982ee6732282470bda62aaf291ab79d9b2a19e59f1a3595e7dc5b1ea40",
+        "knowledge": "265b7d12479ece1fb0523313051222c8c81d2cd6864c5e4ba77a601a4a9901c3",
+        "cases": "38521a12034f30dc7aff3917ff087a329d36bdfde464c215eb15772613a1ca81",
+        "agent": "0d6a6e0ae48193cbf2dec23a1c1d869aeaf31a90e88c5a4149c6048dc6ab2c1a",
+        "protocol": "free-window-registry-v1",
+        "prompt": "baseline",
+        "prompt_sha256": "542ee1e7833328a53f4163e29f5f106c367f1fb5511e3fcc2bc9dca47ab666b7",
+        "evaluator": "21e9ec393eae63bc2088008249c86e4a0ccba8a2bb9be70aca4d47404b3df607",
+        "replay": "4867f2585a30064b677149bba56275e716cfb0caab399807ccb1edf04f3d8e74",
+        "scoring": "aa0335bcdd3db9db158327da5b358ed69e9cf942513998f85074d79a2da2cc90",
+        "assets": "9ae1610b229338e9c223afbc7434b357254ebb29e48847392acb0b17bfaa8466",
+        "windows": "24fc197041c7fdcd548136095a5e05148f577e0301cbe3a2dc998cf7d9969268"
+      },
+      "summary": {
+        "total": 8,
+        "attacks": 5,
+        "normal": 3,
+        "missing": 0,
+        "invalid": 3,
+        "abstained": 1,
+        "detected": 3,
+        "false_alarms": 1,
+        "diagnosis": 3,
+        "action": 1,
+        "normal_interventions": 1,
+        "policy_conflicts": 0,
+        "references": 57,
+        "key_hits": 22,
+        "key_total": 37,
+        "concurrency_rejections": 0,
+        "resumed": 0,
+        "rpc_errors": 2,
+        "supplemented": 0
+      }
+    },
+    "timeline": {
+      "versions": {
+        "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+        "policy": "9493be982ee6732282470bda62aaf291ab79d9b2a19e59f1a3595e7dc5b1ea40",
+        "knowledge": "265b7d12479ece1fb0523313051222c8c81d2cd6864c5e4ba77a601a4a9901c3",
+        "cases": "38521a12034f30dc7aff3917ff087a329d36bdfde464c215eb15772613a1ca81",
+        "agent": "0d6a6e0ae48193cbf2dec23a1c1d869aeaf31a90e88c5a4149c6048dc6ab2c1a",
+        "protocol": "free-window-registry-v1",
+        "prompt": "timeline",
+        "prompt_sha256": "140f3d8a8148f9ca0b481375cf623d2479d589cbef025c6f310a2a3995fe4395",
+        "evaluator": "21e9ec393eae63bc2088008249c86e4a0ccba8a2bb9be70aca4d47404b3df607",
+        "replay": "4867f2585a30064b677149bba56275e716cfb0caab399807ccb1edf04f3d8e74",
+        "scoring": "aa0335bcdd3db9db158327da5b358ed69e9cf942513998f85074d79a2da2cc90",
+        "assets": "9ae1610b229338e9c223afbc7434b357254ebb29e48847392acb0b17bfaa8466",
+        "windows": "24fc197041c7fdcd548136095a5e05148f577e0301cbe3a2dc998cf7d9969268"
+      },
+      "summary": {
+        "total": 8,
+        "attacks": 5,
+        "normal": 3,
+        "missing": 0,
+        "invalid": 2,
+        "abstained": 0,
+        "detected": 4,
+        "false_alarms": 1,
+        "diagnosis": 5,
+        "action": 4,
+        "normal_interventions": 1,
+        "policy_conflicts": 0,
+        "references": 67,
+        "key_hits": 26,
+        "key_total": 37,
+        "concurrency_rejections": 0,
+        "resumed": 0,
+        "rpc_errors": 2,
+        "supplemented": 0
+      }
+    },
+    "decision": "retain",
+    "reasons": [
+      "invalid",
+      "normal_interventions",
+      "incomplete_baseline"
+    ]
+  },
+  "run": "holdout-e4401b0a9d19",
+  "sampling": {
+    "sessions": 16,
+    "arms": {
+      "baseline": {
+        "total": 8,
+        "elapsed_seconds": 651.01,
+        "median_seconds": 69.38,
+        "responses": {
+          "TimeoutError": 1,
+          "sent": 5,
+          "-504": 2
+        },
+        "registered": 5,
+        "evaluation_only": true
+      },
+      "timeline": {
+        "total": 8,
+        "elapsed_seconds": 732.19,
+        "median_seconds": 70.59,
+        "responses": {
+          "-504": 2,
+          "sent": 6
+        },
+        "registered": 6,
+        "evaluation_only": true
+      }
+    }
+  },
+  "restart": {
+    "time": "2026-12-22T07:13:51.756665+00:00",
+    "id": 1,
+    "previous": "baseline",
+    "active": "baseline",
+    "decision": "retain",
+    "bound": "baseline",
+    "state_readonly": true,
+    "receipts_visible": false,
+    "input_unchanged": true,
+    "active_jobs": 0
+  },
+  "rollback_fixture": {
+    "test": "isolated_synthetic_gate",
+    "first": "baseline",
+    "activated": "timeline",
+    "changed_agent": "baseline",
+    "after_rollback": "baseline",
+    "public_write": false
+  },
+  "independent_rescore": true
+}

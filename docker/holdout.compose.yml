@@ -1,0 +1,116 @@
+# 只读调查与离线评分分开。回执使用独立卷，不挂载巡检状态、审批库或案例索引。
+services:
+  collect:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    read_only: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
+    env_file:
+      - ${PATROL_HENGNAO_ENV:?请指定恒脑配置}
+    environment:
+      SECLOG_RESPONSE_SUBMIT_TOKEN: ""
+      SECLOG_RESPONSE_ADMIN_TOKEN: ""
+      SECLOG_RESPONSE_APPROVAL_TOKENS_JSON: ""
+      SECLOG_SCOPE_DATABASE: ${SECLOG_EVAL_SCOPE_DATABASE:-}
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_HTTP_PORT: 8123
+      CLICKHOUSE_DATABASE: log_ai
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-seclog}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请指定数据库配置}
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../design/hengnao_workflows/platform_nodes/v3_code_login_review.py:/app/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - ../src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
+      - ../src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
+      - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
+      - results:/app/work
+      - ../src/investigation_scope.py:/app/src/investigation_scope.py:ro
+      - evaluation_scopes:/evaluation-scopes
+      - ../src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
+      - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
+      - ../src/web_signals.py:/app/src/web_signals.py:ro
+      - ../src/detection/full_chain_rules.py:/app/src/detection/full_chain_rules.py:ro
+      - ../src/detection/from_full_chain.py:/app/src/detection/from_full_chain.py:ro
+      - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
+      - ../src/operations/web_evidence.py:/app/src/operations/web_evidence.py:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=84m
+    healthcheck:
+      disable: true
+    command: ["python", "-u", "-m", "scripts.ops.holdout_regression", "--paired"]
+  score:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    network_mode: none
+    read_only: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../design/hengnao_workflows/platform_nodes/v3_code_login_review.py:/app/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - ../src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
+      - ../src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
+      - results:/app/work:ro
+      - ../src/investigation_scope.py:/app/src/investigation_scope.py:ro
+      - ../src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
+      - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
+      - ../src/web_signals.py:/app/src/web_signals.py:ro
+      - ../src/detection/full_chain_rules.py:/app/src/detection/full_chain_rules.py:ro
+      - ../src/detection/from_full_chain.py:/app/src/detection/from_full_chain.py:ro
+      - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
+      - ../src/operations/web_evidence.py:/app/src/operations/web_evidence.py:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
+      - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=84m
+    healthcheck:
+      disable: true
+    entrypoint: ["python", "-m", "scripts.ops.holdout_regression"]
+  release:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    network_mode: none
+    read_only: true
+    restart: "no"
+    # 只用于核对评测协议版本。离线评分端不挂载调查范围卷。
+    environment:
+      SECLOG_SCOPE_DATABASE: ${SECLOG_EVAL_SCOPE_DATABASE:-}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - ../src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
+      - ../src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
+      - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
+      - results:/receipts:ro
+      - prompt_state:/app/work
+    healthcheck:
+      disable: true
+    entrypoint: ["python", "-m", "scripts.ops.prompt_release"]
+    command: ["--status"]
+volumes:
+  evaluation_scopes:
+    name: seclog_evaluation_scopes
+  prompt_state:
+    name: seclog_prompt_state
+  results:
+    name: seclog_holdout_runs
+networks:
+  backend:
+    external: true
+    name: ${SECLOG_DOCKER_NETWORK:-docker_default}

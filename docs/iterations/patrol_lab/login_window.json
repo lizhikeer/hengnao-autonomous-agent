@@ -1,0 +1,215 @@
+{
+  "date": "2026-12-26",
+  "baseline": "5a100bcf2077df6453738c8c0452849245491867",
+  "environment": "NAS internal Docker network, warmed BGE small, Qdrant, ClickHouse, OPA, two model slots occupied by waiting tasks",
+  "input": {
+    "synthetic": true,
+    "rows_per_run": 51,
+    "unique_ids": 459,
+    "unique_traces": 459,
+    "sources": {
+      "new": "8 failed login pairs",
+      "older": "8 pairs and one pair 100 seconds before the burst",
+      "success": "8 pairs and a successful login",
+      "control": "ordinary loopback visitor"
+    },
+    "seconds_origin": "first log write",
+    "eighth_failure": 7,
+    "http_probe_interval_seconds": 0.33,
+    "probe_path": "/",
+    "capture": [
+      "Filebeat",
+      "Kafka",
+      "Flink",
+      "ClickHouse",
+      "poll",
+      "independent local review",
+      "API policy check",
+      "loopback target"
+    ]
+  },
+  "runs": [
+    {
+      "run": 1,
+      "revision": "baseline",
+      "qdrant": "local",
+      "last_post_second": 7,
+      "observed_complete": {"new": 10.198, "older": 10.198, "success": 10.198},
+      "first_429": {},
+      "last_status": {"new": 200, "older": 200, "success": 200, "control": 200}
+    },
+    {
+      "run": 2,
+      "revision": "baseline",
+      "qdrant": "local",
+      "last_post_second": 7,
+      "observed_complete": {"new": 8.592, "older": 8.592, "success": 8.592},
+      "first_429": {},
+      "last_status": {"new": 200, "older": 200, "success": 200, "control": 200}
+    },
+    {
+      "run": 3,
+      "revision": "baseline",
+      "qdrant": "server",
+      "last_post_second": 7,
+      "observed_complete": {"new": 11.428, "older": 11.428, "success": 11.428},
+      "first_429": {"new": 21.908},
+      "last_status": {"new": 429, "older": 200, "success": 200, "control": 200}
+    },
+    {
+      "run": 4,
+      "revision": "local_lock_and_window",
+      "qdrant": "server",
+      "last_post_second": 7,
+      "observed_complete": {"new": 10.41, "older": 10.41, "success": 10.411},
+      "first_429": {
+        "older": 11.828,
+        "new": 12.16
+      },
+      "last_status": {"new": 429, "older": 429, "success": 200, "control": 200}
+    },
+    {
+      "run": 5,
+      "revision": "local_lock_and_window",
+      "qdrant": "server",
+      "last_post_second": 11,
+      "observed_complete": {"new": 14.436, "older": 14.436, "success": 14.436},
+      "first_429": {
+        "older": 15.848,
+        "new": 16.514
+      },
+      "last_status": {"new": 429, "older": 429, "success": 200, "control": 200}
+    },
+    {
+      "run": 6,
+      "revision": "local_lock_and_window",
+      "qdrant": "local",
+      "last_post_second": 7,
+      "observed_complete": {"new": 10.515, "older": 10.515, "success": 10.515},
+      "first_429": {
+        "older": 11.799,
+        "new": 12.134
+      },
+      "last_status": {"new": 429, "older": 429, "success": 200, "control": 200}
+    },
+    {
+      "run": 7,
+      "revision": "paired_queue",
+      "qdrant": "server",
+      "last_post_second": 11,
+      "observed_complete": {"new": 13.179, "older": 13.179, "success": 13.179},
+      "first_429": {
+        "older": 16.167,
+        "new": 16.499
+      },
+      "last_status": {"new": 429, "older": 429, "success": 200, "control": 200}
+    },
+    {
+      "run": 8,
+      "revision": "paired_queue",
+      "qdrant": "server",
+      "last_post_second": 11,
+      "observed_complete": {"new": 15.087, "older": 15.087, "success": 15.087},
+      "first_429": {
+        "older": 16.477,
+        "new": 17.142
+      },
+      "last_status": {"new": 429, "older": 429, "success": 200, "control": 200}
+    },
+    {
+      "run": 9,
+      "revision": "final",
+      "qdrant": "server",
+      "last_post_second": 11,
+      "observed_complete": {"new": 13.627, "older": 13.627, "success": 13.627},
+      "first_429": {"new": 14.103, "older": 16.449},
+      "last_status": {"new": 429, "older": 429, "success": 200, "control": 200}
+    }
+  ],
+  "final_poll": [
+    {
+      "second": 0.001,
+      "count": {"new": 0, "older": 0, "success": 0},
+      "guarded": 0
+    },
+    {
+      "second": 10.938,
+      "count": {"new": 15, "older": 17, "success": 16},
+      "guarded": 0
+    },
+    {
+      "second": 13.184,
+      "count": {"new": 16, "older": 18, "success": 17},
+      "guarded": 1
+    },
+    {
+      "second": 15.398,
+      "count": {"new": 16, "older": 18, "success": 17},
+      "guarded": 1
+    },
+    {
+      "second": 25.663,
+      "count": {"new": 16, "older": 18, "success": 17},
+      "guarded": 0
+    }
+  ],
+  "final_queue": {
+    "new": [
+      ["merged", "waiting_login_pair", 15],
+      ["investigating", "login_failures", 16]
+    ],
+    "older": [
+      ["merged", "waiting_login_pair", 17],
+      ["investigating", "login_failures", 18]
+    ],
+    "success": [
+      ["merged", "login_result", 16],
+      ["investigating", "login_result", 17]
+    ]
+  },
+  "local_read_test": {
+    "encoder": "bge-small-zh-v1.5",
+    "concurrent": 6,
+    "before_success": 1,
+    "before_path_conflict": 5,
+    "after_success": 6,
+    "after_seconds": [0.093, 0.5, 0.39, 0.281, 0.187, 0.593]
+  },
+  "local_review_score": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "summary": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 13,
+        "review_conflicts": 3,
+        "reference_conflicts": 1,
+        "policy_conflicts": 0,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "reference_conflicts": 2,
+        "policy_conflicts": 0,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "changed_cases": 0,
+    "changed_trigger_sets": 0
+  }
+}

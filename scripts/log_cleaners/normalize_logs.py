@@ -55,9 +55,11 @@ __all__ = [
     "STAGE_HINTS",
     "new_record",
     "parse_nginx_line",
+    "parse_nginx_error",
     "parse_auth_line",
     "parse_zeek_conn_line",
     "parse_zeek_http_line",
+    "parse_zeek_dns_line",
     "infer_stage_hint",
     "validate_record",
 ]
@@ -70,7 +72,7 @@ FIELD_ORDER = (
     "attack_stage_hint",
 )
 
-LOG_SOURCES = ("nginx_access", "auth_log", "zeek_conn", "zeek_http", "zeek_dns")
+LOG_SOURCES = ("nginx_access", "nginx_error", "auth_log", "zeek_conn", "zeek_http", "zeek_dns")
 STAGE_HINTS = ("recon", "brute_force", "exploitation", "c2_callback",
                "lateral_movement", "benign", "unknown")
 
@@ -324,6 +326,50 @@ def parse_nginx_line(line, trace_id, asset_id, dest_ip=None, dest_port=None):
     )
 
 
+def parse_nginx_error(line, trace_id, asset_id, dest_ip=None, dest_port=None, *, offset="+00:00"):
+    """解析标准 Nginx 错误和 Filebeat 已过滤的错误。禁止将错误正文或请求路径写入证据摘要。"""
+    from ipaddress import ip_address
+
+    stamp = r"(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})"
+    levels = r"(warn|error|crit|alert|emerg)"
+    methods = r"(GET|HEAD|POST|OPTIONS|PUT|PATCH|DELETE)"
+    reasons = {
+        "upstream timed out": "upstream_timeout", "connect() failed": "connect_failed",
+        "Permission denied": "permission_denied", "No such file or directory": "file_missing",
+        "upstream prematurely closed": "upstream_closed",
+    }
+    head = re.match(stamp + r" \[" + levels + r"\] \d+#\d+: ", line)
+    if head:
+        timestamp, level = head.groups()
+        client = re.search(r", client: ([a-fA-F0-9:.]+)(?:,|$)", line)
+        request = re.search(r', request: "' + methods + " ", line)
+        address = client.group(1) if client else "-"
+        method = request.group(1) if request else "-"
+        reason = next((key for text, key in reasons.items() if text in line), "other")
+    else:
+        fields = line.split("|")
+        if len(fields) != 5:
+            return None
+        timestamp, level, reason, address, method = fields
+        if not re.fullmatch(levels, level) or reason not in {*reasons.values(), "other"}:
+            return None
+        if method != "-" and not re.fullmatch(methods, method):
+            return None
+    if not re.fullmatch(r"[+-]\d\d:\d\d", offset):
+        return None
+    try:
+        moment = datetime.strptime(timestamp + offset, "%Y/%m/%d %H:%M:%S%z")
+        source = str(ip_address(address)) if address != "-" and "%" not in address else None
+    except ValueError:
+        return None
+    return new_record(
+        timestamp=_to_utc_iso(moment), trace_id=trace_id, log_source="nginx_error", asset_id=asset_id,
+        src_ip=source, dest_ip=dest_ip, dest_port=dest_port,
+        action_or_method=method if method != "-" else "service_error",
+        payload_summary=f"severity={level};reason={reason}", attack_stage_hint="unknown",
+    )
+
+
 # ---------------------------------------------------------------- 认证日志
 
 _SSHD_RE = re.compile(
@@ -501,6 +547,10 @@ def parse_zeek_conn_line(line, trace_id, asset_id, fields=None, dest_ip=None, de
     payload = None
     if conn_state or duration:
         payload = "conn_state=%s;duration=%s" % (conn_state or "-", duration or "-")
+    # bytes_out 沿用响应方字节数。发起方计数单独保留，缺失时不能用响应长度代替。
+    sent = _to_int(obj.get("orig_bytes"))
+    if sent is not None and sent >= 0:
+        payload = f"{payload};orig_bytes={sent}" if payload else f"orig_bytes={sent}"
 
     return new_record(
         trace_id=trace_id,
@@ -586,14 +636,21 @@ def parse_zeek_dns_line(line, trace_id, asset_id, fields=None, dest_ip=None, des
     dest = _clean(obj.get("id.resp_h"))
     sport = _to_int(obj.get("id.orig_p"))
     dport = _to_int(obj.get("id.resp_p")) or 53
-    qtype = _clean(obj.get("qtype_name")) or _clean(obj.get("qtype"))
-    query = _clean(obj.get("query"))
-    answers = _clean(obj.get("answers"))
-    payload = None
-    if qtype or query:
-        payload = "qtype=%s;query=%s" % (qtype or "-", query or "-")
-        if answers:
-            payload += ";answers=%s" % answers
+    # NOERROR 也可能没有答案。返回码与条数分开保存，TXT 等应答正文仅保留在原始抓包。
+    qtype = _clean(obj.get("qtype_name")) or _clean(obj.get("qtype")) or "unknown"
+    query = _clean(obj.get("query")) or "-"
+    status = _clean(obj.get("rcode_name")) or _clean(obj.get("rcode")) or "unknown"
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", str(qtype)) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", str(status)):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_.*-]{1,254}", query):
+        query = "[redacted]"
+    count = _to_int(obj.get("answer_count"))
+    if count is None:
+        answers = obj.get("answers")
+        count = len(answers) if isinstance(answers, list) else int(bool(_clean(answers)))
+    if count < 0:
+        return None
+    payload = f"qtype={qtype};query={query};rcode={status};answer_count={count}"
 
     return new_record(
         trace_id=trace_id,
@@ -618,6 +675,7 @@ def parse_zeek_dns_line(line, trace_id, asset_id, fields=None, dest_ip=None, des
 
 PARSERS = {
     "nginx_access": parse_nginx_line,
+    "nginx_error": parse_nginx_error,
     "auth_log": parse_auth_line,
     "zeek_conn": parse_zeek_conn_line,
     "zeek_http": parse_zeek_http_line,
@@ -687,6 +745,8 @@ def guess_source(path, lines):
         return "zeek_dns"
     if "auth" in name or "secure" in name:
         return "auth_log"
+    if name == "error.log" or "nginx_error" in name:
+        return "nginx_error"
     if "nginx" in name or "access" in name:
         return "nginx_access"
     sample = "\n".join(lines[:40])
@@ -881,7 +941,7 @@ def _selftest():
         src_ip="10.0.0.15", src_port=49712, dest_ip="45.77.128.203", dest_port=4444,
         session_id="C9a1c4e77b0d3f28", action_or_method="TCP",
         uri_or_target="45.77.128.203:4444",
-        payload_summary="conn_state=SF;duration=512.3",
+        payload_summary="conn_state=SF;duration=512.3;orig_bytes=1240",
         bytes_out=880, attack_stage_hint="c2_callback",
     )
     expect(
@@ -926,7 +986,7 @@ def _selftest():
         src_ip="127.0.0.1", src_port=39096, dest_ip="127.0.0.1", dest_port=18081,
         session_id="CfjGre4uVZbpwyvdlg", action_or_method="tcp",
         uri_or_target="127.0.0.1:18081",
-        payload_summary="conn_state=SF;duration=0.000589",
+        payload_summary="conn_state=SF;duration=0.000589;orig_bytes=173",
         bytes_out=190, attack_stage_hint="benign",
     )
     # ---- W3 新增：DNS 隧道判定依赖 zeek_dns
@@ -938,7 +998,7 @@ def _selftest():
         src_ip="10.0.0.15", src_port=53120, dest_ip="91.219.236.7", dest_port=53,
         session_id="Cd9f2a4b6e8c1d35", action_or_method="DNS",
         uri_or_target="91.219.236.7:53",
-        payload_summary="qtype=TXT;query=awjhb3BsYWMudC5iYWQtY2RuLmV4YW1wbGU;answers=1.2.3.4",
+        payload_summary="qtype=TXT;query=awjhb3BsYWMudC5iYWQtY2RuLmV4YW1wbGU;rcode=NOERROR;answer_count=1",
         bytes_out=182,
     )
 

@@ -20,12 +20,16 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional, Protocol
 
 from ai_engine.redaction import redact_text
+
+from .config import LIMIT_MAX
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATASET_DIR = PROJECT_ROOT / "data" / "full_chain_logs"
@@ -53,7 +57,7 @@ CONTRACT_FIELDS = (
 )
 
 #: 允许的日志来源；``all`` 表示不过滤
-LOG_SOURCES = ("nginx_access", "auth_log", "zeek_conn", "zeek_http", "zeek_dns", "all")
+LOG_SOURCES = ("nginx_access", "nginx_error", "auth_log", "zeek_conn", "zeek_http", "zeek_dns", "all")
 
 
 class BackendUnavailable(RuntimeError):
@@ -81,6 +85,15 @@ class LogQuery:
     start_time: Optional[datetime] = None
     end_time: Optional[datetime] = None
     limit: int = 50
+    capture_id: Optional[str] = None
+    capture_asset: Optional[str] = None
+    scope_asset: str | None = None
+    scope_source: str | None = None
+    subject_only: bool = False
+    scope_host: str | None = None
+    scope_end: datetime | None = None
+    # 仅由服务端从已绑定的现场调查读取，不是对外查询参数或额外授权。
+    trigger_ids: tuple[str, ...] = ()
 
     @property
     def scenario_key(self) -> Optional[str]:
@@ -386,10 +399,18 @@ class ClickHouseLogSource:
     def __init__(self, dsn: Optional[str] = None) -> None:
         self.dsn = dsn or os.getenv("CLICKHOUSE_DSN", "http://127.0.0.1:8123")
         self._client: Any = None
+        self._connect_lock = threading.Lock()
 
     def _connect(self) -> Any:
         if self._client is not None:
             return self._client
+        # 仅串行化首次建连。探活成功前不能让其他线程拿到半初始化的客户端。
+        with self._connect_lock:
+            if self._client is None:
+                self._client = self._new_client()
+            return self._client
+
+    def _new_client(self) -> Any:
         try:
             import clickhouse_connect  # noqa: PLC0415
         except Exception as exc:
@@ -398,16 +419,65 @@ class ClickHouseLogSource:
                 "缺少 clickhouse_connect 驱动",
                 details={"stage": "import", "hint": "pip install clickhouse-connect", "error": type(exc).__name__},
             ) from exc
+        client = None
         try:
-            self._client = clickhouse_connect.get_client(dsn=self.dsn)
-            self._client.query("SELECT 1")
+            # 查询不依赖临时表或会话变量。复用连接池，避免并发调查争用同一 ClickHouse 会话。
+            client = clickhouse_connect.get_client(dsn=self.dsn, autogenerate_session_id=False)
+            client.query("SELECT 1")
         except Exception as exc:
+            if client is not None:
+                with suppress(Exception):
+                    client.close()
             raise BackendUnavailable(
                 self.name,
                 redact_text(f"连接 ClickHouse 失败：{type(exc).__name__}: {exc}"),
                 details={"stage": "connect", "dsn": redact_text(self.dsn), "hint": "确认 log_ai.full_chain_logs 已建表并导入数据"},
             ) from exc
-        return self._client
+        return client
+
+    def login_history(self, anchor) -> dict[str, Any] | None:
+        """复查已登记的登录记录。仅返回同账号、同资产的聚合统计，历史行为不赋予访问权限。"""
+        client = self._connect()
+        params = {"uid": anchor.user, "asset": anchor.asset_id, "event": anchor.log_id}
+        scope = (
+            "FROM log_ai.full_chain_logs WHERE startsWith(trace_id,'STREAM-') "
+            "AND startsWith(source_file,'stream/') AND log_source='auth_log' "
+            "AND user_name={uid:String} AND asset_id={asset:String} AND src_ip!='' "
+        )
+        try:
+            rows = list(client.query(
+                "SELECT src_ip,toUnixTimestamp64Milli(timestamp) AS event_ms,"
+                "toUnixTimestamp64Milli(ingest_time) AS ingest_ms " + scope +
+                "AND log_id={event:String} AND action_or_method IN ('login_success','login_failure') LIMIT 2",
+                parameters=params,
+            ).named_results())
+            if len(rows) != 1 or not anchor.addresses or rows[0]["src_ip"] != anchor.addresses[0]:
+                return None
+            event = rows[0]
+            params.update(ip=event["src_ip"], stamp=event["event_ms"], received=event["ingest_ms"])
+            # 常用时段和来源仅按此前完整 UTC 日统计，排除同期批量补录的数据。
+            # 24 小时失败数单独计算，严格排除本次和之后的登录。
+            result = next(iter(client.query(
+                "WITH fromUnixTimestamp64Milli({stamp:Int64},'UTC') AS focus, "
+                "fromUnixTimestamp64Milli({received:Int64},'UTC') AS seen, "
+                "toStartOfDay(focus) AS day_start, "
+                "(action_or_method='login_success' AND timestamp<day_start "
+                "AND ingest_time < seen - INTERVAL 30 MINUTE) AS prior_ok "
+                "SELECT countIf(prior_ok) AS successes, uniqExactIf(toDate(timestamp,'UTC'),prior_ok) AS sample_days, "
+                "arraySort(groupUniqArrayIf(toHour(timestamp,'UTC'),prior_ok)) AS hours_utc, "
+                "countIf(prior_ok AND src_ip={ip:String}) AS same_source_successes, "
+                "countIf(prior_ok AND toHour(timestamp,'UTC')=toHour(focus)) AS same_hour_successes, "
+                "countIf(action_or_method='login_failure' AND timestamp>=focus - INTERVAL 24 HOUR) AS failures_24h "
+                + scope + "AND timestamp>=day_start - INTERVAL 30 DAY AND timestamp<focus AND ingest_time<=seen",
+                parameters=params,
+            ).named_results()))
+        except Exception as exc:
+            raise BackendUnavailable(self.name, "登录历史查询失败", details={"stage": "login_history"}) from exc
+        return {
+            "source": self.name, "log_id": anchor.log_id, "window_days": 30,
+            "event_time": datetime.fromtimestamp(event["event_ms"] / 1000, UTC).isoformat(),
+            **result,
+        }
 
     def query(self, q: LogQuery) -> LogQueryResult:
         _reject_unknown_source(q.log_source)
@@ -415,6 +485,35 @@ class ClickHouseLogSource:
 
         where: list[str] = []
         params: dict[str, Any] = {}
+        # 流式巡检只允许同一采集通道内的多源补查，避免混入同 IP 的演练、评测或旧监听器日志。
+        stream = bool(q.case_id and q.case_id.startswith("INV-STREAM-"))
+        if stream:
+            where.extend(["startsWith(trace_id,'STREAM-')", "startsWith(source_file,'stream/')"])
+        # 与恒脑证据复核节点相同，只返回本资产上关联来源或资产地址的记录。先过滤再排序分页。
+        if q.subject_only and not q.scope_asset:
+            raise ValueError("单来源抽查缺少登记范围")
+        if q.scope_asset:
+            if not (q.scope_source and q.scope_host and q.scope_end and q.start_time):
+                raise ValueError("调查边界不完整")
+            where.extend([
+                "asset_id = {scope_asset:String}",
+                "(src_ip = {scope_source:String} OR src_ip = {scope_host:String} OR dest_ip = {scope_host:String})",
+                "(src_ip = {scope_source:String} OR NOT startsWith(ifNull(payload_summary, ''), {audit_prefix:String}))",
+                "timestamp < {scope_end:DateTime64(3)}",
+            ])
+            params["audit_prefix"] = '{"object_audit_v1":'
+            params.update(scope_asset=q.scope_asset, scope_source=q.scope_source, scope_host=q.scope_host)
+            if q.subject_only:
+                # 模型可能反向查服务端发起的连接。取请求与已登记来源的交集，空结果不打断其余调查。
+                where.append("src_ip = {scope_source:String}")
+        # 只提取归档摘要，避免把采集路径或日志原文交给模型。
+        capture = "extract(source_file, '^stream/[a-f0-9]{64}/pcap/([a-f0-9]{64})$')"
+        network = "log_source IN ('zeek_conn','zeek_http','zeek_dns')"
+        if q.capture_id:
+            if not stream or not q.capture_asset or not q.src_ip or not q.dest_ip:
+                raise ValueError("抓包补查缺少本案资产或端点")
+            where.extend([network, capture + " = {capture:String}", "asset_id = {capture_asset:String}"])
+            params.update(capture=q.capture_id, capture_asset=q.capture_asset)
         if q.trace_id:
             where.append("trace_id = {trace_id:String}")
             params["trace_id"] = q.trace_id
@@ -437,6 +536,8 @@ class ClickHouseLogSource:
             # 毫秒会被抹掉（.123 → .000），导致边界记录被误包含/误排除。
             from clickhouse_connect.driver.binding import DT64Param  # noqa: PLC0415
 
+            if q.scope_asset:
+                params["scope_end"] = DT64Param(q.scope_end)
             if q.start_time is not None:
                 where.append("timestamp >= {start_time:DateTime64(3)}")
                 params["start_time"] = DT64Param(q.start_time)
@@ -455,10 +556,21 @@ class ClickHouseLogSource:
         columns = ", ".join(
             "user_name AS user" if f == "user" else f for f in CONTRACT_FIELDS
         )
+        order = "timestamp ASC"
+        if q.trigger_ids:
+            if not stream or not q.scope_asset or not q.scope_source:
+                raise ValueError("触发编号优先仅适用于绑定的现场调查")
+            # 先按原始资产、时间和端点筛选。仅在分页时优先保留本案触发记录，绝不扩大查询范围。
+            # 传入编号受单页上限约束，避免大流量告警生成过长的查询参数。
+            params["trigger_ids"] = list(q.trigger_ids[:LIMIT_MAX])
+            order = ("(src_ip = {scope_source:String} AND has({trigger_ids:Array(String)},log_id)) DESC, "
+                     "timestamp ASC, log_id ASC")
+        if stream:
+            columns += f", if({network}, {capture}, '') AS capture_id"
         try:
             rows = client.query(
                 f"SELECT {columns} FROM log_ai.full_chain_logs WHERE {where_sql} "
-                "ORDER BY timestamp ASC LIMIT {limit:UInt32}",
+                f"ORDER BY {order} LIMIT {{limit:UInt32}}",
                 parameters=params,
             ).named_results()
             total = client.query(
@@ -471,7 +583,16 @@ class ClickHouseLogSource:
                 details={"stage": "query", "dsn": redact_text(self.dsn)},
             ) from exc
 
-        items = [_normalize_record(dict(row)) for row in rows]
+        items = []
+        for raw in rows:
+            row = dict(raw)
+            item = _normalize_record(row)
+            if stream and row.get("capture_id"):
+                item["capture_id"] = row["capture_id"]
+            items.append(item)
+        if q.trigger_ids:
+            # 排序优先级只决定留在页面内的证据。恢复时间顺序，避免误读为告警先于背景访问发生。
+            items.sort(key=lambda item: (_parse_ts(item["timestamp"]), item["log_id"]))
         return LogQueryResult(
             items=items,
             total=int(total),

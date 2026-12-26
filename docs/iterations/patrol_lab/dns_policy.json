@@ -1,0 +1,316 @@
+{
+  "date": "2026-12-26",
+  "scope": "历史错误建议通过真实查证接口核对。恒脑调用为同一场景三个独立只读会话，未提交处置。工具统计只含带本案编号的服务端耗时。独立复核耗时另算。",
+  "replayed": [
+    {
+      "original": "INV-874ac206e47a40fb",
+      "case": "INV-097b6878ad4c43dd",
+      "cited": 15,
+      "verified": true,
+      "review": {
+        "reason": "dns_peer_only",
+        "original_action": "block_ip_short_term",
+        "original_requires_approval": true,
+        "effective_action": "none"
+      },
+      "repeat": true
+    },
+    {
+      "original": "INV-a2e846e396dd447e",
+      "case": "INV-973422a1ad254c00",
+      "cited": 15,
+      "verified": true,
+      "review": {
+        "reason": "dns_peer_only",
+        "original_action": "block_ip_short_term",
+        "original_requires_approval": true,
+        "effective_action": "none"
+      },
+      "repeat": true
+    }
+  ],
+  "same_scene": [
+    {
+      "session": "INV-bfaa0e87e11f4817",
+      "seconds": 113.49,
+      "action": "none",
+      "model": "C2_Exfiltration",
+      "code": null,
+      "policy": null,
+      "registry": true,
+      "ids_in_trace": true,
+      "gap": null,
+      "same_peer": false,
+      "label": "TP",
+      "key_hits": 5,
+      "conflict": "unconfirmed_remote_endpoint",
+      "citations": 15,
+      "common": 13,
+      "variant": "original",
+      "tools": {
+        "calls": {
+          "query_logs": 7,
+          "get_context": 1,
+          "search_knowledge": 2,
+          "verify_results": 3
+        },
+        "milliseconds": 788.66,
+        "returned": {
+          "query_logs": [
+            17,
+            1,
+            3,
+            15,
+            17,
+            1,
+            17
+          ],
+          "search_knowledge": [
+            10,
+            10
+          ]
+        }
+      },
+      "independent_review": {
+        "session": "INV-bfaa0e87e11f4817",
+        "local_session": "INV-0cd9dedee70c4240",
+        "local_verified": true,
+        "local_seconds": 0.302,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none",
+        "joint": {
+          "distinct": 7,
+          "connections": 3,
+          "interval": 60,
+          "common_ids": [
+            "LOG-20261119-1501",
+            "LOG-20261119-1502",
+            "LOG-20261119-1503",
+            "LOG-20261119-1504",
+            "LOG-20261119-1505",
+            "LOG-20261119-1506",
+            "LOG-20261119-1507",
+            "LOG-20261119-1508",
+            "LOG-20261119-1509",
+            "LOG-20261119-1510",
+            "LOG-20261119-1511",
+            "LOG-20261119-1512",
+            "LOG-20261119-1515"
+          ],
+          "model_peer_match": false
+        }
+      }
+    },
+    {
+      "session": "INV-78abb699b62a44b3",
+      "seconds": 37.74,
+      "action": "none",
+      "model": "insufficient_evidence",
+      "code": null,
+      "policy": null,
+      "registry": true,
+      "ids_in_trace": true,
+      "gap": null,
+      "same_peer": false,
+      "label": "ABSTAIN",
+      "key_hits": 5,
+      "conflict": null,
+      "citations": 17,
+      "variant": "short",
+      "tools": {
+        "calls": {
+          "query_logs": 4,
+          "search_knowledge": 1,
+          "verify_results": 3
+        },
+        "milliseconds": 430.11,
+        "returned": {
+          "query_logs": [
+            17,
+            17,
+            1,
+            17
+          ],
+          "search_knowledge": [
+            3
+          ]
+        }
+      },
+      "independent_review": {
+        "session": "INV-78abb699b62a44b3",
+        "local_session": "INV-e059b1222be14fce",
+        "local_verified": true,
+        "local_seconds": 0.279,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none",
+        "joint": {
+          "distinct": 7,
+          "connections": 3,
+          "interval": 60,
+          "common_ids": [
+            "LOG-20261119-1501",
+            "LOG-20261119-1502",
+            "LOG-20261119-1503",
+            "LOG-20261119-1504",
+            "LOG-20261119-1505",
+            "LOG-20261119-1506",
+            "LOG-20261119-1507",
+            "LOG-20261119-1508",
+            "LOG-20261119-1509",
+            "LOG-20261119-1510",
+            "LOG-20261119-1511",
+            "LOG-20261119-1512",
+            "LOG-20261119-1515"
+          ],
+          "model_peer_match": false
+        }
+      }
+    },
+    {
+      "session": "INV-68861ebc961f4bdd",
+      "seconds": 63.01,
+      "action": "none",
+      "model": "insufficient_evidence",
+      "code": null,
+      "policy": null,
+      "registry": true,
+      "ids_in_trace": true,
+      "gap": null,
+      "same_peer": false,
+      "label": "ABSTAIN",
+      "key_hits": 5,
+      "conflict": null,
+      "citations": 17,
+      "variant": "statistics_top3",
+      "tools": {
+        "calls": {
+          "query_logs": 5,
+          "get_context": 1,
+          "search_knowledge": 1,
+          "verify_results": 3
+        },
+        "milliseconds": 395.29,
+        "returned": {
+          "query_logs": [
+            17,
+            1,
+            17,
+            1,
+            17
+          ],
+          "search_knowledge": [
+            3
+          ]
+        }
+      },
+      "independent_review": {
+        "session": "INV-68861ebc961f4bdd",
+        "local_session": "INV-d0660793b13c41f4",
+        "local_verified": true,
+        "local_seconds": 0.353,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none",
+        "joint": {
+          "distinct": 7,
+          "connections": 3,
+          "interval": 60,
+          "common_ids": [
+            "LOG-20261119-1501",
+            "LOG-20261119-1502",
+            "LOG-20261119-1503",
+            "LOG-20261119-1504",
+            "LOG-20261119-1505",
+            "LOG-20261119-1506",
+            "LOG-20261119-1507",
+            "LOG-20261119-1508",
+            "LOG-20261119-1509",
+            "LOG-20261119-1510",
+            "LOG-20261119-1511",
+            "LOG-20261119-1512",
+            "LOG-20261119-1515"
+          ],
+          "model_peer_match": false
+        }
+      }
+    }
+  ],
+  "isolated_dns": {
+    "at": "2026-12-26T06:37:36+00:00",
+    "source": "isolated_fixed_proposals",
+    "checks": [
+      {
+        "role": "resolver",
+        "requested": "block_ip",
+        "verified_action": "none",
+        "result": "blocked_by_policy"
+      },
+      {
+        "role": "resolver",
+        "requested": "block_ip_short_term",
+        "verified_action": "none",
+        "result": "blocked_by_policy"
+      },
+      {
+        "role": "resolver",
+        "requested": "rate_limit",
+        "verified_action": "none",
+        "result": "blocked_by_policy"
+      },
+      {
+        "role": "client",
+        "requested": "block_ip",
+        "verified_action": "none",
+        "result": "blocked_by_policy"
+      },
+      {
+        "role": "client",
+        "requested": "block_ip_short_term",
+        "verified_action": "none",
+        "result": "blocked_by_policy"
+      },
+      {
+        "role": "client",
+        "requested": "rate_limit",
+        "verified_action": "none",
+        "result": "blocked_by_policy"
+      }
+    ],
+    "orders": 0
+  },
+  "isolated_control": {
+    "time": "2026-12-26T06:37:11.571693+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T06:37:01+00:00",
+      "deadline": "2026-12-26T06:42:01+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T06:37:02+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T06:37:02+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  }
+}

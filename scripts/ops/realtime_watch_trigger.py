@@ -28,6 +28,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,10 +47,16 @@ for _path in (str(ROOT), str(ROOT / "src")):
         sys.path.insert(0, _path)
 
 from ai_engine.redaction import redact_text  # noqa: E402
+from ai_engine.results_schema import AgentResults  # noqa: E402
 from operations import lab_target, notify_bridge, response_executor  # noqa: E402
 from scripts.log_cleaners import normalize_logs  # noqa: E402
 
 DEFAULT_INTERVAL = 10.0
+OPENAPI_TIMEOUT_SECONDS = 180
+# 现场出现过第 194 秒才送达校验的只读调查。只增加接收回执的等待时间，动作时效仍由执行器核验。
+INVESTIGATION_TIMEOUT_SECONDS = 240
+# 仅常驻巡检可在超时后继续接收原连接。迟到结论由巡检端单独核查，不能提交动作。
+LATE_RECEIVE_SECONDS = 90
 DEFAULT_ASSET_ID = "web-prod-01"
 DEFAULT_DEST_IP = "10.0.0.15"
 #: 规则命中里属于"高可疑"的攻击类型；扫描/注入/上传/外连等单条即触发告警。
@@ -58,6 +65,7 @@ HIGH_SIGNAL_TYPES = frozenset(
         "sql_injection",
         "xss",
         "path_traversal",
+        "path_traversal_privilege",
         "malicious_upload",
         "webshell_access",
         "scanning_probe",
@@ -262,12 +270,25 @@ def _run_clickhouse_ingest(records: list[dict[str, Any]], project_root: Path) ->
             pass
 
 
-def run_detection(records: list[dict[str, Any]], project_root: Path) -> list[dict[str, Any]]:
+def run_detection(records: list[dict[str, Any]], project_root: Path, *, history=None) -> list[dict[str, Any]]:
     if not records:
         return []
+    # 实时巡检显式传入独立历史（可以为空）。检测整个窗口，避免离线命令的默认条数截掉最新日志。
+    if history is not None and project_root.resolve() == ROOT:
+        from scripts.ops.stream_detection import detector
+
+        return detector.run(records, history)
     script = project_root / "scripts" / "detect_clues.py"
     with tempfile.TemporaryDirectory(prefix="lab_target_detect_") as temp_dir:
-        batch = Path(temp_dir) / "batch.jsonl"
+        current_dir = Path(temp_dir) / "current"
+        current_dir.mkdir()
+        batch = current_dir / "batch.jsonl"
+        history_args = []
+        if history is not None:
+            # 不让历史日志和本轮告警混在同一个递归读取目录中。
+            previous = Path(temp_dir) / "previous.json"
+            previous.write_text(json.dumps(history, ensure_ascii=False), encoding="utf-8")
+            history_args = ["--history-file", str(previous)]
         output = Path(temp_dir) / "clues.json"
         batch.write_text(
             "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
@@ -278,7 +299,10 @@ def run_detection(records: list[dict[str, Any]], project_root: Path) -> list[dic
                 sys.executable,
                 str(script),
                 "--from-files",
-                temp_dir,
+                str(current_dir),
+                "--limit",
+                "0",
+                *history_args,
                 "--output",
                 str(output),
             ],
@@ -387,7 +411,7 @@ def investigation_input(alert: dict[str, Any], records: list[dict[str, Any]]) ->
         "time_end": _utc_iso(max(stamps) + timedelta(minutes=15)),
         "run_mode": "evaluation",
         "evidence_log_ids": alert["evidence_log_ids"],
-        "summary": "靶机访问异常。来源按入库规则脱敏，请按证据编号核对，避免混入同网段其他访客。",
+        "alert_summary": "靶机访问异常。来源按入库规则脱敏，请按证据编号核对，避免混入同网段其他访客。",
     }
 
 
@@ -415,23 +439,157 @@ def _hengnao_sign(app_key: str, app_secret: str, timestamp_ms: str) -> str:
     return timestamp_ms + base64.b64encode(digest).decode("ascii")
 
 
+def _read_investigation_result(payload: dict[str, Any], case_id: str) -> dict[str, Any]:
+    """开放服务封装结束节点输出，当前画布的 result_key 是 JSON 字符串。"""
+    data = payload.get("data")
+    output = data.get("results") if isinstance(data, dict) else None
+    if isinstance(output, dict) and "result_key" in output:
+        output = output["result_key"]
+    if isinstance(output, str):
+        output = json.loads(output)
+    result = AgentResults.model_validate(output)
+    if result.case_id != case_id:
+        raise ValueError("回执属于其他调查")
+    return result.model_dump()
+
+
+def _platform_error(payload):
+    """仅透传白名单中的错误分类，丢弃可能包含调查输入和运行堆栈的原始报错。"""
+    detail = str(payload.get("message") or payload.get("msg") or "")
+    if "原始引用不属于本次查询" in detail or "引用缺少初始来源与目标资产的关联" in detail:
+        return "evidence_scope"
+    if "代码执行失败" in detail:
+        return "workflow_code"
+    if "超时" in detail or "timeout" in detail.lower():
+        return "remote_timeout"
+    return None
+
+
+class _StreamResult:
+    """只拼接结束节点的输出。忽略中间节点和心跳，拒绝跨消息拼接或截断结果。"""
+
+    def __init__(self):
+        self.chunks = []
+        self.structured = None
+        self.message_id = None
+        self.finished = False
+        self.size = 0
+
+    def feed(self, line):
+        text = line.decode("utf-8").strip()
+        if not text.startswith("data:"):
+            return None
+        value = text[5:].strip()
+        if not value:
+            return None
+        if value == "[DONE]":
+            self.finished = True
+            return self.finish()
+        event = json.loads(value)
+        if not isinstance(event, dict):
+            raise TypeError("流式回执格式错误")
+        if str(event.get("code")) not in {"0", "200"}:
+            reason = _platform_error(event)
+            return {"code": event.get("code"), **({"category": reason} if reason else {})}
+        data = event.get("data")
+        if not isinstance(data, dict) or data.get("from") != "execute_result":
+            return None
+        current_id = data.get("message_id")
+        if not current_id or (self.message_id and self.message_id != current_id):
+            raise ValueError("结束消息编号不一致")
+        self.message_id = current_id
+        content = data.get("content")
+        # 开放服务接口手册第 9 页将展示文本与执行参数分开。平台可能重复发送同一份
+        # 结束参数；矛盾时拒绝整份回执，不能从展示文本猜测或改写已返回的结构化结果。
+        results = data.get("results")
+        if results is not None:
+            if not isinstance(results, dict) or not results:
+                raise ValueError("结束节点结果格式错误")
+            if self.structured is not None and self.structured != results:
+                raise ValueError("结束节点结果不一致")
+            self.structured = results
+            self.chunks.clear()
+            if not content:
+                self.finished = True
+                return None
+        if data.get("reasoning_content") is not None and not content:
+            return None
+        if content is None:
+            self.finished = True
+            return None
+        if not isinstance(content, str) or self.finished:
+            raise ValueError("无效的结束节点片段")
+        self.size += len(content)
+        if self.size > 128_000:
+            raise ValueError("结束节点输出超长")
+        self.chunks.append(content)
+        return None
+
+    def finish(self):
+        if not self.finished:
+            raise ValueError("流式回执不完整")
+        if self.structured is not None:
+            return {"code": 0, "data": {"results": self.structured}}
+        # 兼容只输出 JSON 文本的旧节点。只接受完整 JSON，后续仍校验字段和本案编号。
+        if not self.chunks:
+            raise ValueError("流式回执没有结果")
+        return {"code": 0, "data": {"results": json.loads("".join(self.chunks))}}
+
+
+def _stream_results(response):
+    decoder = _StreamResult()
+    for line in response:
+        result = decoder.feed(line)
+        if result is not None:
+            return result
+    return decoder.finish()
+
+
 def post_to_hengnao(
     alert: dict[str, Any],
     config: dict[str, str],
     *,
-    opener: Callable[..., Any] = urllib.request.urlopen,
+    opener: Callable[..., Any] | None = None,
+    stream: bool = False,
+    receive_late: bool = False,
+    send_by: float | None = None,
 ) -> dict[str, Any]:
+    timeout = INVESTIGATION_TIMEOUT_SECONDS if alert.get("run_mode") == "evaluation" else OPENAPI_TIMEOUT_SECONDS
+    cutoff = time.monotonic() + timeout
+    if send_by is not None:
+        cutoff = min(cutoff, send_by)
+    if receive_late and (stream or alert.get("run_mode") != "evaluation"
+                         or not re.fullmatch(r"INV-(?:STREAM-[a-f0-9]{18}|[a-f0-9]{16})", alert.get("case_id") or "")):
+        raise ValueError("仅允许在原始只读调查连接上接收迟到回执")
+    if stream and alert.get("run_mode") != "evaluation":
+        raise ValueError("流式复查仅允许只读模式")
+    if os.getenv("SECLOG_SCOPE_DATABASE"):
+        import sqlite3
+
+        from src import investigation_scope
+
+        try:
+            investigation_scope.bind(alert)
+        except (OSError, sqlite3.Error, KeyError, TypeError, ValueError):
+            return {"status": "failed", "error": "scope_unavailable"}
+    # 单来源约束在服务端强制执行，不作为模型可修改的输入。
+    if "subject_only" in alert or "network_support" in alert or "upload_followup" in alert:
+        alert = {k: v for k, v in alert.items() if k not in {"subject_only", "network_support", "upload_followup"}}
     timestamp = str(int(time.time() * 1000))
     headers = {
         "appKey": config["app_key"],
         "sign": _hengnao_sign(config["app_key"], config["app_secret"], timestamp),
         "Content-Type": "application/json",
     }
+    if stream:
+        headers["Accept"] = "text/event-stream"
+        headers["ext"] = "reason:1"
     body = json.dumps(
         {
+            "sid": str(uuid.uuid4()),
             "id": config["agent_id"],
             "inputs": {"input": json.dumps(alert, ensure_ascii=False)},
-            "stream": False,
+            "stream": stream,
         },
         ensure_ascii=False,
     ).encode("utf-8")
@@ -442,13 +600,48 @@ def post_to_hengnao(
         method="POST",
     )
     try:
-        with opener(request, timeout=15) as response:
-            raw = response.read().decode("utf-8", "replace")
-        payload = json.loads(raw)
-        ok = payload.get("code") in {0, 200} if isinstance(payload, dict) else False
-        return {"status": "sent" if ok else "failed", "response": payload}
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        return {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+        grace = LATE_RECEIVE_SECONDS if receive_late else 0
+        if time.monotonic() >= cutoff:
+            raise TimeoutError
+        if opener is None:
+            from scripts.ops import hengnao_transport
+
+            payload = hengnao_transport.receive(
+                request, decoder=_StreamResult() if stream else None, send_by=cutoff, deadline=cutoff + grace,
+            )
+        else:
+            # 显式注入的回放适配器保留同步接口。
+            with opener(request, timeout=timeout + grace) as response:
+                if stream and "text/event-stream" in response.headers.get("Content-Type", ""):
+                    payload = _stream_results(response)
+                else:
+                    payload = json.loads(response.read().decode("utf-8", "replace"))
+        if time.monotonic() >= cutoff + grace:
+            raise TimeoutError
+    except urllib.error.HTTPError as exc:
+        return {"status": "failed", "error": "http_error", "http_status": exc.code}
+    except urllib.error.URLError as exc:
+        # 连接阶段的超时可能被 urllib 包裹。避免把它与 HTTP 504 或平台业务码 -504 混记。
+        return {"status": "failed", "error": "TimeoutError" if isinstance(exc.reason, TimeoutError) else "URLError"}
+    except (OSError, ValueError, TypeError) as exc:
+        return {"status": "failed", "error": type(exc).__name__}
+    code = payload.get("code") if isinstance(payload, dict) else None
+    if str(code) not in {"0", "200"}:
+        numeric = str(code)
+        valid_code = len(numeric) <= 7 and numeric.isascii() and numeric.removeprefix("-").isdigit()
+        reason = _platform_error(payload) if isinstance(payload, dict) else None
+        if not reason and isinstance(payload, dict) and payload.get("category") in (
+            "evidence_scope", "workflow_code", "remote_timeout",
+        ):
+            reason = payload["category"]
+        return {"status": "failed", "error": "platform_rejected", "code": int(numeric) if valid_code else None,
+                **({"category": reason} if reason else {})}
+    if alert.get("run_mode") != "evaluation":
+        return {"status": "sent"}
+    try:
+        return {"status": "sent", "result": _read_investigation_result(payload, alert["case_id"])}
+    except (ValueError, KeyError):
+        return {"status": "failed", "error": "invalid_investigation_result"}
 
 
 def write_pending_ticket(
@@ -505,7 +698,7 @@ def dispatch_alert(
     env: Optional[dict[str, str]] = None,
     state_dir: Optional[Path] = None,
     now: Optional[datetime] = None,
-    opener: Callable[..., Any] = urllib.request.urlopen,
+    opener: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """优先 OpenAPI；未配置或调用失败则走工单 + 邮件/outbox + 终端高亮回退。"""
     config = openapi_config(env)
@@ -513,6 +706,13 @@ def dispatch_alert(
     if config is not None:
         result = post_to_hengnao(investigation or alert, config, opener=opener)
         if result["status"] == "sent":
+            if investigation and "result" in result:
+                # 只存结构化结论，供后续核对和生成待审案例。
+                directory = Path(state_dir) if state_dir is not None else response_executor.state_dir()
+                directory.mkdir(parents=True, exist_ok=True)
+                record = {"observed_at": _utc_iso(now), "input": investigation, "result": result["result"]}
+                with (directory / "hengnao_investigations.jsonl").open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             return {"route": "openapi", "openapi": result}
         openapi_error = json.dumps(result, ensure_ascii=False)[:300]
 
@@ -609,6 +809,28 @@ def process_once(
     return summary
 
 
+def openapi_smoke() -> int:
+    """用已有正常运维开发场景验证 OpenAPI 认证与结构化回执。"""
+    config = openapi_config()
+    if config is None:
+        print("缺少恒脑开放服务配置", file=sys.stderr)
+        return 1
+    result = post_to_hengnao(
+        {
+            "case_id": f"INV-OPENAPI-{uuid.uuid4().hex[:12]}",
+            "src_ip": "10.0.0.66",
+            "asset_id": "web-prod-01",
+            "time_start": "2026-10-29T17:45:05Z",
+            "time_end": "2026-10-29T19:15:01Z",
+            "run_mode": "evaluation",
+            "alert_summary": "同一来源多次访问该资产，请跨源核实行为与影响。",
+        },
+        config,
+    )
+    print(json.dumps(result, ensure_ascii=False))
+    return int(result["status"] != "sent")
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="靶机实时日志监听与自动告警触发")
     parser.add_argument("--log-file", type=Path, default=lab_target.log_path())
@@ -620,11 +842,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
     parser.add_argument("--once", action="store_true", help="只轮询处理一轮后退出（测试/演练）")
     parser.add_argument("--skip-clickhouse", action="store_true", help="跳过入库（离线测试/演练）")
+    parser.add_argument("--openapi-smoke", action="store_true", help="仅调用恒脑调查已归档的正常运维场景")
     parser.add_argument("--project-root", type=Path, default=ROOT)
     parser.add_argument("--asset-id", default=DEFAULT_ASSET_ID)
     parser.add_argument("--dest-ip", default=DEFAULT_DEST_IP)
     parser.add_argument("--trace-id", default="LAB-TARGET")
     args = parser.parse_args(argv)
+    if args.openapi_smoke:
+        return openapi_smoke()
 
     print(
         f"[watch] log={args.log_file} interval={args.interval}s "

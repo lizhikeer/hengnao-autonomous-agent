@@ -1,0 +1,139 @@
+{
+  "date": "2026-12-26",
+  "base": "c3c38a840027c16328e77640002402ea86b49d21",
+  "simulated_backlog": {
+    "scope": "Eight accepted Web requests. Fixed model verdict, mock approval endpoint, isolated NAS ledger.",
+    "before": {
+      "stalled": {
+        "queued_before_restart": 8,
+        "calls": 8,
+        "bindings": [1,2,3,4,5,6,7,8],
+        "offers": 8,
+        "alerts": 8,
+        "merged": 0,
+        "finished": 8,
+        "left": 0
+      },
+      "inflight": {
+        "active": 8,
+        "evidence": [1,2,3,4,5,6,7,8]
+      }
+    },
+    "after": {
+      "stalled": {
+        "queued_before_restart": 1,
+        "calls": 1,
+        "bindings": [8],
+        "offers": 1,
+        "alerts": 1,
+        "merged": 7,
+        "finished": 1,
+        "left": 0
+      },
+      "inflight": {
+        "active": 2,
+        "evidence": [1,8]
+      }
+    }
+  },
+  "occupied_slot": {
+    "scope": "One active investigation, follow-up requests and an independent alert. Real scheduler with held model calls.",
+    "before": {
+      "other": {
+        "submitted_on_burst": 2,
+        "issued_after_new": [1,2],
+        "ready": [3,4,5,6,7,8,1],
+        "another_source": false
+      },
+      "new_stage": {
+        "submitted_on_burst": 2,
+        "issued_after_new": [1,2],
+        "ready": [3,4,5,6,7,8,9],
+        "another_source": false
+      }
+    },
+    "after": {
+      "other": {
+        "submitted_on_burst": 1,
+        "issued_after_new": [1,1],
+        "ready": [8],
+        "another_source": true
+      },
+      "new_stage": {
+        "submitted_on_burst": 1,
+        "issued_after_new": [1,9],
+        "ready": [8],
+        "another_source": false
+      }
+    },
+    "deadline": {
+      "model_calls": [1,8],
+      "additional_wait_s": 5.068,
+      "active": 2
+    }
+  },
+  "http": {
+    "scope": "Isolated loopback target and OPA, fixed model verdict, fixture reviewer, statuses [target,control]",
+    "model": "fixed",
+    "evidence": 8,
+    "calls": 1,
+    "before": [200,200],
+    "during": [403,200],
+    "after": [200,200],
+    "revoked": 1,
+    "active": 0,
+    "candidates": 1
+  },
+  "hengnao": {
+    "scope": "Read-only development replay, two successive inputs. Earlier and later log IDs each verified by registry.",
+    "scene": "CHAIN-CASE-05",
+    "verified": true,
+    "raw": "Path_Traversal_Privilege",
+    "observed": "Path_Traversal_Privilege",
+    "refs": 3,
+    "lead": "response_only",
+    "model": 29.088,
+    "trigger_count": 2,
+    "trigger_coverage": 2,
+    "local_verified": true,
+    "local_trigger_coverage": 2,
+    "local_diagnosis": "Path_Traversal_Privilege",
+    "selected": "block_ip_short_term",
+    "local_action": "block_ip",
+    "disposition": "manual_only",
+    "error": null
+  },
+  "offline": {
+    "changed_scores": 0,
+    "dev": {
+      "total": 22,
+      "attacks": 15,
+      "detected": 14,
+      "false_positive": 0,
+      "abstained": 5,
+      "diagnosed": 14,
+      "exact_chain": 7,
+      "action_matches": 13,
+      "review_conflicts": 3,
+      "reference_conflicts": 1,
+      "policy_conflicts": 0,
+      "key_hits": 71,
+      "key_total": 72
+    },
+    "holdout_test": {
+      "total": 8,
+      "attacks": 5,
+      "detected": 5,
+      "false_positive": 0,
+      "abstained": 3,
+      "diagnosed": 5,
+      "exact_chain": 3,
+      "action_matches": 3,
+      "review_conflicts": 1,
+      "reference_conflicts": 2,
+      "policy_conflicts": 0,
+      "key_hits": 25,
+      "key_total": 26
+    }
+  }
+}

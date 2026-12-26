@@ -1,0 +1,145 @@
+{
+  "date": "2026-12-26",
+  "baseline": "1d34d5e44dd25c57bf62935c6db9a82c13e29d1f",
+  "scope": "NAS. Fixed verdict and isolated HTTP service for memory tests. Three new read-only Hengnao calls. Forty historical decisions recomputed using original evidence, as of latest cited trigger time. No live enforcement.",
+  "historical": {
+    "columns": ["scene","original","old_proposal","new_proposal","reason"],
+    "rows": [
+      ["CHAIN-CASE-01","block_ip",null,null,"unconfirmed_remote_endpoint"],
+      ["CHAIN-CASE-07","block_ip_short_term","block_ip_short_term","block_ip_short_term",null],
+      ["CHAIN-CASE-01","block_ip","block_ip","block_ip_short_term",null],
+      ["CHAIN-CASE-07","rate_limit",null,null,"requires_review"],
+      ["CHAIN-CASE-09","none",null,null,"no_action"],
+      ["CHAIN-CASE-12","block_ip",null,null,"stale"],
+      ["CHAIN-CASE-09","none",null,null,"no_action"],
+      ["CHAIN-CASE-12","block_ip",null,null,"stale"],
+      ["CHAIN-CASE-24","block_ip_short_term","block_ip_short_term","block_ip_short_term",null],
+      ["CHAIN-CASE-25","rate_limit",null,null,"requires_review"],
+      ["CHAIN-CASE-24","block_ip","block_ip","block_ip_short_term",null],
+      ["CHAIN-CASE-25","block_ip_short_term","block_ip_short_term","block_ip_short_term",null],
+      ["CHAIN-CASE-29","rate_limit",null,null,"allowlist_ip"],
+      ["CHAIN-CASE-30","none",null,null,"no_action"],
+      ["CHAIN-CASE-29","rate_limit",null,null,"allowlist_ip"],
+      ["CHAIN-CASE-30","none",null,null,"no_action"],
+      ["CHAIN-CASE-01","block_ip","block_ip","block_ip_short_term",null],
+      ["CHAIN-CASE-07","rate_limit",null,null,"requires_review"],
+      ["CHAIN-CASE-01","block_ip","block_ip","block_ip_short_term",null],
+      ["CHAIN-CASE-07","rate_limit",null,null,"requires_review"],
+      ["CHAIN-CASE-09","none",null,null,"no_action"],
+      ["CHAIN-CASE-12","block_ip",null,null,"stale"],
+      ["CHAIN-CASE-09","none",null,null,"no_action"],
+      ["CHAIN-CASE-12","block_ip",null,null,"stale"],
+      ["CHAIN-CASE-24","block_ip_short_term","block_ip_short_term","block_ip_short_term",null],
+      ["CHAIN-CASE-29","rate_limit",null,null,"allowlist_ip"],
+      ["CHAIN-CASE-24","block_ip_short_term","block_ip_short_term","block_ip_short_term",null],
+      ["CHAIN-CASE-29","rate_limit",null,null,"allowlist_ip"],
+      ["CHAIN-CASE-01","block_ip","block_ip","block_ip_short_term",null],
+      ["CHAIN-CASE-07","rate_limit",null,null,"requires_review"],
+      ["CHAIN-CASE-01","block_ip_short_term","block_ip_short_term","block_ip_short_term",null],
+      ["CHAIN-CASE-07","rate_limit",null,null,"requires_review"],
+      ["CHAIN-CASE-09","none",null,null,"no_action"],
+      ["CHAIN-CASE-12","block_ip",null,null,"stale"],
+      ["CHAIN-CASE-09","none",null,null,"no_action"],
+      ["CHAIN-CASE-12","block_ip",null,null,"stale"],
+      ["CHAIN-CASE-24","block_ip_short_term","block_ip_short_term","block_ip_short_term",null],
+      ["CHAIN-CASE-29","rate_limit",null,null,"allowlist_ip"],
+      ["CHAIN-CASE-24","block_ip_short_term","block_ip_short_term","block_ip_short_term",null],
+      ["CHAIN-CASE-29","rate_limit",null,null,"allowlist_ip"]
+    ]
+  },
+  "isolated_memory": {
+    "rejected": {
+      "before": {
+        "original": "block_ip",
+        "applied": "block_ip",
+        "limit": 1440,
+        "state": "rejected",
+        "executed": false,
+        "approved": 0,
+        "recommended": "block_ip",
+        "result": "not_executed",
+        "summary": "未执行处置",
+        "status": "published"
+      },
+      "after": {
+        "original": "block_ip",
+        "applied": "block_ip_short_term",
+        "limit": 240,
+        "state": "rejected",
+        "executed": false,
+        "approved": 0,
+        "recommended": "none",
+        "result": "not_executed",
+        "summary": "审批未通过，未执行处置。",
+        "status": "published"
+      }
+    },
+    "early_release": {
+      "before": {
+        "original": "block_ip",
+        "applied": "block_ip",
+        "limit": 1440,
+        "state": "revoked",
+        "executed": true,
+        "approved": 5,
+        "recommended": "block_ip",
+        "result": "effective",
+        "summary": "处置回执见本案 result.json",
+        "status": "published"
+      },
+      "after": {
+        "original": "block_ip",
+        "applied": "block_ip_short_term",
+        "limit": 240,
+        "state": "revoked",
+        "executed": true,
+        "approved": 5,
+        "recommended": "none",
+        "result": "effective",
+        "summary": "短时封禁批准 5 分钟，实际生效 2 秒后解除。完整申请期限的效果未经核实。",
+        "status": "published"
+      }
+    }
+  },
+  "read_only": [
+    {
+      "scene": "CHAIN-CASE-05",
+      "raw": "Path_Traversal_Privilege",
+      "verified": true,
+      "hengnao": "block_ip_short_term",
+      "original_local": "block_ip",
+      "reviewed_local": "block_ip_short_term",
+      "advisory": "block_ip_short_term",
+      "disposition": "manual_only",
+      "model_seconds": 19.72
+    },
+    {
+      "scene": "CHAIN-CASE-07",
+      "raw": "Scan",
+      "verified": true,
+      "hengnao": "rate_limit",
+      "original_local": "rate_limit",
+      "reviewed_local": "rate_limit",
+      "advisory": "rate_limit",
+      "disposition": "manual_only",
+      "model_seconds": 33.584
+    },
+    {
+      "scene": "CHAIN-CASE-24",
+      "raw": "Path_Traversal_Privilege_After_Scan",
+      "verified": true,
+      "hengnao": "block_ip_short_term",
+      "original_local": "block_ip",
+      "reviewed_local": "block_ip_short_term",
+      "advisory": "block_ip_short_term",
+      "disposition": "manual_only",
+      "model_seconds": 37.6
+    }
+  ],
+  "lost_reply": {
+    "actions": 1,
+    "matched": true,
+    "restored": "restored",
+    "new_investigation_recall": true
+  }
+}

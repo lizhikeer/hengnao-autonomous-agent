@@ -1,0 +1,14 @@
+# 与 review.compose.yml 叠加。未安装或校验不通过时，拒绝新的执行申请，撤销与到期处理继续。
+services:
+  api:
+    environment:
+      SECLOG_OPA_BINARY: /opt/opa
+    volumes:
+      - type: bind
+        source: ${SECLOG_OPA_HOST_BINARY:?请指定已校验的 OPA 可执行文件}
+        target: /opt/opa
+        read_only: true
+        bind:
+          create_host_path: false
+      - ${SECLOG_REVIEW_ROOT:-..}/src/operations/opa_policy.py:/app/src/operations/opa_policy.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/config/response.rego:/app/config/response.rego:ro

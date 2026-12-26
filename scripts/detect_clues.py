@@ -39,11 +39,13 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -86,61 +88,79 @@ def _is_private_ip(value: str) -> bool:
     return any(addr in net for net in _PRIVATE_NETWORKS)
 
 
-def _benign_retry_subjects(logs) -> set[tuple[str, str]]:
-    """识别「内网用户输错几次口令后成功登录」的正常重试模式，返回 (src_ip, user_id) 集合。
-
-    CASE-10 的设计意图就是这种情况：用户忘密码重试两次后进入系统，随后访问
-    admin 页面。老规则只看"新 IP + 访问敏感资源"就判 critical，属于只看行为
-    不看强度的误报。
-
-    边界：失败次数必须严格小于阈值，且源必须是内网。外部 IP 哪怕只失败一次
-    也不在此列——那可能是撞库的第一次尝试，不能提前放行。
-    """
-    fails: dict[tuple[str, str], int] = {}
-    succeeded: set[tuple[str, str]] = set()
+def _retry_log_ids(logs) -> set[str]:
+    """仅对同一内网账号在同一服务上少量输错后成功的认证事件降级。"""
+    attempts = {}
+    forms = defaultdict(list)
+    visits = defaultdict(list)
     for log in logs:
-        # 归一化后 action 恒为 "login"，成败落在 result 上（fail / success / error）
-        result = str(getattr(log, "result", "") or "").lower()
-        key = (str(getattr(log, "src_ip", "") or ""), str(getattr(log, "user_id", "") or ""))
-        if result in {"fail", "failure", "denied", "reject", "rejected"}:
-            fails[key] = fails.get(key, 0) + 1
-        elif result in {"success", "allow", "allowed", "ok"}:
-            succeeded.add(key)
-    return {
-        key
-        for key, count in fails.items()
-        if count < BENIGN_RETRY_MAX_FAILURES and key in succeeded and _is_private_ip(key[0])
-    }
+        if not log.user_id or not log.host or not _is_private_ip(log.src_ip):
+            continue
+        subject = (log.host, log.src_ip, log.user_id, log.dst_ip)
+        if log.log_type == "auth_log" and log.action == "login":
+            attempts.setdefault((*subject, log.dst_port, log.resource), []).append(log)
+        elif log.log_type == "nginx_access" and log.action_or_method == "POST" and log.action in {"login", "login_request"}:
+            forms[subject, log.event_time].append(log)
+        elif (log.log_type == "nginx_access" and log.action_or_method == "GET" and log.status_code == 200
+              and log.session_id and not log.payload_summary and log.resource and log.action not in {"export", "login_request"}
+              and re.fullmatch(r"(?:page=[0-9]{1,5})?", log.resource.partition("?")[2])):
+            visits[subject, log.dst_port, log.session_id].append(log)
+    result = set()
+    for key, events in attempts.items():
+        failed = [r for r in events if r.result == "fail"]
+        if not 0 < len(failed) < BENIGN_RETRY_MAX_FAILURES:
+            continue
+        times = sorted(r.event_time for r in failed)
+        if any((b - a).total_seconds() < 20 for a, b in pairwise(times)):
+            continue
+        for event in events:
+            if event.result == "success" and 0 < (event.event_time - times[-1]).total_seconds() <= 900:
+                result.update(r.event_id for r in failed)
+                result.add(event.event_id)
+                # 两端须逐次对应，且成功后能按同一会话回查正常读取。单条 200 或其他账号的访问不降级。
+                subject = key[:4]
+                pairs = [forms[subject, r.event_time] for r in [*failed, event]]
+                if not all(len(pair) == 1 for pair in pairs):
+                    break
+                posts = [pair[0] for pair in pairs]
+                success = posts[-1]
+                if (not success.session_id or success.status_code != 200
+                        or not all(r.status_code == 401 for r in posts[:-1])
+                        or len({(r.resource, r.dst_port) for r in posts}) != 1):
+                    break
+                reads = []
+                for row in visits[subject, success.dst_port, success.session_id]:
+                    if 0 < (row.event_time - event.event_time).total_seconds() <= 900:
+                        reads.append(row)
+                        if row.action == "logout":
+                            break
+                if any(r.action != "logout" for r in reads):
+                    result.update(r.event_id for r in [*posts, *reads])
+                break
+    return result
 
 
 def downgrade_exempt(anomalies, logs, registry) -> int:
-    """把「维护窗口 / 白名单上下文」或「良性登录重试」主体触发的运维类线索降到 medium。
-
-    三条降级依据，任一命中即可：
-
-    1. **维护窗口**：声明的时间窗内发生的运维活动；
-    2. **白名单上下文**：命中白名单 IP，或运维账号从声明的常用来源访问允许的资产
-       （``is_allowlisted`` 已校验来源与资产，外部 IP 冒用 ops 账号不算命中）；
-    3. **良性登录重试**：内网用户输错少量口令后成功登录（CASE-10/19），
-       后续的账号类/越权类线索属于正常使用，不构成账号接管。
-
-    三条都只降 `high`/`critical` 到 `medium`，且 `NEVER_EXEMPT_TYPES` 里的
-    攻击既遂类型（注入/上传/webshell/遍历/外连/外传）永不降级。
-    """
-    exempt: set[tuple[str, str]] = set()
+    """逐条核对线索引用的记录。窗口内的一次访问不能降低窗口外的风险。"""
+    exempt = set()
     for log in logs:
         ctx = registry.build(log)
         if ctx.maintenance_window or ctx.allowlisted_context:
-            exempt.add((log.src_ip or "", log.user_id or ""))
-    retry_subjects = _benign_retry_subjects(logs)
-    if not exempt and not retry_subjects:
+            exempt.add(log.event_id)
+    retry_ids = _retry_log_ids(logs)
+    if not exempt and not retry_ids:
         return 0
 
     changed = 0
     for a in anomalies:
-        subject = (a.src_ip or "", a.user_id or "")
-        by_context = subject in exempt
-        by_retry = subject in retry_subjects
+        ids = set(a.related_event_ids or [])
+        if not ids:
+            continue
+        by_context = ids <= exempt
+        by_retry = ids <= retry_ids and set(a.reason_codes) <= {
+            "new_source_ip", "rare_login_hour", "new_source_then_sensitive_access",
+            "admin_resource_access", "sensitive_resource_access",
+        }
         if not (by_context or by_retry):
             continue
         if (a.attack_type or "").lower() in NEVER_EXEMPT_TYPES:
@@ -316,6 +336,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=5000)
     ap.add_argument("--output", default=None)
     ap.add_argument("--project-root", default=str(Path(__file__).resolve().parents[1]))
+    ap.add_argument("--history-file", type=Path, help="实时巡检独立提供的历史登录样本，不能包含本批日志")
     ap.add_argument(
         "--from-files",
         default=None,
@@ -369,6 +390,26 @@ def main() -> int:
         rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
         print(f"读入 {len(rows)} 条日志")
 
+    history = None
+    if args.history_file:
+        if not args.from_files or args.no_ueba or args.history_file.resolve().is_relative_to(Path(args.from_files).resolve()):
+            raise ValueError("历史样本必须与当前调查输入隔离")
+        history = _rows_of(args.history_file)
+    payload = detect_rows(rows, history, batch_baseline=bool(args.from_files and not args.no_ueba), verbose=True)
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"已写入 {args.output}")
+    else:
+        print(json.dumps(payload[:2], ensure_ascii=False, indent=2)[:1500])
+    return 0
+
+
+def detect_rows(rows, history, *, batch_baseline=False, verbose=False):
+    """实时和离线入口共用同一套规则。每批新建引擎、资产上下文与画像，避免跨资产或跨轮次累计。"""
+    if not rows:
+        return []
     logs = [to_normalized(r) for r in rows]
     # 规则引擎是有状态的（滑动窗口、已见 IP 记忆），必须按时间顺序重放；
     # 离线目录是多个文件的并集，排序不能省。
@@ -377,9 +418,17 @@ def main() -> int:
     # UEBA 基线：ClickHouse 场景用持久化基线（本脚本此前未接入），
     # 离线场景没有 ClickHouse，用本批日志的会话统计构造内存基线。
     provider = None
-    if args.from_files and not args.no_ueba:
+    if history is not None:
+        previous = [to_normalized(row) for row in history]
+        current_ids = {item.event_id for item in logs}
+        if any(item.event_id in current_ids or item.event_time >= logs[0].event_time for item in previous):
+            raise ValueError("基线混入当前或未来的记录")
+        if previous:
+            provider = UEBABaselineProvider(previous)
+    elif batch_baseline:
         provider = UEBABaselineProvider(logs)
-        print(f"UEBA 基线: {provider.user_count} 个用户（同批会话统计）")
+        if verbose:
+            print(f"UEBA 基线: {provider.user_count} 个用户（同批会话统计）")
 
     # 两层规则：老项目 RuleEngine（账号/资源语义）+ 针对统一 Schema 的补充规则。
     # 老规则必须带 context 调用：维护窗口与白名单是降权因子，不带 context 等于永久关闭，
@@ -405,6 +454,9 @@ def main() -> int:
     )
 
     downgraded = downgrade_exempt(anomalies, logs, registry)
+    payload = [a.model_dump(mode="json") for a in anomalies]
+    if not verbose:
+        return payload
 
     print(f"命中线索 {len(anomalies)} 条（老规则 {len(legacy)} / 补充规则 {len(supplementary)}）")
     if provider is not None:
@@ -420,18 +472,7 @@ def main() -> int:
         for rule, n in rules.most_common():
             print(f"    {rule}: {n}")
 
-    payload = [a.model_dump(mode="json") for a in anomalies]
-    if args.output:
-        out_path = Path(args.output)
-        if out_path.parent and not out_path.parent.exists():
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        print(f"已写入 {args.output}")
-    else:
-        print(json.dumps(payload[:2], ensure_ascii=False, indent=2)[:1500])
-    return 0
+    return payload
 
 
 if __name__ == "__main__":

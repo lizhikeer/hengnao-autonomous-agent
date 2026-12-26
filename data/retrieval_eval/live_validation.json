@@ -1,0 +1,72 @@
+[
+  {
+    "category": "Scan",
+    "query": "一个来源反复查找不存在的压缩包和配置文件，如何排除失效下载链接？",
+    "expected": "KB-FUT-002"
+  },
+  {
+    "category": "Scan",
+    "query": "多个内网端口只看到连接请求和拒绝，怎样区分例行巡检与端口扫描？",
+    "expected": "KB-WSTG-017"
+  },
+  {
+    "category": "Brute_Force",
+    "query": "SSH 告警间隔几十分钟，同一地址不断更换用户名，短时阈值未命中怎么查？",
+    "expected": "KB-W3-BF-001"
+  },
+  {
+    "category": "Brute_Force",
+    "query": "账号在多次输错密码后成功登录，怎样结合后续活动判断是不是本人？",
+    "expected": "KB-W3-BF-003"
+  },
+  {
+    "category": "SQL_Injection",
+    "query": "订单查询的状态码和返回大小稳定，但请求耗时分为两组，应补哪些数据库证据？",
+    "expected": "KB-W3-SQLI-001"
+  },
+  {
+    "category": "SQL_Injection",
+    "query": "访问参数出现多次编码，怎样核对网关解码后的注入预警？",
+    "expected": "KB-W3-SQLI-002"
+  },
+  {
+    "category": "XSS_RCE",
+    "query": "一条留言被多个用户查看后引起脚本告警，如何判断存储型跨站风险？",
+    "expected": "KB-XSS-001"
+  },
+  {
+    "category": "XSS_RCE",
+    "query": "网站收到异常请求，随后服务器执行了非预期的操作系统指令，怎么关联进程？",
+    "expected": "KB-XSS-002"
+  },
+  {
+    "category": "File_Upload_Traversal",
+    "query": "图像上传后在另一个目录生成脚本文件，如何核实脚本是否被调用？",
+    "expected": "KB-FUT-001"
+  },
+  {
+    "category": "File_Upload_Traversal",
+    "query": "下载接口访问到根目录以外的文件，该结合哪些日志判断路径遍历？",
+    "expected": "KB-FUT-003"
+  },
+  {
+    "category": "Path_Traversal_Privilege",
+    "query": "客户用自己的登录态读到另一个用户的资料，怎样验证水平越权？",
+    "expected": "KB-WSTG-009"
+  },
+  {
+    "category": "Path_Traversal_Privilege",
+    "query": "低权限人员切换到管理员角色，怎么核对权限提升是否合法？",
+    "expected": "KB-WSTG-010"
+  },
+  {
+    "category": "C2_Exfiltration",
+    "query": "备份服务器深夜周期外联，要核对哪些授权信息来排除误报？",
+    "expected": "KB-C2-004"
+  },
+  {
+    "category": "C2_Exfiltration",
+    "query": "一台服务器一天内向外部传输的字节数远高于平时，需要补哪些数据判断是否泄露？",
+    "expected": "KB-C2-003"
+  }
+]

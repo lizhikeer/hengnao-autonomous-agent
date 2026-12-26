@@ -1,0 +1,72 @@
+[
+  {
+    "category": "Scan",
+    "query": "同一来源几秒内访问不同的站点目录，连续出现 404，怎样排除普通用户点到坏链接？",
+    "expected": "KB-FUT-002"
+  },
+  {
+    "category": "Scan",
+    "query": "内网地址短时间连接同一主机多个端口，都没有建立连接，需要核对哪些记录？",
+    "expected": "KB-WSTG-017"
+  },
+  {
+    "category": "Brute_Force",
+    "query": "多个登录名从同一地址认证失败，其中一个账号随后成功，怎么判断是否为异常登录？",
+    "expected": "KB-BF-003"
+  },
+  {
+    "category": "Brute_Force",
+    "query": "很多地址分别尝试相同的一批账号，每个来源只失败两次，如何判断关联性？",
+    "expected": "KB-W3-BF-002"
+  },
+  {
+    "category": "SQL_Injection",
+    "query": "请求参数包含数据库语句后服务报错，怎样核实数据库是否执行过？",
+    "expected": "KB-SQLI-001"
+  },
+  {
+    "category": "SQL_Injection",
+    "query": "同一接口的响应时间呈规律变化，如何区分时间盲注和正常数据库慢查询？",
+    "expected": "KB-WSTG-015"
+  },
+  {
+    "category": "XSS_RCE",
+    "query": "评论发布后管理员访问同页，浏览器报告脚本异常，需要核对哪些跨站脚本证据？",
+    "expected": "KB-XSS-001"
+  },
+  {
+    "category": "XSS_RCE",
+    "query": "后台接口请求后 Web 服务进程启动了异常子进程，如何核对系统命令注入风险？",
+    "expected": "KB-XSS-002"
+  },
+  {
+    "category": "File_Upload_Traversal",
+    "query": "上传提交成功，稍后有人从上传目录访问同名脚本，怎样核实文件实际执行情况？",
+    "expected": "KB-FUT-001"
+  },
+  {
+    "category": "File_Upload_Traversal",
+    "query": "下载请求引用父目录，怎样结合路径和文件读取日志确认目录穿越？",
+    "expected": "KB-FUT-003"
+  },
+  {
+    "category": "Path_Traversal_Privilege",
+    "query": "普通账号连续读取多个其他客户的订单，怎样核对对象归属与授权？",
+    "expected": "KB-WSTG-009"
+  },
+  {
+    "category": "Path_Traversal_Privilege",
+    "query": "普通用户调用管理功能后权限发生变化，需要什么审计证据确认垂直越权？",
+    "expected": "KB-WSTG-010"
+  },
+  {
+    "category": "C2_Exfiltration",
+    "query": "同域下多次 TXT 查询的长标签一直变化，如何判断是否存在 DNS 隧道？",
+    "expected": "KB-W3-NET-001"
+  },
+  {
+    "category": "C2_Exfiltration",
+    "query": "短连接间隔固定但单次发送很小，怎么看按目的地累计的异常外传？",
+    "expected": "KB-W3-NET-002"
+  }
+]

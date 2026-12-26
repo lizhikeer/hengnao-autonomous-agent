@@ -1,0 +1,388 @@
+{
+  "date": "2026-12-26",
+  "baseline": "2b8c65d9125a1b4d1f9470df6d4c00025278ae64",
+  "all_cases": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "by_split": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 14,
+        "review_conflicts": 3,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "unchanged": true
+  },
+  "dns_synthetic": {
+    "verify": "python -m scripts.ops.verify_dns_windows",
+    "count": 27,
+    "expected_risk": 9,
+    "all_expected": true,
+    "no_actions": true,
+    "session_comparisons": [
+      {
+        "scenario": "matched",
+        "expected": true,
+        "before": true,
+        "after": true,
+        "matched_sessions": 4,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "sparse_matches",
+        "expected": true,
+        "before": false,
+        "after": true,
+        "matched_sessions": 3,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "mixed_connections",
+        "expected": true,
+        "before": true,
+        "after": true,
+        "matched_sessions": 3,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "same_capture",
+        "expected": true,
+        "before": true,
+        "after": true,
+        "matched_sessions": 4,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "other_query_type",
+        "expected": false,
+        "before": true,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "other_domain",
+        "expected": false,
+        "before": true,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "port_conflict",
+        "expected": false,
+        "before": true,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "time_conflict",
+        "expected": false,
+        "before": true,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "capture_conflict",
+        "expected": false,
+        "before": true,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "unrelated_in_capture",
+        "expected": false,
+        "before": true,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "ambiguous_connection",
+        "expected": false,
+        "before": true,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": false
+      },
+      {
+        "scenario": "shared_masked_service",
+        "expected": false,
+        "before": false,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "fixed_service_name",
+        "expected": false,
+        "before": false,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": true
+      },
+      {
+        "scenario": "unanswered_txt",
+        "expected": false,
+        "before": false,
+        "after": false,
+        "matched_sessions": 0,
+        "before_order_stable": true
+      }
+    ]
+  },
+  "isolated_zeek_json": [
+    {
+      "test": "aligned",
+      "events": 11,
+      "leads": 1,
+      "pairs": 3,
+      "decision": "C2_Exfiltration",
+      "action": "none",
+      "patrol": 1
+    },
+    {
+      "test": "different_capture",
+      "events": 11,
+      "leads": 0,
+      "pairs": 0,
+      "decision": "insufficient_evidence",
+      "action": "none",
+      "patrol": 0
+    },
+    {
+      "test": "different_port",
+      "events": 11,
+      "leads": 0,
+      "pairs": 0,
+      "decision": "insufficient_evidence",
+      "action": "none",
+      "patrol": 0
+    },
+    {
+      "test": "unrelated",
+      "events": 11,
+      "leads": 0,
+      "pairs": 0,
+      "decision": "insufficient_evidence",
+      "action": "none",
+      "patrol": 0
+    },
+    {
+      "test": "routine",
+      "events": 11,
+      "leads": 0,
+      "pairs": 0,
+      "decision": "insufficient_evidence",
+      "action": "none",
+      "patrol": 0
+    }
+  ],
+  "hengnao": {
+    "mode": "read-only, previously used cases, no enforcement or publication",
+    "alternating_single_case": "CHAIN-CASE-15",
+    "variants": {
+      "previous": "existing alert",
+      "role": "explicit zero matches and separate questions on communication and impact (not selected)"
+    },
+    "attempts": [
+      {
+        "variant": "previous",
+        "seconds": 62.76,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none",
+        "manual": true,
+        "references": 15,
+        "common": 13,
+        "subject": "resolver",
+        "conflict": null,
+        "gap": null
+      },
+      {
+        "variant": "role",
+        "seconds": 37.5,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "action": "none",
+        "manual": true,
+        "references": 16,
+        "common": 13,
+        "subject": "client",
+        "conflict": null,
+        "gap": null
+      },
+      {
+        "variant": "role",
+        "seconds": 30.45,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "action": "none",
+        "manual": true,
+        "references": 18,
+        "common": 13,
+        "subject": "client",
+        "conflict": null,
+        "gap": null
+      },
+      {
+        "variant": "previous",
+        "seconds": 73.31,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "C2_Exfiltration",
+        "action": "none",
+        "manual": true,
+        "references": 15,
+        "common": 13,
+        "subject": "resolver",
+        "conflict": null,
+        "gap": null
+      }
+    ],
+    "final": [
+      {
+        "scene": "CHAIN-CASE-15",
+        "lead": "periodic_dns",
+        "total": 53.272,
+        "model": 53.199,
+        "raw": "insufficient_evidence",
+        "observed": "C2_Exfiltration",
+        "verified": true,
+        "refs": 18,
+        "error": "dns_risk_review",
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 0.34,
+        "network_verified": null,
+        "dns_refs": 13,
+        "matched": 0,
+        "action": "none",
+        "disposition": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-16",
+        "lead": "response_only",
+        "total": 27.347,
+        "model": 27.299,
+        "raw": "SQL_Injection",
+        "observed": "SQL_Injection",
+        "verified": true,
+        "refs": 6,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.383,
+        "network_verified": null,
+        "dns_refs": 0,
+        "matched": 0,
+        "action": "block_ip",
+        "disposition": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-18",
+        "lead": "patrol",
+        "total": 23.538,
+        "model": 23.519,
+        "raw": "none",
+        "observed": "none",
+        "verified": true,
+        "refs": 1,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.483,
+        "network_verified": null,
+        "dns_refs": 0,
+        "matched": 0,
+        "action": "none",
+        "disposition": "no_action"
+      },
+      {
+        "scene": "CHAIN-CASE-20",
+        "lead": "activity",
+        "total": 49.544,
+        "model": 49.522,
+        "raw": "insufficient_evidence",
+        "observed": "insufficient_evidence",
+        "verified": true,
+        "refs": 6,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.333,
+        "network_verified": null,
+        "dns_refs": 0,
+        "matched": 0,
+        "action": "none",
+        "disposition": "manual_only"
+      }
+    ]
+  },
+  "isolated_control": {
+    "time": "2026-12-26T09:20:31.810929+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T09:20:24+00:00",
+      "deadline": "2026-12-26T09:25:24+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T09:20:25+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T09:20:25+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  }
+}

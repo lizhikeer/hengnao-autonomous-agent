@@ -3,18 +3,24 @@
 import hmac
 import json
 import os
+import sqlite3
 import threading
 from dataclasses import replace
-from ipaddress import ip_address
+from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address, ip_network
 from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from operations import response_step
+from operations import dns_policy, rate_evidence, response_step
 
 from . import asset_context
 from .evidence_check import registry
-from .schemas import ApproveResponseRequest, RequestResponseRequest, RequestResponseResponse
+from .schemas import (
+    ApproveResponseRequest,
+    RequestResponseRequest,
+    RequestResponseResponse,
+)
 
 _lock = threading.Lock()
 _orders: dict[str, response_step.DispositionRequest] = {}
@@ -160,6 +166,197 @@ def _expire_pending() -> None:
         _orders.pop(receipt.approval_id, None)
 
 
+def _login_limit_allowed(req, asset, records, target_ip):
+    """先行限速前直接回读当前窗口。只接受绑定的本地会话、全量双端证据和仍持续有效的失败记录。"""
+    from operations.web_evidence import early_login_ids
+    from src import investigation_scope
+
+    from . import app, datasource
+
+    keys = set(req.evidence_log_ids)
+    if (os.getenv("SECLOG_EARLY_LOGIN_LIMIT") != "1" or mode() != "enforced" or auth_mode() != "token"
+            or not req.request_ref or len(keys) != len(req.evidence_log_ids) or len(keys) > 100
+            or target_ip in asset.get("whitelisted_ips", [])):
+        return False
+    now = datetime.now(UTC)
+    start = now - timedelta(seconds=30)
+    try:
+        current = asset_context.get_asset_context(asset["asset_id"], at_time=now.isoformat())
+        if not current or current.get("in_maintenance_window") is not False:
+            return False
+        scope = investigation_scope.lookup(req.case_id)
+        if (not scope or not scope.subject_only or scope.asset != asset["asset_id"] or scope.source != target_ip
+                or scope.start > start or scope.end <= now or set(scope.trigger_ids) != keys):
+            return False
+        for key in keys:
+            record = records.get(key)
+            if (not record or not record.stream or not record.scope_anchor or record.asset_id != scope.asset
+                    or record.addresses != (target_ip, asset["ip"])
+                    or record.query_params.get("data_source") != "clickhouse"):
+                return False
+        source = app._log_source()
+        if not isinstance(source, datasource.ClickHouseLogSource):
+            return False
+        # 查询时不按客户端给出的编号过滤。核验期间出现的其他访问也应进入判断。
+        result = source.query(datasource.LogQuery(
+            case_id=req.case_id, scope_asset=scope.asset, scope_source=target_ip, src_ip=target_ip,
+            subject_only=True, scope_host=asset["ip"], scope_end=scope.end, start_time=start, limit=100,
+        ))
+        if result.data_source != "clickhouse" or result.total != len(result.items):
+            return False
+        seed = {"asset_id": scope.asset, "src_ip": target_ip, "evidence_log_ids": req.evidence_log_ids}
+        if early_login_ids(seed, result.items, now=datetime.now(UTC)) != keys:
+            return False
+        checked = set()
+        for row in result.items:
+            if row.get("log_id") not in keys:
+                continue
+            record = records[row["log_id"]]
+            if (row.get("dest_ip") != asset["ip"] or row["log_source"] != record.log_source
+                    or record.user != row.get("user") or row.get("src_ip") != target_ip):
+                return False
+            if row["log_source"] == "auth_log":
+                if not record.failure_tag or record.failure_tag != investigation_scope.failure_tag(row):
+                    return False
+                point = asset_context.get_asset_context(scope.asset, at_time=row["timestamp"])
+                if not point or point.get("in_maintenance_window") is not False:
+                    return False
+                checked.add(row["log_id"])
+        return len(checked) * 2 == len(keys) and early_login_ids(seed, result.items, now=datetime.now(UTC)) == keys
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, datasource.BackendUnavailable,
+            asset_context.AssetContextUnavailable):
+        return False
+
+
+def _stream_rate_allowed(req, asset, records, target_ip):
+    """写入时按已登记的同源入站记录重算。先行限速额外核对演练范围和维护时段。"""
+    if not target_ip or asset["asset_id"] != os.getenv("SECLOG_STREAM_RESPONSE_ASSET"):
+        return False
+    if req.provisional and (
+        os.getenv("SECLOG_EARLY_RATE_LIMIT") != "1" or req.action != "rate_limit"
+        or not req.case_id.startswith("INV-STREAM-") or not ip_address(target_ip).is_loopback
+        or asset.get("role") != "web" or asset.get("whitelisted") is not False
+    ):
+        return False
+    if req.provisional and any(
+        (entry := records.get(key)) and entry.rate_event and entry.rate_event.category == "Brute_Force"
+        for key in req.evidence_log_ids
+    ):
+        return _login_limit_allowed(req, asset, records, target_ip)
+    events = []
+    checked = set()
+    for log_id in req.evidence_log_ids:
+        entry = records.get(log_id)
+        if (not entry or not entry.rate_event or entry.scope_anchor is False
+                or entry.addresses != (target_ip, asset.get("ip")) or entry.asset_id != asset["asset_id"]):
+            return False
+        events.append(entry.rate_event)
+        if not req.provisional:
+            continue
+        if entry.query_params.get("data_source") != "clickhouse" or entry.rate_event.category != "Scan":
+            return False
+        stamp = entry.rate_event.timestamp
+        try:
+            if stamp not in checked:
+                context = asset_context.get_asset_context(asset["asset_id"], at_time=stamp)
+                if not context or context.get("in_maintenance_window") is not False:
+                    return False
+                checked.add(stamp)
+        except (ValueError, TypeError, asset_context.AssetContextUnavailable):
+            return False
+    matched = rate_evidence.select(events, now=datetime.now(UTC), max_age=30 if req.provisional else 300)
+    return bool(matched) and len(matched) == len(req.evidence_log_ids) and set(matched) == set(req.evidence_log_ids)
+
+
+def dns_peers(rows):
+    """工具提示和执行端采用相同的地址角色，日志文本中的域名或关键字不改变角色。"""
+    return {r.log_id: peer for r in rows if (peer := dns_policy.peer(r.log_source, r.dest_port, r.dest_ip))}
+
+
+def dns_restriction(records, asset_id, target, ids):
+    return dns_policy.restriction(records, asset_id, target, ids)
+
+
+def block_basis(req, asset_id, target_ip):
+    """用本案实际引用的同源触发编号核对重复封禁，保留全部引用供审批人查阅。"""
+    if req.action not in {"block_ip", "block_ip_short_term"} or not req.case_id.startswith("INV-STREAM-"):
+        return None
+    from src import investigation_scope
+
+    try:
+        scope = investigation_scope.lookup(req.case_id)
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        return []
+    if not scope:
+        # 旧版未绑定触发范围的调用沿用整组已登记证据。有登记却无法读回的范围不能降级放行。
+        if any(r.scope_anchor is not None for r in registry.snapshot(case_id=req.case_id)):
+            return []
+        return None
+    if scope.asset != asset_id or scope.source != target_ip:
+        return []
+    if not scope.trigger_ids:
+        return None
+    eligible = set(scope.trigger_ids).intersection(req.evidence_log_ids)
+    return sorted(r.log_id for r in registry.snapshot(case_id=req.case_id)
+                  if r.log_id in eligible and r.scope_anchor and r.addresses and r.addresses[0] == target_ip)
+
+
+def bound_target(req: RequestResponseRequest):
+    """核对请求与本次查回的事实，排除猜测的主机、脱敏网段、受保护资产自身及跨资产引用。"""
+    records = {r.log_id: r for r in registry.snapshot(case_id=req.case_id)}
+    if not req.asset_id or not req.evidence_log_ids:
+        return None
+    try:
+        asset = asset_context.get_asset_context(req.asset_id.strip())
+    except asset_context.AssetContextUnavailable:
+        return None
+    if not asset:
+        return None
+    stream = req.case_id.startswith("INV-STREAM-") or any(
+        records[key].stream for key in req.evidence_log_ids if key in records
+    )
+    target_ip = ""
+    target_user = (req.target_user or "").strip()
+    if req.target_ip:
+        address = rate_evidence.address(req.target_ip)
+        if not address or address.is_unspecified or address.is_multicast or getattr(address, "scope_id", None):
+            return None
+        target_ip = str(address)
+        if stream and rate_evidence.protected_source(target_ip):
+            return None
+        if dns_restriction(records.values(), asset["asset_id"], target_ip, req.evidence_log_ids):
+            return None
+        if address == rate_evidence.address(asset.get("ip")):
+            return None
+        network = ip_network((address, 24 if address.version == 4 else 64), strict=False)
+        if address.is_global and network.network_address == address:
+            return None
+    elif not target_user:
+        return None
+    if (req.provisional or (stream and req.action == "rate_limit")) and not _stream_rate_allowed(req, asset, records, target_ip):
+        return None
+    matched = False
+    for log_id in req.evidence_log_ids:
+        record = records.get(log_id)
+        if (
+            not record or record.query_params.get("data_source") not in {"clickhouse", "dataset_replay"}
+            or record.asset_id != asset["asset_id"]
+        ):
+            return None
+        if target_ip:
+            for ip in record.addresses:
+                try:
+                    if ip_address(ip) == address:
+                        matched = True
+                except ValueError:
+                    continue
+        elif record.user == target_user:
+            matched = True
+    if not matched:
+        return None
+    return asset, target_ip, target_user
+
+
 def submit(req: RequestResponseRequest, bearer: str) -> RequestResponseResponse:
     submit_token, _ = _configured_tokens()
     if not _matches(bearer, submit_token):
@@ -173,22 +370,14 @@ def submit(req: RequestResponseRequest, bearer: str) -> RequestResponseResponse:
     if rejected:
         return _receipt("BLOCKED_BY_POLICY", "证据不属于当前调查或来自 Mock",
                         policy_reason="unverified_evidence", rejected_evidence_ids=rejected)
-    try:
-        target_ip = str(ip_address(req.target_ip.strip())) if req.target_ip else ""
-    except ValueError:
-        return _receipt("BLOCKED_BY_POLICY", "处置目标 IP 无效", policy_reason="invalid_target")
-    target_user = (req.target_user or "").strip()
-    asset = asset_context.get_asset_context(req.asset_id) if req.asset_id else None
-    if not asset or not any(
-        record.asset_id == asset["asset_id"]
-        and (target_ip in record.addresses if target_ip else target_user == record.user)
-        for record in (records[log_id] for log_id in req.evidence_log_ids)
-    ):
+    binding = bound_target(req)
+    if not binding:
         return _receipt("BLOCKED_BY_POLICY", "目标与资产未同时出现在本案证据中",
                         policy_reason="unverified_asset_or_target")
+    asset, target_ip, target_user = binding
     order = response_step.DispositionRequest(
         case_id=req.case_id, action=req.action, target_ip=target_ip, target_user=target_user,
-        target_type=asset["role"] or "", evidence_log_ids=list(dict.fromkeys(req.evidence_log_ids)),
+        asset_id=asset["asset_id"], target_type=asset["role"] or "", evidence_log_ids=list(dict.fromkeys(req.evidence_log_ids)),
         reason=req.reason,
     )
     with _lock:

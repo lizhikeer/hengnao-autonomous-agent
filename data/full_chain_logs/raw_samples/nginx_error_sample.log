@@ -1,0 +1,1 @@
+2026/10/27 14:05:52 [error] 72#72: *48 upstream timed out (110: Connection timed out) while reading response header from upstream, client: 192.0.2.19, server: example.invalid, request: "GET /status HTTP/1.1", host: "example.invalid"

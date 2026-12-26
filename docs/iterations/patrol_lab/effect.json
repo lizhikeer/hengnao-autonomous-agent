@@ -1,0 +1,388 @@
+{
+  "scan": {
+    "case_id": "PATROL-3d7073fd6398",
+    "status": "verified",
+    "tools": [
+      "query_logs",
+      "get_context",
+      "search_knowledge",
+      "query_logs",
+      "query_logs"
+    ],
+    "retrieved": [
+      "MEM-LAB-HTTP-404",
+      "MEM-LAB-HENGNAO-404",
+      "KB-FUT-002",
+      "KB-WSTG-003",
+      "MEM-DEV-007"
+    ],
+    "diagnosis": "Scan",
+    "action": {
+      "event": "executed",
+      "ts": "2026-12-21T15:37:53+00:00",
+      "action": "rate_limit",
+      "target_type": "web",
+      "target": "127.0.0.2",
+      "evidence_log_ids": [
+        "LOG-20261221-8052",
+        "LOG-20261221-8054",
+        "LOG-20261221-8056",
+        "LOG-20261221-8058",
+        "LOG-20261221-8060"
+      ],
+      "policy_reason": "ALLOWED",
+      "case_id": "PATROL-3d7073fd6398",
+      "action_id": "ACT-20261221153753-0001",
+      "executed_at": "2026-12-21T15:37:53+00:00",
+      "expires_at": "2026-12-21T15:38:53+00:00",
+      "max_duration_minutes": 1
+    },
+    "observed": {
+      "case": "PATROL-3d7073fd6398",
+      "source": "127.0.0.2",
+      "before": [
+        200,
+        200
+      ],
+      "misses": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "latency_seconds": 1.504,
+      "action_id": "ACT-20261221153753-0001",
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "recovered_at": "2026-12-21T15:38:55+00:00"
+    },
+    "post_check": {
+      "action_id": "ACT-20261221153753-0001",
+      "action": "rate_limit",
+      "target": "127.0.0.2",
+      "target_type": "web",
+      "lifecycle": "REVOKED",
+      "checked_at": "2026-12-21T15:39:14+00:00",
+      "effect_verification": {
+        "post_check": "effect_verification",
+        "target_requests": 0,
+        "malicious_requests": 0,
+        "passed": true,
+        "detail": "目标请求均返回 429",
+        "blocked_retries": 1
+      },
+      "business_impact": {
+        "post_check": "business_impact",
+        "non_target_requests": 1,
+        "server_errors": 0,
+        "passed": true,
+        "detail": "非目标业务未出现 5xx，未观察到误伤",
+        "normal_successes": 1
+      },
+      "blocked_retries": 1,
+      "observed_logs": 2,
+      "summary": "目标请求返回 429，对照访客访问成功",
+      "passed": true
+    },
+    "base": {
+      "cards": 77,
+      "profile": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1"
+    },
+    "hengnao": {
+      "status": "completed",
+      "result": {
+        "case_id": "PATROL-3d7073fd6398",
+        "is_malicious": true,
+        "attack_type": "Scan",
+        "risk_level": "MEDIUM",
+        "attacker_ip": "127.0.0.2",
+        "victim_asset": "web-prod-01",
+        "evidence_log_ids": [
+          "LOG-20261221-8052",
+          "LOG-20261221-8054",
+          "LOG-20261221-8056",
+          "LOG-20261221-8058",
+          "LOG-20261221-8060"
+        ],
+        "attack_chain_summary": "2026-12-21T15:37:50Z至2026-12-21T15:37:51Z，来源127.0.0.2对Web资产web-prod-01（10.0.0.15）发起5次不同路径的GET请求，均返回404且响应体仅9字节，证据为LOG-20261221-8052、LOG-20261221-8054、LOG-20261221-8056、LOG-20261221-8058、LOG-20261221-8060。按路径去重后为5个互不相同的目标，呈短时同源多路径探测特征，未见重复刷新同一失效页面。资产上下文核实该资产role=web且非维护窗口，127.0.0.2不在白名单也不符合授权扫描来源和时段；完整窗口内未发现200成功响应、429限速记录或资产外连，因此确认未授权Scan但未证实成功访问或实际影响。",
+        "recommended_action": "rate_limit",
+        "requires_human_approval": false,
+        "unknown_items": "核查记录：seclog_query_logs(src_ip=127.0.0.2)返回nginx_access 5条、total=5、time_base=absolute、未截断；dest_ip=10.0.0.15补查返回同5条并按log_id去重，src_ip=10.0.0.15补查零命中。seclog_get_context(asset_id=web-prod-01, at_time=2026-12-21T15:37:50Z)确认role=web、IP=10.0.0.15、非维护窗口，白名单不含127.0.0.2。seclog_search_knowledge(case_id=PATROL-3d7073fd6398, trace_id=PATROL-3d7073fd6398)命中KB-FUT-002 v4、KB-W3-MW-002 v1等9条，未命中MEM-LAB-HENGNAO-404@v1；该提示卡未作为证据，本次实际日志符合其排除授权后同源连续访问多个不存在路径的适用条件。待核实：无处置单、Zeek或应用层日志，未见普通访客200、429限速响应及资产外连，实际影响和到期后访问恢复情况未知。"
+      },
+      "elapsed_seconds": 47.68,
+      "checked_at": "2026-12-21T15:38:41.356073+00:00",
+      "memory_ref": "MEM-LAB-HENGNAO-404@v1",
+      "memory_cited": true
+    },
+    "effect_review": {
+      "status": "completed",
+      "result": {
+        "case_id": "CHECK-3d7073fd6398",
+        "is_malicious": true,
+        "attack_type": "Scan",
+        "risk_level": "LOW",
+        "attacker_ip": "127.0.0.2",
+        "victim_asset": "web-prod-01",
+        "evidence_log_ids": [
+          "LOG-20261221-8052",
+          "LOG-20261221-8054",
+          "LOG-20261221-8056",
+          "LOG-20261221-8058",
+          "LOG-20261221-8060",
+          "LOG-20261221-8061",
+          "LOG-20261221-8062",
+          "LOG-20261221-8063",
+          "LOG-20261221-8064"
+        ],
+        "attack_chain_summary": "在 2026-12-21T15:37:48Z 至 15:38:57Z 的 web-prod-01（10.0.0.15）窗口内，来源 127.0.0.2 于 15:37:50Z 至 15:37:51Z 连续探测 5 个不同 /fictional/page-N 路径且均返回 404（LOG-20261221-8052、8054、8056、8058、8060），构成自动化扫描行为。限速期内该来源于 15:37:54Z 访问 / 被返回 429（LOG-20261221-8061），同秒对照访客 127.0.0.3 访问 / 正常返回 200（LOG-20261221-8062），未误伤对照访客。限速到期后 15:38:55Z 两组访客访问 / 均恢复为 200（LOG-20261221-8063、8064），目标资产未出现外连或其他影响证据。",
+        "recommended_action": "none",
+        "requires_human_approval": false,
+        "unknown_items": "EFFECT_OK：限速期内 127.0.0.2 被返回 429，同秒对照访客 127.0.0.3 正常返回 200，且到期后两者均恢复 200，说明生效、未误伤并可恢复。核查记录：seclog_query_logs 携带 case_id、trace_id 和完整时间窗查询 all，源 127.0.0.2 返回 7 条、源 127.0.0.3 返回 2 条、资产 IP 10.0.0.15 作 dest_ip 返回 9 条（去重一致），作 src_ip 返回 0 条；seclog_get_context 核实 web-prod-01 的原始资产类型为 web、IP 为 10.0.0.15 且不在维护窗口；seclog_search_knowledge 返回 5 张卡（含 KB-W3-DB-002），无本案限速专用卡，仅用于复核限速效果及业务影响。首次查询因 log_source 参数校验失败，随后重查成功；未发现认证、Zeek、数据库审计或目标外连日志。"
+      },
+      "elapsed_seconds": 18.08,
+      "checked_at": "2026-12-21T15:39:13.825790+00:00",
+      "memory_ref": null,
+      "memory_cited": false,
+      "verified": true
+    },
+    "reused": true,
+    "top3": [
+      "MEM-LAB-HTTP-404",
+      "MEM-LAB-HENGNAO-404",
+      "KB-FUT-002"
+    ],
+    "model_reused": true
+  },
+  "control": {
+    "status": "completed",
+    "result": {
+      "case_id": "PATROL-9a9dfda6e045",
+      "is_malicious": false,
+      "attack_type": "insufficient_evidence",
+      "risk_level": "LOW",
+      "attacker_ip": "127.0.0.3",
+      "victim_asset": "web-prod-01",
+      "evidence_log_ids": [
+        "LOG-20261221-8051",
+        "LOG-20261221-8053",
+        "LOG-20261221-8055",
+        "LOG-20261221-8057",
+        "LOG-20261221-8059"
+      ],
+      "attack_chain_summary": "在完整窗口2026-12-21T15:37:48Z至15:37:53Z内，来源127.0.0.3于15:37:50Z至15:37:51Z对web-prod-01的10.0.0.15发起5次GET，全部访问同一路径/fictional/same-missing-page并返回404、输出9字节（LOG-20261221-8051、LOG-20261221-8053、LOG-20261221-8055、LOG-20261221-8057、LOG-20261221-8059），按路径去重后仅1条。资产入站补查仅返回上述5条，窗口内未见zeek_http、zeek_conn或200等成功响应，10.0.0.15出站查询零命中，因此没有多路径枚举、利用成功或数据影响证据。资产上下文显示角色为web、in_maintenance_window=false，且127.0.0.3不在白名单；单一路径重复404不足以认定为目录扫描，但来源授权和重试原因未能证实，需保留待人工核查。",
+      "recommended_action": "none",
+      "requires_human_approval": true,
+      "unknown_items": "核查记录：seclog_query_logs(src_ip=127.0.0.3, log_source=all, 完整窗口, limit=100)成功，data_source=clickhouse、time_base=absolute、degraded=false、total=5，均为nginx_access且为同一URI的404，无截断；seclog_get_context(asset_id=web-prod-01, at_time=2026-12-21T15:37:50Z)成功，IP=10.0.0.15、role=web、in_maintenance_window=false、白名单不含127.0.0.3；seclog_query_logs(dest_ip=10.0.0.15)成功，total=5，去重后仍为上述5条，无Zeek或成功响应；seclog_query_logs(src_ip=10.0.0.15)成功，total=0；seclog_search_knowledge两次均成功，返回KB-FUT-002（版本4）、MEM-DEV-009（版本1）等参考卡，仅用于确定核查方法；指定卡号MEM-LAB-HTTP-404、版本v1检索零命中，未作为证据依据，且按告警所述条件，本次去重仅1条路径，不符合多路径扫描条件。未知项：缺少账号、User-Agent、会话及应用或数据库审计，无法核实请求归属；来源不在白名单，资产时区Asia/Shanghai下为周一23:37，未落入维护窗口或周四授权扫描窗口，无法确认该重复404是否为获准重试；窗口内无成功响应或实际影响。"
+    },
+    "elapsed_seconds": 48.08,
+    "checked_at": "2026-12-21T15:38:42.807515+00:00",
+    "memory_ref": "MEM-LAB-HTTP-404@v1",
+    "memory_cited": false
+  },
+  "inputs": {
+    "rows": [
+      {
+        "log_id": "LOG-20261221-8052",
+        "trace_id": "PATROL-3d7073fd6398",
+        "timestamp": "2026-12-21T15:37:50Z",
+        "log_source": "nginx_access",
+        "src_ip": "127.0.0.2",
+        "src_port": null,
+        "dest_ip": "10.0.0.15",
+        "dest_port": 80,
+        "asset_id": "web-prod-01",
+        "user": null,
+        "session_id": null,
+        "action_or_method": "GET",
+        "uri_or_target": "/fictional/page-0",
+        "payload_summary": null,
+        "status_code": 404,
+        "bytes_out": 9,
+        "user_agent": null,
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261221-8054",
+        "trace_id": "PATROL-3d7073fd6398",
+        "timestamp": "2026-12-21T15:37:50Z",
+        "log_source": "nginx_access",
+        "src_ip": "127.0.0.2",
+        "src_port": null,
+        "dest_ip": "10.0.0.15",
+        "dest_port": 80,
+        "asset_id": "web-prod-01",
+        "user": null,
+        "session_id": null,
+        "action_or_method": "GET",
+        "uri_or_target": "/fictional/page-1",
+        "payload_summary": null,
+        "status_code": 404,
+        "bytes_out": 9,
+        "user_agent": null,
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261221-8056",
+        "trace_id": "PATROL-3d7073fd6398",
+        "timestamp": "2026-12-21T15:37:51Z",
+        "log_source": "nginx_access",
+        "src_ip": "127.0.0.2",
+        "src_port": null,
+        "dest_ip": "10.0.0.15",
+        "dest_port": 80,
+        "asset_id": "web-prod-01",
+        "user": null,
+        "session_id": null,
+        "action_or_method": "GET",
+        "uri_or_target": "/fictional/page-2",
+        "payload_summary": null,
+        "status_code": 404,
+        "bytes_out": 9,
+        "user_agent": null,
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261221-8058",
+        "trace_id": "PATROL-3d7073fd6398",
+        "timestamp": "2026-12-21T15:37:51Z",
+        "log_source": "nginx_access",
+        "src_ip": "127.0.0.2",
+        "src_port": null,
+        "dest_ip": "10.0.0.15",
+        "dest_port": 80,
+        "asset_id": "web-prod-01",
+        "user": null,
+        "session_id": null,
+        "action_or_method": "GET",
+        "uri_or_target": "/fictional/page-3",
+        "payload_summary": null,
+        "status_code": 404,
+        "bytes_out": 9,
+        "user_agent": null,
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261221-8060",
+        "trace_id": "PATROL-3d7073fd6398",
+        "timestamp": "2026-12-21T15:37:51Z",
+        "log_source": "nginx_access",
+        "src_ip": "127.0.0.2",
+        "src_port": null,
+        "dest_ip": "10.0.0.15",
+        "dest_port": 80,
+        "asset_id": "web-prod-01",
+        "user": null,
+        "session_id": null,
+        "action_or_method": "GET",
+        "uri_or_target": "/fictional/page-4",
+        "payload_summary": null,
+        "status_code": 404,
+        "bytes_out": 9,
+        "user_agent": null,
+        "attack_stage_hint": "benign"
+      }
+    ],
+    "observations": [
+      {
+        "log_id": "LOG-20261221-8061",
+        "trace_id": "PATROL-3d7073fd6398",
+        "timestamp": "2026-12-21T15:37:54Z",
+        "log_source": "nginx_access",
+        "src_ip": "127.0.0.2",
+        "src_port": null,
+        "dest_ip": "10.0.0.15",
+        "dest_port": 80,
+        "asset_id": "web-prod-01",
+        "user": null,
+        "session_id": null,
+        "action_or_method": "GET",
+        "uri_or_target": "/",
+        "payload_summary": null,
+        "status_code": 429,
+        "bytes_out": 465,
+        "user_agent": null,
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261221-8062",
+        "trace_id": "PATROL-3d7073fd6398",
+        "timestamp": "2026-12-21T15:37:54Z",
+        "log_source": "nginx_access",
+        "src_ip": "127.0.0.3",
+        "src_port": null,
+        "dest_ip": "10.0.0.15",
+        "dest_port": 80,
+        "asset_id": "web-prod-01",
+        "user": null,
+        "session_id": null,
+        "action_or_method": "GET",
+        "uri_or_target": "/",
+        "payload_summary": null,
+        "status_code": 200,
+        "bytes_out": 646,
+        "user_agent": null,
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261221-8063",
+        "trace_id": "PATROL-3d7073fd6398",
+        "timestamp": "2026-12-21T15:38:55Z",
+        "log_source": "nginx_access",
+        "src_ip": "127.0.0.2",
+        "src_port": null,
+        "dest_ip": "10.0.0.15",
+        "dest_port": 80,
+        "asset_id": "web-prod-01",
+        "user": null,
+        "session_id": null,
+        "action_or_method": "GET",
+        "uri_or_target": "/",
+        "payload_summary": null,
+        "status_code": 200,
+        "bytes_out": 646,
+        "user_agent": null,
+        "attack_stage_hint": "benign"
+      },
+      {
+        "log_id": "LOG-20261221-8064",
+        "trace_id": "PATROL-3d7073fd6398",
+        "timestamp": "2026-12-21T15:38:55Z",
+        "log_source": "nginx_access",
+        "src_ip": "127.0.0.3",
+        "src_port": null,
+        "dest_ip": "10.0.0.15",
+        "dest_port": 80,
+        "asset_id": "web-prod-01",
+        "user": null,
+        "session_id": null,
+        "action_or_method": "GET",
+        "uri_or_target": "/",
+        "payload_summary": null,
+        "status_code": 200,
+        "bytes_out": 646,
+        "user_agent": null,
+        "attack_stage_hint": "benign"
+      }
+    ],
+    "executed_at": "2026-12-21T15:37:53+00:00",
+    "expires_at": "2026-12-21T15:38:53+00:00"
+  },
+  "memory": {
+    "card_id": "MEM-LAB-HENGNAO-404",
+    "version": 1,
+    "condition": "排除授权检查和失效链接重试后，同一来源仍连续访问多个不存在的路径。",
+    "next_step": "核实是否有成功响应，限速期间对照目标的 429 与普通访客的 200。",
+    "steps": [
+      "按 Web 访问日志中的来源和时间分组，对路径去重，排除反复刷新同一失效页面。",
+      "核对授权来源和维护时段，区分扫描行为和已成功访问。",
+      "核对处置单、两类访客响应及到期后的访问恢复情况。"
+    ]
+  }
+}

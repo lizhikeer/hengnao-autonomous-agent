@@ -1,0 +1,13 @@
+# 可选的常驻靶机接入。只挂载访问日志，不向采集器暴露执行台账或审批库。
+services:
+  filebeat:
+    environment:
+      STREAM_LIVE_TARGET: "true"
+      STREAM_LIVE_START_OFFSET: ${STREAM_LIVE_START_OFFSET:-0}
+    volumes:
+      - type: bind
+        source: ${STREAM_LIVE_ACCESS_LOG:?请指定靶机访问日志}
+        target: /lab/access.log
+        read_only: true
+        bind:
+          create_host_path: false

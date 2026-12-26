@@ -1,0 +1,2 @@
+# 仅用于本地 SMTP_SSL 收件测试。
+aiosmtpd==1.4.6

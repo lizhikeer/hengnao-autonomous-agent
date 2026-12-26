@@ -1,0 +1,134 @@
+filebeat.inputs:
+  - type: filestream
+    id: seclog-object-audit
+    enabled: ${STREAM_OBJECT_AUDIT:false}
+    paths: ["/logs/object-audit.log"]
+    fields:
+      asset_id: "${STREAM_ASSET_ID}"
+      asset_ip: "${STREAM_ASSET_IP}"
+      object_audit: true
+    prospector.scanner.check_interval: 2s
+    backoff.max: 2s
+    include_lines: ['^\{"access":\{.*\},"mac":"[a-f0-9]{64}"\}$']
+
+  - type: filestream
+    id: seclog-nginx-errors
+    enabled: true
+    paths: ["/logs/error.log"]
+    fields:
+      asset_id: "${STREAM_ASSET_ID}"
+      asset_ip: "${STREAM_ASSET_IP}"
+      error_offset: "UTC${STREAM_ERROR_OFFSET}"
+    prospector.scanner.check_interval: 2s
+    backoff.max: 2s
+    processors:
+      # 只发送固定枚举、事件时间和客户端地址。原始错误内容留在采集端。
+      - script:
+          lang: javascript
+          source: >
+            function process(event) {
+              var raw = event.Get("message");
+              event.Delete("event.original");
+              event.Put("message", "redacted-invalid");
+              var zone = /^UTC([+-]\d\d:\d\d)$/.exec(event.Get("fields.error_offset"));
+              if (!zone) { event.Cancel(); return; }
+              event.Put("fields.error_offset", zone[1]);
+              var head = /^(\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d) \[(warn|error|crit|alert|emerg)\] \d+#\d+: /.exec(raw);
+              if (head) {
+                var client = /, client: ([a-fA-F0-9:.]+)(?:,|$)/.exec(raw);
+                var method = /, request: "(GET|HEAD|POST|OPTIONS|PUT|PATCH|DELETE) /.exec(raw);
+                var reason = /upstream timed out/.test(raw) ? "upstream_timeout" :
+                  /connect\(\) failed/.test(raw) ? "connect_failed" :
+                  /Permission denied/.test(raw) ? "permission_denied" :
+                  /No such file or directory/.test(raw) ? "file_missing" :
+                  /upstream prematurely closed/.test(raw) ? "upstream_closed" : "other";
+                event.Put("message", [head[1],head[2],reason,client ? client[1] : "-",method ? method[1] : "-"].join("|"));
+              }
+              event.Put("fields.error_filtered", true);
+            }
+      - drop_event:
+          when:
+            not:
+              equals:
+                fields.error_filtered: true
+
+  - type: filestream
+    id: seclog-site
+    enabled: true
+    paths:
+      - /logs/access.log
+      - /logs/auth.log
+      - /logs/conn.log
+      - /logs/http.log
+      - /logs/dns.log
+      - /logs/pcap/*/conn.log
+      - /logs/pcap/*/http.log
+      - /logs/pcap/*/dns.log
+    fields:
+      asset_id: "${STREAM_ASSET_ID}"
+      asset_ip: "${STREAM_ASSET_IP}"
+    exclude_lines: ['^#']
+    prospector.scanner.check_interval: 2s
+    backoff.max: 2s
+    processors:
+      # 独立上报的 Zeek 日志与归档抓包走相同的字段白名单。解析失败时不发送原文。
+      - script:
+          when:
+            regexp:
+              log.file.path: '/dns\.log$'
+          lang: javascript
+          source: >
+            function process(event) {
+              var raw = event.Get("message");
+              event.Delete("event.original");
+              event.Put("message", "redacted-invalid");
+              var dns;
+              try { dns = JSON.parse(raw); } catch (e) { return; }
+              if (!dns || typeof dns !== "object" || Array.isArray(dns)) { return; }
+              var out = {};
+              var keys = ["ts","uid","id.orig_h","id.orig_p","id.resp_h","id.resp_p",
+                          "query","qtype","qtype_name","rcode","rcode_name","resp_bytes"];
+              keys.forEach(function(k) {
+                if (typeof dns[k] === "string" || typeof dns[k] === "number") { out[k] = dns[k]; }
+              });
+              out.answer_count = Array.isArray(dns.answers) ? dns.answers.length :
+                (dns.answers ? 1 : (typeof dns.answer_count === "number" ? dns.answer_count : 0));
+              event.Put("message", JSON.stringify(out));
+              event.Put("fields.dns_filtered", true);
+            }
+      - drop_event:
+          when:
+            and:
+              - regexp:
+                  log.file.path: '/dns\.log$'
+              - not:
+                  equals:
+                    fields.dns_filtered: true
+
+  # 靶机保留历史访问台账。只跟进启用后的新增行，不把旧处置回放成新告警。
+  - type: filestream
+    id: seclog-live-target
+    enabled: ${STREAM_LIVE_TARGET:false}
+    paths: ["/lab/access.log"]
+    fields:
+      asset_id: "${STREAM_ASSET_ID}"
+      asset_ip: "${STREAM_ASSET_IP}"
+    ignore_inactive: since_first_start
+    prospector.scanner.check_interval: 2s
+    backoff.max: 2s
+    processors:
+      - drop_event:
+          when:
+            range:
+              log.offset.lt: ${STREAM_LIVE_START_OFFSET:0}
+
+# 小流量演练也要及时送达，避免少量告警长期等待凑批。
+queue.mem.flush.timeout: 1s
+output.kafka:
+  hosts: ["kafka:9092"]
+  topic: raw_logs
+  required_acks: -1
+  codec.json:
+    pretty: false
+    escape_html: false
+logging.to_files: false

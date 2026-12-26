@@ -16,7 +16,7 @@ from src.knowledge.loader import SourceManifest, parse_cards
 from src.knowledge.qdrant_client import VectorStore
 from src.knowledge.schema import CardValidator, normalize_card
 from src.knowledge.search import reciprocal_rank_fusion
-from src.knowledge.text import match_query, terms
+from src.knowledge.text import expand_query, match_query, terms
 
 from .conftest import source_files
 
@@ -230,6 +230,68 @@ def test_case_memory_manifest_review_and_case_alias_isolation(service):
         same = card["origin"]["case_id"].lower().removeprefix("chain-")
         hits = service.search("开发案例", top_k=20, filters={"exclude_scenario_ids": [same]})
         assert card["card_id"] not in {hit["card_id"] for hit in hits}
+
+
+def test_knowledge_only_is_filtered_before_top_k(service, card, tmp_path, monkeypatch):
+    folder = PROJECT_ROOT / "data/case_memories"
+    manifest = SourceManifest(folder / "manifest.json", PROJECT_ROOT)
+    service.ingest_files([folder / "MEM-DEV-002.json"], manifest=manifest, reviewed_by="test")
+    import_cards(service, tmp_path, [card])
+    client = service.vectors.client
+    calls = MagicMock(wraps=client.query_points)
+    monkeypatch.setattr(client, "query_points", calls)
+    hits = service.search("上传之后的外连", filters={"knowledge_only": True})
+    assert [r["card_id"] for r in hits] == [card["card_id"]]
+    assert {call.args[0] for call in calls.call_args_list} == {service.config.knowledge_collection}
+    params = {
+        "tenant_id": "default",
+        "profile": service.encoder.profile,
+        "now": "2030-01-01T00:00:00Z",
+        "limit": 20,
+    }
+    query = match_query("上传文件")
+    assert any(r["card_id"] == "MEM-DEV-002" for r in service.store.keyword_search(query, **params))
+    rows = service.store.keyword_search(query, knowledge_only=True, **params)
+    assert all(r["card_id"] == card["card_id"] for r in rows)
+    with pytest.raises(ValueError, match="knowledge_only"):
+        service.search("上传文件", filters={"knowledge_only": "false"})
+
+
+@pytest.mark.parametrize(
+    ("description", "hint"),
+    [
+        ("不同源地址在同一批用户名上出现密码失败", "口令喷洒"),
+        ("同源多个账号认证失败，仅一人成功", "凭据复用"),
+        ("表单中的数据库语句在后台报错", "SQL 注入"),
+        ("DNS 同域名下存在多个长标签", "DNS 隧道"),
+    ],
+)
+def test_expand_preserves_original_description(description, hint):
+    expanded = expand_query(description)
+    assert expanded.startswith(description) and hint in expanded
+    assert expand_query(description, category="XSS") == description
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "某个账户一次登录失败",
+        "多个地址请求相同页面",
+        "数据库磁盘空间不足",
+        "DNS 返回缓存记录",
+    ],
+)
+def test_expansion_requires_corroborating_terms(text):
+    assert expand_query(text) == text
+
+
+def test_expansion_falls_back_to_complete_original_when_prefix_would_overflow(service, monkeypatch):
+    query = "来自不同来源的登录在同一批账号上失败"
+    capture = MagicMock(wraps=service.encoder.encode_query)
+    monkeypatch.setattr(service.encoder, "encode_query", capture)
+    monkeypatch.setattr(service.encoder, "count_tokens", lambda _: 513)
+    service.search(query)
+    capture.assert_called_once_with(query)
 
 
 def test_case_can_be_retrieved_by_either_stage_and_excluded_by_trace(service, monkeypatch):

@@ -21,9 +21,14 @@ class VectorStore:
             else QdrantClient(url=config.qdrant_url, api_key=config.qdrant_api_key, timeout=15)
         )
 
-    def initialize(self) -> None:
+    def _collections(self, knowledge_only: bool) -> tuple[str, ...]:
+        if knowledge_only:
+            return (self.config.knowledge_collection,)
+        return self.config.knowledge_collection, self.config.case_collection
+
+    def initialize(self, *, knowledge_only: bool = False) -> None:
         """连接已有集合时核对维度与距离；不兼容时明确失败，保护已有数据。"""
-        for name in (self.config.knowledge_collection, self.config.case_collection):
+        for name in self._collections(knowledge_only):
             if not self.client.collection_exists(name):
                 self.client.create_collection(
                     name,
@@ -136,8 +141,9 @@ class VectorStore:
         now: str,
         limit: int,
         categories: tuple[str, ...] = (),
+        knowledge_only: bool = False,
     ) -> list[Any]:
-        """两集合分别召回；有效期、租户与审核过滤由后台固定添加。"""
+        """按检索范围选择集合，后台固定过滤有效期、租户与审核状态。"""
         check_vectors([vector], 1)
         conditions: list[Any] = [
             models.FieldCondition(key=key, match=models.MatchValue(value=value))
@@ -151,7 +157,11 @@ class VectorStore:
         conditions.append(
             models.FieldCondition(
                 key="dataset_split",
-                match=models.MatchAny(any=["knowledge", "development", "production"]),
+                match=models.MatchAny(
+                    any=["knowledge"]
+                    if knowledge_only
+                    else ["knowledge", "development", "production"]
+                ),
             )
         )
         conditions.append(
@@ -175,7 +185,7 @@ class VectorStore:
                 )
             )
         hits = []
-        for name in (self.config.knowledge_collection, self.config.case_collection):
+        for name in self._collections(knowledge_only):
             hits.extend(
                 self.client.query_points(
                     name,

@@ -1,0 +1,270 @@
+{
+  "date": "2026-12-26",
+  "baseline": "87e1f7ecd588562fb473a61dd1157c3d0d6f6d6f",
+  "queued_alert": {
+    "mode": "isolated, simulated Hengnao timeout, elapsed from first dispatch to third submission",
+    "workers": 2,
+    "controlled_delay_seconds": 5,
+    "review_wait_seconds": 2,
+    "poll_seconds": 10,
+    "fast_poll_25ms": {
+      "before": [
+        {
+          "dependency": "local",
+          "third_call": 5.043,
+          "calls": 3,
+          "stalled": 2,
+          "review_status": [
+            null,
+            null,
+            null
+          ],
+          "no_actions_or_candidates": true
+        },
+        {
+          "dependency": "network",
+          "third_call": 5.019,
+          "calls": 3,
+          "stalled": 2,
+          "review_status": [
+            null,
+            null,
+            null
+          ],
+          "no_actions_or_candidates": true
+        }
+      ],
+      "after": [
+        {
+          "notes": 2,
+          "unchanged": true,
+          "dependency": "local",
+          "third_call": 2.145,
+          "calls": 3,
+          "stalled": 2,
+          "review_status": [
+            {
+              "local": "deadline"
+            },
+            {
+              "local": "deadline"
+            },
+            null
+          ],
+          "no_actions_or_candidates": true
+        },
+        {
+          "notes": 2,
+          "unchanged": true,
+          "dependency": "network",
+          "third_call": 2.15,
+          "calls": 3,
+          "stalled": 2,
+          "review_status": [
+            {
+              "network": "deadline"
+            },
+            {
+              "network": "deadline"
+            },
+            null
+          ],
+          "no_actions_or_candidates": true
+        }
+      ]
+    },
+    "normal_poll": {
+      "before": [
+        {
+          "dependency": "local",
+          "third_call": 10.005,
+          "calls": 3,
+          "stalled": 2,
+          "no_actions_or_candidates": true
+        },
+        {
+          "dependency": "network",
+          "third_call": 10.016,
+          "calls": 3,
+          "stalled": 2,
+          "no_actions_or_candidates": true
+        }
+      ],
+      "after": [
+        {
+          "notes": 2,
+          "unchanged": true,
+          "dependency": "local",
+          "third_call": 2.126,
+          "calls": 3,
+          "stalled": 2,
+          "review_status": [
+            {
+              "local": "deadline"
+            },
+            {
+              "local": "deadline"
+            },
+            null
+          ],
+          "no_actions_or_candidates": true
+        },
+        {
+          "notes": 2,
+          "unchanged": true,
+          "dependency": "network",
+          "third_call": 2.133,
+          "calls": 3,
+          "stalled": 2,
+          "review_status": [
+            {
+              "network": "deadline"
+            },
+            {
+              "network": "deadline"
+            },
+            null
+          ],
+          "no_actions_or_candidates": true
+        }
+      ]
+    }
+  },
+  "hengnao": {
+    "mode": "read-only replay, distinct tool sessions, no actions or memory publication",
+    "records": [
+      {
+        "scene": "CHAIN-CASE-13",
+        "lead": "followup_login",
+        "total": 44.892,
+        "model": 44.834,
+        "raw": "Brute_Force",
+        "observed": "Brute_Force_After_Scan",
+        "verified": true,
+        "refs": 5,
+        "error": "network_review_only",
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.369,
+        "network_verified": true,
+        "dns_refs": 0
+      },
+      {
+        "scene": "CHAIN-CASE-15",
+        "lead": "periodic_dns",
+        "total": 51.693,
+        "model": 51.626,
+        "raw": "insufficient_evidence",
+        "observed": "C2_Exfiltration",
+        "verified": true,
+        "refs": 18,
+        "error": "dns_risk_review",
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 0.294,
+        "network_verified": null,
+        "dns_refs": 13
+      },
+      {
+        "scene": "CHAIN-CASE-16",
+        "lead": "response_only",
+        "total": 34.06,
+        "model": 33.983,
+        "raw": "SQL_Injection",
+        "observed": "SQL_Injection",
+        "verified": true,
+        "refs": 6,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.275,
+        "network_verified": null,
+        "dns_refs": 0
+      },
+      {
+        "scene": "CHAIN-CASE-18",
+        "lead": "patrol",
+        "total": 17.896,
+        "model": 17.879,
+        "raw": "none",
+        "observed": "none",
+        "verified": true,
+        "refs": 1,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.363,
+        "network_verified": null,
+        "dns_refs": 0
+      }
+    ]
+  },
+  "local_replay": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "case_results_unchanged": true,
+    "by_split": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 14,
+        "review_conflicts": 3,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    }
+  },
+  "isolated_flow": {
+    "time": "2026-12-26T09:06:59.254897+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T09:06:52+00:00",
+      "deadline": "2026-12-26T09:11:52+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T09:06:53+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T09:06:53+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  }
+}

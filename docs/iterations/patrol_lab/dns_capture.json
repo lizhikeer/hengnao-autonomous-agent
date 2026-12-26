@@ -1,0 +1,152 @@
+{
+  "time": "2026-12-22T07:48:06Z",
+  "capture_id": "ad73ef0562002e3ac950f3660f0d94acedbe8b1d9d25a27b82dabcbce696e303",
+  "source": "isolated UDP / Zeek / Filebeat / Kafka / Flink / ClickHouse",
+  "rest_mcp_case": "INV-STREAM-bb27efd148a94fb0b1",
+  "anchor": "LOG-20261222-4443",
+  "pairs": [
+    {
+      "dns": "LOG-20261222-4443",
+      "summary": "qtype=TXT;query=text.test;rcode=NOERROR;answer_count=1",
+      "conn": "LOG-20261222-9461"
+    },
+    {
+      "dns": "LOG-20261222-4508",
+      "summary": "qtype=A;query=site.test;rcode=NOERROR;answer_count=1",
+      "conn": "LOG-20261222-9613"
+    },
+    {
+      "dns": "LOG-20261222-0258",
+      "summary": "qtype=A;query=missing.test;rcode=NXDOMAIN;answer_count=0",
+      "conn": "LOG-20261222-3490"
+    }
+  ],
+  "cross_case_status": 422,
+  "kafka": {
+    "raw": {
+      "positions": [
+        139,
+        144
+      ],
+      "messages": 6,
+      "sentinel_leaks": 0,
+      "committed": 145,
+      "end": 145
+    },
+    "parsed": {
+      "positions": [
+        139,
+        144
+      ],
+      "messages": 6,
+      "sentinel_leaks": 0,
+      "committed": 145,
+      "end": 145
+    }
+  },
+  "txt_marker_in_original": true,
+  "filebeat_direct": {
+    "input_lines": 3,
+    "forwarded": 2,
+    "invalid_dropped": 1,
+    "sentinel_leaks": 0,
+    "counts": [
+      1,
+      2
+    ]
+  },
+  "initial": {
+    "case": "INV-STREAM-a20308d60a1f0e0231",
+    "start": "2026-12-22T07:33:06+00:00",
+    "end": "2026-12-22T08:03:06+00:00",
+    "status": "needs_review",
+    "seconds": 85.125,
+    "outside": 4,
+    "verified": false,
+    "error": "invalid_evidence",
+    "candidate": null,
+    "action": null
+  },
+  "read_only_check": {
+    "time": "2026-12-22T07:54:47.532071+00:00",
+    "case": "INV-STREAM-9e7563a3e2454cba92",
+    "mode": "evaluation",
+    "error": null,
+    "code": null,
+    "verified": true,
+    "complete": true,
+    "diagnosis": "none",
+    "recommended_action": "none",
+    "evidence": [
+      "LOG-20261222-4443",
+      "LOG-20261222-4508",
+      "LOG-20261222-0258",
+      "LOG-20261222-9613",
+      "LOG-20261222-3490",
+      "LOG-20261222-9461"
+    ],
+    "outside": 0
+  },
+  "isolated_replay_outside_project": {
+    "case": "INV-STREAM-a3ca96635684479891",
+    "start": "2026-12-22T07:48:05+00:00",
+    "end": "2026-12-22T07:48:07+00:00",
+    "status": "patrol_clear",
+    "verified": true,
+    "diagnosis": "none",
+    "action": "no_action",
+    "candidate": null,
+    "seconds": 59.475,
+    "evidence": [
+      "LOG-20261222-0258",
+      "LOG-20261222-3490",
+      "LOG-20261222-4443",
+      "LOG-20261222-4508",
+      "LOG-20261222-9461",
+      "LOG-20261222-9613"
+    ],
+    "error": "ValueError",
+    "outside": 0
+  },
+  "isolated_patrol_replay": {
+    "case": "INV-STREAM-49447001d62f430082",
+    "start": "2026-12-22T07:48:05+00:00",
+    "end": "2026-12-22T07:48:07+00:00",
+    "status": "patrol_clear",
+    "verified": true,
+    "diagnosis": "none",
+    "action": "no_action",
+    "candidate": "MEM-REVIEW-INV-STREAM-49447001d62f430082",
+    "seconds": 35.681,
+    "evidence": [
+      "LOG-20261222-0258",
+      "LOG-20261222-3490",
+      "LOG-20261222-4443",
+      "LOG-20261222-4508",
+      "LOG-20261222-9461",
+      "LOG-20261222-9613"
+    ],
+    "error": null,
+    "outside": 0,
+    "review_status": "pending",
+    "card_sources": [
+      "zeek_conn",
+      "zeek_dns"
+    ]
+  },
+  "temporary_table_replay": {
+    "counts": {
+      "nginx_access": 26,
+      "auth_log": 197,
+      "zeek_conn": 28,
+      "zeek_http": 25,
+      "zeek_dns": 3
+    },
+    "stored": 279,
+    "replayed": 279,
+    "investigations": 1,
+    "capture_references": 6,
+    "input_records": 482,
+    "auxiliary_records": 203
+  }
+}

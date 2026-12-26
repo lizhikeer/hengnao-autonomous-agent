@@ -1,0 +1,91 @@
+"""检查调查耗时统计只纳入本会话等待期内的模型工具，不把缺测、分页或空响应当成有效新证据。"""
+
+import hashlib
+import json
+
+import pytest
+
+from scripts.ops import tool_usage
+
+SESSION = "INV-" + "a" * 16
+RECEIPT = {"seed": {"case_id": SESSION}, "seconds": 60, "checked_at": "2026-12-26T06:05:00+00:00"}
+
+
+def line(second, **fields):
+    event = {"tool": "query_logs", "ms": 15, "case": hashlib.sha256(SESSION.encode()).hexdigest()[:16],
+             "channel": "mcp", "returned": 3, "new_log_ids": 3, "remaining": 0, "status": 200, **fields}
+    return f"2026-12-26T06:04:{second:02}.000000000Z INFO: INVESTIGATION_TOOL " + json.dumps(event)
+
+
+def test_report_counts_distinct_ids_and_keeps_http_checks_out(tmp_path):
+    (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+    events = [
+        line(2), line(15, new_log_ids=0), line(16, new_log_ids=1, remaining=5),
+        line(20, returned=0, new_log_ids=0), line(22, status=422),
+        line(30, tool="search_knowledge", new_card_versions=0),
+        line(31, tool="search_knowledge"), line(32, channel="api"),
+        line(40, case=None), line(45, case="another"), line(58).replace("06:04:", "06:05:"),
+        "not a measurement", "bad time INVESTIGATION_TOOL {}",
+    ]
+    item, = tool_usage.report(tmp_path, reversed(events))
+    assert item["first_result_s"] == 2 and item["after_last_s"] == 29
+    assert item["calls"] == 7 and item["failed"] == item["unmeasured"] == 1
+    assert item["repeat_log_calls"] == 1 and item["returned_rows"] == 9 and item["new_log_ids"] == 4
+    assert item["partial_log_calls"] == 1 and item["known_rows"] == 5
+    assert item["empty_log_calls"] == 1
+    assert item["api_log_calls"] == 1 and not item["api_repeat_logs"]
+    assert item["truncated"] == 1 and item["repeat_card_calls"] == 1
+    assert item["tool_ms"] == 105
+
+
+def test_late_mcp_calls_never_count_as_on_time_results(tmp_path):
+    item = {**RECEIPT, "receipt": {"status": "failed", "error": "TimeoutError"}}
+    (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(item), encoding="utf-8")
+    late = line(11).replace("06:04:", "06:05:")
+    validated = line(45, tool="verify_results", channel="api", verified=True).replace("06:04:", "06:05:")
+    stats, = tool_usage.report(tmp_path, [line(2), late, late.replace('"mcp"', '"api"'), validated])
+    assert stats["calls"] == 1 and stats["later_mcp_calls"] == 1 and stats["last_later_mcp_s"] == 11
+    assert stats["first_late_verification_s"] == 45
+
+
+def test_format_metrics_require_matching_log_and_knowledge_receipts(tmp_path):
+    folder = tmp_path / "compact"
+    folder.mkdir()
+    (folder / "run.json").write_text('{"format":"compact"}', encoding="utf-8")
+    (folder / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+    logs = line(1, format="compact", original=310, returned=250).replace(tool_usage.MARKER, tool_usage.VIEW_MARKER)
+    cards = line(4, tool="search_knowledge", format="compact", original=870, returned=807).replace(
+        tool_usage.MARKER, tool_usage.VIEW_MARKER,
+    )
+    events = [line(1), line(4, tool="search_knowledge", new_card_versions=3), logs]
+    incomplete, = tool_usage.report(folder, events)
+    assert not incomplete["view_verified"] and "returned_chars" not in incomplete
+    item, = tool_usage.report(folder, [*events, cards])
+    assert item["view_verified"] and item["original_chars"] == 1180 and item["returned_chars"] == 1057
+    assert item["calls"] == 2 and item["tool_ms"] == 30
+    with pytest.raises(ValueError, match="评测组"):
+        tool_usage.report(folder, [*events, cards.replace("compact", "full")])
+
+
+def test_table_report_requires_a_layout_receipt_for_each_query(tmp_path):
+    folder = tmp_path / "table"
+    folder.mkdir()
+    (folder / "run.json").write_text('{"format":"table"}', encoding="utf-8")
+    (folder / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+    view = line(1, format="table", original=710, returned=415, table=True).replace(
+        tool_usage.MARKER, tool_usage.VIEW_MARKER,
+    )
+    events = [line(1), view, line(2), view.replace("true", "false")]
+    result, = tool_usage.report(folder, events)
+    assert result["view_verified"] and result["log_calls"] == 2 and result["table_calls"] == 1
+    with pytest.raises(ValueError, match="评测组"):
+        tool_usage.report(folder, [line(1), view.replace('"table": true', '"table": 1')])
+    with pytest.raises(ValueError, match="评测组"):
+        tool_usage.report(folder, [line(1), view.replace("query_logs", "search_knowledge")])
+
+
+def test_report_rejects_session_reuse_and_impossible_totals(tmp_path):
+    for n in (1, 2):
+        (tmp_path / f"CHAIN-CASE-{n:02}.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+        with pytest.raises(ValueError, match="计数" if n == 1 else "重复"):
+            tool_usage.report(tmp_path, [line(5, new_log_ids=4)])

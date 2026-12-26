@@ -1,0 +1,141 @@
+{
+  "date": "2026-12-26",
+  "baseline": "574c1bdc1e4fc54b46a49a1cc063de8248a5b718",
+  "environment": "NAS, network disabled, HTTP loopback, temporary ledgers, synthetic identities",
+  "before_drop_reply": {
+    "submissions": 1,
+    "backend": "executed",
+    "investigation": "unknown",
+    "tracked": false
+  },
+  "after_drop_reply": {
+    "time": "2026-12-26T09:33:38.318607+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T09:33:31+00:00",
+      "deadline": "2026-12-26T09:38:31+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T09:33:32+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T09:33:32+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true,
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "original_action_matched": true
+  },
+  "ordinary_reply": {
+    "time": "2026-12-26T09:34:10.473237+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T09:34:04+00:00",
+      "deadline": "2026-12-26T09:39:04+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T09:34:05+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T09:34:05+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  },
+  "short_term_block": {
+    "states": [
+      "approval_required",
+      "executed",
+      "revoked"
+    ],
+    "requests": 1,
+    "same_action": true,
+    "api_restarted": true,
+    "before": [
+      200,
+      200
+    ],
+    "during": [
+      403,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ]
+  },
+  "offline_replay": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "unchanged": true,
+    "summary": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 14,
+        "review_conflicts": 3,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    }
+  }
+}

@@ -60,7 +60,7 @@ OPTIONAL_FIELDS = (
     "src_port", "dest_port", "user", "session_id", "uri_or_target",
     "payload_summary", "status_code", "bytes_out", "user_agent",
 )
-ALLOWED_LOG_SOURCES = {"nginx_access", "auth_log", "zeek_conn", "zeek_http", "zeek_dns"}
+ALLOWED_LOG_SOURCES = {"nginx_access", "nginx_error", "auth_log", "zeek_conn", "zeek_http", "zeek_dns"}
 ALLOWED_STAGES = {
     "recon", "brute_force", "exploitation", "c2_callback",
     "lateral_movement", "benign", "unknown",
@@ -316,6 +316,21 @@ def verify_counts(
     return 0
 
 
+def replace_batch(env, table, accepted, *, query):
+    """导入文件只能替换文件通道的记录。与实时证据重号时整批停写，保留原始引用。"""
+    log_ids = sorted({r["log_id"] for r in accepted})
+    id_list = ", ".join("'" + i.replace("'", "''") + "'" for i in log_ids)
+    protected = "(startsWith(trace_id,'STREAM-') OR startsWith(source_file,'stream/'))"
+    matches = f"log_id IN ({id_list})"
+    conflict = query(env, f"SELECT log_id FROM {table} WHERE {matches} AND {protected} LIMIT 1 FORMAT TabSeparated")
+    if conflict.strip():
+        raise RuntimeError("导入编号与流式证据冲突，已停止本批写入")
+    # 删除时再次校验通道，避免误删预查后才写入的实时记录。
+    query(env, f"ALTER TABLE {table} DELETE WHERE {matches} AND NOT {protected} SETTINGS mutations_sync = 1")
+    body = "\n".join(json.dumps(r, ensure_ascii=False) for r in accepted)
+    query(env, f"INSERT INTO {table} ({', '.join(INSERT_COLUMNS)}) FORMAT JSONEachRow\n{body}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="统一 Schema JSONL → ClickHouse full_chain_logs")
     ap.add_argument("--input", default=None, help="JSONL 文件或目录（--verify-counts 时可省略）")
@@ -400,13 +415,8 @@ def main() -> int:
     safe_input = str(args.input).replace("'", "''")
     safe_note = args.batch_note[:200].replace("'", "''")
 
-    # 幂等：先删同 log_id 的旧行，再插入
-    log_ids = sorted({r["log_id"] for r in accepted})
-    id_list = ", ".join("'" + i.replace("'", "''") + "'" for i in log_ids)
     try:
-        ch_query(env, f"ALTER TABLE {table} DELETE WHERE log_id IN ({id_list}) SETTINGS mutations_sync = 1")
-        body = "\n".join(json.dumps(r, ensure_ascii=False) for r in accepted)
-        ch_query(env, f"INSERT INTO {table} ({', '.join(INSERT_COLUMNS)}) FORMAT JSONEachRow\n{body}")
+        replace_batch(env, table, accepted, query=ch_query)
     except RuntimeError as exc:
         print(f"[ERR] 写库失败: {exc}", file=sys.stderr)
         # 失败也要留痕，便于排查到底哪一批没进去

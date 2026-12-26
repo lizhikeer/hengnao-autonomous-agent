@@ -1,0 +1,264 @@
+"""恒脑超时或引用越界后独立取证一次。只更新复核记录，不申请处置或写入案例。"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import timedelta
+from ipaddress import ip_address
+from uuid import uuid4
+
+from scripts.ops import hengnao_transport, stream_evidence, stream_response
+from scripts.ops import patrol_queue as queue
+from scripts.ops import realtime_watch_trigger as watch
+from src.ai_engine.behavior_rules import parse_ts
+from src.ai_engine.verify import verify_triage
+
+# 与常驻调查的两个名额一一对应。等待原连接期间仍占用原名额，不额外并发提交。
+_receivers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="patrol-receive")
+
+
+def receive(request, config, directory, attempt, started):
+    """240 秒时在工作台登记超时。仅原连接可继续接收，返回实际耗时和是否迟到。"""
+    deadline = started + watch.INVESTIGATION_TIMEOUT_SECONDS
+    end = deadline + watch.LATE_RECEIVE_SECONDS
+    timing = hengnao_transport.TransferTiming()
+
+    def send():
+        if time.monotonic() >= deadline:
+            return {"status": "failed", "error": "TimeoutError"}, time.monotonic()
+        with timing.measure():
+            response = watch.post_to_hengnao(request, config, receive_late=True, send_by=deadline)
+        return response, time.monotonic()
+
+    future = _receivers.submit(send)
+    if not wait([future], timeout=max(0, deadline - time.monotonic())).done:
+        with queue.connect(directory) as db:
+            db.execute(
+                """UPDATE investigations SET updated=?,result=json_set(result,
+                    '$.phase','receiving_late','$.error','TimeoutError','$.model_wait_seconds',?,'$.transport',json(?))
+                   WHERE case_id=? AND state='investigating' AND json_extract(result,'$.phase')='running'
+                    AND json_extract(result,'$.attempts')=?""",
+                (time.time(), watch.INVESTIGATION_TIMEOUT_SECONDS, json.dumps(timing.report()), request["case_id"], attempt),
+            )
+        # HTTP 库的读超时按单次读取计时，另用单调时钟限制整次等待，避免零星数据拖住队列。
+        if not wait([future], timeout=max(0, end - time.monotonic())).done:
+            future.cancel()
+            return {"status": "failed", "error": "late_expired", "transport": timing.report()}, end - started, True
+    try:
+        reply, finished = future.result()
+    except Exception as exc:  # noqa: BLE001 - 在原请求上记录异常类型，不能重新提交
+        reply, finished = {"status": "failed", "error": type(exc).__name__}, time.monotonic()
+    if finished > end:
+        reply = {"status": "failed", "error": "late_expired"}
+    if details := timing.report():
+        reply = {**reply, "transport": details}
+    return reply, finished - started, finished >= deadline
+
+
+def late_scope(seed, result, rows, host):
+    """只允许同案已登记的业务主机对照记录。对照不参与主体归属、诊断或处置。"""
+    cited = set(result["evidence_log_ids"])
+    triggers = set(seed["evidence_log_ids"])
+    source = seed["src_ip"]
+    context = []
+    peer = False
+    for row in rows:
+        if row["log_id"] not in cited:
+            continue
+        if row["asset_id"] != seed["asset_id"]:
+            return "asset_mismatch", []
+        if seed.get("dest_ip") and row.get("dest_ip") != seed["dest_ip"]:
+            return "late_source_mismatch", []
+        if row.get("src_ip") != source:
+            if (seed.get("subject_only") or seed.get("patrol") or row["log_id"] in triggers or not host
+                    or host not in (row.get("src_ip"), row.get("dest_ip"))
+                    or (row.get("payload_summary") or "").startswith('{"object_audit_v1":')):
+                return "late_source_mismatch", []
+            context.append(row["log_id"])
+        elif row.get("dest_ip") == result["attacker_ip"] and row["log_source"] in {"zeek_conn", "zeek_http"}:
+            peer = True
+    if result["attacker_ip"] != source and not (peer and result["attack_type"].split("_After_")[0] == "C2_Exfiltration"):
+        return "late_source_mismatch", []
+    return None, sorted(context)
+
+
+def prepare(original, rows):
+    """只复用初查范围内、可按通信双方归属的证据。原始模型输出不能成为复核输入。"""
+    seed = original["input"]
+    if (not re.fullmatch("INV-STREAM-[a-f0-9]{18}", seed["case_id"]) or seed["case_id"] != original["case_id"]
+            or seed["run_mode"] != "evaluation" or seed["asset_id"] in ("", "unknown")):
+        return None
+    start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    if not start or not end or start >= end:
+        return None
+    scope = [
+        r for r in rows if r["src_ip"] == seed["src_ip"] and r["asset_id"] == seed["asset_id"]
+        and (not seed.get("dest_ip") or seed["dest_ip"] == r.get("dest_ip"))
+        and start <= parse_ts(r["timestamp"]) < end
+    ]
+    ids = {r["log_id"] for r in scope}
+    required = set(seed["evidence_log_ids"])
+    if not required or not required <= ids or len(ids) != len(scope) or len(ids) > 100:
+        return None
+    stamps = [parse_ts(r["timestamp"]) for r in scope]
+    request = {
+        "case_id": "INV-STREAM-" + uuid4().hex[:18], "run_mode": "evaluation",
+        "asset_id": seed["asset_id"], "src_ip": seed["src_ip"],
+        "time_start": max(start, min(stamps) - timedelta(seconds=1)).isoformat(),
+        "time_end": min(end, max(stamps) + timedelta(seconds=1)).isoformat(),
+        "evidence_log_ids": sorted(required),
+        "alert_summary": (
+            "仅核查本案指定的来源和资产。查询携带 case_id、src_ip、给定时间窗及已有 dest_ip，limit=100，"
+            "核对实际日志和授权，避免重复查询。先区分尝试与已证实的影响，其他来源不计入本案。"
+            "证据不足时给出缺口和人工复核建议。最多四次工具调用，摘要限两句。"
+        ),
+    }
+    targets = {r.get("dest_ip") for r in scope}
+    if seed.get("subject_only"):
+        request["subject_only"] = True
+    if any(stream_evidence.audit_fact(r) for r in scope):
+        request["alert_summary"] += stream_evidence.AUDIT_PROMPT
+    if len(targets) == 1 and None not in targets:
+        target = targets.pop()
+        request["dest_ip"] = target if target == seed["asset_id"] else str(ip_address(target))
+    return request, scope
+
+
+def focus_audit(seed, rows):
+    """纯审计调查首轮只查已观察到的事件时段，混有其他日志时保留完整上下文。"""
+    if seed.get("related_asset_count") or seed.get("profile_deviations"):
+        return
+    sources = [r for r in rows if r.get("asset_id") == seed["asset_id"] and r.get("src_ip") == seed["src_ip"]]
+    if not sources or not all(stream_evidence.audit_fact(r) for r in sources):
+        return
+    prepared = prepare({"case_id": seed["case_id"], "input": seed}, sources)
+    if not prepared:
+        return
+    request, selected = prepared
+    if len(selected) != len(sources) or not request.get("dest_ip"):
+        return
+    # 沿用原任务编号、抽查标记和证据清单。额外复查仍须独立编号。
+    for key in ("time_start", "time_end", "dest_ip", "alert_summary"):
+        seed[key] = request[key]
+
+
+def review(request, scope, config):
+    started = time.monotonic()
+    reply = watch.post_to_hengnao(request, config)
+    result = reply.get("result") or {}
+    case = request["case_id"]
+    known = [r["log_id"] for r in scope]
+    verified = (
+        reply.get("status") == "sent" and verify_triage(result, case_id=case, evidence_log_ids=known).ok
+        and result["victim_asset"] == request["asset_id"]
+        and (result["attacker_ip"] == request["src_ip"] or (
+            result["attack_type"].split("_After_")[0] == "C2_Exfiltration"
+            and result["attacker_ip"] == request.get("dest_ip")
+        ))
+        and bool(set(request["evidence_log_ids"]) & set(result["evidence_log_ids"]))
+        and stream_response.call_api("verify_results", {"case_id": case, "results": result}).get("verified") is True
+    )
+    conflict = stream_evidence.review(result, scope, patrol=True, seed=request)[0] if verified else None
+    return {
+        "case_id": case, "seconds": round(time.monotonic() - started, 3), "verified": verified,
+        "status": "verified" if verified and not conflict else "manual_only",
+        "error": conflict or reply.get("error") or (None if verified else "invalid_evidence"),
+        "diagnosis": result["attack_type"] if verified and not conflict else None,
+        "evidence_log_ids": result["evidence_log_ids"] if verified else [],
+    }
+
+
+def _run(directory, parent, request, scope, config):
+    try:
+        result = review(request, scope, config)
+    except Exception as exc:  # noqa: BLE001 - 记录异常类型，避免故障触发下一轮重复提交
+        result = {"case_id": request["case_id"], "status": "manual_only", "error": type(exc).__name__}
+    with queue.connect(directory) as db:
+        db.execute("UPDATE timeout_reviews SET result=? WHERE case_id=? AND result IS NULL",
+                   (json.dumps(result), parent))
+    print(parent, "timeout_review", result["status"], flush=True)
+
+
+def _pending(db, now):
+    if db.execute("SELECT 1 FROM timeout_reviews WHERE started>=? LIMIT 1", (now - 300,)).fetchone():
+        return []
+    return db.execute(
+        """SELECT case_id,result FROM investigations AS i
+           WHERE state='needs_review' AND updated BETWEEN ? AND ? AND action_id IS NULL
+           AND json_extract(result,'$.registry_verified')=0
+           AND coalesce(json_extract(result,'$.late_review.verified'),0)=0
+           AND json_extract(result,'$.disposition.status')='manual_only'
+           AND json_extract(result,'$.approval_id') IS NULL AND json_extract(result,'$.action') IS NULL
+           AND (json_extract(result,'$.platform_code')=-504 OR json_extract(result,'$.error')='TimeoutError'
+                OR (json_extract(result,'$.error')='invalid_evidence'
+                    AND (json_extract(result,'$.out_of_scope_count')>0 OR
+                         (json_extract(result,'$.input.patrol')=1 AND
+                          json_extract(result,'$.evidence_gap') IN ('missing_trigger','patrol_source_mismatch')))))
+           AND NOT EXISTS (SELECT 1 FROM timeout_reviews t WHERE t.case_id=i.case_id)
+           ORDER BY updated DESC LIMIT 20""", (now - 1800, now - 60),
+    ).fetchall()
+
+
+def _prepare_pending(jobs, rows, lookup):
+    # 等待期间触发日志可能移出了采集窗口。只补原始触发编号，不追查被模型越界引用的日志。
+    visible = {r["log_id"] for r in rows}
+    pending, missing = [], set()
+    for job in jobs:
+        try:
+            original = json.loads(job["result"])
+            if original["case_id"] != job["case_id"]:
+                continue
+            ids = set(original["input"]["evidence_log_ids"])
+            if not 1 <= len(ids) <= 100:
+                continue
+            required = ids - visible
+            if required and (not lookup or len(required | missing) > 200):
+                continue
+            missing.update(required)
+            pending.append((job, original, required))
+        except (ValueError, TypeError, KeyError):
+            continue
+    extra = []
+    if missing:
+        try:
+            extra = lookup(missing)
+        except (OSError, RuntimeError, ValueError, KeyError):
+            # 历史查询失败不影响仍有完整证据的任务。
+            pass
+    for job, original, required in pending:
+        try:
+            facts = rows + [r for r in extra if r["log_id"] in required] if required else rows
+            prepared = prepare(original, facts)
+        except (ValueError, TypeError, KeyError):
+            continue
+        if prepared:
+            return job, *prepared
+    return None
+
+
+def schedule(directory, workers, config, rows, *, lookup=None):
+    """告警和效果复查优先。每五分钟最多复核一件，先登记再调用，进程中断也不重复提交。"""
+    if os.getenv("SECLOG_TIMEOUT_REVIEW") != "1":
+        return None
+    # 历史查询期间不占 SQLite 写锁。登记前复查频率、案情与处置状态。
+    with queue.connect(directory) as db:
+        jobs = _pending(db, time.time())
+    if not jobs:
+        return None
+    prepared = _prepare_pending(jobs, rows, lookup)
+    if not prepared:
+        return None
+    job, request, scope = prepared
+    with queue.connect(directory) as db:
+        db.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        if not any(row["case_id"] == job["case_id"] and row["result"] == job["result"]
+                   for row in _pending(db, now)):
+            return None
+        db.execute("INSERT INTO timeout_reviews(case_id,started,review_id) VALUES(?,?,?)",
+                   (job["case_id"], now, request["case_id"]))
+    return workers.submit(_run, directory, job["case_id"], request, scope, config)

@@ -1,0 +1,94 @@
+{
+  "time": "2026-12-21T19:40:13.904857+00:00",
+  "concurrency": 4,
+  "requests": [
+    {
+      "status": 200,
+      "mode": "hybrid",
+      "degraded": false,
+      "cards": [
+        "KB-XSS-003",
+        "KB-FUT-003",
+        "KB-FUT-002"
+      ],
+      "seconds": 8.431
+    },
+    {
+      "status": 200,
+      "mode": "hybrid",
+      "degraded": false,
+      "cards": [
+        "KB-XSS-003",
+        "KB-FUT-003",
+        "KB-FUT-002"
+      ],
+      "seconds": 8.447
+    },
+    {
+      "status": 200,
+      "mode": "hybrid",
+      "degraded": false,
+      "cards": [
+        "KB-XSS-003",
+        "KB-FUT-003",
+        "KB-FUT-002"
+      ],
+      "seconds": 8.464
+    },
+    {
+      "status": 200,
+      "mode": "hybrid",
+      "degraded": false,
+      "cards": [
+        "KB-XSS-003",
+        "KB-FUT-003",
+        "KB-FUT-002"
+      ],
+      "seconds": 8.436
+    },
+    {
+      "status": 200,
+      "mode": "hybrid",
+      "degraded": false,
+      "cards": [
+        "KB-XSS-003",
+        "KB-FUT-003",
+        "KB-FUT-002"
+      ],
+      "seconds": 0.426
+    },
+    {
+      "status": 200,
+      "mode": "hybrid",
+      "degraded": false,
+      "cards": [
+        "KB-XSS-003",
+        "KB-FUT-003",
+        "KB-FUT-002"
+      ],
+      "seconds": 0.441
+    },
+    {
+      "status": 200,
+      "mode": "hybrid",
+      "degraded": false,
+      "cards": [
+        "KB-XSS-003",
+        "KB-FUT-003",
+        "KB-FUT-002"
+      ],
+      "seconds": 0.455
+    },
+    {
+      "status": 200,
+      "mode": "hybrid",
+      "degraded": false,
+      "cards": [
+        "KB-XSS-003",
+        "KB-FUT-003",
+        "KB-FUT-002"
+      ],
+      "seconds": 0.466
+    }
+  ]
+}

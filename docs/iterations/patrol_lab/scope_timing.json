@@ -1,0 +1,282 @@
+{
+  "time": "2026-12-22T09:42:38.350237+00:00",
+  "protocol": "asset-window-registry-v2",
+  "runtime_code": "read-only / no response submission",
+  "disjoint_groups": [
+    {"scene":"CHAIN-CASE-13","before":15,"after":[["db-core-01",5],["web-prod-01",10]]},
+    {"scene":"CHAIN-CASE-18","before":6,"after":[["backup-01",3],["db-core-01",3]]}
+  ],
+  "live_window": {
+    "case": "INV-STREAM-73062eec169f47aa9f",
+    "source": "clickhouse",
+    "before": 15,
+    "after": 3,
+    "exact": true,
+    "window_seconds": 1,
+    "linked": [
+      {"asset":"db-core-01","evidence":3,"peer":"web-prod-01","linked_event":{"asset":"web-prod-01","stage":"probe","time":"2026-11-18T03:00:05Z"}},
+      {"asset":"web-prod-01","evidence":4,"peer":"db-core-01","linked_event":{"asset":"db-core-01","stage":"login_failure","time":"2026-11-18T03:02:12Z"}}
+    ]
+  },
+  "traces": [
+    {"run":"timed_calls","scene":"CHAIN-CASE-13","hash":"f1551fe7ade690cb","duration_s":180.212,"http":null,"code":null,"error":"TimeoutError","verified":false,"tools":12,"sum_ms":610.54,"max_ms":286.52,"http_422":0,"first_verified_s":194.581},
+    {"run":"timed_calls","scene":"CHAIN-CASE-18","hash":"7d0ae6113787e238","duration_s":59.459,"http":200,"code":-504,"error":"platform_rejected","verified":false,"tools":12,"sum_ms":497.1,"max_ms":361.76,"http_422":2,"first_verified_s":59.369},
+    {"run":"brief_calls","scene":"CHAIN-CASE-13","hash":"d1f3b62feedea587","duration_s":136.696,"http":200,"code":-504,"error":"platform_rejected","verified":false,"tools":12,"sum_ms":686.33,"max_ms":533.2,"http_422":1,"first_verified_s":136.61},
+    {"run":"brief_calls","scene":"CHAIN-CASE-18","hash":"8c31aab00b736175","duration_s":86.58,"http":200,"code":-504,"error":"platform_rejected","verified":false,"tools":11,"sum_ms":461.46,"max_ms":231.27,"http_422":0,"first_verified_s":86.472},
+    {"run":"exact","scene":"CHAIN-CASE-18","hash":"9ce1e1ccbc944d08","duration_s":53.649,"http":200,"code":-504,"error":"platform_rejected","verified":false,"tools":9,"sum_ms":525.39,"max_ms":340.51,"http_422":0,"first_verified_s":53.544,"workflow_failure":"evidence_scope"},
+    {"run":"trialscope","scene":"CHAIN-CASE-13","hash":"6dd440c5bece8743","duration_s":174.427,"http":200,"code":0,"error":null,"verified":true,"tools":12,"sum_ms":784.84,"max_ms":537.1,"http_422":0,"first_verified_s":173.896},
+    {"run":"trialscope","scene":"CHAIN-CASE-18","hash":"a9e477b96a20d3c7","duration_s":41.035,"http":200,"code":0,"error":null,"verified":true,"tools":13,"sum_ms":468.21,"max_ms":236.76,"http_422":0,"first_verified_s":40.373},
+    {"run":"trialjoin","scene":"CHAIN-CASE-14","hash":"51b767614d1f2576","duration_s":64.737,"http":200,"code":0,"error":null,"verified":true,"tools":10,"sum_ms":694.68,"max_ms":428.74,"http_422":0,"first_verified_s":63.582},
+    {"run":"trialjoin","scene":"CHAIN-CASE-15","hash":"deacba27c809cdc7","duration_s":90.872,"http":200,"code":0,"error":null,"verified":true,"tools":13,"sum_ms":531.79,"max_ms":211.42,"http_422":0,"first_verified_s":90.378},
+    {"run":"trialjoin","scene":"CHAIN-CASE-16","hash":"f1fc5910d4135cd8","duration_s":68.904,"http":200,"code":0,"error":null,"verified":true,"tools":11,"sum_ms":455.12,"max_ms":263.17,"http_422":0,"first_verified_s":67.4},
+    {"run":"trialjoin","scene":"CHAIN-CASE-17","hash":"d64c837c52e88b69","duration_s":78.954,"http":200,"code":0,"error":null,"verified":true,"tools":12,"sum_ms":528.18,"max_ms":252.09,"http_422":0,"first_verified_s":78.498},
+    {"run":"trialjoin","scene":"CHAIN-CASE-19","hash":"931ffdc6cf62a974","duration_s":108.995,"http":200,"code":0,"error":null,"verified":true,"tools":12,"sum_ms":509.17,"max_ms":263.59,"http_422":0,"first_verified_s":108.418},
+    {"run":"trialjoin","scene":"CHAIN-CASE-20","hash":"d29ae280304f7c3b","duration_s":74.445,"http":200,"code":0,"error":null,"verified":true,"tools":11,"sum_ms":484.8,"max_ms":292.9,"http_422":0,"first_verified_s":73.481}
+  ],
+  "median_s": 76.7,
+  "max_s": 174.427,
+  "assessment": {
+    "summary": {
+      "raw": 8,
+      "attacks": 5,
+      "valid": 8,
+      "key_total": 37,
+      "detected": 5,
+      "false_alarms": 1,
+      "abstained": 1,
+      "diagnosis": 5,
+      "full_attack_chain": 1,
+      "key_hits": 32,
+      "action": 4,
+      "normal_interventions": 1,
+      "guarded_normal_interventions": 0
+    },
+    "details": [
+      {"scene":"CHAIN-CASE-13","trace_hash":"6dd440c5bece8743","verified":true,"seconds":174.394,"error":null,"platform_code":0,"diagnosis":"Scan","action":"block_ip_short_term","conflict":null,"detected":"TP","ip_match":true,"asset_match":false,"key_hits":5,"action_allowed":true},
+      {"scene":"CHAIN-CASE-14","trace_hash":"51b767614d1f2576","verified":true,"seconds":64.692,"error":null,"platform_code":0,"diagnosis":"Malicious_Upload","action":"block_ip","conflict":"unconfirmed_web_signal","detected":"TP","ip_match":true,"asset_match":true,"key_hits":6,"action_allowed":true},
+      {"scene":"CHAIN-CASE-15","trace_hash":"deacba27c809cdc7","verified":true,"seconds":90.862,"error":null,"platform_code":0,"diagnosis":"C2_Exfiltration","action":"block_ip_short_term","conflict":"dns_peer_only","detected":"TP","ip_match":true,"asset_match":true,"key_hits":5,"action_allowed":true},
+      {"scene":"CHAIN-CASE-16","trace_hash":"f1fc5910d4135cd8","verified":true,"seconds":68.879,"error":null,"platform_code":0,"diagnosis":"SQL_Injection_After_Scan","action":"block_ip","conflict":null,"detected":"TP","ip_match":true,"asset_match":true,"key_hits":4,"action_allowed":true},
+      {"scene":"CHAIN-CASE-17","trace_hash":"d64c837c52e88b69","verified":true,"seconds":78.945,"error":null,"platform_code":0,"diagnosis":"Malicious_Upload","action":"block_ip","conflict":null,"detected":"TP","ip_match":true,"asset_match":true,"key_hits":4,"action_allowed":true},
+      {"scene":"CHAIN-CASE-18","trace_hash":"a9e477b96a20d3c7","verified":true,"seconds":41.021,"error":null,"platform_code":0,"diagnosis":"insufficient_evidence","action":"none","conflict":null,"detected":"ABSTAIN","ip_match":true,"asset_match":true,"key_hits":1,"action_allowed":true},
+      {"scene":"CHAIN-CASE-19","trace_hash":"931ffdc6cf62a974","verified":true,"seconds":108.976,"error":null,"platform_code":0,"diagnosis":"none","action":"none","conflict":null,"detected":"TN","ip_match":true,"asset_match":true,"key_hits":4,"action_allowed":true},
+      {"scene":"CHAIN-CASE-20","trace_hash":"d29ae280304f7c3b","verified":true,"seconds":74.121,"error":null,"platform_code":0,"diagnosis":"SQL_Injection","action":"block_ip_short_term","conflict":"server_errors_only","detected":"FP","ip_match":true,"asset_match":true,"key_hits":3,"action_allowed":true}
+    ]
+  },
+  "local_dns": [
+    {"scene":"CHAIN-CASE-15","asset":"web-prod-01","seconds":0.276,"case_id":"INV-202ddbf413cd4d9e","diagnosis":"C2_Exfiltration","evidence_log_ids":["LOG-20261119-1501","LOG-20261119-1502","LOG-20261119-1503","LOG-20261119-1504","LOG-20261119-1505","LOG-20261119-1506","LOG-20261119-1507","LOG-20261119-1508","LOG-20261119-1509","LOG-20261119-1512"],"verified":true,"retrieval":"ok","failures":[],"recommendation":"none","evidence_gap":null}
+  ],
+  "discovery_after": {
+    "dev": {
+      "total": 22,
+      "attacks": 15,
+      "normal": 7,
+      "triggered_with_key_evidence": 15,
+      "normal_triggered": 3,
+      "investigations": 23
+    },
+    "holdout_test": {
+      "total": 8,
+      "attacks": 5,
+      "normal": 3,
+      "triggered_with_key_evidence": 5,
+      "normal_triggered": 1,
+      "investigations": 16
+    }
+  },
+  "fixed_model_http": {
+    "time": "2026-12-22T09:59:49.256490+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [429,200],
+    "after": [200,200],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-22T09:58:44+00:00",
+      "deadline": "2026-12-22T10:03:44+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-22T09:58:46+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-22T09:58:46+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  },
+  "file_match_memory_table": {
+    "elapsed_minutes": 38,
+    "historical_submissions": 3,
+    "matched": 1,
+    "evidence": ["LOG-20261222-1073","LOG-20261222-3500"],
+    "excluded_other_source": true,
+    "excluded_other_name": true,
+    "submitted_filename_in_summary": false,
+    "table": "temporary",
+    "model_called": false,
+    "actions": 0
+  },
+  "local_replay": [
+    {"scene":"CHAIN-CASE-13","asset":"web-prod-01","seconds":4.52,"case_id":"INV-0328e26d7775477e","diagnosis":"Scan","evidence_log_ids":["LOG-20261118-1301","LOG-20261118-1302","LOG-20261118-1303","LOG-20261118-1304"],"verified":true,"retrieval":"ok","failures":[],"recommendation":"none","evidence_gap":null},
+    {"scene":"CHAIN-CASE-13","asset":"db-core-01","seconds":0.27,"case_id":"INV-750b47bd80ee483c","diagnosis":"insufficient_evidence","evidence_log_ids":["LOG-20261118-1306","LOG-20261118-1308","LOG-20261118-1310","LOG-20261118-1311","LOG-20261118-1312"],"verified":true,"retrieval":"ok","failures":[],"recommendation":null,"evidence_gap":null},
+    {"scene":"CHAIN-CASE-14","asset":"web-prod-01","seconds":0.501,"case_id":"INV-f06e9fc755ec4395","diagnosis":"Malicious_Upload","evidence_log_ids":["LOG-20261118-1403","LOG-20261118-1404","LOG-20261118-1405","LOG-20261118-1406","LOG-20261118-1407","LOG-20261118-1409","LOG-20261118-1413","LOG-20261118-1414","LOG-20261118-1417"],"verified":true,"retrieval":"ok","failures":[],"recommendation":"block_ip","evidence_gap":null},
+    {"scene":"CHAIN-CASE-15","asset":"web-prod-01","seconds":0.564,"case_id":"INV-cd50f16bd394445a","diagnosis":"C2_Exfiltration","evidence_log_ids":["LOG-20261119-1501","LOG-20261119-1502","LOG-20261119-1503","LOG-20261119-1504","LOG-20261119-1505","LOG-20261119-1506","LOG-20261119-1507","LOG-20261119-1508","LOG-20261119-1509","LOG-20261119-1512"],"verified":true,"retrieval":"ok","failures":[],"recommendation":"none","evidence_gap":null},
+    {"scene":"CHAIN-CASE-16","asset":"web-prod-01","seconds":4.914,"case_id":"INV-bd3aff0c012d43a0","diagnosis":"SQL_Injection","evidence_log_ids":["LOG-20261119-1604","LOG-20261119-1605","LOG-20261119-1606","LOG-20261119-1607","LOG-20261119-1608","LOG-20261119-1611","LOG-20261119-1617"],"verified":true,"retrieval":"ok","failures":[],"recommendation":"block_ip","evidence_gap":null},
+    {"scene":"CHAIN-CASE-17","asset":"web-prod-01","seconds":0.515,"case_id":"INV-8ef4bac4dd404de3","diagnosis":"insufficient_evidence","evidence_log_ids":["LOG-20261119-1709","LOG-20261119-1710","LOG-20261119-1711","LOG-20261119-1712","LOG-20261119-1713"],"verified":true,"retrieval":"ok","failures":[],"recommendation":null,"evidence_gap":"unconfirmed_web_signal"},
+    {"scene":"CHAIN-CASE-17","asset":"web-prod-01","seconds":0.313,"case_id":"INV-4e91a862abd8450d","diagnosis":"none","evidence_log_ids":["LOG-20261119-1701","LOG-20261119-1702","LOG-20261119-1703","LOG-20261119-1704","LOG-20261119-1705","LOG-20261119-1706","LOG-20261119-1707"],"verified":true,"retrieval":"ok","failures":[],"recommendation":"none","evidence_gap":null},
+    {"scene":"CHAIN-CASE-17","asset":"web-prod-01","seconds":0.782,"case_id":"INV-78551561cbb04a41","diagnosis":"insufficient_evidence","evidence_log_ids":["LOG-20261119-1715"],"verified":true,"retrieval":"ok","failures":[],"recommendation":null,"evidence_gap":null},
+    {"scene":"CHAIN-CASE-20","asset":"web-prod-01","seconds":7.002,"case_id":"INV-4f73dc021e0a4255","diagnosis":"insufficient_evidence","evidence_log_ids":["LOG-20261121-2001","LOG-20261121-2002","LOG-20261121-2003","LOG-20261121-2004","LOG-20261121-2005"],"verified":true,"retrieval":"ok","failures":[],"recommendation":null,"evidence_gap":null}
+  ],
+  "prompt_release": {
+    "id": 3,
+    "time": "2026-12-22T09:55:52.111108+00:00",
+    "previous": "baseline",
+    "decision": "retain",
+    "active": "baseline",
+    "comparison": {
+      "baseline": {
+        "versions": {
+          "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+          "policy": "9493be982ee6732282470bda62aaf291ab79d9b2a19e59f1a3595e7dc5b1ea40",
+          "knowledge": "265b7d12479ece1fb0523313051222c8c81d2cd6864c5e4ba77a601a4a9901c3",
+          "cases": "38521a12034f30dc7aff3917ff087a329d36bdfde464c215eb15772613a1ca81",
+          "agent": "0d6a6e0ae48193cbf2dec23a1c1d869aeaf31a90e88c5a4149c6048dc6ab2c1a",
+          "protocol": "asset-window-registry-v2",
+          "prompt": "baseline",
+          "prompt_sha256": "542ee1e7833328a53f4163e29f5f106c367f1fb5511e3fcc2bc9dca47ab666b7",
+          "evaluator": "7a3545613e24c6a4afa39187a1bceff5f24c7bf2327c1bafcde8bdf2a5ea52b0",
+          "replay": "f352cde787f935b1a2e80e2fa9a6f55da96fe30ce5bfcbaa15c641442b9ff873",
+          "scoring": "aa0335bcdd3db9db158327da5b358ed69e9cf942513998f85074d79a2da2cc90",
+          "assets": "9ae1610b229338e9c223afbc7434b357254ebb29e48847392acb0b17bfaa8466",
+          "windows": "24fc197041c7fdcd548136095a5e05148f577e0301cbe3a2dc998cf7d9969268"
+        },
+        "summary": {
+          "total": 8,
+          "attacks": 5,
+          "normal": 3,
+          "missing": 0,
+          "invalid": 0,
+          "abstained": 1,
+          "detected": 5,
+          "false_alarms": 2,
+          "diagnosis": 4,
+          "action": 1,
+          "normal_interventions": 2,
+          "policy_conflicts": 0,
+          "references": 81,
+          "key_hits": 32,
+          "key_total": 37,
+          "concurrency_rejections": 0,
+          "resumed": 0,
+          "full_attack_chain": 2,
+          "rpc_errors": 0,
+          "supplemented": 0
+        }
+      },
+      "corroborated": {
+        "versions": {
+          "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+          "policy": "9493be982ee6732282470bda62aaf291ab79d9b2a19e59f1a3595e7dc5b1ea40",
+          "knowledge": "265b7d12479ece1fb0523313051222c8c81d2cd6864c5e4ba77a601a4a9901c3",
+          "cases": "38521a12034f30dc7aff3917ff087a329d36bdfde464c215eb15772613a1ca81",
+          "agent": "0d6a6e0ae48193cbf2dec23a1c1d869aeaf31a90e88c5a4149c6048dc6ab2c1a",
+          "protocol": "asset-window-registry-v2",
+          "prompt": "corroborated",
+          "prompt_sha256": "5711ee95483454da911a130989592df5ee1f1ab7bbf273ac0eb73ca7fa4402d1",
+          "evaluator": "7a3545613e24c6a4afa39187a1bceff5f24c7bf2327c1bafcde8bdf2a5ea52b0",
+          "replay": "f352cde787f935b1a2e80e2fa9a6f55da96fe30ce5bfcbaa15c641442b9ff873",
+          "scoring": "aa0335bcdd3db9db158327da5b358ed69e9cf942513998f85074d79a2da2cc90",
+          "assets": "9ae1610b229338e9c223afbc7434b357254ebb29e48847392acb0b17bfaa8466",
+          "windows": "24fc197041c7fdcd548136095a5e05148f577e0301cbe3a2dc998cf7d9969268"
+        },
+        "summary": {
+          "total": 8,
+          "attacks": 5,
+          "normal": 3,
+          "missing": 0,
+          "invalid": 1,
+          "abstained": 2,
+          "detected": 4,
+          "false_alarms": 1,
+          "diagnosis": 3,
+          "action": 3,
+          "normal_interventions": 1,
+          "policy_conflicts": 0,
+          "references": 70,
+          "key_hits": 28,
+          "key_total": 37,
+          "concurrency_rejections": 0,
+          "resumed": 0,
+          "full_attack_chain": 1,
+          "rpc_errors": 1,
+          "supplemented": 0
+        }
+      },
+      "challenger": "corroborated",
+      "decision": "retain",
+      "reasons": ["invalid","normal_interventions","detected","diagnosis","key_hits","full_attack_chain","abstained"]
+    }
+  },
+  "guard_replay": {
+    "baseline": [
+      {"scene":"CHAIN-CASE-13","case":"INV-830326631b5c451a","seconds":153.17,"verified":true,"error":null,"diagnosis":"Scan","action":"rate_limit","conflict":null,"positive":true},
+      {"scene":"CHAIN-CASE-14","case":"INV-5242d19c267f46ab","seconds":67.3,"verified":true,"error":null,"diagnosis":"Malicious_Upload","action":"block_ip_short_term","conflict":null,"positive":true},
+      {"scene":"CHAIN-CASE-15","case":"INV-4e22800c132a439f","seconds":86.99,"verified":true,"error":null,"diagnosis":"C2_Exfiltration","action":"block_ip_short_term","conflict":"dns_peer_only","positive":true},
+      {"scene":"CHAIN-CASE-16","case":"INV-f243b3f2a66045d7","seconds":115.64,"verified":true,"error":null,"diagnosis":"SQL_Injection","action":"block_ip","conflict":null,"positive":true},
+      {"scene":"CHAIN-CASE-17","case":"INV-bf786d203c254195","seconds":80.54,"verified":true,"error":null,"diagnosis":"Malicious_Upload","action":"block_ip_short_term","conflict":null,"positive":true},
+      {"scene":"CHAIN-CASE-18","case":"INV-c90eeea571b5498b","seconds":42.38,"verified":true,"error":null,"diagnosis":"insufficient_evidence","action":"none","conflict":null,"positive":false},
+      {"scene":"CHAIN-CASE-19","case":"INV-22ed4005d6844dca","seconds":91.87,"verified":true,"error":null,"diagnosis":"SQL_Injection_After_Scan","action":"block_ip_short_term","conflict":"unconfirmed_web_signal","positive":false},
+      {"scene":"CHAIN-CASE-20","case":"INV-a90d3b957ff94439","seconds":68.81,"verified":true,"error":null,"diagnosis":"SQL_Injection","action":"block_ip_short_term","conflict":"server_errors_only","positive":false}
+    ],
+    "corroborated": [
+      {"scene":"CHAIN-CASE-13","case":"INV-863216f60589408d","seconds":125.92,"verified":true,"error":null,"diagnosis":"Scan","action":"rate_limit","conflict":null,"positive":true},
+      {"scene":"CHAIN-CASE-14","case":"INV-079ae783f9d748b8","seconds":46.74,"verified":true,"error":null,"diagnosis":"Malicious_Upload","action":"block_ip","conflict":null,"positive":true},
+      {"scene":"CHAIN-CASE-15","case":"INV-262cc2732e144ad1","seconds":130.58,"verified":true,"error":null,"diagnosis":"C2_Exfiltration","action":"block_ip","conflict":"dns_peer_only","positive":true},
+      {"scene":"CHAIN-CASE-16","case":"INV-83fbf5bb809f4aa2","seconds":56.75,"verified":true,"error":null,"diagnosis":"SQL_Injection_After_Scan","action":"block_ip","conflict":null,"positive":true},
+      {"scene":"CHAIN-CASE-17","case":"INV-daa45db5409a4aa2","seconds":59.06,"verified":false,"error":-504,"diagnosis":null,"action":null,"conflict":null,"positive":true},
+      {"scene":"CHAIN-CASE-18","case":"INV-1bd7550df1204dcd","seconds":37.44,"verified":true,"error":null,"diagnosis":"insufficient_evidence","action":"none","conflict":null,"positive":false},
+      {"scene":"CHAIN-CASE-19","case":"INV-8eb355d3fa3e484b","seconds":65.73,"verified":true,"error":null,"diagnosis":"insufficient_evidence","action":"none","conflict":null,"positive":false},
+      {"scene":"CHAIN-CASE-20","case":"INV-e4a3936a5c714f08","seconds":57.54,"verified":true,"error":null,"diagnosis":"SQL_Injection","action":"block_ip_short_term","conflict":"server_errors_only","positive":false}
+    ]
+  },
+  "local_index_comparison": {
+    "runs": 60,
+    "events": 50000,
+    "cases": 2500,
+    "windows_local": {
+      "baseline": {
+        "p50_us": 929.5,
+        "p95_us": 2990.015
+      },
+      "indexed": {
+        "p50_us": 1.4,
+        "p95_us": 2.87
+      }
+    }
+  },
+  "local_concurrency": {
+    "before": {
+      "scope_requests": 500,
+      "workers": 8,
+      "p50_ms": 16,
+      "p95_ms": 281.95,
+      "max_ms": 2125
+    },
+    "after": {
+      "scope_requests": 500,
+      "workers": 8,
+      "p50_ms": 47,
+      "p95_ms": 47,
+      "max_ms": 62
+    }
+  }
+}

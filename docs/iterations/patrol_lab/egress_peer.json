@@ -1,0 +1,92 @@
+{
+  "date": "2026-12-26",
+  "baseline": "34d83618e1398560172e7371539ed6676f510987",
+  "scope": "NAS. Three independent Hengnao sessions per release, frozen ClickHouse logs, no action submission or memory writes. Times in seconds. Rereview reuses original receipts. Console links validated on an isolated ledger with post-release signal summaries. C2_Exfiltration denotes an alert, not proof of file execution or data loss.",
+  "activation_utc": "2026-12-26T17:26:14Z",
+  "discovery_30": {
+    "before": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "normal": 7,
+        "triggered_with_key_evidence": 15,
+        "normal_triggered": 3,
+        "investigations": 23
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "normal": 3,
+        "triggered_with_key_evidence": 5,
+        "normal_triggered": 1,
+        "investigations": 16
+      }
+    },
+    "after": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "normal": 7,
+        "triggered_with_key_evidence": 15,
+        "normal_triggered": 3,
+        "investigations": 23
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "normal": 3,
+        "triggered_with_key_evidence": 5,
+        "normal_triggered": 1,
+        "investigations": 16
+      }
+    },
+    "identical_per_case_counts": true
+  },
+  "columns": [
+    "scene",
+    "phase",
+    "model",
+    "visible",
+    "early",
+    "verified",
+    "local_verified",
+    "refs",
+    "trigger_count",
+    "trigger_coverage",
+    "raw",
+    "observed",
+    "error",
+    "selected",
+    "disposition"
+  ],
+  "before": [
+    ["CHAIN-CASE-02","upload",40.946,0.779,"Malicious_Upload",true,true,12,8,8,"C2_Exfiltration_After_Malicious_Upload","Malicious_Upload","upload_outbound_review","block_ip","manual_only"],
+    ["CHAIN-CASE-02","egress",45.525,0.548,"C2_Exfiltration",true,true,10,3,3,"C2_Exfiltration_After_Malicious_Upload","Malicious_Upload","upload_outbound_review","block_ip","manual_only"],
+    ["CHAIN-CASE-08","egress",46.68,0.305,"C2_Exfiltration",true,true,7,3,3,"insufficient_evidence","C2_Exfiltration","local_alert_review","none","manual_only"]
+  ],
+  "after": [
+    ["CHAIN-CASE-02","upload",34.836,0.665,"Malicious_Upload",true,true,12,8,8,"C2_Exfiltration_After_Malicious_Upload","Malicious_Upload","upload_outbound_review","block_ip","manual_only"],
+    ["CHAIN-CASE-02","egress",49.337,0.472,"C2_Exfiltration",true,true,13,3,3,"C2_Exfiltration_After_Malicious_Upload","C2_Exfiltration","upload_outbound_review","block_ip_short_term","manual_only"],
+    ["CHAIN-CASE-08","egress",76.854,0.307,"C2_Exfiltration",true,true,7,3,3,"insufficient_evidence","C2_Exfiltration","local_alert_review","none","manual_only"]
+  ],
+  "rereview": [
+    {"scene":"02","phase":"upload","before":"Malicious_Upload","after":"Malicious_Upload","source":null,"error":"upload_outbound_review"},
+    {"scene":"02","phase":"egress","before":"Malicious_Upload","after":"C2_Exfiltration","source":"local","error":"upload_outbound_review","without_local":"insufficient_evidence"},
+    {"scene":"08","phase":"egress","before":"C2_Exfiltration","after":"C2_Exfiltration","source":"local","error":"local_alert_review"}
+  ],
+  "post_release_links": [
+    {"diagnosis":"Malicious_Upload","linked":["egress"],"flow_counts":[3]},
+    {"diagnosis":"C2_Exfiltration","linked":["upload"],"flow_counts":[3]},
+    {"diagnosis":"C2_Exfiltration","linked":[],"flow_counts":[]}
+  ],
+  "synthetic_columns": ["scenario","beacon_events","confirmed_groups"],
+  "synthetic": [
+    ["same",3,1],
+    ["mixed",0,0],
+    ["port",0,0],
+    ["duplicate",0,0],
+    ["rejected",0,0],
+    ["http",3,1],
+    ["mixed_http",0,0]
+  ]
+}

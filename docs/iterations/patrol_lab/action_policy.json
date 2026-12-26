@@ -1,0 +1,413 @@
+{
+  "date": "2026-12-26",
+  "baseline": "fdb86c7434caa1fd99ec735f0155a07838dccb54",
+  "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+  "frozen_local": {
+    "before": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 14,
+        "review_conflicts": 3,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "after": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 13,
+        "review_conflicts": 3,
+        "reference_conflicts": 1,
+        "policy_conflicts": 0,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "reference_conflicts": 2,
+        "policy_conflicts": 0,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "changed_decisions": [
+      {
+        "scene": "CHAIN-CASE-29",
+        "classification": "Scan",
+        "previous_action": "rate_limit",
+        "action": "none"
+      }
+    ],
+    "reference_conflicts": [
+      {
+        "scene": "CHAIN-CASE-13",
+        "split": "holdout_test",
+        "action": "block_ip",
+        "conflict": "target_type_not_allowed",
+        "citations": 7
+      },
+      {
+        "scene": "CHAIN-CASE-15",
+        "split": "holdout_test",
+        "action": "block_ip",
+        "conflict": "dns_peer_only",
+        "citations": 5
+      },
+      {
+        "scene": "CHAIN-CASE-29",
+        "split": "dev",
+        "action": "rate_limit",
+        "conflict": "allowlist_ip",
+        "citations": 4
+      }
+    ]
+  },
+  "read_only_scan_cases": [
+    {
+      "scene": "CHAIN-CASE-07",
+      "lead": "distinct_probes",
+      "total": 27.967,
+      "model": 27.867,
+      "raw": "Scan",
+      "observed": "Scan",
+      "verified": true,
+      "refs": 15,
+      "error": null,
+      "review_status": null,
+      "local_verified": true,
+      "local_seconds": 3.524,
+      "network_verified": null,
+      "dns_refs": 0,
+      "late": false,
+      "code": null,
+      "category": null,
+      "selected": "rate_limit",
+      "restriction": null,
+      "local_action": "rate_limit",
+      "local_diagnosis": "Scan",
+      "disposition": "manual_only"
+    },
+    {
+      "scene": "CHAIN-CASE-09",
+      "lead": "response_only",
+      "total": 28.492,
+      "model": 28.472,
+      "raw": "none",
+      "observed": "none",
+      "verified": true,
+      "refs": 12,
+      "error": null,
+      "review_status": null,
+      "local_verified": true,
+      "local_seconds": 3.48,
+      "network_verified": null,
+      "dns_refs": 0,
+      "late": false,
+      "code": null,
+      "category": null,
+      "selected": "none",
+      "restriction": null,
+      "local_action": "none",
+      "local_diagnosis": "none",
+      "disposition": "manual_only"
+    },
+    {
+      "scene": "CHAIN-CASE-29",
+      "lead": "distinct_probes",
+      "total": 45.092,
+      "model": 45.074,
+      "raw": "Scan",
+      "observed": "Scan",
+      "verified": true,
+      "refs": 9,
+      "error": null,
+      "review_status": null,
+      "local_verified": true,
+      "local_seconds": 3.296,
+      "network_verified": null,
+      "dns_refs": 0,
+      "late": false,
+      "code": null,
+      "category": null,
+      "selected": "rate_limit",
+      "restriction": "allowlist_ip",
+      "local_action": "none",
+      "local_diagnosis": "Scan",
+      "disposition": "blocked_by_policy"
+    }
+  ],
+  "dns_trials": {
+    "scene": "CHAIN-CASE-15",
+    "mode": "paired read-only replay, compact_no_dns_note is control, compact is candidate",
+    "candidate_enabled_for_live": false,
+    "policy_note_only": [
+      {
+        "variant": "compact_no_dns_note",
+        "seconds": 58.83,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "model_action": "none",
+        "action": "none",
+        "restriction": null,
+        "manual": true,
+        "references": 18,
+        "common": 13,
+        "subject": "client",
+        "conflict": null,
+        "gap": null,
+        "measure": {
+          "mcp": 6
+        }
+      },
+      {
+        "variant": "compact",
+        "seconds": 39.56,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "model_action": "none",
+        "action": "none",
+        "restriction": null,
+        "manual": true,
+        "references": 15,
+        "common": 13,
+        "subject": "client",
+        "conflict": null,
+        "gap": null,
+        "measure": {
+          "mcp": 4,
+          "hint_query_logs": 1,
+          "hint_search_knowledge": 1
+        }
+      },
+      {
+        "variant": "compact",
+        "seconds": 44.79,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "model_action": "none",
+        "action": "none",
+        "restriction": null,
+        "manual": true,
+        "references": 15,
+        "common": 13,
+        "subject": "client",
+        "conflict": null,
+        "gap": null,
+        "measure": {
+          "mcp": 5,
+          "hint_query_logs": 2,
+          "hint_search_knowledge": 1
+        }
+      },
+      {
+        "variant": "compact_no_dns_note",
+        "seconds": 85.15,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "C2_Exfiltration",
+        "model_action": "block_ip_short_term",
+        "action": "none",
+        "restriction": "dns_peer_only",
+        "manual": true,
+        "references": 15,
+        "common": 13,
+        "subject": "resolver",
+        "conflict": null,
+        "gap": null,
+        "measure": {
+          "mcp": 6,
+          "corrected": 1
+        }
+      }
+    ],
+    "policy_and_observations": [
+      {
+        "variant": "compact",
+        "seconds": 45.24,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "model_action": "none",
+        "action": "none",
+        "restriction": null,
+        "manual": true,
+        "references": 16,
+        "common": 13,
+        "subject": "client",
+        "conflict": null,
+        "gap": null,
+        "measure": {
+          "mcp": 6,
+          "hint_query_logs": 2,
+          "periodic": 2,
+          "hint_search_knowledge": 1
+        }
+      },
+      {
+        "variant": "compact_no_dns_note",
+        "seconds": 50.06,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "model_action": "none",
+        "action": "none",
+        "restriction": null,
+        "manual": true,
+        "references": 15,
+        "common": 13,
+        "subject": "client",
+        "conflict": null,
+        "gap": null,
+        "measure": {
+          "mcp": 6
+        }
+      },
+      {
+        "variant": "compact_no_dns_note",
+        "seconds": 48.42,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "model_action": "none",
+        "action": "none",
+        "restriction": null,
+        "manual": true,
+        "references": 18,
+        "common": 13,
+        "subject": "client",
+        "conflict": null,
+        "gap": null,
+        "measure": {
+          "mcp": 7
+        }
+      },
+      {
+        "variant": "compact",
+        "seconds": 51.67,
+        "registered": true,
+        "within": true,
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "model_action": "none",
+        "action": "none",
+        "restriction": null,
+        "manual": true,
+        "references": 17,
+        "common": 13,
+        "subject": "client",
+        "conflict": null,
+        "gap": null,
+        "measure": {
+          "mcp": 8,
+          "hint_query_logs": 2,
+          "periodic": 1,
+          "hint_search_knowledge": 1
+        }
+      }
+    ],
+    "rechecked": {
+      "sessions": 8,
+      "interceptions": 1,
+      "proposed_block": 1,
+      "permitted_block": 0,
+      "reference_conflict": "dns_peer_only"
+    }
+  },
+  "isolated_correction": {
+    "mode": "isolated_fixed_verdict",
+    "diagnosis": "Scan",
+    "restriction": "allowlist_ip",
+    "original_action": "rate_limit",
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "kind": "verified_error_revision",
+    "action": "none",
+    "refs": 5,
+    "direct_confirmation_rejected": true,
+    "no_action_submitted": true,
+    "new_case_recall": true,
+    "same_case_excluded": true
+  },
+  "isolated_flow": {
+    "time": "2026-12-26T10:33:27.975603+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T10:33:20+00:00",
+      "deadline": "2026-12-26T10:38:20+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T10:33:21+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T10:33:21+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true,
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "original_action_matched": true
+  }
+}

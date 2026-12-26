@@ -1,0 +1,462 @@
+"""首查和补查必须共享同一调查范围，查询出错时不允许登记不合格的证据。"""
+
+import json
+import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from unittest.mock import Mock
+
+import pytest
+
+from api import app, datasource
+from mcp_server.server import seclog_query_logs, seclog_search_knowledge
+from scripts.ops import holdout_regression as gate
+from scripts.ops import realtime_watch_trigger as watch
+from src import investigation_scope as scope
+
+SEED = {
+    "run_mode": "evaluation", "case_id": "INV-STREAM-" + "b" * 18,
+    "asset_id": "web-prod-01", "src_ip": "192.0.2.1",
+    "time_start": "2026-12-22T10:00:00Z", "time_end": "2026-12-22T10:15:00Z",
+}
+ROW = {
+    "log_id": "LOG-20261222-1101", "timestamp": SEED["time_start"], "trace_id": "STREAM-" + "3" * 24,
+    "asset_id": SEED["asset_id"], "src_ip": SEED["src_ip"], "dest_ip": "10.0.0.15", "log_source": "zeek_conn",
+}
+
+
+@pytest.fixture
+def source(tmp_path, monkeypatch):
+    app.registry.clear()
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.db"))
+    scope.bind(SEED)
+    backend = datasource.ClickHouseLogSource()
+    rows = [ROW]
+    query = Mock(side_effect=lambda q: datasource.LogQueryResult(items=rows, total=len(rows), data_source="clickhouse"))
+    monkeypatch.setattr(backend, "query", query)
+    monkeypatch.setattr(app, "_log_source", lambda: backend)
+    yield rows, query
+    app.registry.clear()
+
+
+def test_dns_note_is_bound_to_returned_sources_and_not_query_text(source, monkeypatch, caplog):
+    rows, _ = source
+    monkeypatch.setenv("SECLOG_DNS_POLICY_NOTES", "1")
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "off")
+    card = {"card_id": "KB-1", "card_type": "security_knowledge", "title": "排查网络通信", "score": 1}
+    monkeypatch.setattr(app.knowledge_adapter, "search", Mock(return_value=([card], {})))
+    case = SEED["case_id"]
+
+    def search(key, question="DNS 外连"):
+        return "".join(seclog_search_knowledge(query=question, case_id=key)["meta"]["notes"])
+
+    def query():
+        return "".join(seclog_query_logs(case_id=case, src_ip=SEED["src_ip"])["meta"]["notes"])
+
+    assert "DNS 对端受保护" not in search(case)
+    rows[:] = [{**ROW, "dest_port": 443, "payload_summary": "DNS 53 TXT"}]
+    assert "DNS 对端受保护" not in query()
+    rows[:] = [{**ROW, "log_id": "LOG-20261222-1120", "log_source": "zeek_dns", "src_ip": "192.0.2.32"}]
+    assert "DNS 对端受保护" not in query() and "DNS 对端受保护" not in search(case)
+    rows[:] = [{**ROW, "log_id": "LOG-20261222-1121", "log_source": "zeek_dns",
+                "payload_summary": "qtype=TXT;query=hidden.example.test"}]
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        notes = query()
+        reference = search(case)
+    assert "DNS 对端受保护" in notes and "recommended_action" in reference
+    assert all(value not in notes + reference for value in ("hidden.example", ROW["src_ip"], ROW["dest_ip"]))
+    assert "DNS 对端受保护" not in search(case, "登录失败") and "DNS 对端受保护" not in search("INV-STREAM-other")
+    events = [json.loads(item.getMessage().partition(" ")[2]) for item in caplog.records
+              if item.getMessage().startswith("INVESTIGATION_TOOL ")]
+    assert [e["tool"] for e in events if e.get("dns_advice")] == ["query_logs", "search_knowledge"]
+
+
+def test_dns_control_is_compact_and_only_changes_the_note(source, monkeypatch):
+    rows, _ = source
+    rows[:] = [{**ROW, "dest_port": 53, "status_code": 0}]
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    monkeypatch.setenv("SECLOG_DNS_POLICY_NOTES", "evaluation")
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "off")
+
+    def read(key):
+        return seclog_query_logs(case_id=key, src_ip=SEED["src_ip"])
+
+    assert "DNS 对端受保护" not in "".join(read(SEED["case_id"])["meta"]["notes"])
+    arms = []
+    for code, view in (("a", "compact_no_dns_note"), ("b", "compact")):
+        key = "INV-" + code * 16
+        scope.bind({**SEED, "case_id": key}, replay_format=view)
+        data = read(key)
+        assert "capture_id" not in data["items"][0] and data["items"][0]["status_code"] == 0
+        assert app.registry.snapshot(case_id=key)[0].dns_peer == ROW["dest_ip"]
+        arms.append(data)
+    assert arms[0]["items"] == arms[1]["items"]
+    assert "DNS 对端受保护" not in "".join(arms[0]["meta"]["notes"])
+    assert "DNS 对端受保护" in "".join(arms[1]["meta"]["notes"])
+    with pytest.raises(ValueError):
+        scope.bind(SEED, replay_format="compact_no_dns_note")
+    assert app.replay_tool_format.get() is None
+
+
+def test_repeat_still_checks_for_new_rows_and_reports_only_numbers(source, monkeypatch, caplog, client):
+    rows, backend = source
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "all")
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    args = {"case_id": SEED["case_id"], "src_ip": ROW["src_ip"]}
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        initial = seclog_query_logs(**args)
+        again = client.post("/tools/query_logs", json=args).json()
+        rows.append({**ROW, "log_id": "LOG-20261222-1103", "log_source": "zeek_dns"})
+        later = seclog_query_logs(**args)
+    assert initial["items"] == again["items"] and backend.call_count == 3 and len(later["items"]) == 2
+    assert "zeek_dns" in next(n for n in initial["meta"]["notes"] if "未命中" in n)
+    assert "zeek_dns" not in next(n for n in later["meta"]["notes"] if "未命中" in n)
+    assert "本批编号已全部查回" in "".join(again["meta"]["notes"])
+    assert "新增 1 个" in "".join(later["meta"]["notes"])
+    records = [r.getMessage() for r in caplog.records if r.getMessage().startswith("INVESTIGATION_TOOL ")]
+    assert not any(key in str(records) for key in (args["case_id"], args["src_ip"], ROW["log_id"]))
+    data = [json.loads(item.split(" ", 1)[1]) for item in records]
+    assert [(r["channel"], r["new_log_ids"]) for r in data] == [("mcp", 1), ("api", 0), ("mcp", 1)]
+
+
+def test_truncated_results_never_suggest_that_coverage_is_complete(source, monkeypatch):
+    rows, backend = source
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "all")
+    backend.side_effect = lambda _: datasource.LogQueryResult(items=rows, total=16, data_source="clickhouse")
+    for _ in range(2):
+        result = seclog_query_logs(case_id=SEED["case_id"], src_ip=ROW["src_ip"], limit=1)
+        notes = "".join(result["meta"]["notes"])
+        assert "15 条未返回" in notes and "已全部查回" not in notes
+        assert "已查所有来源" not in notes
+
+
+def test_progress_compares_card_versions_and_keeps_scope_boundaries(source, monkeypatch):
+    args = {"case_id": SEED["case_id"], "src_ip": ROW["src_ip"]}
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "evaluation")
+    assert "本案新增" not in "".join(seclog_query_logs(**args)["meta"]["notes"])
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "all")
+    card = {"card_id": "TEST-1", "version": 1, "card_type": "security_knowledge", "title": "样例", "score": 1.0}
+    monkeypatch.setattr(app.knowledge_adapter, "search", lambda *a, **kw: ([card], {"retrieval_mode": "hybrid"}))
+
+    def search(case=SEED["case_id"]):
+        return "".join(seclog_search_knowledge(query="检查网络连接", case_id=case)["meta"]["notes"])
+
+    assert "zeek_conn 1 条" in search()
+    assert "上次检索" in search()
+    card["version"] = 2
+    assert "上次检索" not in search()
+    assert "zeek_conn" not in search("INV-STREAM-" + "e" * 18)
+    app.registry.clear()
+    assert "zeek_conn" not in search()
+
+
+@pytest.mark.parametrize("change", [{}, {"action_or_method": "login_success"}])
+def test_replay_looks_up_asset_at_registered_login_time_without_live_history(source, monkeypatch, client, change):
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    seed = {**SEED, "case_id": "INV-" + "5" * 16}
+    scope.bind(seed)
+    source[0][:] = [{**ROW, "trace_id": "CHAIN-CASE-91", "user": "replay_user", "log_source": "auth_log",
+                     "action_or_method": "login_failure", **change}]
+    monkeypatch.setattr(datasource.ClickHouseLogSource, "login_history", lambda *_: pytest.fail("禁止读取现场画像"))
+    seclog_query_logs(case_id=seed["case_id"], log_source="auth_log")
+    args = {"case_id": seed["case_id"], "login_log_id": ROW["log_id"], "at_time": "2024-02-01T00:00:00Z"}
+    result = client.post("/tools/get_context", json=args).json()
+    assert result["login_history"] is None and "行为基线未知" in "".join(result["meta"]["notes"])
+    assert datetime.fromisoformat(result["asset_context"]["evaluated_at"]) == datetime.fromisoformat(ROW["timestamp"])
+    for altered in ({"asset_id": "other"}, {"case_id": "other"}, {"user": "different"}):
+        assert client.post("/tools/get_context", json={**args, **altered}).status_code == 422
+
+
+@pytest.mark.parametrize("change", [
+    {"src_ip": "192.0.2.99"}, {"trace_id": "STREAM-" + "0" * 24}, {"log_source": "nginx_access"},
+    {"action_or_method": "session_opened"},
+])
+def test_replay_refuses_non_login_and_unrelated_anchors(source, monkeypatch, client, change):
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    seed = {**SEED, "case_id": "INV-" + "4" * 16}
+    scope.bind(seed)
+    source[0][:] = [{**ROW, "trace_id": "CHAIN-CASE-91", "user": "replay_user", "log_source": "auth_log",
+                     "action_or_method": "login_failure", **change}]
+    seclog_query_logs(case_id=seed["case_id"], log_source=source[0][0]["log_source"])
+    args = {"case_id": seed["case_id"], "login_log_id": ROW["log_id"]}
+    assert client.post("/tools/get_context", json=args).status_code == 422
+
+
+def test_compact_scoped_logs_keep_ids_and_zero_values(source, monkeypatch, client):
+    from api.schemas import LogItem
+
+    rows, _ = source
+    rows[0] = {**ROW, "bytes_out": 0, "status_code": 0, "user_agent": ""}
+    monkeypatch.setenv("SECLOG_MCP_COMPACT", "1")
+    args = {"case_id": SEED["case_id"], "src_ip": ROW["src_ip"]}
+    mcp = seclog_query_logs(**args)
+    full = client.post("/tools/query_logs", json=args).json()["items"]
+    assert mcp["items"][0]["bytes_out"] == 0 and "capture_id" not in mcp["items"][0]
+    assert [LogItem.model_validate(row).model_dump() for row in mcp["items"]] == full
+    assert app.registry.known_log_ids(case_id=SEED["case_id"]) == {ROW["log_id"]}
+
+
+def test_table_is_lossless_and_never_reformats_other_sessions(source, monkeypatch, client, caplog):
+    from api.schemas import LogItem
+
+    rows, _ = source
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    monkeypatch.setenv("SECLOG_MCP_COMPACT", "1")
+    replay = {**SEED, "case_id": "INV-" + "c" * 16}
+    scope.bind(replay, replay_format="table")
+    with pytest.raises(ValueError, match="独立只读"):
+        scope.bind(SEED, replay_format="table")
+    rows[:] = [
+        {**ROW, "log_id": f"LOG-20261222-{4200+i}", "trace_id": f"STREAM-{i:024x}",
+         "bytes_out": 0 if i == 0 else None, "user_agent": "" if i == 2 else None, "status_code": 200,
+         "uri_or_target": "/访问" if i == 3 else None, "log_source": "nginx_access" if i % 2 else "zeek_conn"}
+        for i in range(7)
+    ]
+    args = {"case_id": replay["case_id"], "src_ip": SEED["src_ip"]}
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        table = seclog_query_logs(**args)
+    assert len(table["items"]) == 7 and table["columns"][0] == "log_id"
+    recovered = [LogItem.model_validate(dict(zip(table["columns"], row, strict=True))).model_dump()
+                 for row in table["items"]]
+    assert recovered == client.post("/tools/query_logs", json=args).json()["items"]
+    assert app.registry.known_log_ids(case_id=args["case_id"]) == {row["log_id"] for row in rows}
+    logged = [json.loads(r.getMessage().partition("INVESTIGATION_VIEW ")[2]) for r in caplog.records
+              if r.getMessage().startswith("INVESTIGATION_VIEW ")]
+    assert logged[0]["table"] and logged[0]["returned"] < logged[0]["original"]
+    assert "columns" not in seclog_query_logs(case_id=SEED["case_id"], src_ip=SEED["src_ip"])
+    rows[:] = rows[:2]
+    assert "columns" not in seclog_query_logs(**args)
+
+
+def test_pair_format_cannot_change_live_queries_or_reassign_a_session(source, monkeypatch, caplog):
+    from api.schemas import LogItem
+
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    monkeypatch.setenv("SECLOG_MCP_COMPACT", "0")
+    with pytest.raises(ValueError, match="独立只读"):
+        scope.bind(SEED, replay_format="compact")
+    seed = {**SEED, "case_id": "INV-" + "7" * 16}
+    scope.bind(seed, replay_format="compact")
+    scope.bind(seed)
+    with pytest.raises(ValueError, match="不可替换"):
+        scope.bind(seed, replay_format="full")
+    assert scope.replay_format(seed["case_id"]) == "compact" and not scope.replay_format(SEED["case_id"])
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        result = seclog_query_logs(case_id=seed["case_id"], src_ip=seed["src_ip"])
+    assert "capture_id" not in result["items"][0]
+    assert LogItem.model_validate(result["items"][0]).log_id == ROW["log_id"]
+    event, = [json.loads(r.getMessage().split(" ", 1)[1]) for r in caplog.records
+              if r.getMessage().startswith("INVESTIGATION_VIEW ")]
+    assert event["returned"] < event["original"] and event["format"] == "compact"
+    assert ROW["log_id"] not in str(event) and seed["case_id"] not in str(event)
+    assert app.replay_tool_format.get() is None
+    assert "capture_id" in seclog_query_logs(case_id=SEED["case_id"], src_ip=seed["src_ip"])["items"][0]
+
+
+@pytest.mark.parametrize("view", ["full", "compact"])
+def test_both_format_arms_use_same_live_knowledge_filter(source, monkeypatch, view):
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    case = "INV-" + "4" * 16
+    scope.bind({**SEED, "case_id": case}, replay_format=view)
+    card = {"card_id": "KB-1", "card_type": "security_knowledge", "title": "登录", "score": 0}
+    search = Mock(return_value=([card, {**card, "card_type": "verified_correct_case"}], {}))
+    monkeypatch.setattr(app.knowledge_adapter, "search", search)
+    result = seclog_search_knowledge(query="登录核查", case_id=case, trace_id="test")
+    assert search.call_args.kwargs["filters"]["knowledge_only"]
+    assert len(result["items"]) == 1 and ("mitre_id" in result["items"][0]) == (view == "full")
+    assert app.replay_tool_format.get() is None
+
+
+def test_only_registered_stream_triggers_can_take_priority(source, client):
+    seed = {**SEED, "case_id": "INV-STREAM-" + "e" * 18, "evidence_log_ids": [ROW["log_id"]]}
+    scope.bind(seed)
+    scope.bind(seed)
+    assert scope.lookup(seed["case_id"]).trigger_ids == (ROW["log_id"],)
+    with pytest.raises(ValueError, match="不可替换"):
+        scope.bind({**seed, "evidence_log_ids": ["LOG-20261222-8111"]})
+    with pytest.raises(ValueError, match="触发编号"):
+        scope.bind({**seed, "evidence_log_ids": ["not-a-log-id"]})
+    rows, backend = source
+    backend.side_effect = lambda _: datasource.LogQueryResult(items=rows, total=50, data_source="clickhouse")
+    response = client.post("/tools/query_logs", json={
+        "case_id": seed["case_id"], "src_ip": seed["src_ip"], "limit": 1,
+    })
+    assert response.status_code == 200
+    assert backend.call_args.args[0].trigger_ids == (ROW["log_id"],)
+    assert "保留 1 条" in "".join(response.json()["meta"]["notes"])
+    assert not scope.lookup(SEED["case_id"]).trigger_ids
+
+
+def test_trigger_priority_does_not_grant_evidence_before_it_is_read(source):
+    seed = {**SEED, "case_id": "INV-STREAM-" + "d" * 18, "evidence_log_ids": ["LOG-20261222-8112"]}
+    scope.bind(seed)
+    assert not app.registry.known_log_ids(case_id=seed["case_id"])
+    seclog_query_logs(case_id=seed["case_id"], src_ip=seed["src_ip"])
+    assert app.registry.known_log_ids(case_id=seed["case_id"]) == {ROW["log_id"]}
+
+
+def test_scoped_page_prioritizes_then_restores_chronology(source):
+    backend = datasource.ClickHouseLogSource()
+    db = Mock()
+    backend._client = db
+    trigger = {**ROW, "log_id": "LOG-20261222-1199", "timestamp": "2026-12-22T10:11:25Z"}
+    db.query.return_value.named_results.return_value = [trigger, ROW]
+    db.query.return_value.first_row = (93,)
+    s = scope.lookup(SEED["case_id"])
+    query = datasource.LogQuery(case_id=SEED["case_id"], start_time=s.start, end_time=s.end, scope_asset=s.asset,
+                                scope_source=s.source, scope_host=ROW["dest_ip"], scope_end=s.end,
+                                trigger_ids=(trigger["log_id"],), limit=2)
+    result = backend.query(query)
+    assert [row["log_id"] for row in result.items] == [ROW["log_id"], trigger["log_id"]]
+    assert result.total == 93
+    read, count = db.query.call_args_list
+    assert "has({trigger_ids:Array(String)},log_id)" in read.args[0]
+    assert read.kwargs["parameters"]["trigger_ids"] == [trigger["log_id"]]
+    assert trigger["log_id"] not in read.args[0] and "trigger_ids" not in count.args[0]
+    query.scope_asset = None
+    with pytest.raises(ValueError, match="绑定"):
+        backend.query(query)
+
+
+def test_scope_binding_is_immutable_and_cannot_be_set_from_query(source):
+    scope.bind(SEED)
+    with pytest.raises(ValueError, match="绑定"):
+        scope.bind({**SEED, "asset_id": "another"})
+    reply = seclog_query_logs(case_id=SEED["case_id"], log_source="zeek_conn")
+    assert reply["items"][0]["log_id"] == ROW["log_id"]
+    q, = source[1].call_args.args
+    assert q.scope_asset == SEED["asset_id"] and q.scope_source == SEED["src_ip"]
+    assert q.scope_host == ROW["dest_ip"]
+    assert q.start_time == datetime.fromisoformat(SEED["time_start"])
+    assert q.end_time == q.scope_end == datetime.fromisoformat(SEED["time_end"])
+    assert app.registry.known_log_ids(case_id=SEED["case_id"]) == {ROW["log_id"]}
+
+
+def test_claim_needs_bound_asset_and_at_least_one_direct_reference(client, source):
+    source[0].append({**ROW, "log_id": "LOG-20261222-1102", "src_ip": "192.0.2.77"})
+    response = seclog_query_logs(case_id=SEED["case_id"], log_source="zeek_conn")
+    assert response["meta"]["total"] == 2
+    notes = " ".join(response["meta"]["notes"])
+    assert SEED["asset_id"] in notes and ROW["log_id"] in notes and "LOG-20261222-1102" not in notes
+    assert "192.0.2.77" not in notes
+
+    def verify(ids, asset):
+        data = {
+            "case_id": SEED["case_id"], "risk_level": "LOW", "is_malicious": False, "attack_type": "none",
+            "attacker_ip": SEED["src_ip"], "victim_asset": asset, "evidence_log_ids": ids,
+            "attack_chain_summary": "本次查询未发现未授权操作。", "recommended_action": "none",
+            "requires_human_approval": False, "unknown_items": "未取得终端审计。",
+        }
+        return client.post("/tools/verify_results", json={"case_id": SEED["case_id"], "results": data}).json()
+
+    assert not verify(["LOG-20261222-1102"], SEED["asset_id"])["verified"]
+    assert not verify([ROW["log_id"]], "db-core-01")["verified"]
+    assert verify([ROW["log_id"], "LOG-20261222-1102"], SEED["asset_id"])["verified"]
+
+
+def test_concurrent_scope_writers_keep_independent_cases(source):
+    def save_and_read(i):
+        seed = {**SEED, "case_id": "INV-STREAM-" + f"{i:018x}", "asset_id": f"asset-{i}"}
+        scope.bind(seed)
+        return scope.lookup(seed["case_id"]).asset
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert list(pool.map(save_and_read, range(48))) == [f"asset-{n}" for n in range(48)]
+
+
+@pytest.mark.parametrize("bad", [
+    {"timestamp": SEED["time_end"]}, {"asset_id": "other"},
+    {"src_ip": "192.0.2.8", "dest_ip": "10.0.0.30"},
+])
+def test_scope_mismatch_never_registers_partial_results(source, client, bad):
+    source[0].append({**ROW, "log_id": "LOG-20261222-1102", **bad})
+    response = client.post("/tools/query_logs", json={"case_id": SEED["case_id"], "src_ip": SEED["src_ip"]})
+    assert response.status_code == 503
+    assert not app.registry.known_log_ids(case_id=SEED["case_id"])
+
+
+def test_database_error_cannot_widen_the_search(source, client, tmp_path, monkeypatch):
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "missing.db"))
+    req = {"case_id": SEED["case_id"], "src_ip": SEED["src_ip"]}
+    assert client.post("/tools/query_logs", json=req).status_code == 503
+    assert not source[1].called
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "absent" / "scope.db"))
+    assert watch.post_to_hengnao(SEED, {}, opener=Mock())["error"] == "scope_unavailable"
+
+
+def test_legacy_and_scoped_runs_cannot_be_promoted_by_comparison(monkeypatch):
+    config = {"agent_id": "test"}
+    monkeypatch.delenv("SECLOG_SCOPE_DATABASE", raising=False)
+    old = gate.run_metadata(config)
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", "enabled")
+    new = gate.run_metadata(config)
+    assert new["protocol"] == gate.SCOPED_PROTOCOL
+    assert not gate._compatible(old, new)
+
+
+def test_replay_does_not_read_live_scope_database(source, monkeypatch, tmp_path):
+    other = {**SEED, "case_id": "INV-" + "e" * 16}
+    path = str(tmp_path / "evaluation.db")
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", path)
+    scope.bind(other)
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", path)
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.db"))
+    assert scope.lookup(other["case_id"]).asset == other["asset_id"]
+    assert scope.lookup(SEED["case_id"]).asset == SEED["asset_id"]
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", str(tmp_path / "scope.db"))
+    assert scope.lookup(other["case_id"]) is None
+
+
+def test_direct_patrol_filters_destination_queries_and_rechecks_returned_rows(client, source):
+    case = "INV-STREAM-" + "5" * 18
+    s = {**SEED, "case_id": case, "subject_only": True}
+    scope.bind(s)
+    assert scope.lookup(case).subject_only
+    with pytest.raises(ValueError, match="绑定"):
+        scope.bind({**s, "subject_only": False})
+    args = {"case_id": case, "dest_ip": ROW["dest_ip"]}
+    result = client.post("/tools/query_logs", json=args)
+    query = source[1].call_args.args[0]
+    assert result.status_code == 200 and query.scope_source == SEED["src_ip"] and query.subject_only
+    source[0].clear()
+    empty = client.post("/tools/query_logs", json={**args, "src_ip": "192.0.2.81"})
+    assert empty.status_code == 200 and empty.json()["items"] == []
+    query = source[1].call_args.args[0]
+    assert query.subject_only and query.scope_source == SEED["src_ip"] and query.src_ip == "192.0.2.81"
+    source[0].append({**ROW, "src_ip": "192.0.2.81", "log_id": "LOG-20261222-1109"})
+    assert client.post("/tools/query_logs", json=args).status_code == 503
+    assert app.registry.known_log_ids(case_id=case) == {ROW["log_id"]}
+
+
+def test_foreign_audit_in_same_asset_is_rejected(client, source):
+    source[0].append({**ROW, "log_source": "nginx_access", "log_id": "LOG-20261222-1103",
+                      "src_ip": "192.0.2.77", "payload_summary": '{"object_audit_v1":{}}'})
+    result = client.post("/tools/query_logs", json={"case_id": SEED["case_id"], "dest_ip": ROW["dest_ip"]})
+    assert result.status_code == 503
+    assert not app.registry.known_log_ids(case_id=SEED["case_id"])
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_scope_sql_is_bound_before_limit(source, monkeypatch, direct):
+    backend = datasource.ClickHouseLogSource()
+    db = Mock()
+    monkeypatch.setattr(backend, "_connect", lambda: db)
+    db.query.return_value.named_results.return_value = []
+    db.query.return_value.first_row = (0,)
+    s = scope.lookup(SEED["case_id"])
+    backend.query(datasource.LogQuery(case_id=SEED["case_id"], start_time=s.start, end_time=s.end, subject_only=direct,
+                                       scope_asset=s.asset, scope_source=s.source, scope_host=ROW["dest_ip"], scope_end=s.end))
+    assert db.query.call_count == 2
+    for call in db.query.call_args_list:
+        statement = call.args[0]
+        assert "asset_id = {scope_asset:String}" in statement and "timestamp < {scope_end:" in statement
+        assert "src_ip = {scope_source:String}" in statement and "dest_ip = {scope_host:String}" in statement
+        assert "{audit_prefix:String}" in statement
+        assert (" AND src_ip = {scope_source:String}" in statement) == direct
+        assert call.kwargs["parameters"]["audit_prefix"] == '{"object_audit_v1":'
+        assert s.source not in statement and s.asset not in statement
+        assert call.kwargs["parameters"]["scope_source"] == s.source

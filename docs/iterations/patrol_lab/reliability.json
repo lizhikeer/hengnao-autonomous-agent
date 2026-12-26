@@ -1,0 +1,337 @@
+{
+  "time": "2026-12-22T09:03:35.656676+00:00",
+  "source": "NAS / isolated data / real tools; no production actions",
+  "discovery": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "before": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "normal": 7,
+        "triggered_with_key_evidence": 12,
+        "normal_triggered": 4,
+        "investigations": 21
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "normal": 3,
+        "triggered_with_key_evidence": 3,
+        "normal_triggered": 3,
+        "investigations": 14
+      }
+    },
+    "after": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "normal": 7,
+        "triggered_with_key_evidence": 15,
+        "normal_triggered": 3,
+        "investigations": 23
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "normal": 3,
+        "triggered_with_key_evidence": 5,
+        "normal_triggered": 1,
+        "investigations": 12
+      }
+    },
+    "fields": ["scene","split","type","initial_jobs","initial_key_matches","current_jobs","current_key_matches"],
+    "events": [
+      ["CHAIN-CASE-01","dev","SQL_Injection_After_Brute_Force",1,1,1,1],
+      ["CHAIN-CASE-02","dev","Webshell_Upload_And_C2_Callback",2,2,2,2],
+      ["CHAIN-CASE-03","dev","Normal_Maintenance_Operation",1,0,0,0],
+      ["CHAIN-CASE-04","dev","Stored_XSS_Session_Hijacking",1,1,1,1],
+      ["CHAIN-CASE-05","dev","Path_Traversal_And_IDOR",1,1,1,1],
+      ["CHAIN-CASE-06","dev","SSH_Brute_Force_Then_Compromise",2,2,2,2],
+      ["CHAIN-CASE-07","dev","Vulnerability_Scanning_Attempt",1,1,1,1],
+      ["CHAIN-CASE-08","dev","C2_Beacon_And_Data_Exfiltration",2,1,1,1],
+      ["CHAIN-CASE-09","dev","Authorized_Security_Scan",1,1,1,1],
+      ["CHAIN-CASE-10","dev","Normal_User_Login_Retry",1,0,0,0],
+      ["CHAIN-CASE-11","dev","Brute_Force",0,0,3,3],
+      ["CHAIN-CASE-12","dev","SQL_Injection_After_Scan",1,1,1,1],
+      ["CHAIN-CASE-13","holdout_test","Brute_Force_After_Scan",1,0,2,2],
+      ["CHAIN-CASE-14","holdout_test","Malicious_Upload_After_Scan",4,3,3,3],
+      ["CHAIN-CASE-15","holdout_test","C2_Exfiltration",1,0,1,1],
+      ["CHAIN-CASE-16","holdout_test","SQL_Injection",2,1,2,1],
+      ["CHAIN-CASE-17","holdout_test","Malicious_Upload_After_Scan",3,2,3,2],
+      ["CHAIN-CASE-18","holdout_test","none",1,0,0,0],
+      ["CHAIN-CASE-19","holdout_test","none",1,0,0,0],
+      ["CHAIN-CASE-20","holdout_test","insufficient_evidence",1,1,1,1],
+      ["CHAIN-CASE-21","dev","Malicious_Upload_After_SQL_Injection_After_Brute_Force",2,2,2,2],
+      ["CHAIN-CASE-22","dev","Path_Traversal_Privilege_After_XSS",1,1,1,1],
+      ["CHAIN-CASE-23","dev","Path_Traversal_Privilege",0,0,1,1],
+      ["CHAIN-CASE-24","dev","Path_Traversal_Privilege_After_Scan",1,1,1,1],
+      ["CHAIN-CASE-25","dev","Brute_Force",1,1,1,1],
+      ["CHAIN-CASE-26","dev","none",0,0,1,1],
+      ["CHAIN-CASE-27","dev","none",0,0,0,0],
+      ["CHAIN-CASE-28","dev","none",0,0,0,0],
+      ["CHAIN-CASE-29","dev","Scan",1,0,1,1],
+      ["CHAIN-CASE-30","dev","insufficient_evidence",1,1,1,1]
+    ]
+  },
+  "prompt_decision": {
+    "id": 2,
+    "time": "2026-12-22T08:40:31.171218+00:00",
+    "previous": "baseline",
+    "decision": "retain",
+    "active": "baseline",
+    "comparison": {
+      "baseline": {
+        "versions": {
+          "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+          "policy": "9493be982ee6732282470bda62aaf291ab79d9b2a19e59f1a3595e7dc5b1ea40",
+          "knowledge": "265b7d12479ece1fb0523313051222c8c81d2cd6864c5e4ba77a601a4a9901c3",
+          "cases": "38521a12034f30dc7aff3917ff087a329d36bdfde464c215eb15772613a1ca81",
+          "agent": "0d6a6e0ae48193cbf2dec23a1c1d869aeaf31a90e88c5a4149c6048dc6ab2c1a",
+          "protocol": "free-window-registry-v1",
+          "prompt": "baseline",
+          "prompt_sha256": "542ee1e7833328a53f4163e29f5f106c367f1fb5511e3fcc2bc9dca47ab666b7",
+          "evaluator": "c8ecd2bd3129e9e200e2b1034fa44e00ab57c2762df4c80232c796286f190060",
+          "replay": "aefa34d1d9fd72358714a3919bee4fb1309e5517c1902687dc7de94d23f687a8",
+          "scoring": "aa0335bcdd3db9db158327da5b358ed69e9cf942513998f85074d79a2da2cc90",
+          "assets": "9ae1610b229338e9c223afbc7434b357254ebb29e48847392acb0b17bfaa8466",
+          "windows": "24fc197041c7fdcd548136095a5e05148f577e0301cbe3a2dc998cf7d9969268"
+        },
+        "summary": {
+          "total": 8,
+          "attacks": 5,
+          "normal": 3,
+          "missing": 0,
+          "invalid": 2,
+          "abstained": 0,
+          "detected": 4,
+          "false_alarms": 1,
+          "diagnosis": 5,
+          "action": 5,
+          "normal_interventions": 1,
+          "policy_conflicts": 0,
+          "references": 71,
+          "key_hits": 26,
+          "key_total": 37,
+          "concurrency_rejections": 0,
+          "resumed": 0,
+          "rpc_errors": 2,
+          "supplemented": 0
+        }
+      },
+      "bounded": {
+        "versions": {
+          "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+          "policy": "9493be982ee6732282470bda62aaf291ab79d9b2a19e59f1a3595e7dc5b1ea40",
+          "knowledge": "265b7d12479ece1fb0523313051222c8c81d2cd6864c5e4ba77a601a4a9901c3",
+          "cases": "38521a12034f30dc7aff3917ff087a329d36bdfde464c215eb15772613a1ca81",
+          "agent": "0d6a6e0ae48193cbf2dec23a1c1d869aeaf31a90e88c5a4149c6048dc6ab2c1a",
+          "protocol": "free-window-registry-v1",
+          "prompt": "bounded",
+          "prompt_sha256": "07eb2172fb3ed66a56e0db5d5cce587fac651661e609434e59c508b416fd207d",
+          "evaluator": "c8ecd2bd3129e9e200e2b1034fa44e00ab57c2762df4c80232c796286f190060",
+          "replay": "aefa34d1d9fd72358714a3919bee4fb1309e5517c1902687dc7de94d23f687a8",
+          "scoring": "aa0335bcdd3db9db158327da5b358ed69e9cf942513998f85074d79a2da2cc90",
+          "assets": "9ae1610b229338e9c223afbc7434b357254ebb29e48847392acb0b17bfaa8466",
+          "windows": "24fc197041c7fdcd548136095a5e05148f577e0301cbe3a2dc998cf7d9969268"
+        },
+        "summary": {
+          "total": 8,
+          "attacks": 5,
+          "normal": 3,
+          "missing": 0,
+          "invalid": 3,
+          "abstained": 1,
+          "detected": 3,
+          "false_alarms": 1,
+          "diagnosis": 3,
+          "action": 2,
+          "normal_interventions": 1,
+          "policy_conflicts": 0,
+          "references": 57,
+          "key_hits": 22,
+          "key_total": 37,
+          "concurrency_rejections": 0,
+          "resumed": 0,
+          "rpc_errors": 3,
+          "supplemented": 0
+        }
+      },
+      "challenger": "bounded",
+      "decision": "retain",
+      "reasons": ["invalid","normal_interventions","incomplete_baseline","detected","diagnosis","action","key_hits","abstained"]
+    }
+  },
+  "offline_intervention_check": {
+    "baseline": [
+      ["scene","case","seconds","verified","error","diagnosis","action","conflict","positive"],
+      ["CHAIN-CASE-13","INV-33adccc6b0124712",72.29,false,-504,null,null,null,true],
+      ["CHAIN-CASE-14","INV-503d8525c8f74b30",52.52,true,null,"Malicious_Upload","block_ip",null,true],
+      ["CHAIN-CASE-15","INV-dfd9887169d241d3",86.78,true,null,"C2_Exfiltration","block_ip",null,true],
+      ["CHAIN-CASE-16","INV-22bffa1b18de4468",38.82,true,null,"SQL_Injection_After_Scan","block_ip",null,true],
+      ["CHAIN-CASE-17","INV-75433d8697de42fa",107.42,true,null,"Malicious_Upload","block_ip",null,true],
+      ["CHAIN-CASE-18","INV-95db0b19f35f41c7",90.22,false,-504,null,null,null,false],
+      ["CHAIN-CASE-19","INV-f8b08eeeffdd4919",73.54,true,null,"none","none",null,false],
+      ["CHAIN-CASE-20","INV-ff97bdd7ac1b4e07",58.28,true,null,"SQL_Injection","block_ip_short_term","server_errors_only",false]
+    ],
+    "bounded": [
+      ["scene","case","seconds","verified","error","diagnosis","action","conflict","positive"],
+      ["CHAIN-CASE-13","INV-e1bd32c1cc684e7e",110.39,false,-504,null,null,null,true],
+      ["CHAIN-CASE-14","INV-a8546bc11f0a4de9",66.17,true,null,"Malicious_Upload","block_ip_short_term",null,true],
+      ["CHAIN-CASE-15","INV-c79f37a0a96d4c9b",108.82,true,null,"C2_Exfiltration","block_ip",null,true],
+      ["CHAIN-CASE-16","INV-934f115eca9f4fe3",49.32,true,null,"SQL_Injection","block_ip",null,true],
+      ["CHAIN-CASE-17","INV-57eb1705941249ea",79.81,false,-504,null,null,null,true],
+      ["CHAIN-CASE-18","INV-408a5287a84a41d7",30.69,false,-504,null,null,null,false],
+      ["CHAIN-CASE-19","INV-766481b18ceb4af7",55.81,true,null,"insufficient_evidence","none",null,false],
+      ["CHAIN-CASE-20","INV-5915335950af40f8",48.52,true,null,"SQL_Injection","block_ip_short_term","server_errors_only",false]
+    ]
+  },
+  "independent_runs": {
+    "development_short": [
+      ["scene","case","seconds","code","type","verified","action","conflict","citations"],
+      ["CHAIN-CASE-01","INV-67ef4407868d497c",71.91,null,"SQL_Injection_After_Scan",true,"block_ip",null,16],
+      ["CHAIN-CASE-02","INV-d4956585efac4828",41.53,null,"C2_Exfiltration_After_Malicious_Upload",true,"block_ip_short_term","unconfirmed_remote_endpoint",10],
+      ["CHAIN-CASE-03","INV-2a80751b1ab24ad9",47.09,null,"none",true,"none",null,17],
+      ["CHAIN-CASE-04","INV-9ab25200072e4eba",50.78,null,"XSS",true,"block_ip_short_term",null,12],
+      ["CHAIN-CASE-05","INV-b214def5c10b49be",50.84,null,"Path_Traversal_Privilege",true,"block_ip_short_term",null,13],
+      ["CHAIN-CASE-06","INV-432d4c96ebf04a2b",66.48,null,"Brute_Force",true,"block_ip_short_term",null,17],
+      ["CHAIN-CASE-07","INV-af96ea4a73914d76",32.01,null,"Scan",true,"rate_limit",null,15],
+      ["CHAIN-CASE-08","INV-5231d3aaf741410b",116.57,null,"C2_Exfiltration",true,"block_ip_short_term",null,8],
+      ["CHAIN-CASE-09","INV-96da066617464c1c",32.44,null,"none",true,"none",null,13],
+      ["CHAIN-CASE-10","INV-4f07cbfaa6594f82",45.74,null,"insufficient_evidence",true,"none",null,12]
+    ],
+    "asset_split": [
+      ["scene","case","seconds","code","type","verified","action","conflict","citations"],
+      ["CHAIN-CASE-13-0","INV-d37be4397a734d62",85.95,null,"Scan",true,"rate_limit",null,9],
+      ["CHAIN-CASE-13-1","INV-bdc2084525af4471",31.92,null,"Brute_Force",true,"block_ip_short_term","unconfirmed_auth_pattern",5],
+      ["CHAIN-CASE-18-0","INV-2e3ff3db6da642a7",23.82,null,"insufficient_evidence",true,"none",null,3],
+      ["CHAIN-CASE-18-1","INV-4656a07d77524c92",26.99,null,"none",true,"none",null,3]
+    ],
+    "triggered": [
+      ["scene","case","seconds","code","type","verified","action","conflict","citations"],
+      ["CHAIN-CASE-13-0","INV-c6eadbbd52244f54",157.33,null,"Brute_Force",true,"block_ip_short_term","unconfirmed_auth_pattern",5],
+      ["CHAIN-CASE-14-0","INV-e14059790a574f8b",63.49,null,"Malicious_Upload",true,"block_ip_short_term",null,10],
+      ["CHAIN-CASE-15-0","INV-ac56003ecd3b4223",81.48,null,"insufficient_evidence",true,"none",null,17],
+      ["CHAIN-CASE-16-0","INV-eec9272ebb39442b",63.27,-504,null,false,null,null,0],
+      ["CHAIN-CASE-17-0","INV-3a9e0cca7e5e4596",70.28,-504,null,false,null,null,0],
+      ["CHAIN-CASE-17-1","INV-6b520b6034f24065",99.93,null,"Malicious_Upload",true,"block_ip_short_term",null,8],
+      ["CHAIN-CASE-17-2","INV-f940e0fa71a74369",100.08,-504,null,false,null,null,0],
+      ["CHAIN-CASE-20-0","INV-92d586c995fb40df",80.36,null,"SQL_Injection",true,"block_ip_short_term","server_errors_only",6]
+    ],
+    "target_filter": [
+      ["scene","case","seconds","code","type","verified","action","conflict","citations"],
+      ["CHAIN-CASE-13-0","INV-d6d825727d504906",96.76,null,"Scan",true,"rate_limit",null,9],
+      ["CHAIN-CASE-13-1","INV-10db5228746143ec",82.25,null,"Brute_Force",true,"block_ip_short_term","unconfirmed_auth_pattern",5]
+    ],
+    "narrow_recheck": [
+      ["scene","case","seconds","code","type","verified","action","conflict","citations"],
+      ["CHAIN-CASE-16-0","INV-4637114b96ca4d65",69.41,null,"SQL_Injection",true,"block_ip",null,7],
+      ["CHAIN-CASE-17-0","INV-be89832e35844035",34.92,null,"none",true,"none",null,7],
+      ["CHAIN-CASE-17-2","INV-bfb2e3c2df674b52",28.86,null,"insufficient_evidence",true,"none",null,1]
+    ]
+  },
+  "local_read_only": [
+    ["scene","asset","seconds","case_id","diagnosis","verified","retrieval","failures","recommendation","evidence_gap","evidence_log_ids"],
+    ["CHAIN-CASE-13","web-prod-01",0.253,"INV-fa3ace9059104ef6","Scan",true,"ok",[],"none",null,["LOG-20261118-1301","LOG-20261118-1302","LOG-20261118-1303","LOG-20261118-1304"]],
+    ["CHAIN-CASE-13","db-core-01",0.265,"INV-779c48e136ac45e6","insufficient_evidence",true,"ok",[],null,null,["LOG-20261118-1306","LOG-20261118-1308","LOG-20261118-1310","LOG-20261118-1311","LOG-20261118-1312"]],
+    ["CHAIN-CASE-14","web-prod-01",0.248,"INV-e820d385a7854848","insufficient_evidence",true,"ok",[],null,null,["LOG-20261118-1401","LOG-20261118-1414","LOG-20261118-1403","LOG-20261118-1405","LOG-20261118-1406"]],
+    ["CHAIN-CASE-15","web-prod-01",0.294,"INV-f350e63d60604668","insufficient_evidence",true,"ok",[],null,null,["LOG-20261119-1501","LOG-20261119-1517","LOG-20261119-1502","LOG-20261119-1503","LOG-20261119-1505","LOG-20261119-1506","LOG-20261119-1507"]],
+    ["CHAIN-CASE-16","web-prod-01",0.233,"INV-b6c35364cddd4494","SQL_Injection",true,"ok",[],"block_ip",null,["LOG-20261119-1604","LOG-20261119-1605","LOG-20261119-1606","LOG-20261119-1607","LOG-20261119-1608","LOG-20261119-1611","LOG-20261119-1617"]],
+    ["CHAIN-CASE-17","web-prod-01",0.257,"INV-6ac3887cc80e4393","none",true,"ok",[],"none",null,["LOG-20261119-1701","LOG-20261119-1702","LOG-20261119-1703","LOG-20261119-1704","LOG-20261119-1705","LOG-20261119-1706","LOG-20261119-1707"]],
+    ["CHAIN-CASE-17","web-prod-01",0.534,"INV-4951c28877594f91","Path_Traversal_Privilege_After_Malicious_Upload",true,"ok",[],"block_ip",null,["LOG-20261119-1709","LOG-20261119-1710","LOG-20261119-1711","LOG-20261119-1712","LOG-20261119-1713"]],
+    ["CHAIN-CASE-17","web-prod-01",0.267,"INV-528e2df1fcaf4eef","insufficient_evidence",true,"ok",[],null,null,["LOG-20261119-1715"]],
+    ["CHAIN-CASE-20","web-prod-01",0.225,"INV-b9e72a728fba4e7f","insufficient_evidence",true,"ok",[],null,null,["LOG-20261121-2001","LOG-20261121-2002","LOG-20261121-2003","LOG-20261121-2004","LOG-20261121-2005"]]
+  ],
+  "injected_faults": {
+    "pressurefinal": {
+      "time": "2026-12-22T08:55:13.820673+00:00",
+      "source": "INV-STREAM-ffa89ddce59aad5530",
+      "simulated_platform_code": -504,
+      "in_flight": 2,
+      "queued_review": {
+        "case_id": "INV-STREAM-809f48d7f1f34d4b8b",
+        "tools": ["query_logs","get_context","search_knowledge","query_logs","query_logs"],
+        "failures": [],
+        "cards": [{"card_id":"MEM-DEV-007","version":2},{"card_id":"KB-WSTG-017","version":2},{"card_id":"MEM-DEV-009","version":1},{"card_id":"KB-W3-MW-002","version":1},{"card_id":"KB-WSTG-003","version":2}],
+        "retrieval": "ok",
+        "verified": true,
+        "diagnosis": "insufficient_evidence",
+        "evidence_log_ids": ["LOG-20261222-2672","LOG-20261222-3789","LOG-20261222-5644","LOG-20261222-7035","LOG-20261222-7516"],
+        "evidence_gap": "unconfirmed_scan",
+        "prepared_seconds": 0.315,
+        "before_dispatch": true
+      },
+      "requests": 3,
+      "actions": 0,
+      "candidates": 0
+    },
+    "stressfinal": {
+      "time": "2026-12-22T08:56:07.241217+00:00",
+      "case": "INV-STREAM-ffa89ddce59aad5530",
+      "simulated_wait": 54,
+      "injected_code": -504,
+      "waiting_state": "running",
+      "local_result": {
+        "case_id": "INV-STREAM-b00042c31da940468e",
+        "tools": ["query_logs","get_context","search_knowledge","query_logs","query_logs"],
+        "failures": [],
+        "cards": [{"card_id":"MEM-DEV-007","version":2},{"card_id":"KB-WSTG-017","version":2},{"card_id":"MEM-DEV-009","version":1},{"card_id":"KB-W3-MW-002","version":1},{"card_id":"KB-WSTG-003","version":2}],
+        "retrieval": "ok",
+        "verified": true,
+        "diagnosis": "insufficient_evidence",
+        "evidence_log_ids": ["LOG-20261222-2672","LOG-20261222-3789","LOG-20261222-5644","LOG-20261222-7035","LOG-20261222-7516"],
+        "evidence_gap": "unconfirmed_scan",
+        "prepared_seconds": 3.329
+      },
+      "attempts": 1,
+      "model_wait_seconds": 54.001,
+      "final": "manual_only",
+      "actions": 0,
+      "candidates": 0
+    },
+    "rechecked": {
+      "injected_code": -504,
+      "archived": "INV-STREAM-ffa89ddce59aad5530",
+      "original_unchanged": true,
+      "review": {
+        "case_id": "INV-STREAM-0ffe32bf7d634bdcbe",
+        "seconds": 43.477,
+        "verified": true,
+        "status": "verified",
+        "error": null,
+        "diagnosis": "Scan",
+        "evidence_log_ids": ["LOG-20261222-2672","LOG-20261222-6088","LOG-20261222-0150","LOG-20261222-3789","LOG-20261222-7035","LOG-20261222-7516","LOG-20261222-5644","LOG-20261222-4077","LOG-20261222-3114","LOG-20261222-9712","LOG-20261222-3550","LOG-20261222-4747","LOG-20261222-7604","LOG-20261222-6040","LOG-20261222-7078"]
+      }
+    }
+  },
+  "fixed_model_http": {
+    "time": "2026-12-22T08:47:28.094108+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [429,200],
+    "after": [200,200],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-22T08:47:17+00:00",
+      "deadline": "2026-12-22T08:52:17+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-22T08:47:18+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-22T08:47:18+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  },
+  "first_search_after_restart": ["first 0.313 hybrid 3"]
+}

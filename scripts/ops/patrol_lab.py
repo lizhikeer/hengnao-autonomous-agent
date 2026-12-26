@@ -6,6 +6,7 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -20,17 +21,19 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from ai_engine.investigation import InvestigationSession  # noqa: E402
-from api.asset_context import get_asset_context  # noqa: E402
-from operations import lab_target, response_executor as executor  # noqa: E402
-
-from scripts.ops import realtime_watch_trigger as watch  # noqa: E402
-from scripts.ops.lab_target_post_check import run_target_post_check  # noqa: E402
-from scripts.ops.lab_target_server import make_server  # noqa: E402
-from scripts.ops.propose_case_memory import propose_case_memory  # noqa: E402
-from src.knowledge.config import KnowledgeConfig  # noqa: E402
-from src.knowledge.loader import SourceManifest  # noqa: E402
-from src.knowledge.search import KnowledgeService  # noqa: E402
+from ai_engine.investigation import InvestigationSession
+from api.asset_context import get_asset_context
+from operations import case_feedback, lab_target
+from operations import response_executor as executor
+from scripts.ops import patrol_queue as queue
+from scripts.ops import realtime_watch_trigger as watch
+from scripts.ops.lab_target_post_check import run_target_post_check
+from scripts.ops.lab_target_server import make_server
+from scripts.ops.patrol_hengnao import select_memory
+from scripts.ops.propose_case_memory import propose_case_memory
+from src.knowledge.config import KnowledgeConfig
+from src.knowledge.loader import SourceManifest
+from src.knowledge.search import KnowledgeService
 
 DATA = ROOT / "work/patrol"
 ASSET = "web-prod-01"
@@ -63,6 +66,7 @@ def configure() -> None:
     os.environ.pop("SECLOG_RESPONSE_DB", None)
     os.environ.update(SECLOG_CONFIG_DIR=str(config), SECLOG_STATE_DIR=str(DATA / "ledger"))
     executor.reset_cache()
+    queue.initialize(DATA)
 
 
 def indexed_library() -> KnowledgeService:
@@ -152,6 +156,7 @@ def investigate(kb, rows: list[dict], case: str) -> tuple[dict, dict]:
         "retrieval": agent.retrieval_state,
         "asset_role": (agent.findings["context"].get("asset_context") or {}).get("role"),
         "cards": [card["card_id"] for card in agent.findings.get("knowledge", [])],
+        "memory": select_memory(agent.findings.get("knowledge", []), case),
     }
     return result, record
 
@@ -174,13 +179,29 @@ def eligible(result: dict, rows: list[dict]) -> bool:
 
 
 def patrol(kb, state: dict, access: Path) -> None:
-    executor.sweep_expired_actions()
+    for record in executor.sweep_expired_actions():
+        queue.revoked(DATA, record)
     lines, offset = watch.read_new_lines(access, state.get("offset", 0))
     if not lines:
         return
     rows, skipped = watch.normalize_lines(lines, state=state, trace_id="LAB-PATROL", asset_id=ASSET)
     if skipped:
         raise ValueError("靶机日志未能完整解析")
+    exchange = os.getenv("PATROL_EXCHANGE")
+    if exchange:
+        # 远端实验使用独立编号区间。写入端还会检查已有编号，禁止覆盖其他来源。
+        for row in rows:
+            prefix, seq = row["log_id"].rsplit("-", 1)
+            if int(seq) > 999:
+                raise ValueError("当日隔离实验编号已用完")
+            row["log_id"] = f"{prefix}-{8000 + int(seq)}"
+    # 处置期与到期后的对照请求需要跨越线索的 30 秒窗口，沿用首次分配的证据编号。
+    cutoff = datetime.now(UTC) - timedelta(minutes=3)
+    state["observations"] = [
+        r for r in state.get("observations", []) + rows
+        if r["uri_or_target"] == "/" and r["src_ip"] in (*SUBJECTS, CONTROL)
+        and datetime.fromisoformat(r["timestamp"]) >= cutoff
+    ][-200:]
     cutoff = (datetime.now(UTC) - timedelta(seconds=30)).isoformat(timespec="seconds")
     recent = [r for r in state.get("recent", []) + rows if r["timestamp"] >= cutoff]
     # 所有回环来源接受相同判断，控制组没有特别豁免。
@@ -192,6 +213,12 @@ def patrol(kb, state: dict, access: Path) -> None:
             continue
         clues = watch.run_detection(group, ROOT)
         if not any(c["attack_type"] == "Scanning_Probe" and c["src_ip"] == source for c in clues):
+            # 演练保留对照结果。仍让这些请求参与后续窗口，不发告警，也不提交恒脑。
+            save(DATA / f"{source}.json", {
+                "source": source, "rule": "repeated_not_found", "diagnosis": "insufficient_evidence",
+                "evidence_log_ids": [r["log_id"] for r in group],
+                "distinct_paths": len({r["uri_or_target"].partition("?")[0] for r in group}),
+            })
             continue
         case = "PATROL-" + uuid4().hex[:12]
         folder = DATA / case
@@ -204,11 +231,15 @@ def patrol(kb, state: dict, access: Path) -> None:
         if report["retrieval"] == "ok" and report["asset_role"] == "web" and eligible(result, group):
             action = executor.evaluate_action(
                 "rate_limit", target_ip=source, target_type="web",
+                asset_id=group[0]["asset_id"],
                 evidence_log_ids=result["evidence_log_ids"], case_id=case,
             )
             report["action"] = action
         recent = [r for r in recent if r["src_ip"] != source]
         save(folder / "decision.json", report)
+        queue.register(DATA, report, group)
+        if exchange and source in (*SUBJECTS, CONTROL):
+            save(Path(exchange) / f"{case}.request", {"rows": group, "memory": report["memory"]})
         save(DATA / f"{source}.json", report)
         print(f"{case} {report['diagnosis']} {report.get('action', {}).get('status', 'review')}", flush=True)
     state.update(offset=offset, recent=recent[-500:])
@@ -233,7 +264,61 @@ def audit_closure(report: dict, visits: dict, check: dict) -> bool:
     )
 
 
-def finalize(kb, folder: Path, access: Path) -> None:
+def review_effect(folder, exchange, state):
+    """独立会话查询动作前后的真实日志。复核队列与到期解除相互独立。"""
+    report = read(folder / "decision.json")
+    action = report["action"]["record"]
+    case = report["case_id"]
+    path = exchange / f"{case}.check"
+    receipt = path.with_suffix(".checked")
+    start = datetime.fromisoformat(action["executed_at"])
+    end = datetime.fromisoformat(action["expires_at"])
+    if not path.exists():
+        observations = [
+            {**r, "trace_id": case} for r in state.get("observations", [])
+            if r["src_ip"] in {report["source"], CONTROL}
+            and start < datetime.fromisoformat(r["timestamp"]) <= end + timedelta(seconds=15)
+        ]
+        if len(observations) < 4 and datetime.now(UTC) < end + timedelta(seconds=15):
+            return None
+        request = {
+            "rows": read(folder / "evidence.json"), "observations": observations,
+            "executed_at": action["executed_at"], "expires_at": action["expires_at"],
+        }
+        if report.get("memory"):
+            request["memory"] = report["memory"]
+        save(folder / "effect_input.json", request)
+        save(path, request)
+        return None
+    if not receipt.exists():
+        if time.time() - path.stat().st_mtime > 600:
+            return {"verified": False, "status": "timeout"}
+        return None
+    model = read(receipt)
+    request = read(folder / "effect_input.json")
+    verdict = model.get("result", {})
+    refs = set(verdict.get("evidence_log_ids", []))
+    expected = {
+        (report["source"], "during", 429), (CONTROL, "during", 200),
+        (report["source"], "after", 200), (CONTROL, "after", 200),
+    }
+    observed = {
+        (r["src_ip"], "during" if datetime.fromisoformat(r["timestamp"]) < end else "after", r["status_code"])
+        for r in request["observations"] if r["log_id"] in refs
+    }
+    labels = set(re.findall(r"\bEFFECT_(?:OK|ADJUST|UNKNOWN)\b", verdict.get("unknown_items", ""), re.ASCII))
+    model["verified"] = (
+        model.get("status") == "completed" and verdict.get("case_id") == "CHECK-" + case.removeprefix("PATROL-")
+        and verdict.get("victim_asset") == ASSET and verdict.get("attacker_ip") == report["source"]
+        and verdict.get("is_malicious") is True and verdict.get("attack_type") == "Scan"
+        and labels == {"EFFECT_OK"} and observed == expected
+        and verdict.get("requires_human_approval") is False and verdict.get("recommended_action") == "none"
+        and refs == {r["log_id"] for r in request["rows"] + request["observations"]}
+    )
+    return model
+
+
+def finalize(kb, folder: Path, access: Path, model=None, effect=None) -> None:
     """实验回执仅能发布到本地演练索引，正式库没有写入入口。"""
     report = read(folder / "decision.json")
     visits = read(folder / "visits.json")
@@ -258,8 +343,40 @@ def finalize(kb, folder: Path, access: Path) -> None:
         "action": report["action"]["record"], "observed": visits, "post_check": check,
         "base": read(DATA / "base.json"),
     }
+    trace_path = folder / "trace.json"
+    if model is not None:
+        summary["hengnao"] = model
+        summary["effect_review"] = effect
+        verdict = model.get("result", {})
+        if verdict:
+            trace_path = folder / "hengnao.json"
+            save(trace_path, verdict)
+        # 模型可建议人工复核，只有同案证据、判断、建议和实测结果全部吻合时才发布经验。
+        if (
+            not effect or not effect["verified"]
+            or model.get("status") != "completed" or verdict.get("case_id") != case
+            or verdict.get("attacker_ip") != report["source"]
+            or not eligible(verdict, read(folder / "evidence.json"))
+        ):
+            summary["status"] = "needs_review"
+            if verdict.get("evidence_log_ids"):
+                draft = propose_case_memory(
+                    trace_path, root=ROOT, raw_logs=folder / "evidence.json",
+                    card_id="MEM-REVIEW-" + case, output_dir=folder / "pending",
+                )
+                summary["candidate"] = draft["card_id"]
+            save(folder / "result.json", summary)
+            return
+        card_id = "MEM-LAB-HENGNAO-404"
     if kb.store.get("default", card_id, 1):
         summary.update(reused=card_id in report["cards"], top3=ranked())
+        if model is not None:
+            memory = report.get("memory") or {}
+            summary["model_reused"] = (
+                memory.get("card_id") == card_id
+                and model.get("memory_ref") == f"{card_id}@v{memory.get('version')}"
+                and model.get("memory_cited") is True
+            )
         save(folder / "result.json", summary)
         return
 
@@ -306,9 +423,15 @@ def finalize(kb, folder: Path, access: Path) -> None:
             "accessed_at": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         }],
     }
+    if model is not None:
+        review.update(
+            title="目录枚举还是单个失效页面重试？核对不同路径数和限速响应",
+            environment_summary="隔离靶机、恒脑工作流及执行台账联合核验。",
+            disposition_receipt={"case_id": case, "action_id": check["action_id"], "executed": True},
+        )
     save(folder / "review.json", review)
     proposal = propose_case_memory(
-        folder / "trace.json", folder / "review.json", root=ROOT,
+        trace_path, folder / "review.json", root=ROOT,
         raw_logs=folder / "evidence.json", card_id=card_id, output_dir=folder / "pending",
     )
     manifest = SourceManifest(Path(proposal["manifest_path"]), ROOT)
@@ -372,23 +495,121 @@ def exercise(source: str) -> None:
         "latency_seconds": latency, "action_id": action_id, "during": during, "after": after,
         "recovered_at": datetime.now(UTC).isoformat(timespec="seconds"),
     })
-    (folder / "review.request").touch()
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + (700 if os.getenv("PATROL_EXCHANGE") else 30)
     while not (folder / "result.json").exists():
         if time.monotonic() > deadline:
             raise TimeoutError("未收到处置核验与案例入库结果")
         time.sleep(0.5)
     result = read(folder / "result.json")
     print(json.dumps(result, ensure_ascii=False), flush=True)
-    if result["status"] != "verified" or not result.get("reused", True):
+    if result["status"] != "verified" or not result.get("reused", True) or not result.get("model_reused", True):
         raise RuntimeError("独立核验或历史案例复用未通过")
+
+
+def observe_response(folder, report, state, now):
+    """若没有独立客户端访问，主动做一次无副作用的 HTTP 对照检查。"""
+    action = report["action"]["record"]
+    start = datetime.fromisoformat(action["executed_at"])
+    end = datetime.fromisoformat(action["expires_at"])
+    source = report["source"]
+    if source not in SUBJECTS:
+        return now >= end
+    during = now < end
+    threshold = start if during else end
+    if now < threshold + timedelta(seconds=4):
+        return False
+    phase = "during" if during else "after"
+    probe = folder / f"{phase}.json"
+    if not probe.exists() and now < threshold + timedelta(seconds=12):
+        seen = {
+            row["src_ip"] for row in state.get("observations", [])
+            if threshold < datetime.fromisoformat(row["timestamp"]) <= now
+        }
+        checks = {}
+        for ip in (source, CONTROL):
+            if ip not in seen:
+                checks[ip] = visit(ip)
+        save(probe, {"time": now.isoformat(), "responses": checks})
+        if checks:
+            return False
+    return not during
+
+
+def draft_pending(folder, result):
+    """从本案原始回执提取候选。无独立复核信息就保持待审，不接触检索索引。"""
+    verdict = (result.get("hengnao") or {}).get("result") or {}
+    if result["status"] != "needs_review" or result.get("candidate") or not verdict.get("evidence_log_ids"):
+        return
+    if folder.name != verdict.get("case_id") or folder.name != result["case_id"]:
+        raise ValueError("回执与候选案例编号不一致")
+    trace_path = folder / "hengnao.json"
+    card_id = "MEM-REVIEW-" + folder.name
+    output = folder / "pending"
+    card_path = output / f"{card_id}.json"
+    if not card_path.exists():
+        save(trace_path, verdict)
+        propose_case_memory(
+            trace_path, root=ROOT, raw_logs=folder / "evidence.json",
+            card_id=card_id, output_dir=output,
+        )
+    card = read(card_path)
+    if (
+        card["origin"]["case_id"] != folder.name or card["review_status"] != "pending"
+        or card["case_details"]["verification"]["method"] != "unverified"
+        or not (output / "manifest.json").is_file()
+    ):
+        raise ValueError("候选审核状态不一致")
+    result["candidate"] = card_id
+
+
+def advance(kb, state, access, job):
+    """服务端独立推进任务。重启后用 SQLite 中的未结案记录接续，不重新申请处置。"""
+    case = job["case_id"]
+    folder = DATA / case
+    result_path = folder / "result.json"
+    if result_path.exists():
+        queue.complete(DATA, case, read(result_path))
+        return
+    report = read(folder / "decision.json")
+    executed = report.get("action", {}).get("status") == executor.EXECUTED
+    if executed and not observe_response(folder, report, state, datetime.now(UTC)):
+        return
+    model = effect = None
+    exchange = os.getenv("PATROL_EXCHANGE")
+    if exchange and report["source"] in (*SUBJECTS, CONTROL):
+        response = Path(exchange) / (case + ".response")
+        if not response.exists():
+            if time.time() - job["started"] < 300:
+                return
+            model = {"status": "timeout"}
+        else:
+            model = read(response)
+        if executed and model.get("status") == "completed":
+            effect = review_effect(folder, Path(exchange), state)
+            if effect is None:
+                return
+    if executed and (folder / "visits.json").exists():
+        finalize(kb, folder, access, model, effect)
+    else:
+        # 自发事件没有实验真值。即使模型与程序判断一致，也只登记待审，不能自动发布。
+        result = {
+            "case_id": case, "status": "needs_review", "diagnosis": report["diagnosis"],
+            "hengnao": model, "effect_review": effect, "action": report.get("action"),
+        }
+        if executed:
+            result["post_check"] = run_target_post_check(job["action_id"], log_path=access)
+        draft_pending(folder, result)
+        save(result_path, result)
+    queue.complete(DATA, case, read(result_path))
 
 
 def serve() -> None:
     configure()
     kb = indexed_library()
     access = DATA / "access.log"
-    target = lab_target.TargetApp(access_log=access, missing_prefix="/fictional/")
+    target = lab_target.TargetApp(
+        access_log=access, missing_prefix="/fictional/", on_block=lambda receipt: queue.record_block(DATA, receipt),
+    )
     state = read(DATA / "cursor.json") if (DATA / "cursor.json").exists() else {}
     with make_server("127.0.0.1", PORT, app=target, proxy_protocol=False) as httpd:
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -396,9 +617,15 @@ def serve() -> None:
         try:
             while True:
                 patrol(kb, state, access)
-                for request in DATA.glob("PATROL-*/review.request"):
-                    finalize(kb, request.parent, access)
-                    request.rename(request.with_suffix(".done"))
+                for job in queue.active(DATA):
+                    try:
+                        advance(kb, state, access, job)
+                    except (OSError, KeyError, ValueError, TypeError, RuntimeError) as exc:
+                        failed = {"case_id": job["case_id"], "status": "needs_review", "error": type(exc).__name__}
+                        save(DATA / job["case_id"] / "result.json", failed)
+                        queue.complete(DATA, job["case_id"], failed)
+                        print(job["case_id"], "needs_review", type(exc).__name__, flush=True)
+                case_feedback.process_one(DATA, ROOT, kb)
                 time.sleep(1)
         finally:
             httpd.shutdown()

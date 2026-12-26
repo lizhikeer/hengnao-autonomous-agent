@@ -1,0 +1,19 @@
+{
+  "time": "2026-12-21T19:48:58.037589+00:00",
+  "capture_id": "2f0d0a4040de6fd67897253f2799ed8c866ef07ad2857a3b7198706a573381bd",
+  "anchor": "LOG-20261221-6169",
+  "source": "clickhouse_memory_table",
+  "rest_http": [
+    "LOG-20261221-6169",
+    "LOG-20261221-4043",
+    "LOG-20261221-6137"
+  ],
+  "mcp_connections": [
+    "LOG-20261221-9751",
+    "LOG-20261221-9225",
+    "LOG-20261221-6063"
+  ],
+  "registered": 6,
+  "cross_case_status": 422,
+  "cross_case_registered": 0
+}

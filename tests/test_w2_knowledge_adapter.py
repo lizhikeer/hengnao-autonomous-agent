@@ -161,6 +161,54 @@ def test_search_excludes_all_traces_seen_under_an_investigation(client, replay_b
     assert set(captured[-1]["exclude_scenario_ids"]) == observed | {case, "CHAIN-CASE-02"}
 
 
+@pytest.mark.parametrize("case,trace", [
+    ("INV-STREAM-" + "a" * 18, "CHAIN-CASE-02"),
+    ("OTHER", "STREAM-" + "1" * 24),
+    ("other-alias", "stream-" + "7" * 24),
+])
+def test_live_queries_never_expose_development_cases(client, monkeypatch, case, trace):
+    from api.evidence_check import registry
+    from mcp_server.server import seclog_search_knowledge
+
+    calls = []
+
+    def fake(query, *, top_k, filters):
+        calls.append(filters)
+        # 模拟旧索引未过滤。输出端仍须拒绝开发集的正例和纠错案例。
+        return [{"card_id": f"CARD-{i}", "card_type": kind, "title": "测试", "score": 0.8}
+                for i, kind in enumerate(("security_knowledge", "verified_correct_case", "verified_error_revision"))]
+
+    _inject_hybrid(monkeypatch, fake)
+    registry.register(["log-1"], case_id=case, trace_ids=[trace])
+    data = {"case_id": case, "query": "核对登录历史", "trace_id": "CHAIN-CASE-08"}
+    for result in [client.post("/tools/search_knowledge", json=data).json(), seclog_search_knowledge(**data)]:
+        assert result["meta"]["total"] == 1
+        assert [card["card_id"] for card in result["items"]] == ["CARD-0"]
+    assert len(calls) == 2 and all(scope["knowledge_only"] for scope in calls)
+    assert all({trace, "CHAIN-CASE-08"} <= set(scope["exclude_scenario_ids"]) for scope in calls)
+
+
+def test_compact_live_tool_keeps_every_selected_card_and_full_rules(client, monkeypatch):
+    from api.schemas import KnowledgeCard
+    from mcp_server.server import seclog_search_knowledge
+
+    def search(query, *, top_k, filters):
+        return [{"card_id": f"KB-{i}", "card_type": "security_knowledge", "title": "核对来源",
+                 "score": 0.0, "version": 1, "source_reference": "完整来源", "investigation_steps": ["核实归属"],
+                 "analysis_rules": [{"rule_id": "R", "data_ids": [], "source_ids": ["S"], "optional": None}],
+                 "sources": [{"source_id": "S", "label": "日志手册"}]} for i in range(top_k)]
+
+    _inject_hybrid(monkeypatch, search)
+    args = {"case_id": "INV-STREAM-" + "d" * 18, "query": "核查来源", "limit": 10}
+    monkeypatch.setenv("SECLOG_MCP_COMPACT", "1")
+    rest = client.post("/tools/search_knowledge", json=args).json()
+    mcp = seclog_search_knowledge(**args)
+    assert len(mcp["items"]) == 10 and mcp["meta"] == rest["meta"]
+    assert "key_indicators" not in mcp["items"][0] and mcp["items"][0]["score"] == 0
+    assert [KnowledgeCard.model_validate(c).model_dump() for c in mcp["items"]] == rest["items"]
+    assert seclog_search_knowledge(**{**args, "case_id": "OTHER"})["items"] == rest["items"]
+
+
 def test_unknown_card_type_falls_back(monkeypatch):
     _inject_hybrid(
         monkeypatch,

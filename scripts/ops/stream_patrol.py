@@ -1,0 +1,153 @@
+"""为恒脑挑选未触发告警的近期活动。按授权资产、来源和时间限制抽查范围。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+
+from scripts.ops import patrol_queue as queue
+from scripts.ops import realtime_watch_trigger as watch
+from scripts.ops import stream_evidence, stream_recheck, stream_response
+
+# 轮询每十秒运行。抽查使用独立的时间预算，规则和画像触发的调查不受该预算影响。
+INTERVAL = 600
+WINDOW = 1800
+SAMPLE_SIZE = 12
+
+
+def _select(rows):
+    """先保留各日志来源最近一条，再补齐近期时间线，避免 Web 流量淹没认证或网络证据。"""
+    ordered = sorted(rows, key=lambda r: (r["timestamp"], r["log_id"]), reverse=True)
+    by_kind = {}
+    for row in ordered:
+        by_kind.setdefault(row["log_source"], row)
+    picked = {r["log_id"]: r for r in by_kind.values()}
+    for row in ordered:
+        if len(picked) >= SAMPLE_SIZE:
+            break
+        picked.setdefault(row["log_id"], row)
+    return sorted(picked.values(), key=lambda r: (r["timestamp"], r["log_id"]))
+
+
+def bound_web_sample(seed, records):
+    """以最后一条已采集访问的下一秒为开区间端点，保留原有历史窗口。"""
+    if (not seed.get("patrol") or not records or seed.get("related_asset_count")
+            or any(r.get("log_source") != "nginx_access" or stream_evidence.audit_fact(r)
+                   or r.get("src_ip") != seed["src_ip"] or r.get("asset_id") != seed["asset_id"] for r in records)):
+        return
+    last = max(datetime.fromisoformat(r["timestamp"]) for r in records)
+    upper = last.replace(microsecond=0) + timedelta(seconds=1)
+    seed["time_end"] = min(datetime.fromisoformat(seed["time_end"]), upper).isoformat()
+    seed["subject_only"] = True
+    # 只统计本次抽查的成功读取。多路径访问可能是服务发现，也可能来自正常客户端。
+    # 任何失败、写操作或载荷线索都沿用完整调查，避免用成功请求掩盖不同活动。
+    if any(r.get("action_or_method") != "GET" or r.get("status_code") != 200
+           or r.get("payload_summary") or not r.get("uri_or_target") for r in records):
+        return
+    samples = [r for r in records if r["log_id"] in seed["evidence_log_ids"]]
+    paths = {r["uri_or_target"].partition("?")[0].rstrip("/") or "/" for r in samples}
+    if len(paths) >= 2:
+        seed["alert_summary"] += (
+            f"样本含{len(samples)}次 GET，去除参数和末尾斜杠后共{len(paths)}条路径，均返回200。"
+            "核查是否为客户端自动发现服务、站点统一返回首页或未授权探测。"
+            "仅凭短时多路径成功访问无法确认恶意扫描。缺少失败探测、异常载荷或越权等旁证时，"
+            "保留可疑行为和待查项，填 insufficient_evidence，建议 none，避免重复查询。"
+        )
+
+
+def schedule(directory, rows, excluded, *, now=None):
+    """每轮最多抽查一个来源。重启后从调查台账读取上次时间，不重置调用预算。"""
+    asset = os.getenv("SECLOG_STREAM_PATROL_ASSET", "").strip()
+    if not rows or not asset or asset == "unknown":
+        return
+    instant = (now or datetime.now(UTC)).timestamp()
+    skip = set(excluded)
+    with queue.connect(directory) as db:
+        # 保留空闲能力给新告警。已入队、重试中或执行中的调查优先。
+        if db.execute("SELECT 1 FROM investigations WHERE state='investigating' LIMIT 1").fetchone():
+            return
+        previous = db.execute(
+            """SELECT source,started,json_extract(result,'$.input.patrol') AS patrol
+               FROM investigations WHERE started>=? AND json_extract(result,'$.input.asset_id')=?""",
+            (instant - WINDOW, asset),
+        )
+        for item in previous:
+            if item["patrol"] and instant - item["started"] < INTERVAL:
+                return
+            skip.add((asset, item["source"]))
+
+    groups = defaultdict(list)
+    for row in rows:
+        source = row.get("src_ip")
+        if row.get("asset_id") != asset or not source or (asset, source) in skip:
+            continue
+        if not 0 <= instant - datetime.fromisoformat(row["timestamp"]).timestamp() < WINDOW:
+            continue
+        groups[source].append(row)
+    if not groups:
+        return
+
+    # 按可关联的信息量挑选，不指定攻击类型，也允许仅有正常访问的来源进入抽查。
+    def rank(source):
+        records = groups[source]
+        return (len({r["log_source"] for r in records}),
+                len({(r.get("action_or_method"), r.get("status_code")) for r in records}),
+                max(r["timestamp"] for r in records), source)
+
+    source = max(groups, key=rank)
+    sample = _select(groups[source])
+    ids = [r["log_id"] for r in sample]
+    fingerprint = json.dumps(["patrol", asset, source, ids]).encode()
+    case = "INV-STREAM-" + hashlib.sha256(fingerprint).hexdigest()[:18]
+    seed = watch.investigation_input({
+        "case_id": case, "attacker_ip": source, "victim_asset": asset, "evidence_log_ids": ids,
+    }, sample)
+    seed.update(patrol=True, alert_summary=(
+        "定时抽查。请查询样本日志，按时间关联访问、认证和网络活动，核对资产用途与授权。"
+        "先判断是否存在异常，再决定是否需要补查。普通访问可判正常，证据不足时说明缺口。"
+        "公网地址按网段脱敏，不能仅凭同网段认定同一访客。只引用本次查询返回的日志编号。"
+    ))
+    # 若整次抽查来自同一份抓包，围绕采集时段查证，避免引入前后半小时内其他访客的请求。
+    # 相邻一秒用于兼容秒级时间戳与查询结束边界。混合来源沿用完整调查时间窗。
+    capture = sample[0].get("capture_id")
+    if capture and all(row.get("capture_id") == capture for row in sample):
+        stamps = [datetime.fromisoformat(row["timestamp"]) for row in sample]
+        seed["time_start"] = (min(stamps) - timedelta(seconds=1)).isoformat()
+        seed["time_end"] = (max(stamps) + timedelta(seconds=1)).isoformat()
+        seed["alert_summary"] = (
+            "定时抽查同一份网络抓包。使用本案 case_id、src_ip 和给定时间窗查询网络日志，"
+            "以返回的日志编号作为 capture_log_id 补查 zeek_conn，按会话关联，避免重复计数。"
+            "核对资产用途和授权，判断是否异常，证据不足时说明缺口。仅引用本来源、本时段的查询结果。"
+        )
+    if any(row["log_source"] == "zeek_dns" for row in sample):
+        seed["alert_summary"] += "查询 zeek_dns，结合查询类型、返回码、应答数量和频次判断。"
+    if any(row["log_source"] == "auth_log" for row in sample):
+        seed["alert_summary"] += "查询认证日志后，使用本案 case_id 和 login_log_id 补查登录历史。"
+    if any(stream_evidence.audit_fact(row) for row in sample):
+        seed["alert_summary"] += stream_evidence.AUDIT_PROMPT
+    stream_evidence.bind_scope(seed, rows)
+    bound_web_sample(seed, groups[source])
+    stream_recheck.focus_audit(seed, rows)
+    # 定时抽查核验只接受同一来源，混合日志也应在查询阶段匹配这一条件。效果复核使用独立入口。
+    seed["subject_only"] = True
+    seed["alert_summary"] += (
+        "首查使用 case_id、src_ip 和指定起止时间，至少引用一条已核对的样本编号。"
+        "抽查回执的 attacker_ip 表示本次核查的来源。判为正常或证据不足时也原样填写输入的 src_ip。"
+    )
+    # 单条首页访问仅调整查询顺序。完整时间窗里可能还有其他记录，不能预判正常或省略核查。
+    first = sample[0]
+    if (len(groups[source]) == 1 and not seed.get("related_asset_count")
+            and first.get("log_source") == "nginx_access" and first.get("action_or_method") == "GET"
+            and first.get("status_code") == 200 and first.get("uri_or_target") == "/"
+            and not any(first.get(k) for k in ("payload_summary", "user", "session_id", "user_agent", "capture_id"))):
+        seed["alert_summary"] += (
+            "首查 query_logs 只传 case_id、src_ip 和指定时段，覆盖全部日志源。"
+            "若返回结果完整、包含样本且所有记录均为首页 GET 200，无异常特征，不必再按单一日志源重复查询。"
+            "核对资产用途后引用对应编号给出判断。出现其他活动、证据缺失或结果截断时继续调查。"
+        )
+    seed["alert_summary"] += stream_response.source_policy_note(seed, sample)
+    queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,
+                   job={"phase": "ready", "input": seed, "attempts": 0})

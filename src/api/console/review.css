@@ -1,0 +1,63 @@
+:root{font:15px/1.65 "Microsoft YaHei",system-ui,sans-serif;color:#152c43;background:#f2f5f8;--teal:#006c63;--line:#dce4eb;--muted:#53677a}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+header,.heading,.actions,.filters,nav{display:flex;align-items:center;gap:16px}
+header{background:#112e42;color:white;padding:0 max(5vw,calc((100% - 1170px)/2));min-height:64px}
+header strong{font:700 23px system-ui;color:#79e6d2;letter-spacing:-.6px}
+header span{font-size:14px}
+#identity,#updated,.filters input{margin-left:auto}
+main{width:min(90%,1170px);margin:34px auto 64px}
+button,input,textarea{font:inherit;color:inherit;background:white;border-radius:7px;border:1px solid #cbd7df;padding:8px 13px}
+button{cursor:pointer;white-space:nowrap;font-weight:600}
+button:hover{border-color:var(--teal);color:var(--teal)}
+button:disabled{opacity:.55;cursor:wait}
+button.primary{color:white;background:var(--teal);border-color:var(--teal)}
+button.primary:hover{background:#09564e}
+#logout{background:transparent;color:white;border-color:#688194;padding:4px 12px}
+:focus-visible{outline:3px solid #59b5bb;outline-offset:2px}
+h1{font-size:27px}h2{font-size:19px}
+p,#updated{font-size:14px;color:var(--muted)}
+.panel,dialog{background:white;border:1px solid var(--line);border-radius:14px;padding:24px 28px;box-shadow:0 5px 15px #1c364508}
+#login{max-width:425px;padding:36px;margin:12vh auto 0;border-top:4px solid var(--teal)}
+small{letter-spacing:2px;color:var(--teal);font-weight:700}
+#login h1{margin:8px 0 24px}
+#login button{width:100%;margin:20px 0 12px}
+#login p{font-size:13px}
+label{display:block;font-size:14px;font-weight:600;margin-top:14px}
+label input,textarea{display:block;width:100%;margin-top:6px;font-weight:400}
+.log-line{display:flex;align-items:flex-start;gap:8px;line-height:1.6;font-weight:400;overflow-wrap:anywhere}
+.log-line .keep-log{width:17px;height:17px;flex:none;margin:3px 0;accent-color:#17635c}
+#editEvidence{margin-top:10px;color:var(--teal);font-size:14px}
+#message:not(:empty),#error:not(:empty){margin:14px auto;color:#923415;background:#fff1dd;padding:10px 16px;border-radius:8px}
+nav{margin:22px 0;flex-wrap:wrap;gap:10px}
+nav button{background:transparent;border-color:transparent;color:var(--muted)}
+nav button[aria-pressed=true]{color:#fff;background:#173f59}
+.filters input{width:min(60%,300px)}
+#intro{margin:8px 0 18px}
+details{border-top:1px solid var(--line);padding:3px 0}
+summary{display:grid;grid-template-columns:1fr 1.55fr 1fr 1fr auto;gap:14px;align-items:center;padding:15px 0;cursor:pointer}
+summary:hover,details[open] summary{color:var(--teal)}
+summary:after{content:"＋";font-size:19px}details[open] summary:after{content:"−"}
+summary b{font-size:13px;color:var(--teal);background:#e2f5f0;padding:4px 11px;border-radius:6px;justify-self:start}
+summary b.attention{color:#954817;background:#fff1d8}
+code{font:14px/1.5 Consolas,monospace;overflow-wrap:anywhere}
+dl{display:grid;grid-template-columns:112px 1fr;gap:8px;background:#f6f9fb;border-radius:8px;padding:16px 18px;margin:0 0 16px}
+dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+.actions{justify-content:flex-end;margin:14px 0}
+dialog{width:min(94%,570px);max-height:92vh;color:inherit}
+dialog h2{margin-bottom:16px}dialog::backdrop{background:#0a21387a}
+fieldset{margin:0;padding:0;border:none}
+@media(max-width:720px){
+  header{gap:10px}header span:first-of-type{display:none}
+  main{margin:20px auto}h1{font-size:21px}h2{font-size:17px}
+  .panel,#login,dialog{padding:17px}.heading{flex-wrap:wrap;gap:8px}
+  #updated{font-size:12px}nav{gap:4px}nav button{font-size:13px;padding:6px 9px}
+  summary{grid-template-columns:1fr 1fr;gap:6px 10px;font-size:14px}
+  summary:after{display:none}summary code{font-size:12px}
+  dl{grid-template-columns:82px 1fr;padding:12px;font-size:13px}
+}
+[hidden]{display:none!important}
+select{display:block;width:100%;font:inherit;color:inherit;padding:8px;background:white;border:1px solid #cbd7df;border-radius:7px;margin-top:6px}
+.grades{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+#details p{margin:10px 0;overflow-wrap:anywhere}
+#assessment p{margin-top:12px}fieldset{min-inline-size:0}

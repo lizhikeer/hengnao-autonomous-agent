@@ -1,0 +1,221 @@
+# 与本项目 ClickHouse 同网。单实例写入，Kafka 与采集组件不发布宿主机端口。
+services:
+  kafka:
+    image: apache/kafka:3.7.0
+    mem_limit: 768m
+    restart: unless-stopped
+    networks: [pipeline]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_HEAP_OPTS: "-Xms192m -Xmx384m"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: LogAppendTime
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - stream_kafka:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+  topics:
+    image: apache/kafka:3.7.0
+    networks: [pipeline]
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for name in raw_logs parsed_logs; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --partitions 1 --replication-factor 1 --topic "$$name"
+        done
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:8.13.4
+    mem_limit: 192m
+    restart: unless-stopped
+    networks: [pipeline]
+    depends_on:
+      topics: {condition: service_completed_successfully}
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    environment:
+      STREAM_ASSET_ID: ${STREAM_ASSET_ID:-web-prod-01}
+      STREAM_ASSET_IP: ${STREAM_ASSET_IP:-10.0.0.15}
+      STREAM_ERROR_OFFSET: ${STREAM_ERROR_OFFSET:-+00:00}
+    volumes:
+      - ./stream/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - stream_cursor:/usr/share/filebeat/data
+      - type: bind
+        source: ${STREAM_LOG_DIR:?请指定采集目录}
+        target: /logs
+        read_only: true
+        bind:
+          create_host_path: false
+  parser:
+    build:
+      context: ..
+      dockerfile: docker/stream/Dockerfile
+      target: parser
+      args:
+        FLINK_PYPI: ${FLINK_PYPI:-https://pypi.org/simple}
+    mem_limit: 1664m
+    cpus: 2
+    # PyFlink 的安装目录由 root 持有。独立日志目录允许 flink 用户写入并限制占用。
+    environment:
+      FLINK_LOG_DIR: /var/log/pyflink
+      SECLOG_WEB_PORT_SINCE: ${SECLOG_WEB_PORT_SINCE:-}
+    volumes:
+      - ../src/web_signals.py:/app/src/web_signals.py:ro
+    tmpfs:
+      - /var/log/pyflink:rw,nosuid,nodev,noexec,size=32m,uid=10001,gid=10001,mode=0750
+    restart: unless-stopped
+    networks: [pipeline]
+    depends_on:
+      topics: {condition: service_completed_successfully}
+  writer:
+    build: {context: .., dockerfile: docker/stream/Dockerfile, target: writer}
+    mem_limit: 192m
+    restart: unless-stopped
+    networks: [pipeline, backend]
+    environment: &storage
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_HTTP_PORT: 8123
+      CLICKHOUSE_DATABASE: log_ai
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-seclog}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请配置 ClickHouse 凭据}
+      SECLOG_STREAM_WAKE_FILE: /run/seclog-wake/verified
+    volumes:
+      - ../scripts/ops/stream_ingest.py:/app/scripts/ops/stream_ingest.py:ro
+      - ../scripts/ops/stream_wakeup.py:/app/scripts/ops/stream_wakeup.py:ro
+      - ../src/web_signals.py:/app/src/web_signals.py:ro
+      - stream_wakeup:/run/seclog-wake
+    depends_on:
+      topics: {condition: service_completed_successfully}
+  stream-notify:
+    profiles: [stream-smtp]
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    environment:
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      ALERT_RECEIVER_EMAIL: ${ALERT_RECEIVER_EMAIL:-}
+      SECLOG_CONSOLE_URL: ${SECLOG_CONSOLE_URL:-https://seclog.91666.icu:18443/console}
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
+      - stream_cases:/app/work
+    command: ["python", "-u", "-m", "scripts.ops.patrol_notify", "--root", "/app/work/stream"]
+  investigate:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    profiles: [hengnao]
+    networks: [backend]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file:
+      - ${PATROL_HENGNAO_ENV:-../.env.hengnao}
+    mem_limit: 1500m
+    cpus: 2
+    environment:
+      <<: *storage
+      SECLOG_RESPONSE_SUBMIT_TOKEN: ${SECLOG_RESPONSE_SUBMIT_TOKEN:-}
+      SECLOG_STREAM_RESPONSE_ASSET: ${SECLOG_STREAM_RESPONSE_ASSET:-}
+      SECLOG_STREAM_PATROL_ASSET: ${SECLOG_STREAM_PATROL_ASSET:-}
+      SECLOG_STREAM_CONTROL_IP: ${SECLOG_STREAM_CONTROL_IP:-}
+      SECLOG_EARLY_RATE_LIMIT: ${SECLOG_EARLY_RATE_LIMIT:-0}
+      SECLOG_EARLY_LOGIN_LIMIT: ${SECLOG_EARLY_LOGIN_LIMIT:-0}
+      SECLOG_TIMEOUT_REVIEW: ${SECLOG_TIMEOUT_REVIEW:-0}
+      SECLOG_LATE_REVIEW: ${SECLOG_LATE_REVIEW:-0}
+      SECLOG_SCOPE_DATABASE: ${SECLOG_SCOPE_DATABASE:-}
+      SECLOG_PROMPT_STORE: /instructions/prompt_versions.sqlite3
+      SECLOG_SHARED_SOURCES: ${SECLOG_SHARED_SOURCES:-172.17.0.1}
+      SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
+      BGE_MODEL_PATH: /model
+      HF_HUB_OFFLINE: "1"
+      OMP_NUM_THREADS: "2"
+    volumes:
+      - ../scripts:/app/scripts:ro
+      - ../design/hengnao_workflows/platform_nodes/v3_code_login_review.py:/app/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+      - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
+      - ../src/operations/web_evidence.py:/app/src/operations/web_evidence.py:ro
+      - ../src/operations/response_executor.py:/app/src/operations/response_executor.py:ro
+      - ../src/operations/rate_evidence.py:/app/src/operations/rate_evidence.py:ro
+      - ../src/operations/dns_policy.py:/app/src/operations/dns_policy.py:ro
+      - ../src/operations/approval_ledger.py:/app/src/operations/approval_ledger.py:ro
+      - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
+      - ../src/operations/mail_queue.py:/app/src/operations/mail_queue.py:ro
+      - ../src/knowledge/text.py:/app/src/knowledge/text.py:ro
+      - ../src/knowledge/search.py:/app/src/knowledge/search.py:ro
+      - ../src/knowledge/qdrant_client.py:/app/src/knowledge/qdrant_client.py:ro
+      - ../src/memory/knowledge_store.py:/app/src/memory/knowledge_store.py:ro
+      - ../src/api/config.py:/app/src/api/config.py:ro
+      - ../src/api/schemas.py:/app/src/api/schemas.py:ro
+      - ../src/ai_engine/investigation.py:/app/src/ai_engine/investigation.py:ro
+      - ../src/ai_engine/behavior_rules.py:/app/src/ai_engine/behavior_rules.py:ro
+      - ../src/investigation_scope.py:/app/src/investigation_scope.py:ro
+      - investigation_scopes:/scopes
+      - ../src/web_signals.py:/app/src/web_signals.py:ro
+      - ../src/detection/full_chain_rules.py:/app/src/detection/full_chain_rules.py:ro
+      - ../src/detection/from_full_chain.py:/app/src/detection/from_full_chain.py:ro
+      - type: bind
+        source: ${BGE_HOST_PATH:-../work/models/bge-small-zh-v1.5}
+        target: /model
+        read_only: true
+        bind:
+          create_host_path: false
+      - case_feedback:/feedback
+      - stream_cases:/app/work
+      - prompt_state:/instructions:ro
+      - stream_wakeup:/run/seclog-wake:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m
+    healthcheck:
+      disable: true
+    command: ["python", "-u", "-m", "scripts.ops.stream_watch"]
+networks:
+  pipeline:
+    internal: true
+  backend:
+    external: true
+    name: ${SECLOG_DOCKER_NETWORK:-docker_default}
+volumes:
+  investigation_scopes:
+    name: seclog_investigation_scopes
+  prompt_state:
+    name: seclog_prompt_state
+    external: true
+  case_feedback:
+    external: true
+    name: seclog-patrol_case_feedback
+  stream_cases:
+  stream_kafka:
+  stream_cursor:
+  # 两个进程均以 10001 运行。隔离的内存卷只保留空文件，不共享调查台账或凭据。
+  stream_wakeup:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=10001,gid=10001,mode=0750,nosuid,nodev,noexec,size=64k

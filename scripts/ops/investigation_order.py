@@ -1,0 +1,207 @@
+"""按已经观察到的事件安排调查，保留每件任务独立的证据、资产和授权。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections import defaultdict
+from datetime import timedelta
+
+from scripts.ops import realtime_watch_trigger as watch
+from scripts.ops import stream_evidence as evidence
+from src.ai_engine.behavior_rules import (
+    assess_authentication,
+    assess_outbound,
+    dns_channels,
+    parse_ts,
+)
+from src.operations import web_evidence
+from src.operations.rate_evidence import protected_source
+from src.web_signals import (
+    confirmed_types,
+    object_evidence,
+    probe_subject,
+    upload_pairs,
+)
+
+# 优先级只抵扣排队时间，最多提前一分钟。后到的高优先级任务无法一直挤占老任务。
+CREDIT = {
+    "followup_login": 60, "login_after_failures": 60, "same_file_accessed": 60,
+    "denied_completed": 60, "denied_attempts": 45,
+    "periodic_dns": 45, "outbound_pattern": 45, "response_only": 30,
+    "object_followup": 35, "object_operation": 20, "failed_logins": 20, "distinct_probes": 10, "activity": 0,
+}
+
+
+def queue_order(job):
+    state = json.loads(job["result"] or "{}")
+    started = state.get("queued_since", job["started"])
+    return started - CREDIT.get(state.get("lead"), 0), started
+
+
+def _single_login_result(rows):
+    """同一成功回执的配套请求可能晚到。新成功、其他账号或成功后的新尝试须单独调查。"""
+    successes = [r for r in rows if r.get("log_source") == "auth_log" and r.get("action_or_method") == "login_success"]
+    if len(successes) != 1 or any(r.get("payload_summary") for r in rows):
+        return False
+    result = successes[0]
+    end = parse_ts(result.get("timestamp"))
+    if not end or not all(result.get(k) for k in ("user", "dest_ip", "dest_port", "uri_or_target")):
+        return False
+    failures = [r for r in rows if r.get("log_source") == "auth_log" and r.get("action_or_method") == "login_failure"]
+    if len(failures) < 5 or any(
+        any(row.get(k) != result[k] for k in ("user", "dest_ip", "dest_port", "uri_or_target"))
+        or not (stamp := parse_ts(row.get("timestamp"))) or not timedelta() <= end - stamp <= timedelta(minutes=5)
+        for row in failures
+    ):
+        return False
+    # 只有能对应这些失败记录的请求才可追加。仍由完整调查核对成功登录的授权。
+    related = [r for r in rows if r is not result]
+    posts = web_evidence.login_posts(related)
+    return len(failures) + len(posts) == len(related) and all(
+        row.get("status_code") in {200, 401} for row in posts.values()
+    )
+
+
+def _web_series(seed, rows):
+    """只接续同一访客在一分钟内对同一接口发出的同类请求。摘要留在队列内。"""
+    start, end = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    if not start or not end:
+        return None
+    groups = set()
+    times = []
+    for row in rows:
+        origin = probe_subject(row)
+        method, code = row.get("action_or_method"), row.get("status_code")
+        path = (row.get("uri_or_target") or "").partition("?")[0]
+        stamp = parse_ts(row.get("timestamp"))
+        if (not origin or row.get("log_source") != "nginx_access" or not row.get("dest_ip")
+                or not row.get("dest_port") or not path.startswith("/") or not stamp or not start <= stamp < end
+                or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"} or code != 200
+                or row.get("capture_id") or evidence.audit_fact(row)):
+            return None
+        kinds = confirmed_types(row)
+        if len(kinds) != 1 or not kinds <= {"SQL_Injection", "XSS", "Path_Traversal_Privilege"}:
+            return None
+        groups.add((origin, method, path, row.get("user_agent") or "", next(iter(kinds))))
+        times.append(stamp)
+    if len(groups) != 1 or max(times) - min(times) > timedelta(minutes=1):
+        return None
+    data = json.dumps([seed["asset_id"], next(iter(groups))], separators=(",", ":"))
+    return "web:" + hashlib.sha256(data.encode()).hexdigest()
+
+
+def pending_series(seed, rows, lead):
+    """只标记能够由整组触发日志独立重建的单一事件。标记仅用于排队，不交给模型。"""
+    ids = set(seed["evidence_log_ids"])
+    if (not 1 <= len(ids) <= 100 or len(rows) != len(ids) or {r["log_id"] for r in rows} != ids
+            or seed.get("patrol") or seed.get("profile_deviations") or seed.get("network_support")
+            or seed.get("related_asset_count") or seed.get("upload_followup")
+            or any(r["asset_id"] != seed["asset_id"] or r.get("src_ip") != seed["src_ip"] for r in rows)):
+        return None
+    if lead == "response_only" and len(ids) <= 50 and not seed.get("profile_only"):
+        # 单次默认查询可容纳 50 条。更大的案件需要独立检查分页与引用覆盖。
+        return _web_series(seed, rows)
+    if lead == "login_after_failures" and not protected_source(seed["src_ip"]) and _single_login_result(rows):
+        # 新旧证据严格包含且各自只有一条成功回执，因而引用的一定是同一条成功记录。
+        return "login_result"
+    if lead == "failed_logins" and not protected_source(seed["src_ip"]):
+        # 限定一个账号、一个服务和五分钟内的失败。出现登录成功或多账号尝试时重新调查。
+        if any(r.get("log_source") == "nginx_access" for r in rows):
+            if any(r.get("payload_summary") for r in rows):
+                return None
+            pairs = web_evidence.failure_pairs(rows, ids)
+            if pairs and {r["log_id"] for pair in pairs for r in pair} == ids:
+                return "login_failures"
+            # 两个采集文件可能分批送达。只有后续配对齐全且覆盖所有原编号时才能接续。
+            if all((r.get("log_source"), r.get("action_or_method")) in {
+                ("auth_log", "login_failure"), ("nginx_access", "POST"),
+            } for r in rows):
+                return "waiting_login_pair"
+            return None
+        if not all(r.get("log_source") == "auth_log" and r.get("action_or_method") == "login_failure"
+                   and r.get("user") and r.get("dest_ip") for r in rows):
+            return None
+        targets = {(r["user"], r["dest_ip"], r.get("dest_port"), r.get("uri_or_target")) for r in rows}
+        stamps = [parse_ts(r["timestamp"]) for r in rows]
+        if len(targets) == 1 and all(stamps) and max(stamps) - min(stamps) <= timedelta(minutes=5):
+            return "login_failures"
+    if lead in {"activity", "object_operation", "object_followup"} and all(
+        r.get("log_source") == "nginx_access" and not any(evidence._supports_request(r, k) for k in evidence.WEB_TYPES)
+        for r in rows
+    ):
+        batches = evidence.detect_parameter_enumeration(rows)
+        if len(batches) == 1 and not batches[0].get("pivot_id") and set(object_evidence(batches[0])) == ids:
+            return "object_access"
+    return None
+
+
+def _reason(rows, ids):
+    if any(r["log_id"] in ids and evidence.audit_fact(r) == "denied_completed" for r in rows):
+        return "denied_completed"
+    if evidence.blocked_object_attempts(r for r in rows if r["log_id"] in ids):
+        return "denied_attempts"
+    if any(a["log_id"] in ids and b["log_id"] in ids for a, b in upload_pairs(rows)):
+        return "same_file_accessed"
+    auth = assess_authentication(rows)
+    if auth.brute_force and auth.success_logs and ids.intersection(auth.evidence_ids):
+        return "login_after_failures"
+    if any(ids.intersection(item["query_ids"]) for item in dns_channels(rows)):
+        return "periodic_dns"
+    if any(item.corroborated and any(row["log_id"] in ids for row in item.logs) for item in assess_outbound(rows)):
+        return "outbound_pattern"
+    scope = rows
+    rows = [r for r in scope if r["log_id"] in ids]
+    objects = evidence.object_batches(rows, scope)
+    if any(item.get("followups") for item in objects):
+        return "object_followup"
+    if any(
+        row.get("log_source") in {"nginx_access", "zeek_http"} and 200 <= (row.get("status_code") or 0) < 300
+        and any(evidence._supports_request(row, kind) for kind in evidence.WEB_TYPES)
+        for row in rows
+    ):
+        return "response_only"
+    if (auth.brute_force and ids.intersection(auth.evidence_ids)) or any(evidence.authentication_leads(rows)):
+        return "failed_logins"
+    if any(item.get("operation_ids") for item in objects):
+        return "object_operation"
+    if evidence._scan_refs(rows):
+        return "distinct_probes"
+    return "activity"
+
+
+def rank(jobs, registry):
+    """同一来源先探测端口、后尝试多个账号时，优先调查记录认证结果的资产。"""
+    probes = defaultdict(list)
+    pending = []
+    for seed, records in jobs:
+        ids = set(seed["evidence_log_ids"])
+        triggers = [r for r in records if r.get("log_id") in ids and r.get("asset_id") == seed["asset_id"]]
+        # 任务中的公网来源已经脱敏，历史样本仍可能保留原地址。只在原始证据唯一指向同一来源时补齐上下文。
+        sources = {r.get("src_ip") for r in triggers}
+        if len(sources) != 1 or not all(sources) or watch.mask_external_ip(next(iter(sources))) != seed["src_ip"]:
+            pending.append((seed, records, [], []))
+            continue
+        start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
+        related = [r for r in records if r.get("asset_id") == seed["asset_id"] and r.get("src_ip") in sources
+                   and start <= parse_ts(r["timestamp"]) <= end]
+        signals = evidence.link_signals(seed, triggers, registry)
+        for item in signals:
+            if item["kind"] == "probe":
+                probes[item["endpoint"]].append((seed["asset_id"], parse_ts(item["completed"])))
+        pending.append((seed, records, related, signals))
+
+    ranked = []
+    for seed, records, related, signals in pending:
+        reason = _reason(related, set(seed["evidence_log_ids"])) if related else "activity"
+        for item in signals:
+            if item["kind"] != "login_failure" or item.get("accounts_in_five_minutes", 0) < 3:
+                continue
+            start = parse_ts(item["time"])
+            if any(asset != seed["asset_id"] and timedelta() < start - end <= timedelta(minutes=30)
+                   for asset, end in probes[item["endpoint"]]):
+                reason = "followup_login"
+                break
+        ranked.append((seed, records, reason))
+    # 并列时优先处理先发生的事件，调查编号仅在时间相同时用于稳定排序。
+    return sorted(ranked, key=lambda r: (-CREDIT[r[2]], parse_ts(r[0]["time_start"]), r[0]["case_id"]))

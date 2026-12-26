@@ -1,0 +1,42 @@
+{
+  "capture": {
+    "pcap_sha256": "2f0d0a4040de6fd67897253f2799ed8c866ef07ad2857a3b7198706a573381bd",
+    "parser": "offline_sample",
+    "logs": {
+      "conn.log": {
+        "count": 3,
+        "sha256": "cf83727c7b3f61070550997d4f4dcd2595f13190f10235254f3cb11002e785fe"
+      },
+      "http.log": {
+        "count": 3,
+        "sha256": "f24bf674eed8614c9e9b3f69fc9e4df45c59d5b1998e3c9ab07fb822d98fad87"
+      }
+    }
+  },
+  "sample_readback": {
+    "counts": {
+      "nginx_access": 5,
+      "auth_log": 5,
+      "zeek_conn": 8,
+      "zeek_http": 5
+    },
+    "stored": 23,
+    "replayed": 23,
+    "investigations": 3,
+    "capture_references": 6
+  },
+  "recorded_readback": {
+    "counts": {
+      "nginx_access": 26,
+      "auth_log": 197,
+      "zeek_conn": 28,
+      "zeek_http": 28
+    },
+    "stored": 279,
+    "replayed": 279,
+    "investigations": 1,
+    "capture_references": 6,
+    "input_records": 482,
+    "auxiliary_records": 203
+  }
+}

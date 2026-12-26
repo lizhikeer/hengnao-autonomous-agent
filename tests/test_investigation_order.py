@@ -1,0 +1,182 @@
+"""验证首查排序、脱敏地址关联、排队时限，以及独立实验的输入与引用隔离。"""
+
+import json
+from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from scripts.ops import investigation_order as priority
+from scripts.ops import route_review, stream_watch
+from scripts.ops.stream_response import restriction
+
+
+def log(i, **values):
+    return {
+        "log_id": f"LOG-20261222-{i:04d}", "timestamp": (datetime(2026, 12, 22, tzinfo=UTC)
+                                                        + timedelta(seconds=i)).isoformat(),
+        "asset_id": "web-prod-01", "src_ip": "10.0.0.15", "dest_ip": "10.0.0.30",
+        "log_source": "zeek_conn", "action_or_method": "tcp", "status_code": None,
+        "payload_summary": "conn_state=S0", "dest_port": 1000 + i, **values,
+    }
+
+
+def candidate(rows, name):
+    seed = stream_watch.watch.investigation_input({
+        "case_id": name, "attacker_ip": rows[0]["src_ip"], "victim_asset": rows[0]["asset_id"],
+        "evidence_log_ids": [r["log_id"] for r in rows],
+    }, rows)
+    return seed, rows
+
+
+def test_followup_on_same_endpoint_beats_traffic_volume(monkeypatch):
+    rows = [log(i) for i in range(4)] + [
+        log(i, asset_id="db-core-01", dest_ip="db-core-01", dest_port=1002,
+            log_source="auth_log", user=f"member{i}", action_or_method="login_failure") for i in range(5, 8)
+    ]
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *_a, **_kw: [])
+    first, new, why, total = route_review.select(rows[::-1])
+    assert (why, total) == ("followup_login", 2)
+    assert first["asset_id"] == "web-prod-01" and new["asset_id"] == "db-core-01"
+    assert {**first, "asset_id": "db-core-01"} == new
+    assert not any(word in str(new) for word in ("member", "LOG-", "login_failure", "REPLAY", "followup_login"))
+    assert route_review.select([{**r, "dest_port": 2000} if "user" in r else r for r in rows])[2] != "followup_login"
+    assert route_review.select([*rows[:4], *[{**r, "src_ip": "10.0.0.44"} for r in rows[4:]]])[2] != "followup_login"
+
+
+def test_shared_subnet_cannot_supply_file_access():
+    sent = log(1, src_ip="8.8.8.8", log_source="nginx_access", action_or_method="POST",
+               status_code=201, payload_summary="filename=example.jsp", uri_or_target="/submit")
+    visit = log(2, src_ip="8.8.8.8", log_source="nginx_access", action_or_method="GET",
+                status_code=200, uri_or_target="/uploads/example.jsp")
+    seed, records = candidate([sent, visit], "file")
+    assert seed["src_ip"] == "8.8.8.0"
+    assert priority.rank([(seed, records)], {})[0][2] == "same_file_accessed"
+    assert priority.rank([(seed, [sent, {**visit, "src_ip": "8.8.8.9"}])], {})[0][2] == "activity"
+    assert priority.rank([(seed, [sent])], {})[0][2] != "same_file_accessed"
+
+
+def test_time_credit_is_bounded():
+    old = {"started": 20.0, "result": "{}"}
+    new = {"started": 50.0, "result": '{"lead":"followup_login"}'}
+    assert priority.queue_order(new) < priority.queue_order(old)
+    assert priority.queue_order({**new, "started": 80.0}) > priority.queue_order(old)
+    assert priority.queue_order({**old, "result": '{"lead":"unknown"}'}) == priority.queue_order(old)
+
+
+def test_dispatch_picks_urgent_work_without_dropping_earlier_jobs(tmp_path, monkeypatch):
+    queue = stream_watch.queue
+    queue.initialize(tmp_path)
+    rows = [log(i) for i in range(3)]
+    calls = []
+
+    def invoke(seed, config):
+        assert "lead" not in seed
+        calls.append(seed["case_id"])
+        return {"status": "failed", "error": "TimeoutError"}
+
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", invoke)
+    monkeypatch.setattr(stream_watch, "_read_only_review", lambda *_: {"verified": False})
+    for i, reason in enumerate(("activity", "response_only", "same_file_accessed")):
+        key = f"INV-STREAM-{i:018x}"
+        seed, batch = candidate([rows[i]], key)
+        queue.register(tmp_path, {"case_id": key, "source": seed["src_ip"], "diagnosis": "unknown"},
+                       batch, job={"phase": "ready", "attempts": 0, "input": seed, "lead": reason})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        scheduler = stream_watch.Scheduler(pool)
+        scheduler.dispatch(tmp_path, rows, {}, None)
+        assert [int(k[-1]) for k in scheduler.running] == [2, 1]
+        wait(list(scheduler.running.values()) + list(scheduler.queued_reviews.values()))
+        scheduler.collect(tmp_path)
+        scheduler.dispatch(tmp_path, rows, {}, None)
+        wait(list(scheduler.running.values()))
+        scheduler.collect(tmp_path)
+    assert not queue.active(tmp_path)
+    assert sorted(int(k[-1]) for k in calls) == [0, 1, 2]
+    assert json.loads((tmp_path / (calls[-1] + ".json")).read_text(encoding="utf-8"))["lead"] == "activity"
+
+
+def test_database_alert_cannot_submit_unsupported_action(tmp_path, monkeypatch):
+    rows = [log(i, log_source="auth_log", action_or_method="login_failure",
+                user="reader", asset_id="db-core-01", src_ip="192.0.2.45") for i in range(6)]
+    seed, _ = candidate(rows, "INV-STREAM-" + "f" * 18)
+    result = {
+        "case_id": seed["case_id"], "is_malicious": True, "risk_level": "HIGH", "attack_type": "Brute_Force",
+        "attacker_ip": seed["src_ip"], "victim_asset": "db-core-01", "recommended_action": "block_ip_short_term",
+        "requires_human_approval": True, "evidence_log_ids": seed["evidence_log_ids"],
+        "unknown_items": "是否取得访问权限仍待核查。", "attack_chain_summary": "同源出现连续认证失败。",
+    }
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": result})
+    monkeypatch.setattr(stream_watch.stream_response, "call_api", lambda *_: {"verified": True})
+    monkeypatch.setattr(stream_watch.stream_response, "submit", lambda *_: pytest.fail("禁止越权提交"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: "pending-only")
+    stream_watch.queue.initialize(tmp_path)
+    record = stream_watch._run(seed, rows, {}, tmp_path, None)
+    assert record["diagnosis"] == "Brute_Force" and record["result"] == result
+    assert record["policy_restriction"] == "target_type_not_allowed"
+    assert record["disposition"] == {"status": "blocked_by_policy", "action": "none"}
+    assert record["status"] == "needs_review"
+
+
+def test_highest_priority_does_not_remove_other_alerts():
+    first = candidate([log(i) for i in range(5)], "first")
+    second = candidate([log(10, log_source="nginx_access", status_code=200)], "second")
+    ranked = priority.rank([second, first], {})
+    assert [seed["case_id"] for seed, _, _ in ranked] == ["first", "second"]
+    assert ranked[0][2] == "distinct_probes"
+    assert first[0]["evidence_log_ids"] == [r["log_id"] for r in first[1]]
+
+
+def test_duplicate_evidence_is_rejected():
+    with pytest.raises(ValueError, match="重号"):
+        route_review.select([log(1), log(1)])
+
+
+def test_no_signal_keeps_same_request_without_inventing_attack(monkeypatch):
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *_a, **_kw: [])
+    original, selected, reason, jobs = route_review.select([log(0, attack_stage_hint="secret")])
+    assert original == selected and reason == "activity" and jobs == 0
+    assert "secret" not in str(selected)
+
+
+def test_assessment_rejects_case_reuse_and_changed_subject(tmp_path):
+    request = {"case_id": "INV-" + "a" * 16, "src_ip": "192.0.2.2", "run_mode": "evaluation"}
+    arm = tmp_path / "first"
+    arm.mkdir()
+    (arm / "example.json").write_text(json.dumps({
+        "seed": request, "receipt": {"status": "failed", "error": "TimeoutError"}, "seconds": 240,
+    }), encoding="utf-8")
+    seen = set()
+    result = route_review._review(tmp_path, "first", "example", request, [], {}, seen)
+    assert not result["valid"] and result["error"] == "TimeoutError"
+    with pytest.raises(ValueError, match="复用"):
+        route_review._review(tmp_path, "first", "example", request, [], {}, seen)
+    with pytest.raises(ValueError, match="改写"):
+        route_review._review(tmp_path, "first", "example", {**request, "src_ip": "192.0.2.5"}, [], {}, set())
+
+
+def test_score_reads_answers_only_after_all_choices(monkeypatch):
+    order = []
+    cases = [{"case_id": str(i), "split": "dev"} for i in (1, 2)]
+
+    def frozen(entry, kind):
+        order.append(kind)
+        if kind == "log":
+            return [log(int(entry["case_id"]))]
+        return {"case_id": entry["case_id"], "victim_asset": "web-prod-01",
+                "is_malicious": False, "evidence_log_ids": []}
+
+    monkeypatch.setattr(route_review.gate, "read_frozen", frozen)
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *a, **kw: [])
+    assert route_review.audit(cases)["summary"]["dev"]["total"] == 2
+    assert order == ["log", "log", "truth", "truth"]
+
+
+def test_business_asset_policy_cannot_be_replaced_by_a_model_recommendation():
+    result = {"victim_asset": "db-core-01", "attacker_ip": "192.0.2.45", "recommended_action": "block_ip_short_term",
+              "requires_human_approval": True, "evidence_log_ids": ["LOG-20261222-1000"]}
+    assert restriction(result) == "target_type_not_allowed"
+    assert restriction({**result, "victim_asset": "web-prod-01"}) is None
+    assert restriction({**result, "victim_asset": "web-prod-01", "requires_human_approval": False}) == "missing_approval"
+    assert restriction({**result, "victim_asset": "web-prod-01", "attacker_ip": "10.0.0.15"}) == "protected_asset"
+    assert restriction({**result, "recommended_action": "none"}) is None

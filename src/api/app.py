@@ -34,9 +34,18 @@ POST /tools/request_response   处置申请（登录待审批）    未接入权
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
+import json
+import logging
 import os
+import re
+import sqlite3
 import sys
 import threading
+import time
+from collections import Counter
+from contextvars import ContextVar
+from functools import wraps
 from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
@@ -44,8 +53,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from . import asset_context, datasource, knowledge_adapter, response_http
+from operations import approval_ledger, mail_queue, rate_evidence
+
+from . import asset_context, datasource, knowledge_adapter, response_http, review_console, tool_history
 from .config import (
+    ALLOWED_LOG_SOURCES,
     HIGH_RISK_ACTIONS,
     TIME_WINDOW_MIN_MINUTES,
     parse_time_window,
@@ -167,6 +179,100 @@ def _audit(event: str, payload: dict[str, Any]) -> None:
         )
 
 
+# 同一进程同时处理恒脑的 MCP 调用、平台校验和本地复核。请求结束即恢复上下文，避免线程复用串案。
+tool_channel = ContextVar("tool_channel", default="api")
+replay_tool_format = ContextVar("replay_tool_format", default=None)
+_tool_counts = ContextVar("tool_counts", default=None)
+
+
+def _progress_enabled(case):
+    mode = os.getenv("SECLOG_QUERY_PROGRESS")
+    return bool(case and case.startswith("INV-") and (
+        mode == "all" or (mode == "evaluation" and not case.startswith("INV-STREAM-"))
+    ))
+
+
+def _source_summary(items):
+    # 原始记录来自外部，只允许固定来源名和数量进入提示。
+    counts = Counter(row.log_source for row in items if row.log_source in ALLOWED_LOG_SOURCES and row.log_source != "all")
+    return "、".join(f"{name} {counts[name]} 条" for name in sorted(counts))
+
+
+def _dns_advice_enabled(case):
+    # 对照组只省略说明。工具参数不能选择分组，地址保护和处置权限始终由后端核验。
+    view = replay_tool_format.get()
+    mode = os.getenv("SECLOG_DNS_POLICY_NOTES")
+    if view is not None:
+        return view in {"compact", "full", "table"} and mode in {"1", "evaluation"}
+    return bool(case and case.startswith("INV-STREAM-") and mode == "1")
+
+
+def _add_dns_advice(notes, rows=()):
+    counts = _tool_counts.get()
+    if rows:
+        from src.ai_engine.behavior_rules import dns_channels
+
+        # 只概括完整返回的本批同源证据，按实际配对数区分会话匹配与时间重叠。
+        groups = dns_channels([vars(row) for row in rows])
+        if len(groups) == 1:
+            group = groups[0]
+            matches = len(group["session_pairs"])
+            relation = f"{matches} 条连接与查询会话匹配" if matches else "仅有同期连接，未匹配到相同会话"
+            notes.append(
+                f"本批同源 TXT 查询有 {group['distinct']} 个不同长标签，间隔中位数 {group['interval']:.0f} 秒，"
+                f"同期成功连接 {group['connections']} 条，{relation}。"
+                "先核实授权与业务基线，再按编号判断可疑周期外连。将控制指令、外传内容和影响的证据单独列出。"
+            )
+            if counts is not None:
+                counts["dns_periodic"] = True
+    notes.append(
+        "以下约束仅用于选择动作。zeek_dns 和发往 53 端口的 zeek_conn 中，dest_ip 作为 DNS 对端受保护。"
+        "对该地址填 recommended_action=none。仅有 DNS 证据时，源地址也不允许限速或封禁。"
+        "对其他入站攻击按各自证据选择处置对象。"
+    )
+    if counts is not None:
+        counts["dns_advice"] = True
+
+
+def _timed_tool(function):
+    """REST 和 MCP 直调共用的工具耗时。用案件摘要对照请求，不输出日志原文、查询参数或校验消息。"""
+    @wraps(function)
+    def measured(req):
+        if os.getenv("SECLOG_TOOL_TIMINGS") != "1":
+            return function(req)
+        wall_started = time.time()
+        start = time.monotonic()
+        counts = {}
+        token = _tool_counts.set(counts)
+        result = None
+        try:
+            result = function(req)
+            return result
+        finally:
+            _tool_counts.reset(token)
+            case = getattr(req, "case_id", None)
+            record = {
+                **counts,
+                "channel": tool_channel.get(),
+                "case": hashlib.sha256(case.encode()).hexdigest()[:16] if case else None,
+                "tool": function.__name__,
+                "ms": round((time.monotonic() - start) * 1000, 2),
+                "status": getattr(result, "status_code", 200 if result is not None else 500),
+            }
+            if isinstance(result, dict) and "verified" in result:
+                record["verified"] = result["verified"] is True
+            if function.__name__ == "get_context":
+                record["fields"] = [k for k in ("asset_id", "user", "login_log_id", "at_time") if getattr(req, k, None)]
+                record["live"] = bool(case and case.startswith("INV-STREAM-"))
+            items = getattr(result, "items", None)
+            if isinstance(items, list):
+                record["returned"] = len(items)
+            logging.getLogger("uvicorn.error").info("INVESTIGATION_TOOL %s", json.dumps(record))
+            tool_history.record(case, record, wall_started)
+
+    return measured
+
+
 def _error(
     http_status: int,
     code: str,
@@ -176,6 +282,13 @@ def _error(
     """统一错误响应体（ErrorBody 直接作为顶层，避免再套一层 detail）。"""
     body = ErrorBody(code=code, message=message, details=details)
     return JSONResponse(status_code=http_status, content=body.model_dump())
+
+
+def _invalid_query(reason: str, message: str, details=None) -> JSONResponse:
+    """计时日志只保留调用点指定的原因代码，避免记录账号、地址或错误消息。"""
+    if (counts := _tool_counts.get()) is not None:
+        counts["parameter_issue"] = reason
+    return _error(HTTP_422, "invalid_params", message, details or {})
 
 
 def _mock_meta(total: int) -> QueryMeta:
@@ -215,39 +328,28 @@ def _response_mode() -> str:
     return os.getenv("SECLOG_RESPONSE_MODE", "legacy").strip().lower()
 
 
-def _resolve_target_type(req: RequestResponseRequest) -> str:
-    """确定本次处置作用的资产类型，供 ABAC 的 target_types 约束使用。
-
-    优先级：显式 ``asset_id`` > 用 ``target_ip`` 反查台账 > 空。
-    查不到就返回空串——空类型不会命中任何 ``target_types`` 白名单，
-    于是高危动作会被网关拒绝而不是被放行，符合 fail-closed。
-    """
-    for key in (
-        (req.asset_id or "").strip(),
-        (req.target_ip or "").strip(),
-        (req.target_user or "").strip(),
-    ):
-        if not key:
-            continue
-        try:
-            asset = asset_context.get_asset_context(key)
-        except asset_context.AssetContextUnavailable:
-            return ""
-        if asset:
-            # 资产台账里类型字段叫 ``role``（web/database/host），``type`` 是旧写法，保留兜底
-            return str(asset.get("role") or asset.get("type") or "")
-    return ""
-
-
 def _safe_notify(event: str, payload: dict[str, Any]) -> dict[str, Any]:
     """通知是旁路：任何异常都吞掉并记进返回值，绝不影响处置结论。"""
     try:
+        if mail_queue.enabled():
+            # 审批、执行、解除与超时已在状态机的同一事务写入。策略拒绝没有执行记录。
+            if event == "blocked":
+                with approval_ledger.transaction(response_executor.enforcement_log_path()) as db:
+                    mail_queue.enqueue(db, event, payload)
+            return {"status": "queued", "event": event}
         return notify_bridge.notify_response_event(event, payload)
     except Exception as exc:  # pragma: no cover - 兜底，正常路径已在通知桥内部处理
         return {"status": "skipped", "reason": f"{type(exc).__name__}: {exc}"}
 
 
-def _request_response_enforced(req: RequestResponseRequest) -> RequestResponseResponse:
+def _expiry_changed():
+    """通知服务重新计算最近截止时间，调用方无需持有事件循环。"""
+    wake = getattr(app.state, "expiry_changed", None)
+    if wake:
+        wake()
+
+
+def _request_response_enforced(req: RequestResponseRequest, *, authenticated=False) -> RequestResponseResponse:
     """enforced 模式：证据校验 → ABAC/状态机 → 返回真实生命周期。"""
     if req.action == "none":
         result = response_executor.evaluate_action("none", case_id=req.case_id)
@@ -275,18 +377,32 @@ def _request_response_enforced(req: RequestResponseRequest) -> RequestResponseRe
             rejected_evidence_ids=rejected,
         )
 
-    target_type = _resolve_target_type(req)
+    binding = response_http.bound_target(req)
+    if not binding:
+        _audit("request_response:scope_rejected", {"case_id": req.case_id, "action": req.action})
+        return RequestResponseResponse(
+            status="blocked_by_policy", policy_reason="unverified_asset_or_target",
+            detail="请提供同一资产的本案证据，至少一条须包含完整目标地址或账号。脱敏网段不能作为单一目标。",
+        )
+    asset, target_ip, target_user = binding
+    target_type = asset.get("role") or asset.get("type") or ""
     result = response_executor.evaluate_action(
         req.action,
+        asset_id=asset["asset_id"],
         target_type=target_type,
-        target_ip=req.target_ip or "",
-        target_user=req.target_user or "",
+        target_ip=target_ip,
+        target_user=target_user,
         evidence_log_ids=req.evidence_log_ids,
         case_id=req.case_id,
+        authenticated=authenticated,
+        provisional=req.provisional,
+        request_ref=req.request_ref,
+        block_basis=response_http.block_basis(req, asset["asset_id"], target_ip),
     )
     state = result.get("status")
     payload = {
         "case_id": req.case_id,
+        "asset_id": asset["asset_id"],
         "action": result.get("action") or req.action,
         "target": result.get("target") or req.target_ip or req.target_user,
         "target_type": target_type,
@@ -298,6 +414,14 @@ def _request_response_enforced(req: RequestResponseRequest) -> RequestResponseRe
 
     if state == response_executor.BLOCKED:
         _audit("request_response:blocked", {**payload, "mode": "enforced"})
+        if result.get("policy_reason") in {
+            "BLOCKED_BY_POLICY:duplicate_pending_block", "BLOCKED_BY_POLICY:duplicate_active_block",
+        }:
+            # 原申请已经通知审批人。重复回执仅返回状态，不泄露其他调查的单号或发送重复通知。
+            return RequestResponseResponse(
+                status="blocked_by_policy", policy_reason=result["policy_reason"],
+                detail="同一目标与证据已有待批或生效封禁，本次未新增处置。",
+            )
         _safe_notify("blocked", payload)
         return RequestResponseResponse(
             status="blocked_by_policy",
@@ -306,6 +430,7 @@ def _request_response_enforced(req: RequestResponseRequest) -> RequestResponseRe
         )
 
     if state == response_executor.EXECUTED:
+        _expiry_changed()
         _audit("request_response:executed", {**payload, "mode": "enforced"})
         _safe_notify("executed", payload)
         expires_at = result.get("expires_at")
@@ -323,6 +448,7 @@ def _request_response_enforced(req: RequestResponseRequest) -> RequestResponseRe
         )
 
     # 其余一律是待审批：高危动作、风险未知、auto_execute=false
+    _expiry_changed()
     _audit("request_response:approval_required", {**payload, "mode": "enforced"})
     _safe_notify("approval_required", payload)
     return RequestResponseResponse(
@@ -340,19 +466,22 @@ def _request_response_enforced(req: RequestResponseRequest) -> RequestResponseRe
 
 # 数据源按模式缓存：数据集回放只在首次查询时读盘，后续复用内存索引。
 _SOURCE_CACHE: dict[str, Any] = {}
+_source_lock = threading.Lock()
 
 
 def _log_source() -> Any:
     """按 ``SECLOG_DATA_SOURCE`` 解析日志数据源（auto / clickhouse / dataset_replay / mock）。"""
     mode = datasource.resolve_mode()
-    if mode not in _SOURCE_CACHE:
-        _SOURCE_CACHE[mode] = datasource.get_log_source(mode)
-    return _SOURCE_CACHE[mode]
+    with _source_lock:
+        if mode not in _SOURCE_CACHE:
+            _SOURCE_CACHE[mode] = datasource.get_log_source(mode)
+        return _SOURCE_CACHE[mode]
 
 
 def reset_source_cache() -> None:
     """清空数据源缓存。测试或运行时切换 ``SECLOG_DATA_SOURCE`` 后需要调用。"""
-    _SOURCE_CACHE.clear()
+    with _source_lock:
+        _SOURCE_CACHE.clear()
 
 
 def _asset_context_label() -> str:
@@ -436,20 +565,41 @@ def health() -> HealthResponse:
     description=(
         "用于攻击溯源：给定可疑源 IP 或 trace_id，拉取同一攻击故事链的多阶段日志"
         "（认证爆破 → Web 利用 → 网络外连）。返回的每条 log_id 是 Agent 引用证据的唯一合法来源。"
-        "当前为 Mock 数据，meta.mock=true；零结果返回 200 且 total=0。"
+        "网络证据含抓包摘要时，可传 capture_log_id 关联同一抓包内的记录。零结果返回 200 且 total=0。"
     ),
     tags=["调查工具"],
 )
+@_timed_tool
 def query_logs(req: QueryLogsRequest):
     # 至少一个过滤条件，避免无界全量查询。
     # case_id 若本身就是场景标识（CHAIN-xxx），等价于给了 trace_id。
-    filters = [k for k in ("src_ip", "dest_ip", "trace_id") if getattr(req, k)]
+    filters = [k for k in ("src_ip", "dest_ip", "trace_id", "capture_log_id") if getattr(req, k)]
+    anchor = None
+    if req.capture_log_id:
+        anchor = registry.capture_anchor(req.case_id or "", req.capture_log_id)
+        if not anchor:
+            # 回放库没有现场抓包索引。区分能力缺失与选错记录，避免换用多个普通编号重试。
+            if not (req.case_id or "").startswith("INV-STREAM-"):
+                return _invalid_query(
+                    "capture_missing", "本次查询不支持抓包关联。请省略 capture_log_id，按已查日志判断。"
+                    "仍缺网络证据时沿用原案地址和时间窗查询网络日志。")
+            return _invalid_query(
+                "capture_missing", "该编号无法关联抓包。只有本案已查回且带 capture_id 的网络记录才能用其 log_id 补查。"
+                "若没有这类记录，请省略 capture_log_id，保留证据缺口。")
+        if (req.src_ip and req.src_ip != anchor.addresses[0]) or (req.dest_ip and req.dest_ip != anchor.addresses[1]):
+            return _invalid_query("capture_endpoint", "通信端点与本案抓包证据不一致")
+        # 历史抓包常早于默认回溯窗口。未重新给定时间时沿用首次取证范围。
+        if not any((req.time_start, req.time_end, req.time_window, req.time_window_minutes)):
+            req = req.model_copy(update={
+                "time_start": anchor.query_params.get("time_start"),
+                "time_end": anchor.query_params.get("time_end"),
+                "time_window_minutes": anchor.query_params.get("window_minutes"),
+            })
     case_as_scenario = bool(req.case_id and req.case_id.upper().startswith("CHAIN-"))
     if not filters and req.log_source == "all" and not case_as_scenario:
-        return _error(
-            HTTP_422,
-            "invalid_params",
-            "至少提供一个过滤条件（src_ip / dest_ip / trace_id / log_source），不接受无条件全量查询",
+        return _invalid_query(
+            "missing_filter",
+            "至少提供一个过滤条件。查询全部日志来源时请沿用本案 src_ip 和起止时间，或指定单一 log_source。",
             {"provided": req.model_dump(exclude_none=True)},
         )
 
@@ -458,12 +608,13 @@ def query_logs(req: QueryLogsRequest):
     window: _dt.timedelta | None
     if req.time_start or req.time_end:
         if req.time_window or req.time_window_minutes:
-            return _error(
-                HTTP_422,
-                "invalid_params",
+            return _invalid_query(
+                "mixed_windows",
                 "time_start/time_end 与 time_window/time_window_minutes 互斥，请只用一种",
                 {"time_start": req.time_start, "time_window": req.time_window},
             )
+        if not req.time_start:
+            return _invalid_query("missing_start", "填写 time_end 时请同时提供本案的 time_start。")
         try:
             start_time = _dt.datetime.fromisoformat(str(req.time_start).replace("Z", "+00:00"))
             if start_time.tzinfo is None:
@@ -475,16 +626,14 @@ def query_logs(req: QueryLogsRequest):
             else:
                 end_time = start_time + _dt.timedelta(hours=1)
         except ValueError as exc:
-            return _error(
-                HTTP_422,
-                "invalid_params",
+            return _invalid_query(
+                "invalid_timestamp",
                 f"time_start/time_end 不是合法的 ISO8601 时间：{exc}",
                 {"time_start": req.time_start, "time_end": req.time_end},
             )
         if end_time <= start_time:
-            return _error(
-                HTTP_422,
-                "invalid_params",
+            return _invalid_query(
+                "window_order",
                 "time_end 必须晚于 time_start",
                 {"time_start": req.time_start, "time_end": req.time_end},
             )
@@ -493,9 +642,8 @@ def query_logs(req: QueryLogsRequest):
         try:
             window_minutes = _resolve_window_minutes(req)
         except ValueError as exc:
-            return _error(
-                HTTP_422,
-                "invalid_params",
+            return _invalid_query(
+                "relative_window",
                 str(exc),
                 {"time_window": req.time_window, "time_window_minutes": req.time_window_minutes},
             )
@@ -505,15 +653,46 @@ def query_logs(req: QueryLogsRequest):
     try:
         source = _log_source()
     except ValueError as exc:
-        return _error(HTTP_422, "invalid_params", str(exc), {})
+        return _invalid_query("source_config", str(exc))
+
+    scope = None
+    host = None
+    if os.getenv("SECLOG_SCOPE_DATABASE") or os.getenv("SECLOG_EVAL_SCOPE_DATABASE"):
+        from src import investigation_scope
+
+        try:
+            scope = investigation_scope.lookup(req.case_id)
+            if scope:
+                info = asset_context.get_asset_context(scope.asset, at_time=scope.start.isoformat()) or {}
+                host = info.get("ip")
+                if source.name != "clickhouse" or not host or info.get("asset_id") != scope.asset:
+                    raise ValueError("无有效资产或实库")
+                # 只在原案时间窗内补查。历史调查缺少明确时间时，采用已登记的绝对时间窗。
+                start_time = max(start_time or scope.start, scope.start)
+                end_time = min(end_time or scope.end, scope.end)
+                window = None
+                if end_time < start_time:
+                    return _invalid_query("outside_case", "补查时间超出本案范围，请沿用本案的 time_start 和 time_end。")
+        except (OSError, sqlite3.Error, TypeError, ValueError, asset_context.AssetContextUnavailable):
+            return _error(HTTP_503, "backend_unavailable", "调查范围暂不可用", {})
 
     try:
+        if anchor and source.name != "clickhouse":
+            return _error(HTTP_503, "backend_unavailable", "抓包补查需要 ClickHouse", {})
         result = source.query(
             datasource.LogQuery(
                 case_id=req.case_id,
                 trace_id=req.trace_id,
-                src_ip=req.src_ip,
-                dest_ip=req.dest_ip,
+                src_ip=anchor.addresses[0] if anchor else req.src_ip,
+                dest_ip=anchor.addresses[1] if anchor else req.dest_ip,
+                capture_id=anchor.capture_id if anchor else None,
+                capture_asset=anchor.asset_id if anchor else None,
+                scope_asset=scope.asset if scope else None,
+                scope_source=scope.source if scope else None,
+                trigger_ids=scope.trigger_ids if scope else (),
+                subject_only=bool(scope and scope.subject_only),
+                scope_host=host,
+                scope_end=scope.end if scope else None,
                 log_source=req.log_source,
                 window=window,
                 start_time=start_time,
@@ -534,16 +713,57 @@ def query_logs(req: QueryLogsRequest):
             {"backend": exc.backend, "reason": exc.reason, "backend_available": False, **exc.details},
         )
     except ValueError as exc:
-        return _error(HTTP_422, "invalid_params", str(exc), {})
+        return _invalid_query("backend_params", str(exc))
 
     # 整批校验成功后才登记，失败响应不能留下可引用证据。
     try:
-        validated_items = [LogItem(**row) for row in result.items]
+        # 阶段标注仅留给评分端。REST 与 MCP 共用此出口，不能把标注传给被测模型。
+        # Mock 固定样例保留旧展示格式，正式查询保留字段并将值置空。
+        validated_items = [
+            LogItem(**(row if result.data_source == "mock" else {**row, "attack_stage_hint": None}))
+            for row in result.items
+        ]
         if any(not item.log_id.strip() for item in validated_items):
             raise ValueError("日志编号不能为空白")
+        if scope and (result.data_source != "clickhouse" or any(
+            not scope.contains(item, host) for item in validated_items
+        )):
+            raise ValueError("补查结果超出已登记范围")
+        if anchor and (result.data_source != "clickhouse" or any(
+            item.capture_id != anchor.capture_id or item.asset_id != anchor.asset_id
+            or (item.src_ip, item.dest_ip) != anchor.addresses or not item.log_source.startswith("zeek_")
+            for item in validated_items
+        )):
+            raise ValueError("抓包补查结果超出本案范围")
     except ValueError as exc:
         return _error(HTTP_503, "backend_unavailable", "日志后端返回无效记录", {"reason": str(exc)})
 
+    anchors = None
+    failure_tags = {}
+    notes = list(result.notes or [])
+    dns_peers = response_http.dns_peers(validated_items)
+    if scope:
+        anchors = {item.log_id for item in validated_items if item.src_ip == scope.source}
+        if anchors.intersection(dns_peers) and _dns_advice_enabled(req.case_id):
+            batch = [r for r in validated_items if r.log_id in anchors] if result.total == len(validated_items) else []
+            _add_dns_advice(notes, batch)
+        if scope.trigger_ids and result.total > len(validated_items):
+            hits = len(anchors.intersection(scope.trigger_ids))
+            notes.append(f"当前条件命中 {result.total} 条，本批保留 {hits} 条同来源触发记录。"
+                         "时间线已截断，请缩短时间窗或按来源补查，再判断前后阶段。")
+        for item in validated_items:
+            if item.log_id in anchors and item.log_source == "auth_log":
+                tag = investigation_scope.failure_tag(item.model_dump())
+                if tag:
+                    failure_tags[item.log_id] = tag
+        notes.append(
+            f"本案绑定资产 {scope.asset}。引用证据时，victim_asset 须沿用该资产编号，"
+            "并至少引用一条本案已查回的初始来源日志。其他访客记录只供对照。"
+        )
+        if anchors:
+            notes.append("本批初始来源编号（最多列 3 条）：" + "、".join(sorted(anchors)[:3]))
+        elif validated_items:
+            notes.append("本批没有初始来源记录，需保留此前的本案直接证据，或按初始来源补查。")
     response = QueryLogsResponse(
         meta=QueryMeta(
             reference_time=result.reference_time,
@@ -556,7 +776,7 @@ def query_logs(req: QueryLogsRequest):
             time_window_applied=result.time_window_applied,
             scenarios=result.scenarios,
             scenario_time_bases=result.scenario_time_bases,
-            notes=result.notes,
+            notes=notes,
         ),
         items=validated_items,
     )
@@ -565,14 +785,36 @@ def query_logs(req: QueryLogsRequest):
     registered = registry.register(
         (row.log_id for row in validated_items),
         case_id=req.case_id,
+        scope_anchors=anchors,
+        failure_tags=failure_tags,
+        log_sources={row.log_id: row.log_source for row in validated_items} if scope else None,
+        replay_logins={
+            row.log_id: row.timestamp for row in validated_items
+            if row.log_source == "auth_log" and row.action_or_method in {"login_success", "login_failure"}
+            and not row.trace_id.startswith("STREAM-") and row.log_id in anchors
+        } if scope and re.fullmatch(r"INV-[0-9a-f]{16}", req.case_id or "") else None,
+        dns_peers=dns_peers,
+        captures={
+            row.log_id: row.capture_id for row in validated_items
+            if row.capture_id and row.log_source in {"zeek_conn", "zeek_http", "zeek_dns"}
+        },
+        stream_ids={row.log_id for row in validated_items if row.trace_id.startswith("STREAM-")},
+        rate_events={
+            row.log_id: item for row in validated_items
+            if (item := rate_evidence.event(vars(row))) is not None
+        },
         facts={
-            row.log_id: (row.asset_id, tuple(ip for ip in (row.src_ip, row.dest_ip) if ip), row.user)
+            # 应用事务能证明权限与执行结果，不能证明封禁某个网络地址合适。
+            row.log_id: (row.asset_id, () if row.log_source == "nginx_error"
+                         or (row.payload_summary or "").startswith('{"object_audit_v1":') else
+                         tuple(ip for ip in (row.src_ip, row.dest_ip) if ip), row.user)
             for row in validated_items
         },
         query_params={
             "src_ip": req.src_ip,
             "dest_ip": req.dest_ip,
             "trace_id": req.trace_id,
+            "capture_log_id": req.capture_log_id,
             "log_source": req.log_source,
             "window_minutes": int(window.total_seconds() // 60) if window else None,
             "time_start": req.time_start,
@@ -582,6 +824,26 @@ def query_logs(req: QueryLogsRequest):
         },
         trace_ids=[req.trace_id, *(row.trace_id for row in validated_items)],
     )
+    if scope:
+        remaining = max(0, result.total - len(validated_items))
+        if (counts := _tool_counts.get()) is not None:
+            counts.update(new_log_ids=registered, remaining=remaining)
+        if _progress_enabled(req.case_id):
+            summary = _source_summary(validated_items)
+            if summary:
+                response.meta.notes.append(f"本批返回{summary}，本案新增 {registered} 个日志编号。")
+            if remaining:
+                response.meta.notes.append(f"当前条件还有 {remaining} 条未返回，请按缺失来源或时段补查。")
+            elif result.total == len(validated_items):
+                if req.log_source == "all" and not req.capture_log_id:
+                    # 仅说明当前过滤条件和快照中的覆盖情况，不能推广到其他方向、端点或时间窗。
+                    missing = sorted(set(ALLOWED_LOG_SOURCES) - {"all"} - {r.log_source for r in validated_items})
+                    if missing:
+                        response.meta.notes.append("本次已查所有来源，当前条件下未命中 " + "、".join(missing)
+                                                   + "。同一时段和端点无需再逐个查询这些来源。")
+                if validated_items and registered == 0:
+                    response.meta.notes.append("本批编号已全部查回，请直接核对已有证据，仅补查缺失的来源或时段。")
+
     _audit(
         "query_logs",
         {
@@ -613,18 +875,42 @@ def query_logs(req: QueryLogsRequest):
     description=(
         "整合 get_user_profile 与 get_asset_context 两类上下文："
         "判断一次登录是否偏离该账号的历史行为，以及受害资产的重要等级与是否处于维护窗口。"
-        "user 与 asset_id 至少填一项；查不到时返回 200 且 total=0（不是错误）。"
+        "指定账号或资产，或通过 case_id 与 login_log_id 补查本案登录历史。"
     ),
     tags=["调查工具"],
 )
+@_timed_tool
 def get_context(req: GetContextRequest):
+    history = None
+    notes: list[str] = []
+    if req.login_log_id:
+        case = req.case_id or ""
+        entry = next((e for e in registry.snapshot(case_id=case) if e.log_id == req.login_log_id), None)
+        if (not entry or not entry.user or not entry.asset_id
+                or entry.asset_id == "unknown" or entry.query_params.get("data_source") != "clickhouse"):
+            return _invalid_query("login_evidence", "请先在本案查询 auth_log，用带账号的登录记录编号填写 login_log_id。")
+        if req.user not in (None, entry.user) or req.asset_id not in (None, entry.asset_id):
+            return _invalid_query("login_subject", "账号或资产与登录记录不符。用 case_id 和 login_log_id 可核对原记录。")
+        if case.startswith("INV-STREAM-"):
+            try:
+                source = _log_source()
+                if source.name != "clickhouse":
+                    return _error(HTTP_503, "backend_unavailable", "登录画像需要 ClickHouse", {})
+                history = source.login_history(entry)
+            except (datasource.BackendUnavailable, ValueError):
+                return _error(HTTP_503, "backend_unavailable", "登录历史暂不可用", {})
+            if not history:
+                return _invalid_query("login_history", "无法核对该登录记录")
+            event_time = history["event_time"]
+        elif entry.replay_login_at and entry.scope_anchor and entry.log_source == "auth_log":
+            # 冻结回放只核查台账。不能把现场的成功次数、来源或活动时间当作历史样本的行为基线。
+            event_time = entry.replay_login_at
+            notes.append("历史回放按已查回的登录时间核对账号和资产台账。未读取现场登录历史，行为基线未知。")
+        else:
+            return _invalid_query("login_scope", "请使用本案来源的 auth_log 登录成功或失败记录。")
+        req = req.model_copy(update={"user": entry.user, "asset_id": entry.asset_id, "at_time": event_time})
     if not req.user and not req.asset_id:
-        return _error(
-            HTTP_422,
-            "invalid_params",
-            "user 与 asset_id 至少提供一个",
-            {},
-        )
+        return _invalid_query("missing_subject", "user 与 asset_id 至少提供一个")
 
     try:
         profile = asset_context.get_user_profile(req.user) if req.user else None
@@ -643,10 +929,12 @@ def get_context(req: GetContextRequest):
             {"backend": "asset_context", "reason": exc.reason, "backend_available": False, **exc.details},
         )
 
-    found = sum(1 for x in (profile, context) if x)
-    notes: list[str] = []
+    found = sum(1 for x in (profile, context, history) if x)
+    if history and history["sample_days"] < 3:
+        notes.append("历史成功登录不足三个自然日，仅供核对，不能据此认定异常")
     if req.user and profile is None:
-        notes.append(f"账号 {req.user} 不在资产上下文中（已配置账号：{', '.join(entities['users'])}）")
+        notes.append("未查到该账号的授权配置" if history else
+                     f"账号 {req.user} 不在资产上下文中（已配置账号：{', '.join(entities['users'])}）")
     if req.asset_id and context is None:
         notes.append(
             f"资产 {req.asset_id} 未登记（已配置资产/IP：{', '.join(entities['assets'] + entities['hosts'])}）"
@@ -667,6 +955,7 @@ def get_context(req: GetContextRequest):
         ),
         user_profile=profile,
         asset_context=context,
+        login_history=history,
     )
 
 
@@ -686,16 +975,23 @@ def get_context(req: GetContextRequest):
     ),
     tags=["调查工具"],
 )
+@_timed_tool
 def search_knowledge(req: SearchKnowledgeRequest):
     # 当前案例的经验与答案必须留在评测或审核端。
     scope = {"knowledge_only": True}
     case_id = (req.case_id or "").strip()
+    # 对照两组统一按现场规则检索，只比较工具返回格式。
+    live = case_id.upper().startswith("INV-STREAM-") or replay_tool_format.get() is not None
     if case_id:
         traces = registry.trace_ids(case_id)
         if req.trace_id and req.trace_id.strip():
             traces.add(req.trace_id.strip())
+        # 现场经验由巡检器从独立审核库注入。共享索引还含开发案例，改写查询参数不能解除现场范围。
+        live = live or any(trace.strip().upper().startswith("STREAM-") for trace in traces)
         if traces:
             scope = {"exclude_investigation_id": case_id, "exclude_scenario_ids": sorted(traces | {case_id})}
+            if live:
+                scope["knowledge_only"] = True
     try:
         cards, meta = knowledge_adapter.search(
             req.query, top_k=req.limit, attack_category=req.attack_category, filters=scope
@@ -713,6 +1009,9 @@ def search_knowledge(req: SearchKnowledgeRequest):
             {"backend": "knowledge", "reason": exc.reason, "backend_available": False, **exc.details},
         )
 
+    if live:
+        # 降级路径或旧适配器未执行过滤时，也不能将开发案例送入现场工作流。
+        cards = [card for card in cards if card.get("card_type") == "security_knowledge"]
     _audit(
         "search_knowledge",
         {
@@ -733,6 +1032,22 @@ def search_knowledge(req: SearchKnowledgeRequest):
             + "）："
             + str(meta.get("degraded_reason") or "混合检索后端不可用")
         )
+    items = [KnowledgeCard(**c) for c in cards]
+    if case_id and not meta.get("mock") and not meta.get("degraded") and items:
+        if (_dns_advice_enabled(case_id)
+                and (req.attack_category == "C2_Exfiltration" or "dns" in req.query.lower() or "txt" in req.query.lower())
+                and any(r.scope_anchor and r.dns_peer for r in registry.snapshot(case_id=case_id))):
+            _add_dns_advice(notes)
+        added = registry.compare_cards(case_id, items)
+        if added is not None:
+            if (counts := _tool_counts.get()) is not None:
+                counts["new_card_versions"] = added
+            if _progress_enabled(case_id):
+                summary = _source_summary(r for r in registry.snapshot(case_id=case_id) if r.scope_anchor is not None)
+                if summary:
+                    notes.append(f"本案已查回{summary}。按卡片步骤核对已有记录，只查缺项。")
+                if added == 0:
+                    notes.append("本次卡片及版本均已在上次检索中返回，可直接引用。")
     return SearchKnowledgeResponse(
         meta=QueryMeta(
             total=len(cards),
@@ -744,7 +1059,7 @@ def search_knowledge(req: SearchKnowledgeRequest):
             dataset=meta.get("backend"),
             notes=notes,
         ),
-        items=[KnowledgeCard(**c) for c in cards],
+        items=items,
     )
 
 
@@ -754,6 +1069,21 @@ def search_knowledge(req: SearchKnowledgeRequest):
 
 
 _response_bearer = HTTPBearer(auto_error=False)
+app.include_router(review_console.router)
+
+
+@app.post("/tools/revoke_response", tags=["处置工具"])
+def revoke_response(req: review_console.Revoke, reviewer: str = Depends(review_console.reviewer)):
+    """审批人发现误伤时，仅提前解除本案的指定动作。"""
+    try:
+        record = response_executor.revoke_action(
+            req.action_id, case_id=req.case_id, reviewer=reviewer, reason=req.reason,
+        )
+    except response_executor.ApprovalError as exc:
+        return _error(409, "approval_rejected", str(exc), {"action_id": req.action_id})
+    _audit("revoke_response", {"action_id": req.action_id, "case_id": req.case_id, "reviewer": reviewer})
+    _safe_notify("revoked", {**record, "detail": f"{reviewer} 提前解除处置，原因为{req.reason}"})
+    return {"action_id": req.action_id, "status": "revoked", "revoked_at": record["revoked_at"]}
 
 
 def _extract_bearer(auth: Any) -> str:
@@ -806,7 +1136,7 @@ def request_response(req: RequestResponseRequest, *, _auth_verified: bool = Fals
 
     # enforced 模式走真实状态机；默认 legacy 保持 W2 的「只登记」语义不变。
     if _response_mode() == "enforced":
-        return _request_response_enforced(req)
+        return _request_response_enforced(req, authenticated=_auth_verified and response_http.auth_mode() == "token")
 
     # action=none：无需处置，不要求证据
     if req.action == "none":
@@ -846,6 +1176,16 @@ def request_response(req: RequestResponseRequest, *, _auth_verified: bool = Fals
             rejected_evidence_ids=rejected,
             mock=True,
         )
+
+    if req.target_ip:
+        # 旧版登记允许省略资产。按实际引用归属逐个核查，避免由调用方选错资产而漏掉解析器。
+        records = registry.snapshot(case_id=req.case_id)
+        cited = set(req.evidence_log_ids)
+        assets = {row.asset_id for row in records if row.log_id in cited}
+        if any(response_http.dns_restriction(records, asset, req.target_ip, cited) for asset in assets):
+            return RequestResponseResponse(status="blocked_by_policy", policy_reason="dns_review_only",
+                                           detail="DNS 角色不支持此地址处置，需核实真实通信方。",
+                                           executed=False, mock=True)
 
     # --- 程序校验二：高危动作必须有程序化审批回执 ---
     # 本周权限网关未接入，恒脑【交互节点】的审批结果也没有回传通道，
@@ -910,6 +1250,7 @@ def _enforced_guard() -> Optional[JSONResponse]:
 def _to_action_item(record: dict[str, Any]) -> ResponseActionItem:
     return ResponseActionItem(
         action_id=str(record.get("action_id") or ""),
+        asset_id=record.get("asset_id") or None,
         action=str(record.get("action") or ""),
         target=str(record.get("target") or ""),
         target_type=str(record.get("target_type") or ""),
@@ -938,6 +1279,8 @@ def approve_response(
     auth: HTTPAuthorizationCredentials | None = Depends(_response_bearer),
 ):
     bearer = _extract_bearer(auth)
+    if req.duration_minutes is not None and (req.decision != "approve" or _response_mode() != "enforced"):
+        return _error(HTTP_422, "invalid_params", "仅批准受控封禁时可填写时长", {"field": "duration_minutes"})
     if response_http.mode() == "simulation":
         if not (req.case_id and req.case_id.strip()):
             return _error(
@@ -978,6 +1321,8 @@ def approve_response(
         reviewer = provided_reviewer
 
     pending = response_executor.get_pending(req.approval_id)
+    if pending and req.case_id and req.case_id.strip() != pending["case_id"]:
+        return _error(HTTP_422, "invalid_params", "调查编号与审批单不一致", {"field": "case_id"})
     if pending is None:
         return _error(
             HTTP_404,
@@ -990,14 +1335,17 @@ def approve_response(
         if req.decision == "approve":
             order = {
                 "case_id": pending.get("case_id") or "",
+                "asset_id": pending.get("asset_id") or "",
                 "action": pending.get("action") or "",
                 "target_ip": pending.get("target_ip") or "",
                 "target_user": pending.get("target_user") or "",
                 "evidence_log_ids": pending.get("evidence_log_ids") or [],
                 "expected_effect": req.expected_effect,
                 "rollback_plan": req.rollback_plan,
+                "reason": req.reason,
+                "duration_minutes": req.duration_minutes,
             }
-            result = response_executor.approve(req.approval_id, order, reviewer)
+            result = response_executor.approve(req.approval_id, order, reviewer, authenticated=bool(bound_reviewer))
         else:
             result = response_executor.reject(
                 req.approval_id, reviewer, reason=req.reason
@@ -1015,6 +1363,7 @@ def approve_response(
         )
 
     event = "executed" if result.get("status") == response_executor.EXECUTED else "rejected"
+    _expiry_changed()
     payload = {
         "case_id": pending.get("case_id"),
         "action": pending.get("action"),
@@ -1136,21 +1485,90 @@ def settle_expired() -> SweepExpiredResponse:
 # ---------------------------------------------------------------------------
 
 
+def _review_dns_action(reply, verdict, records):
+    """将解析器误封建议降为只读复核。保留原诊断、证据和原建议，恒脑仍接收约定的 11 个字段。"""
+    reason = response_http.dns_restriction(
+        records, verdict.victim_asset, verdict.attacker_ip, verdict.evidence_log_ids,
+    )
+    if not reason:
+        return
+    proposal = None
+    if verdict.recommended_action != "none":
+        proposal = (verdict.recommended_action, verdict.requires_human_approval)
+        reply["triage"] = {**reply["triage"], "recommended_action": "none", "requires_human_approval": True}
+    # 恒脑工作流会把校验后的结论发回巡检器。仅在同案、同结论时回读修正前建议，避免二次核验丢失原判。
+    fingerprint = hashlib.sha256(json.dumps(reply["triage"], sort_keys=True).encode()).hexdigest()
+    saved = registry.action_review(verdict.case_id, fingerprint, proposal)
+    if saved:
+        reply["dns_policy"] = {"reason": reason, "original_action": saved[0],
+                               "original_requires_approval": saved[1], "effective_action": "none"}
+        if proposal:
+            if (counts := _tool_counts.get()) is not None:
+                counts["dns_intercepted"] = True
+            _audit("verify_results:dns_review", {"case_id": verdict.case_id, **reply["dns_policy"]})
+
+
+def _review_address_action(reply, verdict, records):
+    """平台会复核 11 字段原判。地址限制单独返回，巡检器按本案已登记记录重新核对。"""
+    if (not verdict.case_id.startswith("INV-") or not verdict.is_malicious or "dns_policy" in reply
+            or verdict.recommended_action not in {"rate_limit", "block_ip_short_term", "block_ip"}):
+        return
+    actor = rate_evidence.address(verdict.attacker_ip)
+    if not actor or not any(
+        r.log_id in verdict.evidence_log_ids and r.asset_id == verdict.victim_asset
+        and r.query_params.get("data_source") == "clickhouse"
+        and any(rate_evidence.address(ip) == actor for ip in r.addresses) for r in records
+    ):
+        return
+    reason = response_executor.recommendation_restriction(
+        verdict.recommended_action, verdict.victim_asset, verdict.attacker_ip,
+        verdict.evidence_log_ids, requires_approval=verdict.requires_human_approval,
+    )
+    if reason in {"allowlist_ip", "allowlist_asset", "protected_asset"}:
+        reply["address_policy"] = {"reason": reason, "original_action": verdict.recommended_action,
+                                   "original_requires_approval": verdict.requires_human_approval, "effective_action": "none"}
+
+
 @app.post("/tools/verify_results", tags=["调查校验"])
+@_timed_tool
 def verify_results(req: VerifyResultsRequest):
     """工作流校验节点调用；证据取自服务器登记表，不接受模型提供的已知证据列表。"""
     from ai_engine.verify import verify_triage
     from ai_engine.results_schema import AgentResults
     from pydantic import ValidationError
 
-    result = verify_triage(req.results, case_id=req.case_id,
-                          evidence_log_ids=sorted(registry.known_log_ids(case_id=req.case_id)))
+    records = registry.snapshot(case_id=req.case_id)
+    result = verify_triage(req.results, case_id=req.case_id, evidence_log_ids=[r.log_id for r in records])
     try:
-        AgentResults.model_validate(req.results)
+        verdict = AgentResults.model_validate(req.results)
+        if result.ok and verdict.evidence_log_ids and any(r.scope_anchor is not None for r in records):
+            cited = set(verdict.evidence_log_ids)
+            checked = [r for r in records if r.log_id in cited]
+            if not all(r.scope_anchor is not None and r.asset_id == verdict.victim_asset for r in checked):
+                result.ok = False
+                result.problems.append("原始引用不属于本次查询的资产")
+            elif not any(r.scope_anchor for r in checked):
+                result.ok = False
+                result.problems.append("引用缺少初始来源与目标资产的关联")
     except ValidationError as exc:
         result.ok = False
         result.problems.append(str(exc))
-    return {"verified": result.ok, "verify_msg": result.summary(), "triage": result.data}
+    reply = {"verified": result.ok, "verify_msg": result.summary(), "triage": result.data}
+    if result.ok and verdict.evidence_log_ids:
+        _review_dns_action(reply, verdict, records)
+        _review_address_action(reply, verdict, records)
+    if result.ok and verdict.attack_type in {"insufficient_evidence", "Brute_Force", "Brute_Force_After_Scan"}:
+        from src import investigation_scope
+
+        tags = {r.log_id: r.failure_tag for r in records if r.scope_anchor and r.failure_tag
+                and r.query_params.get("data_source") == "clickhouse" and r.log_id in verdict.evidence_log_ids}
+        try:
+            receipt = investigation_scope.login_receipt(req.case_id, verdict.victim_asset, verdict.attacker_ip, tags)
+        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+            receipt = None
+        if receipt:
+            reply["login_review"] = receipt
+    return reply
 
 
 def main() -> None:  # pragma: no cover - 手动启动用

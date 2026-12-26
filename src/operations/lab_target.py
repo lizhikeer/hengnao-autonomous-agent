@@ -20,13 +20,16 @@
 from __future__ import annotations
 
 import html
+import json
 import os
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs
+from uuid import uuid4
 
 from . import response_executor
 
@@ -53,6 +56,7 @@ class TargetDecision:
     action_id: str = ""
     expires_at: str = ""
     case_id: str = ""
+    asset_id: str = ""
 
     @property
     def blocked(self) -> bool:
@@ -102,6 +106,7 @@ def _newest(items: List[Dict[str, Any]]) -> Dict[str, Any]:
 def resolve_decision(
     remote_ip: str,
     *,
+    asset_id: str = "web-prod-01",
     actions: Optional[List[Dict[str, Any]]] = None,
     now: Optional[datetime] = None,
 ) -> TargetDecision:
@@ -116,7 +121,14 @@ def resolve_decision(
         return TargetDecision()
     moment = now or _now()
     source = actions if actions is not None else response_executor.list_actions(now=moment)
-    hits = [item for item in _active_records(source) if str(item.get("target") or "").strip() == ip]
+    # 生产演练只接受本资产的动作。单站旧夹具可在默认演练站点读取没有资产编号的历史回执。
+    legacy = asset_id == "web-prod-01" and os.getenv("LAB_TARGET_REQUIRE_ASSET") != "1"
+    hits = [
+        item for item in _active_records(source)
+        if str(item.get("target") or "").strip() == ip
+        and item.get("target_type", "web") == "web"
+        and ((asset_id and item.get("asset_id") == asset_id) or (legacy and not item.get("asset_id")))
+    ]
     if not hits:
         return TargetDecision()
     blocks = [item for item in hits if str(item.get("action") or "").strip() in BLOCK_ACTIONS]
@@ -124,6 +136,7 @@ def resolve_decision(
         chosen = _newest(blocks)
         return TargetDecision(
             status=BLOCKED_STATUS,
+            asset_id=str(chosen.get("asset_id") or ""),
             action=str(chosen.get("action") or ""),
             action_id=str(chosen.get("action_id") or ""),
             expires_at=str(chosen.get("expires_at") or ""),
@@ -132,6 +145,7 @@ def resolve_decision(
     chosen = _newest(hits)
     return TargetDecision(
         status=RATE_LIMITED_STATUS,
+        asset_id=str(chosen.get("asset_id") or ""),
         action=str(chosen.get("action") or ""),
         action_id=str(chosen.get("action_id") or ""),
         expires_at=str(chosen.get("expires_at") or ""),
@@ -247,12 +261,16 @@ class TargetApp:
         now_fn: Optional[Callable[[], datetime]] = None,
         actions_fn: Optional[Callable[[datetime], List[Dict[str, Any]]]] = None,
         missing_prefix: Optional[str] = None,
+        request_guard: bool | None = None,
+        on_block: Callable[[dict], None] | None = None,
     ) -> None:
         self.access_log = Path(access_log) if access_log is not None else log_path()
         self.asset_id = (asset_id or os.getenv("LAB_TARGET_ASSET_ID", "web-prod-01")).strip()
         self._now = now_fn or _now
         self._actions_fn = actions_fn
         self._missing_prefix = missing_prefix
+        self.guarded = os.getenv("LAB_TARGET_REQUEST_GUARD") == "1" if request_guard is None else request_guard
+        self._on_block = on_block
 
     def _actions(self, moment: datetime) -> List[Dict[str, Any]]:
         if self._actions_fn is not None:
@@ -279,34 +297,54 @@ class TargetApp:
             }, payload
         moment = self._now()
         decision = resolve_decision(
-            remote_ip, actions=self._actions(moment), now=moment
+            remote_ip, asset_id=self.asset_id, actions=self._actions(moment), now=moment
         )
-        status, content_type, text = render_page(decision, target, self.asset_id)
+        rule = None
+        if self.guarded and decision.status == NORMAL_STATUS:
+            from .request_guard import check
+
+            rule = check(method, target, request_headers, body)
+        if rule:
+            status, content_type, text = BLOCKED_STATUS, "text/plain; charset=utf-8", "Request rejected"
+        else:
+            status, content_type, text = render_page(decision, target, self.asset_id)
         # 隔离演练以无业务数据的虚构路径产生真实 404，封禁或限速仍优先执行。
         if status == NORMAL_STATUS and self._missing_prefix and path_only.startswith(self._missing_prefix):
             status, content_type, text = 404, "text/plain", "Not Found"
         payload = text.encode("utf-8")
         user = str(request_headers.get("x-lab-user") or "-")
-        if user == "-" and "?" in str(target):
+        if user == "-" and "?" in str(target) and not self.guarded:
             query = parse_qs(str(target).split("?", 1)[1])
             user = str((query.get("user") or ["-"])[0])[:64]
-        access_line = format_access_log(
-            remote_ip=remote_ip,
-            method=method,
-            target=target,
-            status=status,
-            bytes_sent=len(payload),
-            user=user,
-            referer=str(request_headers.get("referer") or request_headers.get("referrer") or "-"),
-            user_agent=str(request_headers.get("user-agent") or "-"),
-            now=moment,
-        )
+        request_id = "GUARD-" + uuid4().hex[:18] if rule else ""
+        if self.guarded or decision.asset_id:
+            # 请求级拒绝与访客限制可能都返回 403。编号由服务端生成，来访者不能通过请求头指定。
+            access_line = json.dumps({
+                "time_iso8601": moment.astimezone(UTC).isoformat(timespec="seconds"),
+                "remote_addr": remote_ip, "request": f"{method} {path_only} HTTP/1.1",
+                "status": status, "body_bytes_sent": len(payload), "asset_id": self.asset_id,
+                "action_id": decision.action_id, "guard_rule": rule, "guard_id": request_id,
+            }, separators=(",", ":"))
+        else:
+            access_line = format_access_log(
+                remote_ip=remote_ip, method=method, target=target, status=status, bytes_sent=len(payload),
+                user=user, referer=str(request_headers.get("referer") or request_headers.get("referrer") or "-"),
+                user_agent=str(request_headers.get("user-agent") or "-"), now=moment,
+            )
         append_access_log(access_line, self.access_log)
         response_headers = {
             "Content-Type": content_type,
             "Content-Length": str(len(payload)),
             "Cache-Control": "no-store",
         }
+        if rule:
+            response_headers["X-SecLog-Guard"] = rule
+            response_headers["X-SecLog-Request-Id"] = request_id
+            if self._on_block:
+                self._on_block({
+                    "request_id": request_id, "source": remote_ip, "asset_id": self.asset_id,
+                    "timestamp": moment.isoformat(), "method": method, "rule": rule, "status_code": status,
+                })
         if decision.action_id:
             response_headers["X-SecLog-Action-Id"] = decision.action_id
         if status == RATE_LIMITED_STATUS:
