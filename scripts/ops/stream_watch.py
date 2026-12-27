@@ -63,7 +63,8 @@ _network_workers = review_wait.ReviewPool("network-review")
 # 先行限速仍走完整核验流程。单独留一个执行位置，防止两条只读取证或恒脑请求耗尽时效。
 _guard_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="queued-guard")
 MEMORY_INSTRUCTION = (
-    " memory 仅供参考。逐条核对适用条件，采用时请在 unknown_items 写明"
+    " 随案 memory 来自独立的人工审核案例库。search_knowledge 的结果另行记录。"
+    "请直接核对随案案例的适用条件，采用时在 unknown_items 写明"
     "“已采用[卡号@v版本号]”及本案核对依据。未采用时不加标记。结论只引用本次实际查到的日志。"
 )
 

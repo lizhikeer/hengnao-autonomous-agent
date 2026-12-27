@@ -71,6 +71,7 @@ def test_scan_clock_uses_registered_times_even_if_requested_time_differs(source,
     args = {"case_id": case, "asset_id": SEED["asset_id"], "at_time": "2026-11-05T06:10:00Z"}
     before = seclog_get_context(**args)["asset_context"]
     assert "scan_timing" not in before and "CHAIN-" not in str(before)
+    assert "source_limits" not in before
     _scanner(rows, 1, first)
     _scanner(rows, 2, second, log_source="zeek_http")
     _scanner(rows, 3, first, src_ip="10.0.0.78")
@@ -79,17 +80,76 @@ def test_scan_clock_uses_registered_times_even_if_requested_time_differs(source,
     for _ in range(2):
         result = seclog_query_logs(case_id=case, log_source="nginx_access")
         assert any(f"{hits}条在授权扫描时段内，{2-hits}条在时段外" in n for n in result["meta"]["notes"])
+        assert any("recommended_action=none" in n for n in result["meta"]["notes"])
     result = seclog_get_context(**args)
     context = result["asset_context"]
     assert context["in_maintenance_window"] is True
     assert "CHAIN-" not in str(context)
     assert context["scan_timing"]["status"] == expected
+    assert context["source_limits"] == {
+        "target": "initial_source", "prohibited_actions": ["rate_limit", "block_ip_short_term", "block_ip"],
+    }
     assert context["scan_timing"]["inside"] == hits and context["scan_timing"]["outside"] == 2-hits
     assert datetime.fromisoformat(context["scan_timing"]["first_local"]) == datetime.fromisoformat(first)
     assert "scan_timing" not in seclog_get_context(**{**args, "case_id": SEED["case_id"]})["asset_context"]
     assert "scan_timing" not in seclog_get_context(**{**args, "asset_id": "db-core-01"})["asset_context"]
     full = app.get_context(app.GetContextRequest(**args)).asset_context
-    assert "scan_timing" not in full and "activity" in full["matched_window"]
+    assert "scan_timing" not in full and "source_limits" not in full and "activity" in full["matched_window"]
+
+
+@pytest.mark.parametrize("change", ["primary", "foreign", "different_host", "cross_case", "unregistered"])
+def test_source_constraints_only_cover_bound_inbound_evidence(source, monkeypatch, change):
+    rows, _ = source
+    if change == "foreign":
+        rows[0] = {**ROW, "src_ip": "192.0.2.22"}
+    elif change == "different_host":
+        rows[0] = {**ROW, "dest_ip": "192.0.2.33"}
+    checks = []
+
+    def restrict(action, asset, address, ids, *, requires_approval):
+        checks.append((action, asset, address, ids))
+        assert requires_approval is True
+        return "target_type_not_allowed" if action == "block_ip" else None
+
+    monkeypatch.setattr(app.response_executor, "recommendation_restriction", restrict)
+    case = SEED["case_id"]
+    if change != "unregistered":
+        result = seclog_query_logs(case_id=case, log_source="zeek_conn")
+        assert not any("recommended_action=none" in n for n in result["meta"]["notes"])
+    checks.clear()
+    key = "INV-STREAM-" + "1"*18 if change == "cross_case" else case
+    result = seclog_get_context(case_id=key, asset_id=SEED["asset_id"])
+    if change == "primary":
+        assert result["asset_context"]["source_limits"]["prohibited_actions"] == ["block_ip"]
+        assert len(checks) == 3
+        assert all(c[1:] == (SEED["asset_id"], SEED["src_ip"], [ROW["log_id"]]) for c in checks)
+    else:
+        assert not checks and "source_limits" not in result["asset_context"]
+
+
+@pytest.mark.parametrize("prefix", ["PATROL", "CHECK"])
+def test_lab_retrieval_separates_memory_and_compares_registered_versions(source, monkeypatch, prefix):
+    trace = "PATROL-123456abcdef"
+    case = prefix + "-123456abcdef"
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "off")
+    card = {"card_id": "KB-LAB", "version": 1, "card_type": "security_knowledge", "title": "探测", "score": 1}
+    search = Mock(return_value=([card, {**card, "card_type": "verified_correct_case"}], {}))
+    monkeypatch.setattr(app.knowledge_adapter, "search", search)
+
+    def read(key=case):
+        result = seclog_search_knowledge(case_id=key, trace_id=trace, query="目录探测")
+        assert search.call_args.kwargs["filters"]["knowledge_only"] is True
+        assert [r["card_type"] for r in result["items"]] == ["security_knowledge"]
+        return "".join(result["meta"]["notes"])
+
+    assert "演练库" in read() and "上次检索" not in read()
+    app.registry.register([ROW["log_id"]], case_id=case, trace_ids=[trace],
+                          query_params={"data_source": "clickhouse", "trace_id": trace})
+    assert "上次检索" not in read()
+    assert "上次检索" in read()
+    assert "上次检索" not in read("different")
+    card["version"] = 2
+    assert "上次检索" not in read()
 
 
 def test_non_scanner_has_no_scan_note_and_unscoped_evidence_has_no_event_time(source):
@@ -100,6 +160,7 @@ def test_non_scanner_has_no_scan_note_and_unscoped_evidence_has_no_event_time(so
     assert not any("扫描时段" in n for n in result["meta"]["notes"])
     result = seclog_get_context(case_id=SEED["case_id"], asset_id=SEED["asset_id"])
     assert "scan_timing" not in result["asset_context"]
+    assert result["asset_context"]["source_limits"] == {"target": "initial_source", "prohibited_actions": []}
     seclog_query_logs(case_id="ordinary", src_ip=SEED["src_ip"])
     assert app.registry.snapshot(case_id="ordinary")[0].observed_at is None
 

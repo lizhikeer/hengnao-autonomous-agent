@@ -209,10 +209,17 @@ class EvidenceRegistry:
             return self._traces.get(case_id.strip().casefold(), set()).copy()
 
     def compare_cards(self, case_id, cards):
-        """并发请求按完成顺序比较。仅已登记真实日志的受限调查有检索进度。"""
+        """并发请求按完成顺序比较。演练任务也须先在同案查回靶机日志。"""
         current = frozenset((card.card_id, card.version) for card in cards)
         with self._lock:
-            if not current or not any(r.scope_anchor is not None for r in self._buckets.get(case_id, {}).values()):
+            bucket = self._buckets.get(case_id, {})
+            trace = "PATROL-" + case_id.partition("-")[2] if case_id.startswith(("PATROL-", "CHECK-")) else None
+            if not current or not any(
+                r.scope_anchor is not None or (
+                    trace and r.query_params.get("data_source") == "clickhouse"
+                    and r.query_params.get("trace_id") == trace
+                ) for r in bucket.values()
+            ):
                 return None
             previous = self._last_cards.get(case_id, frozenset())
             self._last_cards[case_id] = current

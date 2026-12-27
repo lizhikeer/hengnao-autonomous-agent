@@ -21,6 +21,7 @@ from src.web_signals import (
     confirmed_types,
     object_evidence,
     probe_subject,
+    probe_windows,
     upload_pairs,
 )
 
@@ -35,7 +36,24 @@ CREDIT = {
 _SCAN_CITATIONS = (
     "判定多路径扫描时，请从本案查回的同来源、同服务记录中逐条引用至少5个不同路径的403或404编号。"
     "核对授权窗口，缺少依据时保留待查。成功请求和其他状态码不计入失败路径数。"
+    "网站限速另查同一访客、服务和会话在30秒内的不同404路径数，排除403和重复路径。"
+    "查看 source_limits.prohibited_actions。若含 rate_limit，即使确认为扫描也用 recommended_action=none，"
+    "保留攻击判断。只有满足限速条件且已排除授权与误报时才建议 rate_limit，普通扫描不直接建议封禁。"
 )
+
+
+def _rate_window_note(web):
+    """按与执行端相同的窗口和路径口径提示取证。正式提交仍会再次检查实时性和动作权限。"""
+    hits = probe_windows(
+        ((parse_ts(r["timestamp"]), r["asset_id"], probe_subject(r), r.get("uri_or_target") or "", r["log_id"])
+         for r in web if r.get("log_source") == "nginx_access" and r.get("status_code") == 404
+         and r.get("dest_ip") and r.get("dest_port") and (r.get("uri_or_target") or "").startswith("/")
+         and not (r.get("payload_summary") or "").startswith('{"object_audit_v1":') and parse_ts(r.get("timestamp"))),
+        window=timedelta(seconds=30),
+    )
+    if hits:
+        return "采集快照中已有30秒内5条不同404路径，逐条核实并引用这些编号。"
+    return "采集快照未满足30秒内5条不同404路径。若实查仍未达到，保留探测告警，不建议地址处置。"
 
 
 def queue_order(job):
@@ -214,7 +232,7 @@ def rank(jobs, registry):
                    and r.get("log_source") in {"nginx_access", "zeek_http"}]
             summary = seed.get("alert_summary", "")
             if _SCAN_CITATIONS not in summary and evidence._scan_refs(web):
-                seed = {**seed, "alert_summary": summary + _SCAN_CITATIONS}
+                seed = {**seed, "alert_summary": summary + _SCAN_CITATIONS + _rate_window_note(web)}
         ranked.append((seed, records, reason))
     # 并列时优先处理先发生的事件，调查编号仅在时间相同时用于稳定排序。
     return sorted(ranked, key=lambda r: (-CREDIT[r[2]], parse_ts(r[0]["time_start"]), r[0]["case_id"]))

@@ -1,6 +1,6 @@
 """隔离靶机的跨轮巡检、来源归属、授权边界与实际回执校验。"""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -64,7 +64,8 @@ def test_same_error_count_different_behavior(tmp_path, monkeypatch):
 def test_approval_and_evidence_cannot_be_skipped():
     rows = [
         {"uri_or_target": f"/fictional/{i}", "status_code": 404, "src_ip": "127.0.0.7",
-         "asset_id": lab.ASSET, "log_id": str(i)} for i in range(5)
+         "log_source": "nginx_access", "dest_ip": "10.0.0.15", "dest_port": 80,
+         "timestamp": f"2026-12-27T01:00:0{i}Z", "asset_id": lab.ASSET, "log_id": str(i)} for i in range(5)
     ]
     result = {
         "evidence_log_ids": [str(i) for i in range(5)], "attacker_ip": "127.0.0.7",
@@ -76,13 +77,24 @@ def test_approval_and_evidence_cannot_be_skipped():
     assert not lab.eligible({**result, "attacker_ip": "192.0.2.1"}, rows)
     assert not lab.eligible({**result, "recommended_action": "block_ip"}, rows)
     assert not lab.eligible(result, rows[:-1])
+    assert not lab.eligible({**result, "evidence_log_ids": result["evidence_log_ids"] + ["0"]}, rows)
+    assert not lab.eligible(result, [rows[0], *rows[:-1]])
+    for change in ({"dest_port": 443}, {"user": "another"}, {"session_id": "not-shared"},
+                   {"timestamp": "2026-12-27T01:00:31Z"}, {"timestamp": "2026-12-27T01:00:01"},
+                   {"timestamp": "invalid"}, {"uri_or_target": "/fictional/2?different=1"}):
+        assert not lab.eligible(result, [*rows[:-1], {**rows[-1], **change}])
+    assert lab.eligible(result, [{**rows[-1], "timestamp": "2026-12-27T01:00:30Z"}, *rows[:-1]])
     rows[0]["src_ip"] = "127.0.0.8"
     assert not lab.eligible(result, rows)
 
 
-@pytest.mark.parametrize("change", [{"after": [429, 200]}, {"during": [429, 429]}, {"action_id": "other"}])
+@pytest.mark.parametrize("change", [
+    {"after": [429, 200]}, {"during": [429, 429]}, {"action_id": "other"},
+    {"recovered_at": "2026-12-27T09:01:59+08:00"}, {"recovered_at": "invalid"},
+    {"recovered_at": "2026-12-27T10:00:00"},
+])
 def test_failed_experiments_are_not_published(change):
-    now = datetime.now(UTC).isoformat()
+    now = "2026-12-27T01:02:00Z"
     action = {"action_id": "A", "expires_at": now, "record": {"case_id": "C", "target": "127.0.0.9"}}
     report = {"case_id": "C", "source": "127.0.0.9", "action": action}
     visits = {

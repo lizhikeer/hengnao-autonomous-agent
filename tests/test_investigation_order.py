@@ -141,6 +141,14 @@ def test_only_confirmed_web_probe_groups_receive_the_citation_note():
     job, = priority.rank([first], {})
     assert job[2] == "distinct_probes"
     assert job[0]["alert_summary"].count("至少5个不同路径") == 1
+    assert "source_limits" in job[0]["alert_summary"] and "rate_limit" in job[0]["alert_summary"]
+    assert "已有30秒内5条不同404路径" in job[0]["alert_summary"]
+    mixed = [*web[:-1], dict(web[-1], status_code=403)]
+    guarded, = priority.rank([candidate(mixed, "mixed")], {})
+    assert guarded[2] == "distinct_probes" and "未满足30秒" in guarded[0]["alert_summary"]
+    for change in ({"log_source": "zeek_http"}, {"user": "different"}, {"dest_port": 8443},
+                   {"uri_or_target": "/fixture/2?other=1"}, {"session_id": "different"}):
+        assert "未满足30秒" in priority._rate_window_note([*web[:-1], dict(web[-1], **change)])
     assert "至少5个不同路径" not in first[0]["alert_summary"]
     assert priority.rank([job[:2]], {})[0][0] == job[0]
     for control in (web[:4], [dict(r, uri_or_target="/repeat") for r in web],

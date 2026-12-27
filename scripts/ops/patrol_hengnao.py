@@ -58,19 +58,53 @@ def add_memory(seed, memory, *, followup=False):
         raise ValueError("仅接受脱敏演练步骤")
     ref = f"{memory['card_id']}@v{memory['version']}"
     # 两张已审核的靶机卡前两步均为查证，最后一步和 next_step 为效果核验。
-    steps = memory["steps"][-1] + memory["next_step"] if followup else "".join(memory["steps"][:2])
+    steps = [memory["steps"][-1], memory["next_step"]] if followup else memory["steps"][:2]
+    seed["memory"] = [{
+        "card_id": memory["card_id"], "version": memory["version"],
+        "condition": memory["condition"], "steps": steps,
+    }]
     seed["alert_summary"] += (
-        f" 随本次输入提供已审核历史案例 {ref} 的查证步骤。适用条件为{memory['condition']}{steps}"
-        f" 若采用该步骤，在 unknown_items 写明“参考 {ref}”及适用性判断，并分别记录工具实际检索的卡号。"
-        "历史结论和处置结果不得作为本次证据。"
+        f"随案 memory 来自独立演练案例库，已审核案例 {ref} 可直接核对。"
+        f"适用条件为{memory['condition']}{''.join(steps)}"
+        "search_knowledge 查询通用知识库，两处的检索结果分别记录。"
+        f"采用上述查证步骤时，在 unknown_items 开头写“已采用[{ref}]”及本案核对依据。"
+        "未采用时省略标记。仅引用本次实际查回的日志作为证据。"
     )
     return ref
+
+
+def _adopted(ref, notes):
+    """只接受本轮随案版本的明确引用。兼容旧版句首的参考标记，排除检索清单和否定描述。"""
+    if not ref or not isinstance(notes, str):
+        return False
+    code = re.escape(ref)
+    return bool(re.search(
+        rf"(?:^|[。；;\n])\s*(?:已采用\[{code}\]|参考\s+{code})(?=$|[\s，。；：,.;:])",
+        notes,
+    ))
 
 
 def write(path, item):
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(item, ensure_ascii=False), encoding="utf-8")
     temp.replace(path)
+
+
+def _instant(value):
+    """用同一时区核对两次调查的半开时间窗，避免把本地时刻直接标成 UTC。"""
+    moment = datetime.fromisoformat(value)
+    if moment.tzinfo is None:
+        raise ValueError("演练日志必须带时区")
+    return moment.astimezone(UTC)
+
+
+def _scan_prompt():
+    """初查与效果复核使用相同的探测判据，原始事件和处置后的状态分别判断。"""
+    return (
+        "按 trace_id 和给定时段查回日志，核对资产、来源和扫描授权。"
+        "演练规则为同一来源在30秒内访问至少5个不同路径均返回404，排除授权扫描后判为 Scan。"
+        "成功读取资源属于影响判断。重复刷新同一失效页面只算一个路径。"
+    )
 
 
 def prepare(case, rows, followup=None):
@@ -106,6 +140,7 @@ def prepare(case, rows, followup=None):
             "log_id", "trace_id", "src_ip", "timestamp", "log_source", "asset_id",
             "action_or_method", "uri_or_target", "status_code", "bytes_out",
         )}
+        record["timestamp"] = _instant(record["timestamp"]).isoformat().replace("+00:00", "Z")
         record.update(dest_ip="10.0.0.15", dest_port=80, attack_stage_hint="unknown")
         item, error = ch.validate_row(record, index, "isolated-patrol/" + case)
         if error:
@@ -113,20 +148,21 @@ def prepare(case, rows, followup=None):
         clean.append(item)
     if len({r["log_id"] for r in clean}) != len(clean):
         raise ValueError("重复证据编号")
-    times = [datetime.fromisoformat(row["timestamp"]) for row in rows + observations]
+    times = [_instant(row["timestamp"]) for row in rows + observations]
     seed = {
         "case_id": case, "trace_id": case, "src_ip": source, "asset_id": "web-prod-01",
         "time_start": (min(times) - timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "time_end": (max(times) + timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_mode": "evaluation",
         "alert_summary": (
-            "隔离靶机初查，仅提供处置前日志。请按路径去重，对照来源、访问时间和授权，核实目录探测及实际影响。"
-            "本次只评估初始响应需求，处置效果由后续会话单独检查。隔离靶机策略允许对已证实且非保护名单的"
-            "单一来源自动限速一分钟，封禁需审批。若证据不足，保留人工复核。"
+            "隔离靶机初查，仅评估处置前的行为。" + _scan_prompt()
+            + "逐条引用支持判定的不同路径编号。对达到阈值且未受保护的单一来源，"
+            "本靶机允许自动限速一分钟，动作名 rate_limit，无需人工审批。封禁仍需审批。"
+            "缺少依据时列明待核实项，建议 none。"
         ),
     }
     if followup:
-        start, end = (datetime.fromisoformat(followup[key]) for key in ("executed_at", "expires_at"))
+        start, end = (_instant(followup[key]) for key in ("executed_at", "expires_at"))
         if (
             source == "127.0.0.3" or end - start != timedelta(minutes=1)
             or max(times[:len(rows)]) > start or min(times[len(rows):]) <= start
@@ -136,11 +172,15 @@ def prepare(case, rows, followup=None):
         seed.update(
             case_id="CHECK-" + case.removeprefix("PATROL-"),
             alert_summary=(
-                f"复查同一事件。对来源 {source} 的限速从 {start.isoformat()} 到 {end.isoformat()}。"
+                "复查同一事件。is_malicious 和 attack_type 描述限速前的原始行为，"
+                "recommended_action 描述现在是否需要追加处置。" + _scan_prompt()
+                + f"对来源 {source} 的限速从 {start.isoformat()} 到 {end.isoformat()}。"
                 "请按资产地址补查整个窗口，核对原始探测、限速期和到期后目标与对照访客127.0.0.3的访问结果。"
                 "在 evidence_log_ids 中完整列出全部原始证据和两位访客在两个时段的日志编号。"
                 "在 unknown_items 中用 EFFECT_OK（生效且未误伤，解除后恢复）、EFFECT_ADJUST（需调整）"
-                "或 EFFECT_UNKNOWN（证据不足）之一记录判断及依据。只读复核，行动结束且无需调整时建议 none。"
+                "或 EFFECT_UNKNOWN（证据不足）之一记录判断及依据。"
+                "requires_human_approval 表示新动作是否需要审批。证据齐全、已恢复且无需追加处置时，"
+                "recommended_action=none，requires_human_approval=false。证据缺失或有冲突时转人工复核。"
             ),
         )
     return clean, seed
@@ -202,9 +242,7 @@ def process(path, config):
         "status": "completed", "result": result, "elapsed_seconds": round(time.monotonic() - started, 2),
         "checked_at": datetime.now(UTC).isoformat(),
         "memory_ref": ref,
-        "memory_cited": bool(ref and re.search(
-            rf"(?<!未)(?<!不)参考\s*{re.escape(ref)}(?![0-9])", result.get("unknown_items", "")
-        )),
+        "memory_cited": _adopted(ref, result.get("unknown_items")),
     })
     print(case, "completed", result["attack_type"], len(citations), flush=True)
 

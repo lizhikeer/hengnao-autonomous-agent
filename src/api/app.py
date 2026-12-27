@@ -225,9 +225,33 @@ def _scan_note(context, source, stamps, *, counts_key):
     return timing, message
 
 
+def _source_limits(asset_id, source, ids, notes):
+    """仅说明已查入站来源的处置限制。攻击定性独立判断，执行时仍由后端重新检查。"""
+    if not ids or not asset_id or not source:
+        return None
+    actions = ("rate_limit", "block_ip_short_term", "block_ip")
+    common = rate_evidence.protected_source(source)
+    blocked = [action for action in actions if common or response_executor.recommendation_restriction(
+        action, asset_id, source, ids, requires_approval=True,
+    )]
+    # 空列表表示已检查地址和资产限制。它不构成处置授权，也不代表已经达到行为阈值。
+    if not blocked:
+        return {"target": "initial_source", "prohibited_actions": []}
+    if (counts := _tool_counts.get()) is not None:
+        counts["blocked_source_actions"] = len(blocked)
+    if len(blocked) == len(actions):
+        notes.append(
+            "本案初始来源禁止限速和封禁。对该来源必须使用 recommended_action=none。"
+            "is_malicious 和 attack_type 仍按证据判断，时段外的未授权扫描仍须告警。"
+        )
+    else:
+        notes.append("对本案初始来源禁止使用 " + "、".join(blocked) + "。其他动作仍需单独核实依据和审批。")
+    return {"target": "initial_source", "prohibited_actions": blocked}
+
+
 def _scan_context(case, context, notes):
     """按本案已登记证据计算覆盖范围，独立于单次资产查询使用的 at_time。"""
-    if not context or not context.get("maintenance_windows"):
+    if not context:
         return context
     # MCP 不展示台账自由备注中的案例编号及其他背景说明。保留可核实的日期、范围和动作。
     def fields(plan):
@@ -235,21 +259,25 @@ def _scan_context(case, context, notes):
             return {k: v for k, v in plan.items() if k != "activity"}
         return dict(plan)
 
-    result = {**context, "maintenance_windows": [fields(w) for w in context["maintenance_windows"]]}
+    result = {**context, "maintenance_windows": [fields(w) for w in context.get("maintenance_windows") or []]}
     if context.get("matched_window"):
         result["matched_window"] = fields(context["matched_window"])
     if not case:
         return result
     evidence = [r for r in registry.snapshot(case_id=case)
-                if r.scope_anchor is True and r.asset_id == context["asset_id"] and r.observed_at
-                and r.addresses and r.query_params.get("data_source") == "clickhouse"]
+                if r.scope_anchor is True and r.asset_id == context["asset_id"]
+                and len(r.addresses) == 2 and r.addresses[1] == context.get("ip") and r.addresses[0] != r.addresses[1]
+                and r.query_params.get("data_source") == "clickhouse"]
     if not evidence or len({r.addresses[0] for r in evidence}) != 1:
         return result
-    timing, note = _scan_note(context, evidence[0].addresses[0], [r.observed_at for r in evidence],
+    timing, note = _scan_note(context, evidence[0].addresses[0], [r.observed_at for r in evidence if r.observed_at],
                               counts_key="scan_context")
     if timing:
         result["scan_timing"] = timing
         notes.append(note + "scan_timing 按已查日志逐条计算，in_maintenance_window 只核对 at_time。")
+    limits = _source_limits(context["asset_id"], evidence[0].addresses[0], [r.log_id for r in evidence], notes)
+    if limits:
+        result["source_limits"] = limits
     return result
 
 
@@ -871,6 +899,10 @@ def query_logs(req: QueryLogsRequest):
             _, note = _scan_note(info, scope.source, list(observed_times.values()), counts_key="scan_batch")
             if note:
                 notes.append(note + "此处仅统计本批。")
+        if scope.source != host and tool_channel.get() == "mcp":
+            inbound = [r.log_id for r in validated_items if r.log_id in anchors and r.dest_ip == host
+                       and r.log_source != "nginx_error" and not (r.payload_summary or "").startswith('{"object_audit_v1":')]
+            _source_limits(scope.asset, scope.source, inbound, notes)
         if anchors.intersection(dns_peers) and _dns_advice_enabled(req.case_id):
             batch = [r for r in validated_items if r.log_id in anchors] if result.total == len(validated_items) else []
             _add_dns_advice(notes, batch)
@@ -1121,13 +1153,14 @@ def search_knowledge(req: SearchKnowledgeRequest):
     scope = {"knowledge_only": True}
     case_id = (req.case_id or "").strip()
     # 对照两组统一按现场规则检索，只比较工具返回格式。
-    live = case_id.upper().startswith("INV-STREAM-") or replay_tool_format.get() is not None
+    lab = bool(re.fullmatch(r"(?:PATROL|CHECK)-[0-9a-f]{12}", case_id, re.IGNORECASE))
+    live = lab or case_id.upper().startswith("INV-STREAM-") or replay_tool_format.get() is not None
     if case_id:
         traces = registry.trace_ids(case_id)
         if req.trace_id and req.trace_id.strip():
             traces.add(req.trace_id.strip())
         # 现场经验由巡检器从独立审核库注入。共享索引还含开发案例，改写查询参数不能解除现场范围。
-        live = live or any(trace.strip().upper().startswith("STREAM-") for trace in traces)
+        live = live or any(trace.strip().upper().startswith(("STREAM-", "PATROL-")) for trace in traces)
         if traces:
             scope = {"exclude_investigation_id": case_id, "exclude_scenario_ids": sorted(traces | {case_id})}
             if live:
@@ -1163,6 +1196,11 @@ def search_knowledge(req: SearchKnowledgeRequest):
         },
     )
     notes: list[str] = []
+    if lab and tool_channel.get() == "mcp":
+        notes.append(
+            "本工具只检索通用知识。若输入含随案 memory，可直接对照演练库提供的条件和步骤。"
+            "本次检索不返回演练案例，避免重复按随案卡号查询。"
+        )
     if not cards:
         notes.append("检索未命中任何卡片")
     if meta.get("degraded"):
@@ -1182,7 +1220,7 @@ def search_knowledge(req: SearchKnowledgeRequest):
         if added is not None:
             if (counts := _tool_counts.get()) is not None:
                 counts["new_card_versions"] = added
-            if _progress_enabled(case_id):
+            if _progress_enabled(case_id) or lab:
                 summary = _source_summary(r for r in registry.snapshot(case_id=case_id) if r.scope_anchor is not None)
                 if summary:
                     notes.append(f"本案已查回{summary}。按卡片步骤核对已有记录，只查缺项。")

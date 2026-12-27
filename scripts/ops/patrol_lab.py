@@ -34,6 +34,7 @@ from scripts.ops.propose_case_memory import propose_case_memory
 from src.knowledge.config import KnowledgeConfig
 from src.knowledge.loader import SourceManifest
 from src.knowledge.search import KnowledgeService
+from src.web_signals import probe_subject, probe_windows
 
 DATA = ROOT / "work/patrol"
 ASSET = "web-prod-01"
@@ -96,9 +97,19 @@ def indexed_library() -> KnowledgeService:
 
 
 def distinct_misses(rows: list[dict]) -> bool:
-    """同一来源重复刷新一个失效页面不触发限速。"""
-    paths = {r["uri_or_target"].split("?")[0] for r in rows if r["status_code"] == 404}
-    return len(paths) >= 5
+    """按同一访客、同一服务和日志时间核对演练阈值。复核旧案例时也使用原事件时刻。"""
+    events = []
+    for row in rows:
+        if row.get("log_source") != "nginx_access" or row.get("status_code") != 404:
+            continue
+        try:
+            stamp = datetime.fromisoformat(row["timestamp"])
+        except (KeyError, ValueError, TypeError):
+            return False
+        if stamp.tzinfo is None or not row.get("dest_ip") or not row.get("dest_port"):
+            return False
+        events.append((stamp, row["asset_id"], probe_subject(row), row.get("uri_or_target") or "", row["log_id"]))
+    return bool(probe_windows(events, window=timedelta(seconds=30)))
 
 
 def local_visitor(source: str) -> bool:
@@ -172,7 +183,8 @@ def eligible(result: dict, rows: list[dict]) -> bool:
         and result["attack_type"] == "Scan"
         and result["recommended_action"] == "rate_limit"
         and not result["requires_human_approval"]
-        and len(ids) == len(evidence)
+        and len(ids) == len(result["evidence_log_ids"]) == len(evidence)
+        and ids == {r["log_id"] for r in evidence}
         and all(r["src_ip"] == result["attacker_ip"] and r["asset_id"] == ASSET for r in evidence)
         and distinct_misses(evidence)
     )
@@ -249,6 +261,11 @@ def patrol(kb, state: dict, access: Path) -> None:
 def audit_closure(report: dict, visits: dict, check: dict) -> bool:
     """同时核对独立客户端、服务器访问日志、处置单和到期审计，缺一项就保留待审。"""
     action = report["action"]
+    try:
+        recovered = datetime.fromisoformat(visits["recovered_at"])
+        expires = datetime.fromisoformat(action["expires_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
     return (
         visits["case"] == report["case_id"] == action["record"]["case_id"]
         and visits["source"] == report["source"] == action["record"]["target"]
@@ -257,7 +274,7 @@ def audit_closure(report: dict, visits: dict, check: dict) -> bool:
         and visits["misses"] == [404] * 5
         and visits["during"] == [429, 200]
         and visits["after"] == [200, 200]
-        and visits["recovered_at"] >= action["expires_at"]
+        and recovered.tzinfo is not None and expires.tzinfo is not None and recovered >= expires
         and check["lifecycle"] == executor.REVOKED
         and check["passed"] and check["blocked_retries"] > 0
         and check["business_impact"]["normal_successes"] > 0
@@ -604,6 +621,8 @@ def advance(kb, state, access, job):
 
 
 def serve() -> None:
+    # 保留 NAS 现有的轮询周期，升级时无需修改容器内源码。
+    poll_seconds = max(1, int(os.getenv("SECLOG_LAB_POLL_SECONDS", "1")))
     configure()
     kb = indexed_library()
     access = DATA / "access.log"
@@ -626,7 +645,7 @@ def serve() -> None:
                         queue.complete(DATA, job["case_id"], failed)
                         print(job["case_id"], "needs_review", type(exc).__name__, flush=True)
                 case_feedback.process_one(DATA, ROOT, kb)
-                time.sleep(1)
+                time.sleep(poll_seconds)
         finally:
             httpd.shutdown()
             kb.close()

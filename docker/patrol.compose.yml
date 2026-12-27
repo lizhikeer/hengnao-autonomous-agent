@@ -56,6 +56,8 @@ services:
       BGE_MODEL_PATH: /app/models/bge-small-zh-v1.5
       SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
       LAB_TARGET_REQUEST_GUARD: "1"
+      LAB_TARGET_REQUIRE_ASSET: "1"
+      SECLOG_LAB_POLL_SECONDS: ${SECLOG_LAB_POLL_SECONDS:-1}
       OMP_NUM_THREADS: "2"
       HF_HUB_OFFLINE: "1"
       TOKENIZERS_PARALLELISM: "false"
@@ -83,6 +85,7 @@ services:
       - ../src/operations/email_notifier.py:/app/src/operations/email_notifier.py:ro
       - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
       - ../src/operations/web_evidence.py:/app/src/operations/web_evidence.py:ro
+      - ../src/api/asset_context.py:/app/src/api/asset_context.py:ro
       - case_feedback:/feedback
       - patrol_data:/app/work
     command: ["python", "-u", "scripts/ops/patrol_lab.py", "serve"]

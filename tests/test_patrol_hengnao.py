@@ -34,6 +34,20 @@ def test_prepare_readonly_input_and_reject_external_logs():
             bridge.prepare(case, [{**rows[0], **bad}, *rows[1:]])
 
 
+def test_scan_review_converts_event_time_and_does_not_supply_an_answer():
+    case = "PATROL-abcdef012345"
+    rows = sample_rows(case)
+    _, seed = bridge.prepare(case, rows)
+    repeated = [{**r, "timestamp": "2026-12-21T17:37:00+08:00", "uri_or_target": "/fictional/same-missing-page"}
+                for r in rows]
+    _, control = bridge.prepare(case, repeated)
+    assert seed == control
+    assert "不同路径" in seed["alert_summary"] and "rate_limit" in seed["alert_summary"]
+    assert "page-" not in str(seed) and "LOG-" not in str(seed)
+    with pytest.raises(ValueError):
+        bridge.prepare(case, [{**rows[0], "timestamp": "2026-12-21T09:37:00"}, *rows[1:]])
+
+
 def test_conflicting_log_id_aborts_insert(monkeypatch):
     case = "PATROL-abcdef012345"
     logs, _ = bridge.prepare(case, sample_rows(case))
@@ -91,6 +105,8 @@ def test_prior_approved_steps_only(tmp_path, monkeypatch):
     seed = {"alert_summary": ""}
     bridge.add_memory(seed, memory, followup=True)
     assert "核对到期恢复" in seed["alert_summary"] and "按 Web" not in seed["alert_summary"]
+    assert seed["memory"][0]["steps"] == [memory["steps"][-1], memory["next_step"]]
+    assert set(seed["memory"][0]) == {"card_id", "version", "condition", "steps"}
     path = tmp_path / (case + ".request")
     rows = sample_rows(case)
     bridge.write(path, {"rows": rows, "memory": memory})
@@ -99,6 +115,8 @@ def test_prior_approved_steps_only(tmp_path, monkeypatch):
 
     def respond(seed, config):
         assert ref in seed["alert_summary"] and "按 Web" in seed["alert_summary"]
+        assert seed["memory"][0]["steps"] == memory["steps"][:2]
+        assert "通用知识库" in seed["alert_summary"] and "已采用[" + ref + "]" in seed["alert_summary"]
         assert "核对到期恢复" not in seed["alert_summary"] and "核实是否有成功响应" not in seed["alert_summary"]
         assert "do-not-send" not in json.dumps(seed) and previous not in json.dumps(seed)
         return {"status": "sent", "result": {
@@ -112,6 +130,20 @@ def test_prior_approved_steps_only(tmp_path, monkeypatch):
         bridge.process(path, {"note": note})
         result = json.loads(path.with_suffix(".response").read_text(encoding="utf-8"))
         assert result["memory_cited"] == note.startswith("参考")
+
+
+@pytest.mark.parametrize(("notes", "expected"), [
+    ("已采用[{ref}]。按路径去重。", True),
+    ("核查完成。已采用[{ref}]，核对了复访。", True),
+    ("参考 {ref}：相同条件。", True),
+    ("检索结果有 {ref}。", False), ("未参考 {ref}", False), ("仅供参考 {ref}", False),
+    ("未采用[{ref}]", False), ("已采用[{ref}0]", False), ("参考 {ref}-other", False),
+    ("已采用[MEM-OTHER@v1]", False), ("没有已采用[{ref}]", False),
+])
+def test_memory_adoption_uses_the_supplied_version(notes, expected):
+    ref = "MEM-LAB-HENGNAO-404@v1"
+    assert bridge._adopted(ref, notes.format(ref=ref)) is expected
+    assert not bridge._adopted(None, notes.format(ref=ref))
 
 
 def test_insert_requires_full_readback(monkeypatch):
