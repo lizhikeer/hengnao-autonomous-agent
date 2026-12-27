@@ -49,8 +49,64 @@ def _db():
         db.execute("""CREATE TABLE IF NOT EXISTS feedback (
             case_id TEXT PRIMARY KEY, reviewer TEXT NOT NULL, created TEXT NOT NULL,
             decision TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL,
-            card_id TEXT, failure TEXT)""")
+            card_id TEXT, failure TEXT, object_checks TEXT NOT NULL DEFAULT '[]')""")
+        # 审核台和巡检进程可能同时打开旧库，拿到写锁后再确认一次。
+        if not any(c["name"] == "object_checks" for c in db.execute("PRAGMA table_info(feedback)")):
+            db.execute("BEGIN IMMEDIATE")
+            if not any(c["name"] == "object_checks" for c in db.execute("PRAGMA table_info(feedback)")):
+                db.execute("ALTER TABLE feedback ADD COLUMN object_checks TEXT NOT NULL DEFAULT '[]'")
+        db.execute("""CREATE TABLE IF NOT EXISTS superseded_feedback (
+            case_id TEXT NOT NULL, reviewer TEXT NOT NULL, created TEXT NOT NULL,
+            decision TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL,
+            card_id TEXT, object_checks TEXT NOT NULL, superseded_at TEXT NOT NULL)""")
         yield db
+
+
+def object_checks(db, cases):
+    """按触发访问还原审核人看到的逐笔回执，忽略与案件无关的后来访问。"""
+    checks = {}
+    if not cases:
+        return checks
+    tables = db.execute(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('object_visits','object_receipts')"
+    ).fetchone()[0]
+    if not tables:
+        return checks
+    if tables != 2:
+        raise sqlite3.OperationalError("对象回执台账不完整")
+    markers = ",".join("?" for _ in cases)
+    for case, visit, audit, fact in db.execute(f"""
+        SELECT v.case_id,v.visit_id,r.audit_id,coalesce(r.fact,'audit_pending')
+        FROM object_visits v LEFT JOIN object_receipts r ON r.binding=v.binding
+        WHERE v.case_id IN ({markers})
+        ORDER BY v.case_id,v.visit_id""", tuple(cases)):
+        checks.setdefault(case, []).append({"visit_id": visit, "audit_id": audit, "fact": fact})
+    return checks
+
+
+def _checks(root, cases):
+    """API 只读挂载调查库。没有签名访问的旧案沿用原审核快照。"""
+    path = Path(root) / "investigations.sqlite3"
+    if not cases or not path.exists():
+        return {}
+    uri = path.resolve().as_uri() + "?mode=ro"
+    if not path.with_name(path.name + "-wal").exists():
+        uri += "&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+        return object_checks(db, cases)
+
+
+def _approval_checks(checks):
+    return json.dumps(checks, sort_keys=True, separators=(",", ":"))
+
+
+def _review_block(checks):
+    if any(r["fact"] == "audit_conflict" for r in checks):
+        return "同一请求存在冲突的授权回执，暂缓收录"
+    if any(r["fact"] not in {"allowed_completed", "denied_completed"}
+           or not re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", r["audit_id"] or "") for r in checks):
+        return "对象授权或事务结果仍待核实，暂缓收录"
+    return None
 
 
 def correction_digest(record, rows):
@@ -291,9 +347,20 @@ def inspect_case(root, case):
                 or supplement.get("diagnosis") != expected
                 or result.get("diagnosis") != supplement["diagnosis"] or result.get("error")):
             raise ValueError("补判阶段与原始证据不一致")
-    digest = hashlib.sha256(json.dumps([result, card, rows], sort_keys=True).encode()).hexdigest()
+    checks = _checks(root, [case]).get(case, []) if stream else []
+    if stream:
+        signed = {r["log_id"] for r in rows if r["log_id"] in seed["evidence_log_ids"]
+                  and (r.get("payload_summary") or "").startswith('{"web_v1":')
+                  and '"request_link":' in r["payload_summary"]}
+        if not signed <= {r["visit_id"] for r in checks}:
+            raise ValueError("无法核对签名访问的授权回执")
+    facts = [result, card, rows]
+    if checks:
+        facts.append(checks)
+    digest = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
     return {
         "case_id": case, "snapshot": digest, "candidate": candidate,
+        "object_checks": checks, "review_block": _review_block(checks),
         "correction_only": correction_only, "supplement": supplement,
         "correction_anchors": [
             r["log_id"] for r in rows if r["log_id"] in seed["evidence_log_ids"] and r["src_ip"] == seed["src_ip"]
@@ -322,6 +389,15 @@ def validate(snapshot, feedback):
         raise ValueError("证据已经变化，请重新查看后复核")
     if feedback.decision == "reject":
         return
+    checks = snapshot.get("object_checks") or []
+    if reason := _review_block(checks):
+        raise ValueError(reason)
+    if feedback.outcome == "benign" and any(r["fact"] == "denied_completed" for r in checks):
+        raise ValueError("发现授权拒绝后仍执行的记录，不能收录为正常案例")
+    if checks and feedback.category == "Path_Traversal_Privilege" and feedback.outcome == "confirmed_attack":
+        retained = set(feedback.retained_evidence or [r["log_id"] for r in snapshot["evidence"]])
+        if retained <= {r["visit_id"] for r in checks if r["fact"] == "allowed_completed"}:
+            raise ValueError("保留的访问均已获授权，不能仅凭这些访问确认越权")
     supplement = snapshot.get("supplement")
     if bool(supplement) != bool(feedback.stage_decision):
         raise ValueError("请按本案证据确认是否采纳补判阶段")
@@ -397,9 +473,12 @@ def submit(root, case, feedback, reviewer):
     validate(snapshot, feedback)
     state = "rejected" if feedback.decision == "reject" else "queued"
     with _db() as db:
+        # 旧决定已归档，仅重新开放被新回执撤回的案件。并发提交仍然只接受一份。
+        db.execute("DELETE FROM feedback WHERE case_id=? AND state='recheck'", (case,))
         db.execute(
-            "INSERT INTO feedback(case_id,reviewer,created,decision,payload,state) VALUES(?,?,?,?,?,?)",
-            (case, reviewer, datetime.now(UTC).isoformat(), feedback.decision, feedback.model_dump_json(), state),
+            "INSERT INTO feedback(case_id,reviewer,created,decision,payload,state,object_checks) VALUES(?,?,?,?,?,?,?)",
+            (case, reviewer, datetime.now(UTC).isoformat(), feedback.decision, feedback.model_dump_json(), state,
+             _approval_checks(snapshot["object_checks"])),
         )
     return {"case_id": case, "state": state}
 
@@ -412,10 +491,79 @@ def statuses():
         return {row["case_id"]: dict(row) for row in rows}
 
 
+def _review_card_id(item, snapshot):
+    # 保留旧编号。逐笔回执发生变化时新决定须有独立卡号，不能重新启用已撤回的版本。
+    suffix = "-" + snapshot[:16] if item["object_checks"] != "[]" else ""
+    return "MEM-HUMAN-" + item["case_id"] + suffix
+
+
+def current_memory(root, notes):
+    """派发前对照审核记录和最新回执。重试可能复用几分钟前排队时保存的卡片。"""
+    if not notes or not location() or not Path(location()).is_file():
+        return []
+    ids = [n["card_id"] for n in notes]
+    markers = ",".join("?" for _ in ids)
+    with _db() as db:
+        approved = {r["card_id"]: r for r in db.execute(
+            f"SELECT case_id,card_id,payload,object_checks FROM feedback WHERE state='published' "
+            f"AND case_id GLOB 'INV-STREAM-*' AND card_id IN ({markers})", ids,
+        )}
+    checks = _checks(root, [r["case_id"] for r in approved.values()])
+    allowed = []
+    for note in notes:
+        row = approved.get(note["card_id"])
+        if row is None or note.get("version") != 1:
+            continue
+        if row["object_checks"] != _approval_checks(checks.get(row["case_id"], [])):
+            continue
+        if note.get("reference") == "urn:seclog:feedback:" + json.loads(row["payload"])["snapshot"]:
+            allowed.append(note)
+    return allowed
+
+
+def _retire_changed(kb, item, checks):
+    """先从索引下架，再归档旧决定并开放复核。两步间中断时，派发前的核对仍会拦截旧卡。"""
+    if item["object_checks"] == _approval_checks(checks):
+        return False
+    if not checks:
+        # 整批关联记录消失通常是台账暂不可读。此时暂停使用，不因空读撤回原有审核。
+        raise sqlite3.OperationalError("未读到原对象授权记录")
+    case = item["case_id"]
+    snapshot = json.loads(item["payload"])["snapshot"]
+    card_id = item["card_id"] or _review_card_id(item, snapshot)
+    card = kb.store.get("default", card_id, 1)
+    if card:
+        if card["origin"]["case_id"] != case or card["origin"]["source_feedback_id"] != snapshot:
+            raise ValueError("卡片与原审核记录不一致")
+        kb.withdraw(card_id, reviewed_by="object_audit", reason="对象授权回执变更，等待重新审核")
+    with _db() as db:
+        archived = db.execute("""
+            INSERT INTO superseded_feedback
+            SELECT case_id,reviewer,created,decision,payload,state,card_id,object_checks,?
+            FROM feedback WHERE case_id=? AND created=? AND state IN ('queued','published')
+        """, (datetime.now(UTC).isoformat(), case, item["created"]))
+        if archived.rowcount:
+            db.execute("UPDATE feedback SET state='recheck',failure=NULL WHERE case_id=?", (case,))
+    return True
+
+
+def _reconcile_receipts(root, kb):
+    with _db() as db:
+        live = db.execute("SELECT case_id,created,object_checks,payload,card_id FROM feedback WHERE state IN ('queued','published') "
+                          "AND case_id GLOB 'INV-STREAM-*'").fetchall()
+    for offset in range(0, len(live), 300):
+        batch = live[offset:offset + 300]
+        checks = _checks(root, [r["case_id"] for r in batch])
+        for item in batch:
+            _retire_changed(kb, item, checks.get(item["case_id"], []))
+
+
 def process_one(root, project, kb, *, stream=False):
     """单个巡检进程接续处理，保留原候选与审批原文。已发布卡重试时不重复建索引。"""
     if not location() or not Path(location()).exists():
         return
+    if stream:
+        _reconcile_receipts(root, kb)
     with _db() as db:
         item = db.execute(
             "SELECT * FROM feedback WHERE state='queued' AND case_id GLOB ? ORDER BY created LIMIT 1",
@@ -423,15 +571,22 @@ def process_one(root, project, kb, *, stream=False):
         ).fetchone()
     if item is None:
         return
+    failure = None
     try:
         card_id = _publish(root, project, kb, item)
     except Exception as exc:  # noqa: BLE001 - 隔离单份审核失败，不能中断到期解除
-        with _db() as db:
-            db.execute("UPDATE feedback SET state='failed',failure=? WHERE case_id=?",
-                       (type(exc).__name__, item["case_id"]))
+        failure = type(exc).__name__
+    # 向量化与写索引期间可能晚到一份回执。即使校验已失败，也应重新开放复核而非锁死案例。
+    case = item["case_id"]
+    if stream and _retire_changed(kb, item, _checks(root, [case]).get(case, [])):
         return
     with _db() as db:
-        db.execute("UPDATE feedback SET state='published',card_id=? WHERE case_id=?", (card_id, item["case_id"]))
+        if failure:
+            db.execute("UPDATE feedback SET state='failed',failure=? WHERE case_id=? AND state='queued' AND created=?",
+                       (failure, case, item["created"]))
+        else:
+            db.execute("UPDATE feedback SET state='published',card_id=? WHERE case_id=? AND state='queued' AND created=?",
+                       (card_id, case, item["created"]))
 
 
 def _publish(root, project, kb, item):
@@ -446,7 +601,7 @@ def _publish(root, project, kb, item):
     response = _reviewed_response(snapshot, feedback) if snapshot["stream"] else None
     if feedback.decision not in {"correct", "confirm"} or feedback.decision != item["decision"]:
         raise ValueError("无发布授权")
-    card_id = "MEM-HUMAN-" + case
+    card_id = _review_card_id(item, feedback.snapshot)
     previous = kb.store.get("default", card_id, 1)
     if previous:
         if previous["review_status"] != "approved" or previous["origin"]["source_feedback_id"] != feedback.snapshot:
@@ -455,6 +610,9 @@ def _publish(root, project, kb, item):
             raise ValueError("已有卡片的处置建议与执行回执不一致")
         return card_id
     output = folder / "reviewed"
+    if snapshot["object_checks"]:
+        output = output / feedback.snapshot
+        output.mkdir(parents=True, exist_ok=True)
     manifest = output / "manifest.json"
     # 纠错卡只引用复核人保留的日志。原始调查和全量证据不可改写，仍参与排除同案检索。
     retained = set(feedback.retained_evidence or [r["log_id"] for r in snapshot["evidence"]])
@@ -502,7 +660,7 @@ def _publish(root, project, kb, item):
                 "dataset_split": "production",
                 "stream_bindings": {r["log_id"]: r["trace_id"] for r in selected},
             }
-        path = folder / "human_review.json"
+        path = (output if snapshot["object_checks"] else folder) / "human_review.json"
         path.write_text(json.dumps(review, ensure_ascii=False), encoding="utf-8")
         proposal = propose_case_memory(
             folder / "hengnao.json", path, root=project, raw_logs=folder / "evidence.json",

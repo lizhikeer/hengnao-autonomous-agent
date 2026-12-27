@@ -137,15 +137,7 @@ def investigations(*, stream=False):
         checks = {}
         rechecks = {}
         late_checks = {}
-        object_checks = {}
-        if has_receipts:
-            for match in db.execute(f"""
-                SELECT v.case_id,v.visit_id,r.audit_id,coalesce(r.fact,'audit_pending') AS fact
-                FROM object_visits v LEFT JOIN object_receipts r ON r.binding=v.binding
-                WHERE v.case_id IN ({markers}) ORDER BY v.case_id,v.visit_id""", ids):
-                object_checks.setdefault(match["case_id"], []).append({
-                    "visit_id": match["visit_id"], "audit_id": match["audit_id"], "fact": match["fact"],
-                })
+        object_checks = case_feedback.object_checks(db, ids) if has_receipts else {}
         if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='late_checks'").fetchone():
             for r in db.execute(
                 f"SELECT case_id,attempt,kind,finished,result FROM late_checks WHERE case_id IN ({markers})", ids
@@ -306,6 +298,8 @@ def _patrol_root(case_id=""):
 def inspect_candidate(case_id: str, _: str = Depends(reviewer)):
     try:
         data = case_feedback.inspect_case(_patrol_root(case_id), case_id)
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "暂时无法核对对象授权回执") from exc
     except (ValueError, OSError, TypeError, KeyError) as exc:
         raise HTTPException(404, "未找到可核验的候选") from exc
     return JSONResponse(data, headers=HEADERS)

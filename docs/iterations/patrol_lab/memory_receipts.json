@@ -1,0 +1,63 @@
+{
+  "date_local": "2026-12-28",
+  "baseline": "5ab90dd5578577961db12d0e29d4ecae15d8ec18",
+  "deployed_sha256": {
+    "src/operations/case_feedback.py": "35c129469d5c27f0bcfac69befb91500f0e48eb9a4b175653fc7f37e0b524a37",
+    "scripts/ops/stream_watch.py": "f15584fda60900e8a1ac2e146c9b877edd11839971181070962f96c78fd2dd4d",
+    "src/api/review_console.py": "4a573370ccbc121a98c79f9367725f8d87b62846195156e7cd9bde92bb3ff711",
+    "src/api/console/review.js": "202ea8100baa851ac31d73e129e28b444086a134eefc5af2416b58f3935fbccf"
+  },
+  "fixture": {
+    "environment": "NAS isolated",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "embedding": "bge-small-zh-v1.5",
+    "vector_store": "Qdrant local"
+  },
+  "receipt_change": {
+    "historical_published": 1,
+    "pending_blocked": true,
+    "stale_review_blocked": true,
+    "blocked_before_send": true,
+    "archived": 1,
+    "withdrawn": 1,
+    "benign_after_denial_blocked": true,
+    "original_unchanged": true,
+    "active_cards": 1,
+    "hybrid": true,
+    "cloud_attempts": 0,
+    "actions": 0
+  },
+  "before_and_after_deploy_match": true,
+  "response_and_recall": {
+    "actual_queries_verified": true,
+    "actions": 1,
+    "submissions": 1,
+    "during": [429,200],
+    "after": [200,200],
+    "history_recalled": true,
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true,
+    "lost_reply": true,
+    "api_restarted": true,
+    "original_action_matched": true
+  },
+  "offline_replay": {
+    "cases": 30,
+    "local_checks": 31,
+    "checks_failed": 0,
+    "first_alerts": 18,
+    "after_followup_alerts": 19,
+    "attack_cases": 20,
+    "missed": ["23"],
+    "benign_cases": 8,
+    "false_alerts": 0,
+    "benign_inconclusive": 5,
+    "unknown_cases": 2,
+    "unknown_alerts": 0,
+    "median_seconds": 0.27,
+    "max_seconds": 0.692,
+    "public_ingress": "timeout",
+    "cloud_attempts": 0
+  }
+}

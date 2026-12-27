@@ -68,6 +68,7 @@ MEMORY_INSTRUCTION = (
     "请直接核对随案案例的适用条件，采用时在 unknown_items 写明"
     "“已采用[卡号@v版本号]”及本案核对依据。未采用时不加标记。结论只引用本次实际查到的日志。"
 )
+RESPONSE_HISTORY_NOTE = "prior_response 仅记录历史效果。本案须独立核实目标、授权和期限。"
 
 
 def recent(query, *, references=None):
@@ -569,7 +570,26 @@ def _attach_memory(seed, cards):
         seed["memory"] = notes
         seed["alert_summary"] += MEMORY_INSTRUCTION
         if any("prior_response" in note for note in notes):
-            seed["alert_summary"] += "prior_response 仅记录历史效果。本案须独立核实目标、授权和期限。"
+            seed["alert_summary"] += RESPONSE_HISTORY_NOTE
+
+
+def _check_memory(directory, seed):
+    """排队期间可能收到新回执。发送前重查授权，审核库不可用时仍继续无记忆调查。"""
+    if not seed.get("memory") or not seed["case_id"].startswith("INV-STREAM-"):
+        return
+    try:
+        current = case_feedback.current_memory(directory, seed["memory"])
+    except (OSError, sqlite3.Error, KeyError, TypeError, ValueError):
+        current = []
+        seed["memory_unavailable"] = True
+    # 版本化提示可能排在记忆说明之后，移除失效卡片时保留其余调查说明。
+    if not any("prior_response" in note for note in current):
+        seed["alert_summary"] = seed["alert_summary"].replace(RESPONSE_HISTORY_NOTE, "")
+    if current:
+        seed["memory"] = current
+    else:
+        seed.pop("memory")
+        seed["alert_summary"] = seed["alert_summary"].replace(MEMORY_INSTRUCTION, "")
 
 
 def _context(kb, seed, rows):
@@ -868,6 +888,9 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 ((early or {}).get("action_id"), time.time(), json.dumps(early), json.dumps(local), json.dumps(signal), case),
             )
     # 版本名保存在本地，模型只接收实际提示内容，保持与只读评测的输入方式一致。
+    if seed.get("memory"):
+        _check_memory(directory, seed)
+        write(folder / "seed.json", seed)
     model_started = time.time()
     started = time.monotonic()
     done = threading.Event()

@@ -354,7 +354,7 @@ function description(r) {
     ["本地参考卡片",r.local_cards?.join("、")],
     ["恒脑复查",check(r.model_effect)],["候选案例",r.candidate],
     ["恒脑明确引用",r.memory_citations?.join("、") || (r.memory_reused?"已引用历史案例":"")],
-    ["审核人",r.feedback?.reviewer],["收录编号",r.feedback?.card_id],
+    ["审核人",r.feedback?.reviewer],[r.feedback?.state==="recheck"?"原收录编号":"收录编号",r.feedback?.card_id],
     ["创建时间",date(r.started || r.created_at)],["审批截止",date(r.deadline)],["处置时间",date(r.executed_at)],
     ["申请时长上限",r.requested_duration_minutes?r.requested_duration_minutes+" 分钟":""],
     [r.action==="rate_limit"?"限速期限":"批准时长",r.duration_minutes?r.duration_minutes+" 分钟":""],
@@ -372,7 +372,7 @@ function description(r) {
   for(const [name,value] of fields) if(value) dl.append(el("dt",name),el("dd",value));
   return dl;
 }
-const reviewStates={queued:"待入库",published:"已收录",failed:"入库失败",rejected:"未收录"};
+const reviewStates={queued:"待入库",published:"已收录",failed:"入库失败",rejected:"未收录",recheck:"授权回执已变更，待重新复核"};
 for(const [field,title] of Object.entries({diagnosis:"诊断",evidence:"证据",response:"处置"})){
   const container=el("label",title), select=el("select");
   select.name=field;select.required=true;
@@ -414,7 +414,7 @@ async function decide(r,decision,title) {
     try{
       const detail=await api("/review/cases/"+encodeURIComponent(r.case_id));
       if(!credential||dialog.open)return;
-      r={...r,detail};
+      r={...r,detail,object_checks:detail.object_checks};
       $("category").hidden=$("category").querySelector("select").disabled=!detail.stream;
       $("destination").textContent=(detail.stream?"收录至实时调查专用库。":"收录至隔离演练库。")+"证据不足时取消并保留待审。";
     }catch(e){$("message").textContent=e.message;return;}
@@ -457,6 +457,17 @@ async function decide(r,decision,title) {
     if(correction){
       fields.category.value=r.detail.diagnosis.split("_After_")[0];
       $("destination").textContent="仅在核实为正常行为后收录误报纠错。证据不足时取消并保留待审。";
+    }
+    if(r.detail.review_block){
+      $("destination").textContent=r.detail.review_block+"。可取消等待补证，或拒绝入库。";
+      for(const opt of fields.decision.options)opt.disabled=!!opt.value && opt.value!=="reject";
+      fields.decision.value="";
+    }else if(r.object_checks?.some(c=>c.fact==="denied_completed")){
+      for(const opt of fields.outcome.options)if(opt.value==="benign")opt.disabled=true;
+      if(correction){
+        $("destination").textContent="回执显示授权拒绝后仍执行。此案不能作为误报收录，请核对独立越权告警。";
+        for(const opt of fields.decision.options)if(opt.value==="correct")opt.disabled=true;
+      }
     }
     $("details").append(el("b","模型初判"),el("p",r.detail.conclusion),el("b","本案证据"));
     const history=r.detail.block_history;
@@ -556,7 +567,7 @@ function render() {
     };
     if(tab==="pending" && !r.expired){option("reject","拒绝申请");option("approve","批准执行");}
     if(tab==="active" && r.case_id && !r.expired)option("revoke","提前解除");
-    if(!r.feedback && !r.feedback_unavailable){
+    if((!r.feedback || r.feedback.state==="recheck") && !r.feedback_unavailable){
       if((tab==="patrol"||tab==="stream") && r.candidate)option("feedback","复核案例");
       if(tab==="stream" && r.correction_only)option("feedback","复核疑似误报");
     }
