@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import os
 import re
 import sqlite3
@@ -16,12 +18,21 @@ TOOLS = {"query_logs", "get_context", "search_knowledge"}
 # 只存工具定义的固定分类，避免参数、账号和地址通过错误消息进入诊断库。
 ISSUES = {
     "query_logs": {"capture_missing", "capture_endpoint", "missing_filter", "mixed_windows", "invalid_timestamp",
-                   "missing_start", "window_order", "relative_window", "outside_case", "source_config", "backend_params"},
-    "get_context": {"login_evidence", "login_subject", "login_history", "login_scope", "missing_subject"},
+                   "missing_start", "window_order", "relative_window", "outside_case", "source_config", "backend_params",
+                   "unregistered_case", "missing_case", "invalid_source", "invalid_limit", "invalid_capture", "invalid_input"},
+    "get_context": {"login_evidence", "login_subject", "login_history", "login_scope", "missing_subject", "invalid_input"},
+    "search_knowledge": {"invalid_query_text", "invalid_limit", "invalid_input"},
 }
 MAX_EVENTS = 50_000
 RETENTION = 7 * 86400
 _writer = threading.Lock()
+
+
+def report(case, call, started):
+    """工具入口和业务处理共用同一计时格式，关联键只保留调查编号的摘要。"""
+    payload = {**call, "case": hashlib.sha256(case.encode()).hexdigest()[:16] if case else None}
+    logging.getLogger("uvicorn.error").info("INVESTIGATION_TOOL %s", json.dumps(payload))
+    record(case, payload, started)
 
 
 def record(case, call, started):
@@ -88,9 +99,11 @@ def summarize(calls, timing):
     start = timing.get("started")
     if start is None:
         return None
-    stop = timing.get("ended", time.time())
-    # 时钟分辨率较低时，短请求可能在同一刻度内完成，保留该刻度的调用次数。
-    selected = [r for r in calls if start <= r["started"] < stop or start == stop == r["started"]]
+    ended = timing.get("ended")
+    stop = time.time() if ended is None else ended
+    # 进行中的调查要计入当前时钟刻度。已结束的调查排除下一次重试的起点，零时长仍保留本刻度。
+    inclusive = ended is None or start == stop
+    selected = [r for r in calls if start <= r["started"] <= stop and (inclusive or r["started"] < stop)]
     if not selected:
         return None
     latest = start

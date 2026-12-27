@@ -60,6 +60,43 @@ def test_relay_and_api_events_do_not_inflate_each_others_counts(tmp_path):
     assert partial["last_model_output"] == "tool_call" and "last_citations" not in partial
     assert partial["guided_rounds"] == 0 and not partial["last_round_guided"]
     assert partial["first_query_requested"] and partial["first_tool_result"] is None
+    assert "generated_queries" not in partial and "query_count_delta" not in partial
+
+
+@pytest.mark.parametrize("reason", ["round_limit", "time_limit"])
+def test_budget_stop_and_parallel_tools_do_not_inflate_received_calls(tmp_path, reason):
+    (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+    call = line(1, shape="empty", finish="tool_calls", tool=True,
+                tool_kinds=["query_logs", "get_context", "query_logs"]).replace(
+        tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
+    end = line(5, shape="object", finish="stop", tool=False, guidance=reason).replace(
+        tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
+    item, = tool_usage.report(tmp_path, [call, line(2), end])
+    assert item["model_tool_rounds"] == 1 and item["calls"] == 1
+    assert item["generated_tools"] == {"query_logs": 2, "get_context": 1}
+    assert item["finalization_reason"] == reason and item["last_finish"] == "stop"
+    unknown, = tool_usage.report(tmp_path, [call.replace("get_context", "private"), end.replace(reason, "private")])
+    assert "generated_tools" not in unknown and "finalization_reason" not in unknown
+
+
+def test_query_accounting_separates_model_output_input_rejection_and_service_result(tmp_path):
+    (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+    states = ["matched"] * 4 + ["different", "missing", "invalid"]
+    model = line(1, shape="empty", finish="tool_calls", tool=True, query_cases=states).replace(
+        tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
+    events = [
+        model, line(2), line(3, status=422, phase="input", parameter_issue="invalid_limit"),
+        line(4, status=422, parameter_issue="missing_filter"), line(5, channel="api"),
+        line(6, case=None, status=422, phase="input"), line(7, tool="get_context", status=422, phase="input"),
+        model.replace("06:04:", "06:05:"), model.replace("different", "private-value"),
+    ]
+    item, = tool_usage.report(tmp_path, events)
+    assert item["generated_queries"] == 7 and item["query_cases"]["matched"] == 4
+    assert item["log_attempts"] == 3 and item["log_calls"] == 1
+    assert item["log_input_rejected"] == 1 and item["log_other_failures"] == 1
+    assert item["query_count_delta"] == 1 and "private-value" not in str(item)
+    extra, = tool_usage.report(tmp_path, [model, *(line(i) for i in range(2, 7))])
+    assert extra["query_count_delta"] == -1
 
 
 def test_lookup_notes_exclude_other_channels_and_reject_mixed_controls(tmp_path):

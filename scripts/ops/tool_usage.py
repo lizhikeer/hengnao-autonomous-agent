@@ -8,13 +8,15 @@ import json
 import math
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
 MARKER = "INVESTIGATION_TOOL "
 VIEW_MARKER = "INVESTIGATION_VIEW "
 OUTPUT_MARKER = "MODEL_OUTPUT "
+QUERY_STATES = {"matched", "different", "malformed", "missing", "invalid"}
+TOOL_KINDS = {"query_logs", "search_knowledge", "get_context", "other"}
 
 
 def _output_event(data):
@@ -27,6 +29,8 @@ def _output_event(data):
     item = {"case": data.get("case"), "channel": "model", "shape": data["shape"]}
     item["guided"] = data.get("guidance") == "applied"
     item["first_query"] = data.get("guidance") == "first_query"
+    if data.get("guidance") in ("round_limit", "time_limit"):
+        item["limit"] = data["guidance"]
     if item["shape"] in ("over_limit", "unreadable"):
         return item
     finish = data.get("finish")
@@ -36,6 +40,14 @@ def _output_event(data):
     if type(tool) is not bool or (count is not None and (type(count) is not int or count < -1)):
         return None
     item.update(finish=finish, tool=tool or finish in ("function_call", "tool_calls"), citations=count)
+    kinds = data.get("tool_kinds")
+    if (item["tool"] and isinstance(kinds, list) and 0 < len(kinds) <= 64
+            and all(isinstance(kind, str) and kind in TOOL_KINDS for kind in kinds)):
+        item["tool_kinds"] = kinds
+    queries = data.get("query_cases")
+    if (item["tool"] and isinstance(queries, list) and 0 < len(queries) <= 64
+            and all(isinstance(state, str) and state in QUERY_STATES for state in queries)):
+        item["query_cases"] = queries
     return item
 
 
@@ -100,6 +112,11 @@ def _measure(receipt, events, *, view=None):
         metrics["first_tool_result"] = calls[0][1]["tool"] if calls else None
         metrics["guided_rounds"] = sum(e.get("guided") is True for e in outputs)
         metrics["last_round_guided"] = last.get("guided") is True
+        if "limit" in last:
+            metrics["finalization_reason"] = last["limit"]
+        kinds = Counter(kind for e in outputs for kind in e.get("tool_kinds", ()))
+        if kinds:
+            metrics["generated_tools"] = dict(kinds)
         metrics["last_model_output"] = "tool_call" if last.get("tool") else last["shape"]
         if not last.get("tool") and "finish" in last:
             metrics["last_finish"] = last["finish"]
@@ -155,6 +172,17 @@ def _measure(receipt, events, *, view=None):
         else:
             # 仅与上次成功的卡片版本集合比较。零命中、缺测和降级不算重复。
             metrics["repeat_card_calls"] += int(new == 0)
+    # log_calls 沿用成功查询的口径。只对本案记录做差，不把未带编号的工具请求分摊给并发中的案件。
+    queries = [e for _, e in calls if e["tool"] == "query_logs"]
+    metrics["log_attempts"] = len(queries)
+    metrics["log_input_rejected"] = sum(e.get("phase") == "input" and e["status"] == 422 for e in queries)
+    metrics["log_other_failures"] = len(queries) - metrics["log_calls"] - metrics["log_input_rejected"]
+    states = Counter(state for output in outputs for state in output.get("query_cases", []))
+    if states:
+        metrics["generated_queries"] = sum(states.values())
+        metrics["query_cases"] = dict(states)
+        # 正数表示模型生成的同案请求更多，负数则服务端记录更多。两端仅按数量核对。
+        metrics["query_count_delta"] = states["matched"] - len(queries)
     metrics["tool_ms"] = round(total_ms, 2)
     if view:
         sizes = [e for _, e in selected if e["channel"] == "view"]

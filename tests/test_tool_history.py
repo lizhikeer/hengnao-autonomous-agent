@@ -56,6 +56,18 @@ def test_intervals_are_bounded_by_case_and_attempt(history):
     assert CASE.encode() not in content and b"not-for-storage" not in content
 
 
+def test_open_interval_includes_current_tick_but_closed_interval_excludes_next_attempt(history, monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(tool_history.time, "time", lambda: now)
+    insert(now, status=422, parameter_issue="capture_missing")
+    insert(now + 1)
+    calls = tool_history.recent([CASE])[CASE]
+    summary = tool_history.summarize(calls, {"started": now - 1})
+    assert summary["calls"] == 1 and summary["parameter_issues"] == {"capture_missing": 1}
+    assert summary["active_seconds"] == summary["tail_seconds"] == 0
+    assert tool_history.summarize(calls, {"started": now - 1, "ended": now}) is None
+
+
 def test_return_volume_counts_overlapping_ids_without_guessing_missing_counts(history):
     start = time.time() - 30
     insert(start + 1, returned=23, new_log_ids=23)

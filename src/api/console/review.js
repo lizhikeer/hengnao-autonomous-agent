@@ -4,6 +4,9 @@ const $ = id => document.getElementById(id);
 const dialog = document.querySelector("dialog");
 const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查"};
 const labels = {
+  invalid_source:"日志类型无效",invalid_limit:"返回条数或格式错误",invalid_capture:"抓包编号格式错误",
+  invalid_query_text:"知识检索文本无效",invalid_input:"工具参数格式错误",unregistered_case:"调查编号未登记",
+  missing_case:"缺少调查编号",
   capture_missing:"日志无法关联抓包",capture_endpoint:"抓包通信端点不一致",missing_filter:"缺少查询条件",
   mixed_windows:"时间窗冲突",missing_start:"缺少起始时间",invalid_timestamp:"时间格式无效",window_order:"起止时间颠倒",
   relative_window:"相对时间窗无效",outside_case:"超出调查时段",source_config:"数据源配置有误",
@@ -206,6 +209,9 @@ function description(r) {
       "需核实进程与传输内容"
     ].join(" · "):""],
     ["DNS 共同引用",r.dns_review?.common_ids.join("、")],
+    ["DNS 本地告警",r.stage_review?.local_dns?"周期通信异常，外连对端与传输内容待核实。仅供复核。":""],
+    ["双方引用的 DNS 记录",r.stage_review?.local_dns?.common_ids.join("、")],
+    ["仅本地核实的 DNS 连接",r.stage_review?.local_dns?.local_flow_ids.join("、")],
     ["DNS 会话对应",r.dns_review?.session_pairs?.length===0?"仅同一时段，缺少会话匹配":
       r.dns_review?.session_pairs?.map(pair=>pair.query_id+" ↔ "+pair.flow_id).join("、")],
     ["审计演练",r.audit_exercise?"只读核查，不进入正式记忆库":""],

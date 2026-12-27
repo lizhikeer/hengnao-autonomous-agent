@@ -260,6 +260,33 @@ def review_dns(seed, verdict, local, evidence):
     }
 
 
+def local_dns_alert(seed, verdict, local, signal, rows, registry):
+    """对端有争议时，单独核验本地周期通信。signal 已由 current_alert 校验案件和日志快照。"""
+    kind = "C2_Exfiltration"
+    if (not signal or signal.get("diagnosis") != kind or not local or not local.get("dns_peer")
+            or local.get("recommendation") != "none" or registry.get(seed["asset_id"]) != seed["src_ip"]
+            or verdict.get("case_id") != seed["case_id"] or verdict.get("victim_asset") != seed["asset_id"]
+            or verdict.get("attack_type") != kind or verdict.get("is_malicious") is not True
+            or verdict.get("recommended_action") != "none"):
+        return None
+    # 本地已登记的查询和连接必须独立构成一个完整周期。其他记录只用于排除会话冲突。
+    proof = set(signal["log_ids"])
+    selected = [r for r in rows if r["log_id"] in proof]
+    if (len(selected) != len(proof) or any(
+            r.get("asset_id") != seed["asset_id"] or r.get("src_ip") != seed["src_ip"] for r in selected)):
+        return None
+    groups = dns_channels(selected, context=rows)
+    if len(groups) != 1:
+        return None
+    group = groups[0]
+    queries, flows = set(group["query_ids"]), set(group["flow_ids"])
+    cited = set(verdict["evidence_log_ids"])
+    if (group["dest_ip"] != local["dns_peer"] or queries | flows != proof
+            or not queries.intersection(seed["evidence_log_ids"]) or not queries <= cited or flows <= cited):
+        return None
+    return {"common_ids": sorted(proof & cited), "local_flow_ids": sorted(flows - cited)}
+
+
 def authentication_evidence(rows, triggers):
     """用认证事件定位失败窗口，保留同一时刻同一接口的提交及后续登录回执。"""
     auth = [r for r in rows if r["log_source"] == "auth_log"]

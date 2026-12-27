@@ -36,7 +36,6 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
-import logging
 import os
 import re
 import sqlite3
@@ -525,7 +524,6 @@ def _timed_tool(function):
             record = {
                 **counts,
                 "channel": tool_channel.get(),
-                "case": hashlib.sha256(case.encode()).hexdigest()[:16] if case else None,
                 "tool": function.__name__,
                 "ms": round((time.monotonic() - start) * 1000, 2),
                 "status": getattr(result, "status_code", 200 if result is not None else 500),
@@ -538,8 +536,7 @@ def _timed_tool(function):
             items = getattr(result, "items", None)
             if isinstance(items, list):
                 record["returned"] = len(items)
-            logging.getLogger("uvicorn.error").info("INVESTIGATION_TOOL %s", json.dumps(record))
-            tool_history.record(case, record, wall_started)
+            tool_history.report(case, record, wall_started)
 
     return measured
 
@@ -914,17 +911,17 @@ def query_logs(req: QueryLogsRequest):
                     end_time = end_time.replace(tzinfo=_dt.timezone.utc)
             else:
                 end_time = start_time + _dt.timedelta(hours=1)
-        except ValueError as exc:
+        except ValueError:
             return _invalid_query(
                 "invalid_timestamp",
-                f"time_start/time_end 不是合法的 ISO8601 时间：{exc}",
-                {"time_start": req.time_start, "time_end": req.time_end},
+                "请沿用原告警的 time_start 和 time_end，使用 ISO8601 时间。",
+                {"reason": "invalid_timestamp"},
             )
         if end_time <= start_time:
             return _invalid_query(
                 "window_order",
-                "time_end 必须晚于 time_start",
-                {"time_start": req.time_start, "time_end": req.time_end},
+                "time_end 必须晚于 time_start。请沿用原告警的起止时间，避免把同一条日志的时间填入两端。",
+                {"reason": "window_order"},
             )
         window = None
     else:
@@ -971,7 +968,7 @@ def query_logs(req: QueryLogsRequest):
 
     if needs_source:
         if not scope or not scope.subject_only or not scope.source:
-            return _invalid_query("missing_filter", "本案未绑定唯一来源，请提供 src_ip 或指定单一日志来源。")
+            return _invalid_query("missing_filter", "请保留原告警的 src_ip，或指定一类 log_source，如 nginx_access。")
         req = req.model_copy(update={"src_ip": scope.source})
         filters.append("src_ip")
         if (counts := _tool_counts.get()) is not None:

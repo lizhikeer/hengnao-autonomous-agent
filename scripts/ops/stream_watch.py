@@ -1175,6 +1175,14 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             if dns and conflict in {"dns_peer_only", "dns_source_only", "dns_risk_review", "unconfirmed_remote_endpoint"}:
                 # 两次查询共同支持通信异常。保留模型原判，不把解析器当成封禁目标或确认已泄露。
                 record["diagnosis"] = "C2_Exfiltration"
+            elif (dns_check and conflict == "unconfirmed_remote_endpoint" and not exercise and not early
+                  and not record["stage_review"]["order_conflict"]
+                  and (observed := stream_evidence.local_dns_alert(
+                      seed, result, local, signal, scope, stream_ingest.asset_registry(),
+                  ))):
+                # 只保留本地告警。双方共同引用仍不足以确认外连对端，禁止处置及自动入库。
+                record["stage_review"]["local_dns"] = observed
+                record.update(diagnosis="C2_Exfiltration", diagnosis_source="local")
             record["disposition"] = early or {"status": "manual_only"}
             digest = case_feedback.correction_digest(record, evidence)
             if digest and not exercise:

@@ -10,12 +10,11 @@ from api.app import _response_mode, app as rest_app, response_executor, settle_e
 from operations import approval_ledger, mail_queue
 from starlette.applications import Starlette
 from starlette.routing import Mount
-from mcp_server.server import (mcp, seclog_health, seclog_query_logs,
+from mcp_server.server import (SecLogMCP, mcp, seclog_health, seclog_query_logs,
                                seclog_get_context, seclog_search_knowledge)
-from mcp.server.fastmcp import FastMCP
 
 # 调查节点只提供读取工具；处置工具由审批后的独立节点调用。
-investigation_mcp = FastMCP("seclog-investigation", streamable_http_path="/", stateless_http=True)
+investigation_mcp = SecLogMCP("seclog-investigation", investigation=True, streamable_http_path="/", stateless_http=True)
 for tool in (seclog_health, seclog_query_logs, seclog_get_context, seclog_search_knowledge):
     investigation_mcp.add_tool(tool)
 

@@ -12,8 +12,12 @@
 | `SECLOG_RELAY_THINKING` | `disabled` 使用普通模式，`inherit` 沿用请求设置 |
 | `SECLOG_RELAY_FIRST_QUERY` | 首轮优先使用已声明的只读日志查询工具 |
 | `SECLOG_RELAY_FINAL_NOTE` | 查回日志编号后，提示模型只输出一个完整对象，缩短摘要和待查说明 |
+| `SECLOG_RELAY_CASE_BINDING` | 单案调查的只读工具沿用告警编号 |
+| `SECLOG_RELAY_MAX_TOOL_ROUNDS` | 每案最多取证 16 轮，设为 0 关闭轮数和时间限制 |
 
-两个开关独立生效。`on` 默认启用，`evaluation` 仅用于冻结回放，`off` 关闭。首轮选用查询工具须满足单案、有时间窗、查询工具唯一且调用方未指定其他选择。后续工具由模型选择。
+三个模式开关默认 `on`，`evaluation` 仅用于冻结回放，`off` 关闭。首轮选用查询工具须满足单案、有时间窗、查询工具唯一且调用方未指定其他选择。
+
+自动首查和结果提示同时启用时，并行查询计一轮。达到轮数上限或取证满 180 秒，下一次模型请求只允许返回结论。正在执行的调用沿用原超时。回放报告中 `finalization_reason` 标明触发原因，`generated_queries`、`log_attempts`、`log_calls` 分别统计模型生成、服务收到和成功处理的本案查询。
 
 单次模型调用等待首段内容最多 90 秒，总时长最多 120 秒。一次恒脑调查可能包含多次模型调用。中转日志 `MODEL_CALL` 中的 `headers_ms`、`first_byte_ms` 和 `ms` 分别记录从发出请求到收到响应头、首段内容和调用结束的毫秒数。流式响应中断时，按 `outcome` 核对结果。
 

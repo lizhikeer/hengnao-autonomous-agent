@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -25,6 +26,10 @@ PATH = "/model/v1/chat/completions"
 # 一次调查会调用多次模型。为工具查询、输出核验和平台回传保留时间，不由中转重复提交请求。
 MODEL_WAIT_SECONDS = 90
 MODEL_TOTAL_SECONDS = 120
+# 现场首查等待 240 秒。提前结束工具循环，为最终判断、证据核验和平台回传留出时间。
+FINALIZE_AFTER_SECONDS = 180
+SESSION_RETENTION_SECONDS = 600
+MAX_TRACKED_CASES = 1024
 # 只对冻结回放检查结构。限制每次请求的观察量，超过上限仍按原样转发。
 OBSERVATION_LIMIT = 512 * 1024
 # 与恒脑结构化节点的顺序一致。提示要求完整填写，观测仍允许节点可补齐的两个可选字段。
@@ -37,8 +42,7 @@ _RESULT_FIELDS = set(_OUTPUT_ORDER) - {"attacker_ip", "unknown_items"}
 _CASE = re.compile(r"(?<![A-Za-z0-9_-])INV-(?:STREAM-[0-9a-f]{18}|[0-9a-f]{16})(?![A-Za-z0-9_-])")
 _LOG_TOOL = re.compile(r"(?:^|[.:_-])seclog_query_logs$")
 _READ_TOOL = re.compile(r"(?:^|[.:_-])seclog_(query_logs|get_context|search_knowledge)$")
-_FINAL_NOTE = (
-    "\n完成必要取证再作答。需要补查时继续调用工具，避免重复相同查询。"
+_FINAL_FORMAT = (
     "最后只输出一个完整 JSON 对象，直接以 { 开始、以 } 结束，不加代码块和额外说明。"
     f"按原类型依次写入以下键，每个键只写一次，最后一个键写完立即闭合对象。{'、'.join(_OUTPUT_ORDER)}。"
     "仅用本案日志中逐条查回的 log_id，按阶段选取、去重，禁止补号。"
@@ -46,6 +50,11 @@ _FINAL_NOTE = (
     "区分已观察到的攻击尝试和待核实的影响。类型为 none 或 insufficient_evidence 时，恶意标志填 false，动作填 none。"
     "摘要按从早到晚写事件和影响，待查项合并到最后一个字段，两项各限 200 字。"
 )
+_FINAL_NOTE = "\n完成必要取证再作答。需要补查时继续调用工具，避免重复相同查询。" + _FINAL_FORMAT
+_STOP_NOTE = (
+    "\n本次取证已结束。停止调用工具，立即按原约定返回一个 JSON 对象。仅使用本案已查回的记录。"
+    "证据不足时用 insufficient_evidence，恶意标志填 false，建议 none，转人工核查，列出缺失证据。"
+) + _FINAL_FORMAT
 _log = logging.getLogger("uvicorn.error")
 
 
@@ -88,6 +97,10 @@ async def lifespan(app):
     app.state.final_note = os.getenv("SECLOG_RELAY_FINAL_NOTE", "on")
     app.state.first_query = os.getenv("SECLOG_RELAY_FIRST_QUERY", "on")
     app.state.case_binding = os.getenv("SECLOG_RELAY_CASE_BINDING", "on")
+    app.state.tool_limit = int(os.getenv("SECLOG_RELAY_MAX_TOOL_ROUNDS", "16"))
+    if app.state.tool_limit < 0:
+        raise ValueError("工具轮数不能为负数")
+    app.state.rounds = OrderedDict()
     if not {app.state.final_note, app.state.first_query, app.state.case_binding} <= {"off", "evaluation", "on"}:
         raise ValueError("取证与结果提示模式应为 off、evaluation 或 on")
     async with httpx.AsyncClient(timeout=httpx.Timeout(MODEL_WAIT_SECONDS, connect=10), trust_env=False, follow_redirects=False) as client:
@@ -253,6 +266,54 @@ def _guide_after_logs(data, mode):
     return "applied"
 
 
+def _finish_investigation(data, state, guidance, now):
+    """只限制本服务发起的单案自动取证。平台裁剪历史时，仍按同一调查的请求数计时。"""
+    if not state.tool_limit or guidance not in {"first_query", "applied", "no_logs", "no_query", "structured_input"}:
+        return None
+    messages = data["messages"]
+    if (data.get("function_call") is not None or not isinstance(data.get("tools"), list)
+            or not data["tools"] or (guidance != "first_query" and data.get("tool_choice") not in (None, "auto"))):
+        return None
+    parts, skip = _contract(messages, "on")
+    if skip:
+        return None
+    prompt = "\n".join(obj[key] for obj, key in parts)
+    if not all(k in prompt for k in ("case_id", "time_start", "time_end")):
+        return None
+    case = _CASE.search(prompt)[0]
+    key = hashlib.sha256(case.encode()).digest()
+    cases = state.rounds
+    # 不持有消息、工具结果或明文编号。读取与更新之间不让出事件循环。
+    while cases and now - next(iter(cases.values()))[1] >= SESSION_RETENTION_SECONDS:
+        cases.popitem(last=False)
+    if guidance == "first_query":
+        cases.pop(key, None)
+        if len(cases) >= MAX_TRACKED_CASES:
+            cases.popitem(last=False)
+        cases[key] = (now, now, 0, False)
+        return None
+    # 只跟踪已经由本服务选择首查的任务。并行返回多条工具结果也只算一轮。
+    if key not in cases:
+        return None
+    history = sum(m.get("role") == "tool" and messages[i - 1].get("role") == "assistant"
+                  for i, m in enumerate(messages) if i)
+    start, _, completed, closed = cases.pop(key)
+    count = max(completed + 1, history)
+    limit = count >= state.tool_limit or now - start >= FINALIZE_AFTER_SECONDS
+    cases[key] = (start, now, count, closed or limit)
+    if closed:
+        return "exhausted"
+    if not limit:
+        return None
+    # 工具轮次用尽后仅允许一次正常作答。历史消息原样保留，不补造模型回执。
+    data["tool_choice"] = "none"
+    data.setdefault("response_format", {"type": "json_object"})
+    obj, field = next((o, k) for o, k in parts if "attack_type" in o[k])
+    if not obj[field].lstrip().startswith(("{", "[")):
+        obj[field] = obj[field].removesuffix(_FINAL_NOTE) + _STOP_NOTE
+    return "round_limit" if count >= state.tool_limit else "time_limit"
+
+
 def _decode_result(text):
     """对齐私有画布 node2 的 _decode_output。仅检查，不改写转发内容或补造证据。"""
     text = text.strip()
@@ -373,6 +434,10 @@ def _output_stats(raw, media, tag=None):
                 finish = reason
     text = "".join(parts)
     stats = {"finish": finish, "done": done, "tool": tool, "characters": len(text), **_result_shape(text, tag)}
+    if calls:
+        stats["tool_kinds"] = [
+            match[1] if (match := _READ_TOOL.search("".join(names))) else "other" for names, _ in calls.values()
+        ]
     if states := _query_cases(calls, tag):
         stats["query_cases"] = states
     return stats
@@ -462,6 +527,13 @@ async def chat(request: Request):
             return _error(403, "Model not allowed")
         bound = _bind_read_tools(data, state.case_binding)
         guidance = _first_query(data, state.first_query) or _guide_after_logs(data, state.final_note)
+        stop = _finish_investigation(data, state, guidance, time.monotonic())
+        if stop == "exhausted":
+            _log.warning("MODEL_LIMIT exhausted")
+            return _error(422, "Investigation tool budget exhausted")
+        if stop:
+            _log.info("MODEL_LIMIT %s", stop)
+            guidance = stop
         # 仅在配置为普通模式时显式关闭上游默认思考，保留工具定义和完整消息。
         if state.thinking == "disabled":
             data["thinking"] = {"type": "disabled"}

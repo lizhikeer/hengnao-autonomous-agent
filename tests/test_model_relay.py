@@ -29,6 +29,7 @@ def service(tmp_path, monkeypatch):
     monkeypatch.delenv("SECLOG_RELAY_FINAL_NOTE", raising=False)
     monkeypatch.delenv("SECLOG_RELAY_FIRST_QUERY", raising=False)
     monkeypatch.delenv("SECLOG_RELAY_CASE_BINDING", raising=False)
+    monkeypatch.delenv("SECLOG_RELAY_MAX_TOOL_ROUNDS", raising=False)
     with TestClient(relay.app) as client:
         send = AsyncMock(side_effect=AssertionError("不应请求上游"))
         monkeypatch.setattr(relay.app.state.client, "send", send)
@@ -220,8 +221,18 @@ def test_split_tool_case_comparison_keeps_indices_distinct_and_reports_no_conten
         raw += b"data: " + json.dumps({"choices": [{"delta": {"tool_calls": calls}}]}).encode() + b"\n"
     stats = relay._output_stats(raw, "text/event-stream", tag)
     assert stats["query_cases"] == ["matched", "different", "malformed", "missing", "invalid"]
+    assert stats["tool_kinds"] == ["query_logs"] * 5
     assert KEY not in str(stats) and case not in str(stats)
     assert "query_cases" not in relay._output_stats(raw, "text/event-stream")
+
+
+def test_replay_tool_categories_do_not_record_unrecognized_names():
+    calls = [{"function": {"name": name}} for name in ("seclog_get_context", "mcp_seclog_search_knowledge", KEY)]
+    raw = json.dumps({"choices": [{"message": {"tool_calls": calls}}]}).encode()
+    stats = relay._output_stats(raw, "application/json", "sample")
+    assert stats["tool_kinds"] == ["get_context", "search_knowledge", "other"]
+    assert KEY not in str(stats)
+    assert "tool_kinds" not in relay._output_stats(raw, "application/json")
 
 
 def test_guidance_matches_workflow_field_order_and_optional_keys():
@@ -335,6 +346,99 @@ def test_final_note_modes_are_checked_at_startup(tmp_path, monkeypatch, mode):
     else:
         with TestClient(relay.app):
             assert relay.app.state.final_note == mode
+
+
+def _investigation(symbol="b"):
+    case = "INV-STREAM-" + symbol * 18
+    messages = [{"role": "system", "content": "Report attack_type and evidence_log_ids."},
+                {"role": "user", "content": json.dumps({"case_id": case, "time_start": "s", "time_end": "e"})}]
+    return {**REQUEST, "tools": [{"type": "function", "function": {"name": "seclog_query_logs"}}],
+            "messages": messages}
+
+
+def _parallel_results(data):
+    calls = [dict(data["tools"][0], id=k) for k in ("first", "second")]
+    data["messages"].append({"role": "assistant", "tool_calls": calls})
+    data["messages"].extend({"role": "tool", "tool_call_id": c["id"], "content": "LOG-20261227-0002"}
+                            for c in calls)
+
+
+def test_trimmed_history_reaches_one_final_answer_and_rejects_more_tools(service, caplog):
+    client, send = service
+    relay.app.state.tool_limit = 3
+    send.side_effect = lambda *a, **k: httpx.Response(200, json={"choices": []})
+    caplog.set_level("INFO", logger="uvicorn.error")
+    data = _investigation()
+    assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+    _parallel_results(data)
+    for i in range(3):
+        assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+        sent = json.loads(send.call_args.args[0].content)
+        assert sent["messages"][1:] == data["messages"][1:]
+        assert sent["tools"] == data["tools"]
+        assert sent.get("tool_choice") == ("none" if i == 2 else None)
+        assert sent.get("response_format") == ({"type": "json_object"} if i == 2 else None)
+    assert sent["messages"][0]["content"] == data["messages"][0]["content"] + relay._STOP_NOTE
+    assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 422
+    assert send.await_count == 4
+    assert "MODEL_LIMIT round_limit" in caplog.text and "INV-" not in caplog.text
+    assert "MODEL_OUTPUT" not in caplog.text
+    assert client.post(relay.PATH, headers=AUTH, json=_investigation()).status_code == 200
+    assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+    assert "tool_choice" not in json.loads(send.call_args.args[0].content)
+
+
+def test_time_limit_only_for_automatic_case_preserves_explicit_choices_and_scope(service):
+    state = relay.app.state
+    data = _investigation()
+    assert relay._finish_investigation(data, state, "first_query", 10) is None
+    _parallel_results(data)
+    deadline = 10 + relay.FINALIZE_AFTER_SECONDS
+    assert relay._finish_investigation(data, state, "applied", deadline - 1) is None
+    other = _investigation("a")
+    _parallel_results(other)
+    assert relay._finish_investigation(other, state, "applied", deadline) is None
+    assert relay._finish_investigation(dict(data, tool_choice="required"), state, "applied", deadline) is None
+    assert relay._finish_investigation(data, state, "no_logs", deadline) == "time_limit"
+    assert data["tool_choice"] == "none"
+    assert data["messages"][0]["content"].endswith(relay._STOP_NOTE)
+
+
+def test_budget_expires_and_evicts_oldest_case(service, monkeypatch):
+    state = relay.app.state
+    monkeypatch.setattr(relay, "MAX_TRACKED_CASES", 2)
+    for t, symbol in enumerate("abc"):
+        relay._finish_investigation(_investigation(symbol), state, "first_query", t)
+    assert len(state.rounds) == 2
+    state.tool_limit = 1
+    for symbol, now in (("a", 3), ("b", 2 + relay.SESSION_RETENTION_SECONDS)):
+        data = _investigation(symbol)
+        _parallel_results(data)
+        assert relay._finish_investigation(data, state, "applied", now) is None
+    assert not state.rounds
+    state.tool_limit = 0
+    relay._finish_investigation(_investigation(), state, "first_query", 700)
+    assert not state.rounds
+
+
+def test_structured_contract_only_changes_tool_choice_at_limit(service):
+    state = relay.app.state
+    state.tool_limit = 1
+    data = _investigation()
+    data["response_format"] = {"type": "json_schema", "json_schema": {"name": "existing"}}
+    data["messages"][:1] = [{"role": "user", "content": '{"attack_type":"","evidence_log_ids":[]}'}]
+    relay._finish_investigation(data, state, "first_query", 0)
+    _parallel_results(data)
+    original = json.dumps(data["messages"])
+    assert relay._finish_investigation(data, state, "structured_input", 1) == "round_limit"
+    assert data["tool_choice"] == "none" and json.dumps(data["messages"]) == original
+    assert data["response_format"]["type"] == "json_schema"
+
+
+def test_negative_budget_rejected_before_startup(service, monkeypatch):
+    monkeypatch.setenv("SECLOG_RELAY_MAX_TOOL_ROUNDS", "-1")
+    with pytest.raises(ValueError, match="工具轮数"), TestClient(relay.app):
+        pytest.fail("无效轮数不能启动")
 
 
 def test_live_investigation_selects_query_then_allows_further_tools_without_output_logging(service, caplog):

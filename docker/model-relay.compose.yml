@@ -17,6 +17,8 @@ services:
       SECLOG_RELAY_THINKING: ${SECLOG_RELAY_THINKING:-inherit}
       SECLOG_RELAY_FINAL_NOTE: ${SECLOG_RELAY_FINAL_NOTE:-on}
       SECLOG_RELAY_FIRST_QUERY: ${SECLOG_RELAY_FIRST_QUERY:-on}
+      SECLOG_RELAY_CASE_BINDING: ${SECLOG_RELAY_CASE_BINDING:-on}
+      SECLOG_RELAY_MAX_TOOL_ROUNDS: ${SECLOG_RELAY_MAX_TOOL_ROUNDS:-16}
       SECLOG_RELAY_DIGEST_FILE: /run/seclog/relay.sha256
     volumes:
       - ../src/operations/model_relay.py:/app/src/operations/model_relay.py:ro

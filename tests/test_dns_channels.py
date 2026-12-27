@@ -107,6 +107,59 @@ def test_dns_review_never_loses_a_fast_reply_or_learns_without_evidence(tmp_path
     assert ("dns_review" in record) is not late
 
 
+@pytest.mark.parametrize("change", [
+    None, "query_gap", "stale", "different_peer", "missing_connection", "asset", "action", "unregistered_host",
+])
+def test_dns_conflicting_peer_preserves_only_independent_communication_alert(tmp_path, monkeypatch, change):
+    from scripts.ops import stream_investigation
+    from scripts.ops import stream_watch as watch
+
+    seed, records, verdict, local = evidence_pair()
+    queries = [r["log_id"] for r in records if r["log_source"] == "zeek_dns"]
+    flows = [r["log_id"] for r in records if r["log_source"] == "zeek_conn"]
+    verdict.update(attack_type="C2_Exfiltration", attacker_ip="192.0.2.211", risk_level="HIGH",
+                   is_malicious=True, evidence_log_ids=queries.copy())
+    local["risk_level"] = "HIGH"
+    proof = {"diagnosis": "C2_Exfiltration", "risk": "HIGH", "log_ids": sorted(queries + flows)}
+    proof["key"] = stream_investigation._alert_key(seed, local["case_id"], proof, records)
+    local["alert"] = proof
+    registry = {seed["asset_id"]: seed["src_ip"]}
+    if change == "query_gap":
+        verdict["evidence_log_ids"].pop()
+    elif change == "stale":
+        records[0]["timestamp"] = records[1]["timestamp"]
+    elif change == "different_peer":
+        local["dns_peer"] = "192.0.2.211"
+    elif change == "missing_connection":
+        records.pop()
+    elif change == "asset":
+        verdict["victim_asset"] = "unrelated"
+    elif change == "action":
+        verdict["recommended_action"] = "block_ip"
+    elif change == "unregistered_host":
+        registry.clear()
+    watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(watch.stream_ingest, "asset_registry", lambda: registry)
+    monkeypatch.setattr(watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(watch.stream_response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    monkeypatch.setattr(watch.stream_response, "submit", lambda *_: pytest.fail("对端有争议，不得处置"))
+    monkeypatch.setattr(watch, "_candidate", lambda *_: pytest.fail("不得生成候选案例"))
+    record = watch._run(seed, records, {}, tmp_path, None, lead="periodic_dns", previous_review=local)
+    if change == "asset":
+        assert record["evidence_gap"] == "asset_mismatch" and not record["registry_verified"]
+        assert record["result"] is None and "dns_review" not in record
+        return
+    assert record["result"] == verdict and "dns_review" not in record
+    assert record["disposition"]["status"] == "manual_only"
+    if change:
+        assert "local_dns" not in record["stage_review"] and record.get("diagnosis_source") != "local"
+    else:
+        assert record["error"] == "unconfirmed_remote_endpoint"
+        assert record["diagnosis"] == "C2_Exfiltration" and record["diagnosis_source"] == "local"
+        assert record["stage_review"]["local_dns"] == {"common_ids": sorted(queries), "local_flow_ids": sorted(flows)}
+        assert "correction_digest" not in record
+
+
 def test_dns_capture_and_connections_do_not_authorize_intervention():
     rows = [event(i, query=True) for i in range(8)] + [event(i) for i in (1, 3, 5)]
     item = session(rows)

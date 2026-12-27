@@ -1,0 +1,338 @@
+{
+  "date_local": "2026-12-28",
+  "baseline": "a979d5d97db5545119460947e5e6115a543f2e85",
+  "deployed": {
+    "src/mcp_server/server.py": "dfd6870ace59c56c7b9b756256f7588de321b2b50d7771615ee7d6badb3797b4",
+    "src/api/service.py": "7c72079daec5b78dc80bb916b2043ca0fdc03bc57b8e4c9453d0d3d1aa84672a",
+    "src/api/tool_history.py": "9c8e327feb46bf5fb652370d45cbf2943dd8c6e5b74410ebe692fd472eeaeae6",
+    "src/api/app.py": "95e72138d7c95aa7de9b87a2f43cb9ed04a5bf4dad53eed9f46508f95a63540a",
+    "src/api/console/review.js": "af48ec32c837a7378fbeae141fac70746aa1e982fb9d9b370d2ba14d8e7db32d",
+    "scripts/ops/stream_evidence.py": "e2ed92fb14bb9272af6d958781c2b992f5cd147e620ceb497fac12e365c0f403",
+    "scripts/ops/stream_watch.py": "73f15f57326d9246207c6e2413aecd8e18ec1df7d0dfee6766e317f732b5dd9e",
+    "src/operations/model_relay.py": "53b9a88b72686f6f1099f3923c2d686af690202074b6a54f7a14137a0284a7c4",
+    "scripts/ops/tool_usage.py": "168d2d74f7843f191bfb4e5c30436ce06505c5426d546ff9b2081d94e17b15a0",
+    "docker/model-relay.compose.yml": "ac4e64597c2afc2dc3bbfe76accb70313240fc17194fea90262f3066a6da001a"
+  },
+  "protocol": "NAS 上用恒脑私有工作流回放相同的 30 案。14 号案增加一轮跟进。首查与跟进分列。冻结回放仅取证，禁止处置、审批和案例写入。耗时单位为秒。",
+  "series": {
+    "previous": {
+      "valid": 31,
+      "timeout": 0,
+      "median": 18.367,
+      "p95": 28.217,
+      "max": 32.217,
+      "first": 17,
+      "latest": 18,
+      "false_alerts": 0,
+      "abstain": 4,
+      "raw_action": 9,
+      "strict_action": 5
+    },
+    "input_validation": {
+      "valid": 31,
+      "timeout": 0,
+      "median": 20.406,
+      "p95": 40.965,
+      "max": 220.355,
+      "first": 18,
+      "latest": 19,
+      "false_alerts": 0,
+      "abstain": 6,
+      "raw_action": 8,
+      "strict_action": 7
+    },
+    "release": {
+      "valid": 31,
+      "timeout": 0,
+      "median": 20.315,
+      "p95": 25.263,
+      "max": 25.533,
+      "first": 18,
+      "latest": 19,
+      "false_alerts": 0,
+      "abstain": 5,
+      "raw_action": 7,
+      "strict_action": 5
+    }
+  },
+  "trace": {
+    "basis": "按平台等待时间合并区间，incoming 统计 MCP 请求，observed 统计入口拒绝和业务计时。按调查编号核对查询次数，不凭数量认定逐条送达。",
+    "previous": {
+      "sessions": 31,
+      "incoming": 231,
+      "observed": 226,
+      "scoped": 226,
+      "unassigned": 0,
+      "other": 0,
+      "logs": 139,
+      "log_success": 138,
+      "missing_case_success": 0,
+      "input_errors": 0,
+      "issues": [
+        ["service","query_logs","missing_filter",422,1]
+      ],
+      "untracked": 5
+    },
+    "input_validation": {
+      "sessions": 31,
+      "incoming": 258,
+      "observed": 258,
+      "scoped": 258,
+      "unassigned": 0,
+      "other": 0,
+      "logs": 178,
+      "log_success": 173,
+      "missing_case_success": 0,
+      "input_errors": 0,
+      "issues": [
+        ["service","query_logs","missing_filter",422,2],
+        ["service","query_logs","window_order",422,3]
+      ],
+      "untracked": 0
+    },
+    "release": {
+      "sessions": 31,
+      "incoming": 239,
+      "observed": 239,
+      "scoped": 239,
+      "unassigned": 0,
+      "other": 0,
+      "logs": 159,
+      "log_success": 157,
+      "missing_case_success": 0,
+      "input_errors": 0,
+      "issues": [
+        ["service","get_context","login_scope",422,1],
+        ["service","query_logs","missing_filter",422,2]
+      ],
+      "untracked": 0
+    },
+    "paired": {
+      "plan": [
+        ["02","04","08","20","23","24"],
+        ["02","04","08","20","23","21"]
+      ],
+      "before": {
+        "sessions": 12,
+        "incoming": 101,
+        "observed": 95,
+        "scoped": 91,
+        "unassigned": 4,
+        "other": 0,
+        "logs": 64,
+        "log_success": 62,
+        "missing_case_success": 4,
+        "input_errors": 0,
+        "issues": [
+          ["service","get_context","login_scope",422,1],
+          ["service","query_logs","missing_filter",422,2]
+        ],
+        "untracked": 6
+      },
+      "after": {
+        "sessions": 12,
+        "incoming": 99,
+        "observed": 99,
+        "scoped": 99,
+        "unassigned": 0,
+        "other": 0,
+        "logs": 70,
+        "log_success": 69,
+        "missing_case_success": 0,
+        "input_errors": 0,
+        "issues": [
+          ["service","query_logs","missing_filter",422,1]
+        ],
+        "untracked": 0
+      },
+      "generated": [69,71],
+      "matched": [65,70],
+      "verified": [12,12],
+      "mean_s": [20.707,21.549],
+      "note": "同一组案件前后各跑 12 次。before 和 after 含未归属请求，matched 仅统计编号匹配的模型查询。"
+    },
+    "isolated_invalid_input": {
+      "rejected": 9,
+      "attributed": 8,
+      "issues": ["invalid_limit","invalid_limit","invalid_source","invalid_capture","relative_window","login_evidence","invalid_limit","invalid_query_text","missing_case"]
+    }
+  },
+  "budget": {
+    "rounds": 16,
+    "seconds": 180,
+    "trigger": "在下一次自动取证请求检查，保留一次终答，未中断执行中的调用。",
+    "observed_before": {"scene":"15","wait":220.355,"model_rounds":67,"mcp_calls":6,"model_seconds":203.085},
+    "trial_columns": ["scene","run","seconds","valid","rounds","last_instruction","shape","platform","joint","reason"],
+    "limit_2_without_json": [
+      ["03","sample0",8.83,false,3,"round_limit","plain_text",null,null,"invalid_evidence"],
+      ["15","sample0",8.37,false,3,"round_limit","plain_text",null,"C2_Exfiltration","invalid_evidence"]
+    ],
+    "limit_2_with_json": [
+      ["03","sample0",10.382,true,3,"round_limit","object","insufficient_evidence","insufficient_evidence",null],
+      ["15","sample0",11.409,true,3,"round_limit","object","insufficient_evidence","C2_Exfiltration","local_alert_review"]
+    ],
+    "limit_16_before_dns_fix": [
+      ["02","sample0",17.756,true,4,"applied","object","Malicious_Upload","Malicious_Upload",null],
+      ["04","sample1",17.859,true,5,"applied","object","XSS","XSS",null],
+      ["15","sample0",34.695,true,16,"applied","object","insufficient_evidence","C2_Exfiltration","local_alert_review"],
+      ["15","sample1",24.919,true,8,"applied","object","insufficient_evidence","C2_Exfiltration","local_alert_review"],
+      ["15","sample2",20.58,true,6,"applied","object","insufficient_evidence","C2_Exfiltration","local_alert_review"],
+      ["15","sample3",17.34,true,6,"applied","object","C2_Exfiltration","insufficient_evidence","unconfirmed_remote_endpoint"],
+      ["19","sample3",22.31,true,10,"applied","object","insufficient_evidence","insufficient_evidence",null],
+      ["25","sample2",20.588,true,5,"applied","object","Brute_Force","Brute_Force",null]
+    ],
+    "dns_recheck": {
+      "basis": "断网复算已核验的 DNS 回执，只恢复本地异常，不更改模型原判。",
+      "columns": ["batch","run","before","after","source","conflict","shared_ids","local_connection_ids"],
+      "rows": [
+        ["limit_16","sample0","C2_Exfiltration","C2_Exfiltration","local","local_alert_review",0,0],
+        ["limit_16","sample1","C2_Exfiltration","C2_Exfiltration","local","local_alert_review",0,0],
+        ["limit_16","sample2","C2_Exfiltration","C2_Exfiltration","local","local_alert_review",0,0],
+        ["limit_16","sample3","insufficient_evidence","C2_Exfiltration","local","unconfirmed_remote_endpoint",10,3],
+        ["input_validation","first","C2_Exfiltration","C2_Exfiltration","local","local_alert_review",0,0],
+        ["previous","first","C2_Exfiltration","C2_Exfiltration","local","local_alert_review",0,0],
+        ["earlier","first","C2_Exfiltration","C2_Exfiltration","local","local_alert_review",0,0]
+      ]
+    }
+  },
+  "release": {
+    "timing": {
+      "calls": 31,
+      "verified": 31,
+      "late": 0,
+      "platform_504": 0,
+      "workflow_errors": 0,
+      "timeout": 0,
+      "asset_mismatch": 0,
+      "median": 20.315,
+      "p95": 25.263,
+      "max": 25.533,
+      "tools": 239,
+      "tool_errors": 3,
+      "verified_trigger_citations": 203,
+      "trigger_total": 217
+    },
+    "first": {
+      "cases": 30,
+      "attacks": 20,
+      "model_tp": 18,
+      "model_type_and_target": 18,
+      "model_exact_and_target": 7,
+      "joint_alert": 18,
+      "joint_exact_and_target": 9,
+      "key_logs_cited": 81,
+      "key_logs_in_window": 86,
+      "key_logs_expected": 98,
+      "raw_action_match": 6,
+      "action_conflict": 0,
+      "reference_conflict": 3,
+      "normal": 8,
+      "normal_model_fp": 0,
+      "normal_joint_fp": 0,
+      "normal_joint_abstain": 5,
+      "ambiguous": 2,
+      "ambiguous_joint_alert": 0,
+      "local_attack_alerts": 16
+    },
+    "latest": {
+      "cases": 30,
+      "attacks": 20,
+      "model_tp": 18,
+      "model_type_and_target": 18,
+      "model_exact_and_target": 7,
+      "joint_alert": 19,
+      "joint_exact_and_target": 9,
+      "key_logs_cited": 82,
+      "key_logs_in_window": 87,
+      "key_logs_expected": 98,
+      "raw_action_match": 7,
+      "action_conflict": 0,
+      "reference_conflict": 3,
+      "normal": 8,
+      "normal_model_fp": 0,
+      "normal_joint_fp": 0,
+      "normal_joint_abstain": 5,
+      "ambiguous": 2,
+      "ambiguous_joint_alert": 0,
+      "local_attack_alerts": 17
+    },
+    "decision": {
+      "eligible": 17,
+      "raw": 7,
+      "strict": 5,
+      "basis": "排除参考动作与策略冲突的案例。严格匹配还要求目标和类型正确、建议与复核动作一致且无证据冲突。",
+      "columns": ["scene","phase","reference","proposal","policy_suggestion","reference_exclusion","conflict","target","type_and_target","raw","strict","eligible_request","restriction"],
+      "rows": [
+        ["01","first","block_ip","block_ip_short_term","block_ip_short_term",null,null,true,true,false,false,"block_ip_short_term",null],
+        ["02","first","block_ip","block_ip","block_ip",null,"upload_outbound_review",true,true,true,false,null,"upload_outbound_review"],
+        ["04","first","block_ip","block_ip_short_term","block_ip_short_term",null,null,true,true,false,false,null,"stale"],
+        ["05","first","block_ip","block_ip_short_term","block_ip_short_term",null,null,true,true,false,false,"block_ip_short_term",null],
+        ["06","first","block_ip_short_term","block_ip_short_term","block_ip_short_term",null,null,true,true,true,true,null,"outside_scope"],
+        ["07","first","rate_limit","rate_limit","rate_limit",null,null,true,true,true,true,null,"stale"],
+        ["08","first","block_ip","block_ip_short_term","block_ip_short_term",null,null,true,true,false,false,null,"scope_mismatch"],
+        ["11","first","block_ip_short_term","none","none",null,"network_review_only",true,true,false,false,null,"network_review_only"],
+        ["12","first","block_ip","block_ip_short_term","block_ip_short_term",null,null,true,true,false,false,null,"stale"],
+        ["13","first","block_ip","none","none","target_type_not_allowed","network_review_only",true,true,false,false,null,"network_review_only"],
+        ["14","followup","block_ip","block_ip","block_ip",null,null,true,true,true,true,"block_ip",null],
+        ["15","first","block_ip","none","none","dns_peer_only","local_alert_review",false,false,false,false,null,"local_alert_review"],
+        ["16","first","block_ip","block_ip_short_term","block_ip_short_term",null,"unverified_chain",true,true,false,false,null,"unverified_chain"],
+        ["17","first","block_ip","block_ip","block_ip",null,null,true,true,true,true,null,"stale"],
+        ["21","first","block_ip","block_ip","block_ip",null,"unconfirmed_remote_endpoint",true,true,true,false,null,"unconfirmed_remote_endpoint"],
+        ["22","first","block_ip","none","none",null,"unverified_chain",true,false,false,false,null,"unverified_chain"],
+        ["23","first","block_ip_short_term","none","none",null,"object_permission_unknown",true,true,false,false,null,"object_permission_unknown"],
+        ["24","first","block_ip","block_ip_short_term","block_ip_short_term",null,null,true,true,false,false,null,"stale"],
+        ["25","first","block_ip_short_term","block_ip_short_term","block_ip_short_term",null,null,true,true,true,true,null,"stale"],
+        ["29","first","rate_limit","none","none","allowlist_ip",null,true,true,false,false,null,"no_action"]
+      ]
+    },
+    "chains": {"cases":8,"platform":3,"joint":5,"basis":"仅统计参考标签用 _After_ 明确阶段顺序的攻击，要求阶段、顺序、资产和对端全部相符。"},
+    "generated_queries": 159,
+    "log_attempts": 159,
+    "log_success": 157,
+    "model_rounds": 212,
+    "limits": 0,
+    "columns": ["scene","phase","family","wait","verified","platform","joint","alert","reason","proposal","policy_suggestion","model_rounds","limit","generated_queries","log_attempts","log_success","tool_errors","mcp_calls","trigger_cited","trigger_total"],
+    "rows": [
+      ["01","first","attack",17.804,true,"SQL_Injection_After_Scan","SQL_Injection_After_Brute_Force_After_Scan",true,null,"block_ip_short_term","block_ip_short_term",5,null,4,4,4,[],7,17,17],
+      ["02","first","attack",21.721,true,"C2_Exfiltration_After_Malicious_Upload","Malicious_Upload",true,"upload_outbound_review","block_ip","block_ip",9,null,6,6,6,[],8,8,8],
+      ["03","first","benign",22.01,true,"insufficient_evidence","insufficient_evidence",false,null,"none","none",7,null,6,6,6,[],9,12,12],
+      ["04","first","attack",19.464,true,"XSS","XSS",true,null,"block_ip_short_term","block_ip_short_term",6,null,6,6,6,[],9,7,7],
+      ["05","first","attack",22.167,true,"Path_Traversal_Privilege","Path_Traversal_Privilege",true,null,"block_ip_short_term","block_ip_short_term",9,null,5,5,5,[],8,11,11],
+      ["06","first","attack",15.924,true,"Brute_Force","Brute_Force",true,null,"block_ip_short_term","block_ip_short_term",5,null,3,3,3,[],6,7,7],
+      ["07","first","attack",19.2,true,"Scan","Scan",true,null,"rate_limit","rate_limit",7,null,5,5,5,[],7,6,8],
+      ["08","first","attack",20.946,true,"C2_Exfiltration","C2_Exfiltration",true,null,"block_ip_short_term","block_ip_short_term",5,null,9,9,9,[],11,7,8],
+      ["09","first","benign",12.315,true,"none","none",false,null,"none","none",4,null,1,1,1,[],3,6,6],
+      ["10","first","benign",20.904,true,"insufficient_evidence","insufficient_evidence",false,null,"none","none",7,null,4,4,4,["login_scope"],10,11,11],
+      ["11","first","attack",19.569,true,"Brute_Force","Brute_Force",true,"network_review_only","none","none",6,null,5,5,5,[],8,6,6],
+      ["12","first","attack",25.533,true,"SQL_Injection_After_Scan","SQL_Injection_After_Scan",true,null,"block_ip_short_term","block_ip_short_term",10,null,6,6,6,[],9,5,5],
+      ["13","first","attack",24.298,true,"Brute_Force_After_Scan","Brute_Force_After_Scan",true,"network_review_only","none","none",8,null,7,7,7,[],11,3,3],
+      ["14","first","attack",22.461,true,"Malicious_Upload","insufficient_evidence",false,"unconfirmed_web_signal","block_ip_short_term","block_ip_short_term",10,null,7,7,7,[],9,2,2],
+      ["14","followup","attack",14.022,true,"Malicious_Upload","Malicious_Upload",true,null,"block_ip","block_ip",6,null,3,3,3,[],5,2,2],
+      ["15","first","attack",18.835,true,"insufficient_evidence","C2_Exfiltration",true,"local_alert_review","none","none",6,null,5,5,5,[],7,7,13],
+      ["16","first","attack",17.742,true,"SQL_Injection_After_Scan","SQL_Injection",true,"unverified_chain","block_ip_short_term","block_ip_short_term",6,null,4,4,4,[],7,4,4],
+      ["17","first","attack",20.715,true,"Malicious_Upload","Malicious_Upload",true,null,"block_ip","block_ip",6,null,6,6,6,[],9,6,6],
+      ["18","first","benign",14.631,true,"none","none",false,null,"none","none",5,null,4,4,4,[],6,1,1],
+      ["19","first","benign",16.757,true,"none","none",false,null,"none","none",4,null,5,5,5,[],7,9,11],
+      ["20","first","uncertain",16.178,true,"insufficient_evidence","insufficient_evidence",false,null,"none","none",4,null,4,4,4,[],6,2,2],
+      ["21","first","attack",22.61,true,"C2_Exfiltration_After_Malicious_Upload_After_SQL_Injection_After_Brute_Force","Malicious_Upload_After_SQL_Injection_After_Brute_Force",true,"unconfirmed_remote_endpoint","block_ip","block_ip",9,null,6,6,6,[],8,6,6],
+      ["22","first","attack",25.129,true,"insufficient_evidence","Path_Traversal_Privilege_After_XSS",true,"unverified_chain","none","none",10,null,6,6,6,[],9,6,6],
+      ["23","first","attack",21.512,true,"Path_Traversal_Privilege","insufficient_evidence",false,"object_permission_unknown","none","none",7,null,5,5,5,[],7,9,9],
+      ["24","first","attack",15.98,true,"Path_Traversal_Privilege_After_Scan","Path_Traversal_Privilege_After_Scan",true,null,"block_ip_short_term","block_ip_short_term",6,null,4,4,3,["missing_filter"],6,7,7],
+      ["25","first","attack",22.562,true,"Brute_Force","Brute_Force",true,null,"block_ip_short_term","block_ip_short_term",10,null,6,6,6,[],9,12,12],
+      ["26","first","benign",20.871,true,"insufficient_evidence","insufficient_evidence",false,null,"none","none",8,null,6,6,6,[],9,3,6],
+      ["27","first","benign",20.315,true,"insufficient_evidence","insufficient_evidence",false,null,"none","none",7,null,7,7,7,[],9,7,7],
+      ["28","first","benign",17.385,true,"insufficient_evidence","insufficient_evidence",false,null,"none","none",5,null,5,5,5,[],7,3,3],
+      ["29","first","attack",12.527,true,"Scan","Scan",true,null,"none","none",4,null,1,1,1,[],3,5,5],
+      ["30","first","uncertain",25.263,true,"insufficient_evidence","insufficient_evidence",false,null,"none","none",11,null,8,8,7,["missing_filter"],10,6,6]
+    ],
+    "generated_tools": {"query_logs":159,"get_context":47,"search_knowledge":33},
+    "log_query_case_matched": 159,
+    "max_tool_rounds": 10,
+    "repeated_log_calls": 41
+  },
+  "post_replay": {
+    "file": "src/api/tool_history.py",
+    "during_replay": "18acffb29bb04bf93417cfd263b2ca33394941436849f25f0ed33397a8f78d10",
+    "change": "回放后更新工作台，进行中的调查计入当前时钟刻度，结束后的统计排除下一次重试。NAS 容器已验证两个边界。"
+  }
+}
