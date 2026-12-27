@@ -2,6 +2,18 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const dialog = document.querySelector("dialog");
+const verificationLabels = {
+  wrong_case:"案件编号不符",wrong_asset:"目标资产不符",missing_anchor:"缺少初始来源证据",
+  unregistered_citations:"引用本案未登记的日志",duplicate_citations:"证据编号重复",
+  invalid_citations:"证据编号格式错误",no_citations:"缺少证据编号",approval_required:"未按要求标记人工审批",
+  extra_field:"包含额外字段",invalid_output:"结果不符合约定格式",invalid_attack_type:"攻击分类或阶段组合无效"
+};
+function rejectionLabel(code) {
+  if (Object.hasOwn(verificationLabels,code)) return verificationLabels[code];
+  const messages = {missing:"缺少字段",type:"字段类型错误",enum:"字段取值不在允许范围",invalid:"字段无效"};
+  const match = /^(missing|type|enum|invalid)_(.+)$/.exec(code);
+  return match ? messages[match[1]]+" "+match[2] : "结果未通过校验";
+}
 const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查"};
 const labels = {
   invalid_source:"日志类型无效",invalid_limit:"返回条数或格式错误",invalid_capture:"抓包编号格式错误",
@@ -295,7 +307,9 @@ function description(r) {
     ["平台失败原因",label(r.platform_category)],["平台 HTTP 状态",r.http_status],
     ["首次排队",r.queue_seconds!=null?r.queue_seconds+" 秒":""],
     ["本次恒脑等待",r.model_wait_seconds!=null?r.model_wait_seconds+" 秒":""],
-    ["已记录的 MCP 调用",r.tool_timing ? [
+    ["结果校验拒收",Object.entries(r.tool_timing?.rejections || {}).map(
+      ([reason,count])=>rejectionLabel(reason)+" "+count+" 次").join(" · ")],
+    ["已记录的 MCP 调用",r.tool_timing?.calls ? [
       r.tool_timing.calls+" 次，耗时合计 "+r.tool_timing.active_seconds+" 秒",
       "成功查日志 "+r.tool_timing.log_queries+" 次，空结果 "+r.tool_timing.empty+" 次，未新增编号 "+r.tool_timing.repeated+" 次",
       "工具失败 "+r.tool_timing.failed+" 次"
@@ -307,7 +321,7 @@ function description(r) {
       "新增 "+r.tool_timing.new_ids+" 条，已登记 "+r.tool_timing.known_rows+" 条",
       "部分重叠 "+r.tool_timing.partial+" 次"
     ].join(" · "):""],
-    ["已记录的调用前后",r.tool_timing ? [
+    ["已记录的调用前后",r.tool_timing?.calls ? [
       "首次调用前 "+r.tool_timing.first_seconds+" 秒","最长调用间隔 "+r.tool_timing.longest_gap+" 秒",
       "末次调用后 "+r.tool_timing.tail_seconds+" 秒"
     ].join(" · "):""],

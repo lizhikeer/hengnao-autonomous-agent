@@ -65,6 +65,38 @@ def test_single_case_failures_and_verified_late_results_do_not_stop_dispatch(clo
     assert not platform.waiting()
 
 
+def test_two_exhausted_receivers_pause_dispatch_without_waiting_for_a_third_case(clock):
+    platform = stream_recheck.PlatformBackoff()
+    expired = {"error": "TimeoutError", "model_wait_seconds": 240,
+               "late_review": {"verified": False, "error": "late_expired"}}
+    platform.observe("A", expired)
+    platform.observe("A", expired)
+    assert not platform.waiting()
+    clock.now += 1
+    platform.observe("B", expired)
+    assert platform.waiting() and platform.until == clock.now + 30
+    clock.now += 30
+    platform.started("C")
+    assert platform.waiting()
+    platform.observe("C", {"registry_verified": True})
+    assert not platform.waiting() and not platform.failures
+
+
+@pytest.mark.parametrize("other", [
+    {"error": "TimeoutError"}, OUTAGE, {"http_status": 503},
+    {"error": "TimeoutError", "late_review": {"verified": True}},
+    {"error": "TimeoutError", "late_review": {"verified": False, "error": "invalid_evidence"}},
+])
+def test_slow_or_rejected_receipt_does_not_count_as_exhausted(clock, other):
+    platform = stream_recheck.PlatformBackoff()
+    expired = {"error": "TimeoutError", "late_review": {"verified": False, "error": "late_expired"}}
+    platform.observe("A", expired)
+    clock.now += 301
+    platform.observe("B", expired)
+    platform.observe("C", other)
+    assert not platform.waiting()
+
+
 def test_only_a_verified_trial_restores_capacity(clock):
     platform = stream_recheck.PlatformBackoff()
     outage(platform)

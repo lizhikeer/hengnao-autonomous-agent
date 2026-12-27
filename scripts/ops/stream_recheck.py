@@ -41,7 +41,8 @@ class PlatformBackoff:
         # 同时已有请求在途时，迟到的旧结果不能再次延长等待或抢先宣布恢复。
         if self.until is not None and self.probe != case:
             return
-        verified = record.get("registry_verified") or (record.get("late_review") or {}).get("verified")
+        late = record.get("late_review") or {}
+        verified = record.get("registry_verified") or late.get("verified")
         category = record.get("platform_category")
         balance_error = category == "provider_balance"
         unavailable = not verified and (
@@ -57,15 +58,18 @@ class PlatformBackoff:
             self.delay = 30
             return
         now = time.monotonic()
-        # 五分钟内三个不同调查连续失败才暂停。个案证据冲突和明确的并发拒收沿用原流程。
+        # 两个接收线程都等满首查和迟到窗口需要 330 秒，超过失败统计窗口。
+        # 两案均耗尽接收时间就暂停调度，避免第三案结束时前两次失败已经过期。
         if self.probe is None:
-            self.failures = {key: t for key, t in self.failures.items() if now - t <= 300}
-            self.failures[case] = now
+            self.failures = {key: item for key, item in self.failures.items() if now - item[0] <= 300}
+            expired = record.get("error") == "TimeoutError" and late.get("error") == "late_expired"
+            self.failures[case] = (now, expired)
+        exhausted = sum(expired for _, expired in self.failures.values()) >= 2
         # 试送遇到拒收、无效回执或另一轮服务故障时，等下一件通过核验后才恢复并发。
         # 明确的余额错误无法靠连续重发解决，首次即采用最长间隔，继续保留本地告警。
         if balance_error:
             self.delay = 120
-        if balance_error or self.probe is not None or len(self.failures) >= 3:
+        if balance_error or self.probe is not None or exhausted or len(self.failures) >= 3:
             self.probe = None
             self.until = now + self.delay
             print("platform_backoff", case, self.delay, flush=True)
@@ -143,7 +147,10 @@ def prepare(original, rows):
     if (not re.fullmatch("INV-STREAM-[a-f0-9]{18}", seed["case_id"]) or seed["case_id"] != original["case_id"]
             or seed["run_mode"] != "evaluation" or seed["asset_id"] in ("", "unknown")):
         return None
-    return _focused_request(seed, rows, empty=original.get("evidence_gap") == "empty_platform_result")
+    # 已被校验或代码节点拒收的结果没有可用引用。补查与空回执一样从原始来源重新取证。
+    rejected = (original.get("platform_code") == -504 and original.get("error") == "platform_rejected"
+                and original.get("platform_category") in {"evidence_scope", "workflow_code"})
+    return _focused_request(seed, rows, empty=rejected or original.get("evidence_gap") == "empty_platform_result")
 
 
 def _focused_request(seed, rows, *, empty):
@@ -249,25 +256,29 @@ def _run(directory, parent, request, scope, config):
 def _pending(db, now):
     if db.execute("SELECT 1 FROM timeout_reviews WHERE started>=? LIMIT 1", (now - 300,)).fetchone():
         return []
-    # 已收到结束节点的空占位结果，无须再等迟到回执。只有明确分类的空回执可在下一轮空闲时补查。
+    # 明确的工作流拒收和空回执已结束，无须等迟到结果。平台的 -504 也可表示超时，不能只看错误码。
     # 超时、网络错误和其他证据缺口仍等一分钟，所有补查共用五分钟预算和单案唯一登记。
     return db.execute(
         """SELECT case_id,result FROM investigations AS i
            WHERE state='needs_review' AND updated BETWEEN ? AND ? AND action_id IS NULL
            AND (updated<=? OR (
-               json_extract(result,'$.error')='invalid_evidence'
-               AND json_extract(result,'$.evidence_gap')='empty_platform_result'
-               AND json_extract(result,'$.platform_category') IN ('empty_citations','ambiguous_output')
-               AND json_extract(result,'$.platform_code') IS NULL
+               ((json_extract(result,'$.error')='invalid_evidence'
+                 AND json_extract(result,'$.evidence_gap')='empty_platform_result'
+                 AND json_extract(result,'$.platform_category') IN ('empty_citations','ambiguous_output')
+                 AND json_extract(result,'$.platform_code') IS NULL)
+                OR (json_extract(result,'$.error')='platform_rejected'
+                    AND json_extract(result,'$.platform_code')=-504
+                    AND json_extract(result,'$.platform_category') IN ('workflow_code','evidence_scope')))
                AND json_extract(result,'$.late_review') IS NULL
-               AND json_extract(result,'$.result') IS NULL
-               AND json_extract(result,'$.candidate') IS NULL))
+               AND json_extract(result,'$.result') IS NULL))
+           AND json_extract(result,'$.candidate') IS NULL
            AND json_extract(result,'$.registry_verified')=0
            AND coalesce(json_extract(result,'$.late_review.verified'),0)=0
            AND coalesce(json_extract(result,'$.platform_category'),'')!='provider_balance'
            AND json_extract(result,'$.disposition.status')='manual_only'
            AND json_extract(result,'$.approval_id') IS NULL AND json_extract(result,'$.action') IS NULL
-           AND (json_extract(result,'$.platform_code')=-504 OR json_extract(result,'$.error')='TimeoutError'
+           AND ((json_extract(result,'$.platform_code')=-504 AND json_extract(result,'$.result') IS NULL)
+                OR json_extract(result,'$.error')='TimeoutError'
                 OR (json_extract(result,'$.error')='invalid_evidence'
                     AND (json_extract(result,'$.out_of_scope_count')>0 OR
                          (json_extract(result,'$.evidence_gap')='empty_platform_result'

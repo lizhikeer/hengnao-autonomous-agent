@@ -134,6 +134,30 @@ def test_missing_capture_recorded_only_on_the_live_mcp_call(history):
     assert log.encode() not in history.read_bytes()
 
 
+def test_rejected_api_result_is_visible_without_changing_tool_counts(history, client):
+    start = time.time() - 10
+    insert(start + 1)
+    rejected = {"channel": "api", "tool": "verify_results", "verified": False,
+                "verification_issue": "approval_required"}
+    insert(start - 1, **rejected)
+    insert(start + 2, OTHER, **rejected)
+    insert(start + 3, **dict(rejected, verified=True))
+    insert(start + 3, **dict(rejected, verification_issue="missing_private_field"))
+    insert(start + 4, **rejected)
+    body = {"case_id": CASE, "results": {"case_id": CASE, "evidence_log_ids": ["LOG-20261227-0123"],
+                                         "attack_chain_summary": "private-description"}}
+    response = client.post("/tools/verify_results", json=body)
+    assert response.status_code == 200 and not response.json()["verified"]
+    calls = tool_history.recent([CASE])[CASE]
+    result = tool_history.summarize(calls, {"started": start})
+    assert result["rejections"] == {"approval_required": 1, "unregistered_citations": 1}
+    assert result["calls"] == result["log_queries"] == 1 and result["failed"] == 0
+    assert result["active_seconds"] == 0.1 and result["longest_gap"] == 0
+    assert tool_history.summarize(calls, {"started": start + 3}) == {"rejections": result["rejections"]}
+    db = history.read_bytes()
+    assert all(term not in db for term in (CASE.encode(), b"private", b"LOG-20261227-0123"))
+
+
 def test_history_retention_and_size_limit(history, monkeypatch):
     monkeypatch.setattr(tool_history, "MAX_EVENTS", 4)
     insert(time.time() - 8 * 86400)

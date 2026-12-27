@@ -206,6 +206,49 @@ def test_only_classified_final_empty_responses_skip_the_wait(incident, tmp_path,
         assert not recheck._pending(db, now + 1801)
 
 
+@pytest.mark.parametrize(("change", "eligible"), [
+    ({}, True), ({"platform_category": "evidence_scope"}, True),
+    ({"platform_category": "remote_timeout"}, False), ({"platform_category": None}, False),
+    ({"platform_category": "provider_balance"}, False), ({"error": "TimeoutError"}, False),
+    ({"platform_code": -301}, False), ({"candidate": "prior"}, False), ({"action": {}}, False),
+    ({"approval_id": "prior"}, False), ({"late_review": {}}, False), ({"result": {}}, False),
+])
+def test_only_definitive_rejections_are_immediately_eligible(incident, tmp_path, change, eligible):
+    event, _ = incident
+    event.update(error="platform_rejected", platform_category="workflow_code")
+    event.update(change)
+    now = time.time()
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET result=?, updated=?", (json.dumps(event), now))
+        assert bool(recheck._pending(db, now)) is eligible
+        if change.get("platform_category") == "remote_timeout":
+            assert not recheck._pending(db, now + 59)
+            assert recheck._pending(db, now + 60)
+
+
+def test_workflow_rejection_uses_new_scope_and_keeps_original_record(incident, tmp_path, monkeypatch):
+    event, log = incident
+    event.update(error="platform_rejected", platform_category="workflow_code", result=None)
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET result=?", (json.dumps(event),))
+    sent = []
+
+    def capture(request, scope, config):
+        sent.append(request)
+        assert scope == [log]
+        return {"status": "manual_only", "case_id": request["case_id"]}
+
+    monkeypatch.setattr(recheck, "review", capture)
+    with ThreadPoolExecutor(1) as workers:
+        recheck.schedule(tmp_path, workers, {}, [log]).result(timeout=5)
+        assert not recheck.schedule(tmp_path, workers, {}, [log])
+    request, = sent
+    assert request["subject_only"] and request["case_id"] != event["case_id"]
+    assert request["evidence_log_ids"] == [log["log_id"]] and "private" not in request["alert_summary"]
+    with queue.connect(tmp_path) as db:
+        assert json.loads(db.execute("SELECT result FROM investigations").fetchone()[0]) == event
+
+
 def test_immediate_empty_review_keeps_budget_and_claims_only_once(incident, tmp_path, monkeypatch):
     event, log = incident
     event.update(error="invalid_evidence", platform_code=None, evidence_gap="empty_platform_result",

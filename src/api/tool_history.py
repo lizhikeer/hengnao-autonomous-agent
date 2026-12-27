@@ -1,4 +1,4 @@
-"""记录实时调查的 MCP 耗时。只写工具类别和计数，按调查摘要及本次请求起止时间关联。"""
+"""按实时调查编号摘要和调用时间记录 MCP 耗时与结果拒收原因，两者分开统计。"""
 
 from __future__ import annotations
 
@@ -14,6 +14,11 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 
+if __package__ == "src.api":
+    from ..ai_engine.verify import REQUIRED_FIELDS
+else:
+    from ai_engine.verify import REQUIRED_FIELDS
+
 TOOLS = {"query_logs", "get_context", "search_knowledge"}
 # 只存工具定义的固定分类，避免参数、账号和地址通过错误消息进入诊断库。
 ISSUES = {
@@ -23,6 +28,10 @@ ISSUES = {
     "get_context": {"login_evidence", "login_subject", "login_history", "login_scope", "missing_subject", "invalid_input"},
     "search_knowledge": {"invalid_query_text", "invalid_limit", "invalid_input"},
 }
+REJECTIONS = {
+    "wrong_case", "invalid_citations", "duplicate_citations", "no_citations", "unregistered_citations",
+    "wrong_asset", "missing_anchor", "extra_field", "approval_required", "invalid_output",
+} | {f"{kind}_{field}" for kind in ("missing", "type", "enum", "invalid") for field in REQUIRED_FIELDS}
 MAX_EVENTS = 50_000
 RETENTION = 7 * 86400
 _writer = threading.Lock()
@@ -38,8 +47,18 @@ def report(case, call, started):
 def record(case, call, started):
     """诊断库独立于审批台账。争锁或磁盘不可用时放弃本次计时，工具仍返回原始结果。"""
     path = os.getenv("SECLOG_TOOL_HISTORY")
-    if (not path or call["channel"] != "mcp" or call["tool"] not in TOOLS
-            or not re.fullmatch("INV-STREAM-[0-9a-f]{18}", case or "")):
+    if not path or not re.fullmatch("INV-STREAM-[0-9a-f]{18}", case or ""):
+        return
+    if call["channel"] == "api" and call["tool"] == "verify_results" and call.get("verified") is False:
+        # 校验接口的 HTTP 200 只代表接口返回，拒收原因来自程序分类，不能存完整错误或模型输入。
+        issue = call.get("verification_issue")
+        if not isinstance(issue, str) or issue not in REJECTIONS:
+            return
+    elif call["channel"] == "mcp" and call["tool"] in TOOLS:
+        issue = call.get("parameter_issue")
+        if call["status"] != 422 or not isinstance(issue, str) or issue not in ISSUES.get(call["tool"], ()):
+            issue = None
+    else:
         return
     # 同一进程内先排队，避免 SQLite 退避时被下一次调用抢先。长时间争锁仍优先返回调查结果。
     if not _writer.acquire(timeout=0.015):
@@ -54,9 +73,6 @@ def record(case, call, started):
                 db.execute("ALTER TABLE calls ADD COLUMN issue TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS call_scope ON calls(tag,started)")
             db.execute("CREATE INDEX IF NOT EXISTS call_age ON calls(started)")
-            issue = call.get("parameter_issue")
-            if call["status"] != 422 or not isinstance(issue, str) or issue not in ISSUES.get(call["tool"], ()):
-                issue = None
             cursor = db.execute(
                 "INSERT INTO calls(tag,started,ms,tool,status,returned,fresh,issue) VALUES(?,?,?,?,?,?,?,?)",
                 (_tag(case), started, call["ms"], call["tool"], call["status"], call.get("returned"),
@@ -104,8 +120,11 @@ def summarize(calls, timing):
     # 进行中的调查要计入当前时钟刻度。已结束的调查排除下一次重试的起点，零时长仍保留本刻度。
     inclusive = ended is None or start == stop
     selected = [r for r in calls if start <= r["started"] <= stop and (inclusive or r["started"] < stop)]
+    rejected = Counter(code for r in selected if r["tool"] == "verify_results"
+                       and (code := dict(r).get("issue")) in REJECTIONS)
+    selected = [r for r in selected if r["tool"] in TOOLS]
     if not selected:
-        return None
+        return {"rejections": dict(rejected)} if rejected else None
     latest = start
     active = longest = 0.0
     for row in selected:
@@ -126,6 +145,7 @@ def summarize(calls, timing):
     issues = Counter(code for r in selected if r["status"] == 422
                      and (code := dict(r).get("issue")) in ISSUES.get(r["tool"], ()))
     return {
+        **({"rejections": dict(rejected)} if rejected else {}),
         **({"parameter_issues": dict(issues)} if issues else {}),
         "calls": len(selected), "log_queries": len(logs), "failed": sum(r["status"] != 200 for r in selected),
         "empty": sum(r["returned"] == 0 for r in logs),

@@ -246,6 +246,8 @@ def test_guidance_matches_workflow_field_order_and_optional_keys():
     assert relay._RESULT_FIELDS == set(fields["FIELDS"]) - fields["OPTIONAL_FIELDS"].keys()
     assert "、".join(fields["FIELDS"]) in relay._FINAL_NOTE
     assert all(relay._FINAL_NOTE.count(key) == 1 for key in fields["FIELDS"])
+    for note in (relay._FINAL_NOTE, relay._STOP_NOTE):
+        assert "证据不足或建议封禁时，人工审批标志必须填布尔值 true" in note
 
 
 def test_output_classification_preserves_ambiguities():
