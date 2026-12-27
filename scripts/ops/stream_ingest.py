@@ -152,17 +152,20 @@ def _bind_web_visit(row, source, message):
             ((row.get("bytes_out") or 0) >= 50_000 and export_path(row.get("uri_or_target")))):
         return
     if signed:
-        from scripts.ops.object_audit import verified_session
+        from scripts.ops.object_audit import verified_visit
 
-        identity = verified_session(Path(filename).read_bytes(), row["asset_id"], message)
+        identity = verified_visit(Path(filename).read_bytes(), row["asset_id"], message)
         if not identity:
             return
-        row["user"], row["session_id"] = identity
+        row["user"], row["session_id"], reference = identity
+        if reference and _object_links_enabled(row["timestamp"]):
+            data.update({"字段": "id", "对象摘要": reference})
     origin = ipaddress.ip_address(source)
     if origin.is_global:
         day = stamp.astimezone(UTC).date().isoformat()
         subject = json.dumps([row["asset_id"], day, str(origin)]).encode()
         data["访问来源摘要"] = hmac.digest(key, subject, "sha256").hex()[:32]
+    if origin.is_global or (signed and "对象摘要" in data):
         row["payload_summary"] = json.dumps({"web_v1": data}, ensure_ascii=False, separators=(",", ":"))
 
 

@@ -448,7 +448,14 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 seed["upload_followup"] = True
                 seed["case_id"] = "INV-STREAM-" + hashlib.sha256(fingerprint + b":egress").hexdigest()[:18]
             # 冻结日志保留原地址，现场日志已脱敏。只在本地用当前分组的来源核对，提示里不写入地址。
-            seed["alert_summary"] += stream_evidence.web_stage_note(related, {**seed, "src_ip": source})
+            subject = {**seed, "src_ip": source}
+            seed["alert_summary"] += stream_evidence.web_stage_note(related, subject)
+            if stream_evidence.session_access(subject, records):
+                seed["alert_summary"] += (
+                    "按本案时段查 nginx_access，保留其他访客。核对脚本提交、另一来源查看同页、"
+                    "同一账号和会话换源后读取多个对象的顺序，逐条引用。区分会话异常和已证实的越权，"
+                    "缺少对象授权依据时转人工复核。"
+                )
             if any(r["log_id"] in ids and r["log_source"] in {"nginx_access", "zeek_http"} for r in related):
                 seed["alert_summary"] += (
                     "补查其他访客时，query_logs 传本案 case_id、起止时间和单一 log_source，"
@@ -1087,6 +1094,12 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                     and signal.get("observation") != "object_followup"
                     and conflict in {"local_alert_review", "unexplained_activity", "unverified_chain"}):
                 record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
+            if (conflict in {"local_alert_review", "object_permission_unknown"} and not exercise and not early
+                    and (access := stream_evidence.shared_session_access(
+                        seed, result, record["stage_review"], signal, scope,
+                    ))):
+                record["stage_review"]["session_access_ids"] = access
+                record.update(diagnosis="Path_Traversal_Privilege_After_XSS", diagnosis_source="joint_web_review")
             if link and link.get("finding") and conflict in {"network_review_only", "network_pending"}:
                 record["diagnosis"] = link["finding"]
                 if link.get("receipt_verified") and not link["aligned"]:

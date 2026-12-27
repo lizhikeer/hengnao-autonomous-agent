@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from scripts.ops import object_audit, stream_evidence
+from scripts.ops import object_audit, stream_evidence, stream_watch
 from scripts.ops import verify_web_followups as lab
 from src.ai_engine.behavior_rules import web_followups
 
@@ -46,6 +46,61 @@ def test_session_switch_and_download_on_same_subnet_require_real_origin_and_cita
     for missing in (post, view):
         partial = {**result, "evidence_log_ids": [i for i in result["evidence_log_ids"] if i != missing]}
         assert not any(stream_evidence.stage_review(partial, rows)["web_followups"].values())
+
+
+@pytest.mark.parametrize("visitor", [lab.OTHER, "1.1.1.2"])
+def test_signed_object_reads_preserve_evidence_across_masked_sources(key, visitor, monkeypatch):
+    monkeypatch.setenv("SECLOG_OBJECT_LINK_SINCE", lab.START.isoformat())
+    events = [next(lab.samples(key)), lab.parse(lab.message(key, 3, visitor, "/comment"), 1)]
+    for i in range(3):
+        line = lab.message(key, 7 + i, lab.SOURCE, "/api/order", object_id=37105001 + i)
+        assert "3710500" not in line and "fixture-session" not in line
+        events.append(lab.parse(line, 2 + i))
+    rows = [numbered(event, i) for i, event in enumerate(events, 1)]
+    seed, _ = next(stream_watch.cases(rows))
+    ids = [r["log_id"] for r in rows]
+    assert stream_evidence.session_access(seed, rows) == ids
+    assert "3710500" not in json.dumps(rows) and visitor not in json.dumps(rows)
+    local, _ = lab.investigate([r for r in rows if r["src_ip"] == seed["src_ip"]])
+    signal = {"diagnosis": local["attack_type"], "log_ids": local["evidence_log_ids"]}
+    cloud = dict(local, is_malicious=False, attack_type="insufficient_evidence",
+                 requires_human_approval=True, recommended_action="none", evidence_log_ids=ids)
+    timeline = stream_evidence.stage_review(cloud, rows)
+    assert stream_evidence.shared_session_access(seed, cloud, timeline, signal, rows) == ids
+    if visitor == lab.OTHER:
+        assert local["attack_type"] == "Path_Traversal_Privilege_After_XSS"
+        signal["log_ids"] = ids[:1]
+        assert not stream_evidence.shared_session_access(seed, cloud, timeline, signal, rows)
+    else:
+        assert local["attack_type"] == "XSS"
+
+
+def test_signed_object_read_is_bound_to_service_identity_and_request(key, monkeypatch):
+    monkeypatch.setenv("SECLOG_OBJECT_LINK_SINCE", lab.START.isoformat())
+    original = lab.message(key, 5, lab.SOURCE, "/api/order", object_id="00013251")
+    repeated = lab.message(key, 6, lab.SOURCE, "/api/order", object_id=13251)
+    other = lab.message(key, 6, lab.SOURCE, "/api/order", object_id=13252)
+    assert json.loads(original)["object_ref"] == json.loads(repeated)["object_ref"]
+    actor, session = object_audit.verified_session(key, lab.ASSET, original)
+    row = lab.parse(original, 4)["row"]
+    assert row["user"] == actor and row["session_id"] == session
+    assert json.loads(row["payload_summary"])["web_v1"]["对象摘要"] == json.loads(original)["object_ref"]
+    altered = json.dumps(dict(json.loads(original), object_ref=json.loads(other)["object_ref"]),
+                         sort_keys=True, separators=(",", ":"))
+    invalid = lab.parse(altered, 4)["row"]
+    assert not invalid.get("user") and not invalid.get("session_id") and not invalid.get("payload_summary")
+    monkeypatch.delenv("SECLOG_OBJECT_LINK_SINCE")
+    old = lab.parse(original, 4)["row"]
+    assert old["session_id"] == session and "对象摘要" not in json.loads(old["payload_summary"])["web_v1"]
+
+
+@pytest.mark.parametrize("change", [
+    {"method": "POST"}, {"status": 403}, {"object_id": "1&id=2"}, {"object_id": True},
+    {"object_id": "3.2"}, {"object_id": -1}, {"object_id": "2" * 33}, {"path": "/article"},
+])
+def test_signed_object_reference_rejects_ambiguous_or_unsupported_input(key, change):
+    with pytest.raises(ValueError):
+        lab.message(key, 5, lab.SOURCE, **{"path": "/api/order", "object_id": "1", **change})
 
 
 @pytest.mark.parametrize("change", [

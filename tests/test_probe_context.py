@@ -123,6 +123,24 @@ def login_rows():
             for i in range(10, 60, 10)]
 
 
+@pytest.mark.parametrize("condition", ["matched", "different_service", "unrelated", "missing", "early"])
+def test_login_followed_by_query_and_upload_only_mentions_confirmed_sequence(condition):
+    upload = request(60 if condition == "early" else 80, "/submit", action_or_method="POST",
+                     trace_id="historical", payload_summary="filename=sample.jsp")
+    access = request(90, "/uploads/sample.jsp", log_source="zeek_http", session_id="connection")
+    if condition == "different_service":
+        upload["dest_port"] = access["dest_port"] = 8443
+    if condition == "unrelated":
+        access["uri_or_target"] = "/uploads/different.jsp"
+    rows = [*login_rows(), signal(70), upload, access]
+    ids = [r["log_id"] for r in rows]
+    seed = {**rows[0], "time_start": request(0)["timestamp"], "time_end": request(900)["timestamp"],
+            "evidence_log_ids": ids[:-1] if condition == "missing" else ids}
+    note = evidence.web_stage_note(rows, seed)
+    assert ("上传前的查询" in note) == (condition == "matched")
+    assert "demo-user" not in note and "sample.jsp" not in note
+
+
 def test_prior_login_and_probe_counts_are_separate():
     rows = [request(2, "/.env", 404), *login_rows(), signal(70)]
     note = stage_note(rows)

@@ -156,10 +156,7 @@ def test_later_reads_extend_evidence_without_relaxing_the_trigger():
     assert alert.event_time == to_normalized(rows[5]).event_time
 
 
-def test_session_chain_requires_submission_then_view_and_new_source():
-    from scripts.ops import stream_evidence
-    from src.ai_engine.investigation import InvestigationSession
-
+def session_rows():
     submission = row("/comment", number=1)
     # 直接使用受控采集器的结构标记，不向服务发送请求。
     signal = "浏览器脚本或事件属性"
@@ -170,7 +167,15 @@ def test_session_chain_requires_submission_then_view_and_new_source():
               "action_or_method": "GET", "timestamp": "2026-12-21T10:00:05Z"}
     reads = [{**row(f"/api/order?id={i}", number=i), "user": "owner", "session_id": "one",
               "action_or_method": "GET", "timestamp": f"2026-12-21T10:00:1{i}Z"} for i in range(3, 6)]
-    rows = [submission, viewed, *reads]
+    return [submission, viewed, *reads]
+
+
+def test_session_chain_requires_submission_then_view_and_new_source():
+    from scripts.ops import stream_evidence
+    from src.ai_engine.investigation import InvestigationSession
+
+    rows = session_rows()
+    submission, viewed, *reads = rows
     session = InvestigationSession(case_id="demo", tools={}, seed_asset_id="web-prod-01")
     session.logs = rows
     session.evidence_ids = [r["log_id"] for r in rows]
@@ -189,6 +194,111 @@ def test_session_chain_requires_submission_then_view_and_new_source():
                    {"asset_id": "other"}, {"src_ip": "192.0.2.55"}, {"status_code": 403}, {"dest_port": 8443}):
         session.logs = [{**submission, **change}, viewed, *reads]
         assert "Path_Traversal_Privilege" not in session.build_results().attack_type
+
+
+def session_case():
+    events = [{**r, "dest_port": 443} for r in session_rows()]
+    submit, _, *reads = events
+    seed = {"src_ip": submit["src_ip"], "asset_id": submit["asset_id"], "run_mode": "evaluation",
+            "case_id": "INV-STREAM-" + "a" * 18, "time_start": submit["timestamp"],
+            "time_end": "2026-12-21T10:01:00Z", "evidence_log_ids": [r["log_id"] for r in [submit, *reads]]}
+    result = {"case_id": seed["case_id"], "victim_asset": seed["asset_id"], "attacker_ip": seed["src_ip"],
+              "attack_type": "insufficient_evidence", "is_malicious": False, "recommended_action": "none",
+              "requires_human_approval": True, "risk_level": "LOW", "attack_chain_summary": "对象权限待核实。",
+              "unknown_items": "未提供授权审计。", "evidence_log_ids": [r["log_id"] for r in events]}
+    signal = {"diagnosis": "XSS", "log_ids": [submit["log_id"]]}
+    return seed, result, signal, events
+
+
+@pytest.mark.parametrize("change", [
+    "complete", "no_view", "no_read", "missing_local", "missing_trigger", "other_user", "another_session",
+    "another_asset", "port", "missing_port", "duplicate", "stale", "same_object", "order", "third_source",
+    "return", "rejected", "mismatched_actor", "unrelated", "other_type", "no_approval", "shared", "masked",
+])
+def test_session_alert_requires_matching_independent_records(change, monkeypatch):
+    from scripts.ops import stream_evidence
+
+    seed, result, signal, events = session_case()
+    post, view, first, second, last = events
+    if change == "no_view":
+        result["evidence_log_ids"].remove(view["log_id"])
+    if change == "no_read":
+        result["evidence_log_ids"].remove(last["log_id"])
+    if change == "missing_local":
+        signal["log_ids"] = []
+    if change == "missing_trigger":
+        seed["evidence_log_ids"].remove(post["log_id"])
+    if change == "other_user":
+        first["user"] = "visitor"
+    if change == "another_session":
+        view["session_id"] = "new"
+    if change == "another_asset":
+        view["asset_id"] = "other"
+    if change == "port":
+        view["dest_port"] = 8443
+    if change == "missing_port":
+        for event in events:
+            event["dest_port"] = None
+    if change == "duplicate":
+        events.append(view)
+    if change == "stale":
+        seed["time_end"] = last["timestamp"]
+    if change == "same_object":
+        last["payload_summary"] = first["payload_summary"]
+    if change == "order":
+        view["timestamp"] = post["timestamp"]
+    if change in {"third_source", "return"}:
+        # 未被模型引用的同会话记录也必须能阻断跨来源拼接。
+        events.append({**view, "log_id": "LOG-20261221-1001", "timestamp": second["timestamp"],
+                       "src_ip": view["src_ip"] if change == "return" else "192.0.2.100"})
+    if change == "rejected":
+        second["status_code"] = 403
+    if change == "mismatched_actor":
+        result["attacker_ip"] = view["src_ip"]
+    if change == "unrelated":
+        seed["profile_only"] = True
+    if change == "other_type":
+        signal["diagnosis"] = "Scan"
+    if change == "no_approval":
+        result["requires_human_approval"] = False
+    if change == "shared":
+        monkeypatch.setenv("SECLOG_SHARED_SOURCES", seed["src_ip"])
+    if change == "masked":
+        seed["src_ip"] = result["attacker_ip"] = "8.8.8.0"
+        for event in [post, first, second, last]:
+            event["src_ip"] = seed["src_ip"]
+    timeline = stream_evidence.stage_review(result, events)
+    ids = stream_evidence.shared_session_access(seed, result, timeline, signal, events[::-1])
+    assert ids == (result["evidence_log_ids"] if change == "complete" else [])
+
+
+@pytest.mark.parametrize("mode", ["insufficient", "block", "missing_view"])
+def test_session_alert_cannot_authorize_a_block_or_case(mode, monkeypatch, tmp_path):
+    from scripts.ops import patrol_queue, stream_investigation, stream_watch
+
+    seed, verdict, signal, rows = session_case()
+    if mode == "block":
+        verdict.update(attack_type="Path_Traversal_Privilege_After_XSS", is_malicious=True,
+                       risk_level="HIGH", recommended_action="block_ip_short_term")
+    if mode == "missing_view":
+        verdict["evidence_log_ids"].pop(1)
+    patrol_queue.initialize(tmp_path)
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.sqlite3"))
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(stream_watch.stream_response, "call_api", lambda *_: {"verified": True})
+    monkeypatch.setattr(stream_investigation, "current_alert", lambda *_: signal)
+    monkeypatch.setattr(stream_watch.stream_response, "submit", lambda *_: pytest.fail("不能发起处置"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("不能生成正例"))
+    result = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review={"verified": True}, queued_guard={})
+    assert result["result"] == verdict and result["registry_verified"]
+    assert result["status"] == "needs_review" and result["disposition"]["status"] == "manual_only"
+    assert not any(result.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
+    if mode == "missing_view":
+        assert result["diagnosis"] == "XSS" and "session_access_ids" not in result["stage_review"]
+    else:
+        assert result["diagnosis"] == "Path_Traversal_Privilege_After_XSS"
+        assert result["diagnosis_source"] == "joint_web_review"
+        assert result["stage_review"]["session_access_ids"] == verdict["evidence_log_ids"]
 
 
 def test_combined_text_zeek_and_injected_metadata():

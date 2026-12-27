@@ -20,8 +20,8 @@ def _tag(key, purpose, value):
     return hmac.digest(key, _json([purpose, value]).encode(), "sha256").hex()
 
 
-def encode_web_visit(key, *, asset, at, source, port, actor, session, method, path, status, bytes_out):
-    """业务端根据已认证会话生成一行访问日志。账号和会话取自服务端，路径省去查询参数。"""
+def encode_web_visit(key, *, asset, at, source, port, actor, session, method, path, status, bytes_out, object_id=None):
+    """账号、会话取自业务端。成功读取单个对象时可附上业务主键，签名日志只写摘要。"""
     if (not at.tzinfo or not all(isinstance(s, str) and s.strip() for s in (actor, session))
             or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}
             or not re.fullmatch(r"/[^?#\s]*", path) or not re.fullmatch("[a-zA-Z0-9_-]{1,64}", asset)
@@ -35,10 +35,19 @@ def encode_web_visit(key, *, asset, at, source, port, actor, session, method, pa
         "actor_ref": _tag(key, "actor", [asset, actor])[:32],
         "session_ref": _tag(key, "web-session-v1", [asset, stamp[:10], actor, session])[:32],
     }
+    if object_id is not None:
+        from src.web_signals import summarize
+
+        # 与普通网站日志使用同一套资产、接口和编号归一规则，重复采集同一对象只能计一次。
+        if (method != "GET" or status != 200 or not re.fullmatch(r"/api/[a-zA-Z0-9_/-]+", path)
+                or not isinstance(object_id, (str, int)) or not re.fullmatch(r"[0-9]{1,32}", str(object_id))):
+            raise ValueError("对象引用需要读取成功的接口和单一数字主键")
+        summary = summarize(asset, path, f"id={object_id}", "", link_objects=True)
+        data["object_ref"] = json.loads(summary)["web_v1"]["对象摘要"]
     return _json({**data, "web_visit_v1": _tag(key, "web-visit-v1", [asset, data])})
 
 
-def verified_session(key, asset, message):
+def verified_visit(key, asset, message):
     """只接受服务端生成的完整回执。修改时间、来源、路径或响应后，身份不再有效。"""
     data = json.loads(message)
     if not isinstance(data, dict) or _json(data) != message:
@@ -48,7 +57,18 @@ def verified_session(key, asset, message):
             or not hmac.compare_digest(mac, _tag(key, "web-visit-v1", [asset, data]))
             or not all(re.fullmatch("[0-9a-f]{32}", str(data.get(k))) for k in ("actor_ref", "session_ref"))):
         return None
-    return data["actor_ref"], data["session_ref"]
+    if "object_ref" in data and (
+            not isinstance(data["object_ref"], str) or not re.fullmatch("[0-9a-f]{32}", data["object_ref"])
+            or data.get("status") != 200
+            or not re.fullmatch(r"GET /api/[a-zA-Z0-9_/-]+ HTTP/1\.1", str(data.get("request") or ""))):
+        return None
+    return data["actor_ref"], data["session_ref"], data.get("object_ref")
+
+
+def verified_session(key, asset, message):
+    """保留仅查询账号和会话的原有接口。"""
+    visit = verified_visit(key, asset, message)
+    return visit[:2] if visit else None
 
 
 def _validate(data, asset):

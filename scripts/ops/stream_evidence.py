@@ -529,6 +529,81 @@ def inbound_note(seed, records, registry):
     )
 
 
+def session_access(seed, rows):
+    """重建脚本提交、另一访客浏览和会话换源后的对象读取。原始记录不进入提示或审核摘要。"""
+    if seed.get("network_support") or seed.get("profile_only") or seed.get("patrol"):
+        return []
+    start, end = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    if not start or not end:
+        return []
+    scope = [r for r in rows if r.get("asset_id") == seed["asset_id"] and r.get("log_source") == "nginx_access"
+             and (stamp := parse_ts(r.get("timestamp"))) and start <= stamp < end]
+    index = {r["log_id"]: r for r in scope}
+    triggers = set(seed["evidence_log_ids"])
+    if (len(index) != len(scope) or not any(
+            r["log_id"] in triggers and r.get("src_ip") == seed["src_ip"]
+            and r.get("action_or_method") in {"POST", "PUT", "PATCH"} and _supports_request(r, "XSS")
+            for r in scope)):
+        return []
+    # 用完整窗口排除引用之外的会话切换。只接受一个明确的提交、浏览、读取序列。
+    sessions = detect_session_reuse(scope)
+    batches = [b for b in detect_parameter_enumeration(scope, sessions=sessions)
+               if b.get("script_id") in triggers and b["src_ip"] == seed["src_ip"]]
+    if len(batches) != 1:
+        return []
+    batch = batches[0]
+    script, view = batch["script_id"], batch["pivot_id"]
+    reads = batch["log_ids"]
+    if (len(reads) < 3 or not set(reads) <= triggers or batch.get("operation_ids")
+            or not _supports_request(index[script], "XSS") or not index[script].get("dest_port")):
+        return []
+    pivot = index[view]
+    visitor, submitter = web_origin(pivot), web_origin(index[script])
+    if not visitor or not submitter or visitor == submitter or index[script]["src_ip"] != seed["src_ip"]:
+        return []
+    # 同一账号、同一会话只能从浏览者切换到提交来源一次，拒绝中途返回或第三个来源。
+    subject = ("dest_ip", "dest_port", "user", "session_id")
+    first = parse_ts(index[script]["timestamp"])
+    last = max(parse_ts(index[k]["timestamp"]) for k in reads)
+    if not first < parse_ts(pivot["timestamp"]) < last or last - first > timedelta(minutes=15):
+        return []
+    relevant = [r for r in scope if all(r.get(k) == pivot.get(k) for k in subject)
+                and first <= parse_ts(r["timestamp"]) <= last]
+    for row in relevant:
+        before = parse_ts(row["timestamp"]) <= parse_ts(pivot["timestamp"])
+        if web_origin(row) != (visitor if before else submitter) or audit_fact(row):
+            return []
+    if not any(s.get("script_id") == script and s.get("view_id") == view
+               and set(reads) <= {r["log_id"] for r in s["logs"]} for s in sessions):
+        return []
+    return [script, view, *sorted(reads, key=lambda k: (parse_ts(index[k]["timestamp"]), k))]
+
+
+def shared_session_access(seed, verdict, timeline, signal, rows):
+    """本地复核脚本请求，平台须独立引用浏览和每次读取。只标记疑似越权，等待应用授权审计。"""
+    uncertain = (verdict["attack_type"] == "insufficient_evidence" and verdict["is_malicious"] is False
+                 and verdict["recommended_action"] == "none")
+    disputed = verdict["attack_type"] == "Path_Traversal_Privilege_After_XSS" and verdict["is_malicious"] is True
+    if (not signal or signal["diagnosis"] not in {"XSS", "Path_Traversal_Privilege_After_XSS"}
+            or verdict["attacker_ip"] != seed["src_ip"]
+            or verdict["victim_asset"] != seed["asset_id"] or verdict["requires_human_approval"] is not True
+            or not (uncertain or disputed) or timeline["object_audits"]
+            or timeline["unsupported"] or timeline["order_conflict"] or timeline["web_client_conflict"]):
+        return []
+    stages = timeline["stages"]
+    if [(s["kind"], s["observation"]) for s in stages] != [
+        ("XSS", "response_only"), ("Path_Traversal_Privilege", "session_object_access"),
+    ]:
+        return []
+    ids = session_access(seed, rows)
+    # 同一脱敏网段的两名访客可能同时进入本地取证范围，完整本地告警必须覆盖整段证据。
+    required = ids[:1] if signal["diagnosis"] == "XSS" else ids
+    if (not ids or not set(required) <= set(signal["log_ids"]) or not set(ids) <= set(verdict["evidence_log_ids"])
+            or stages[0]["log_ids"] != ids[:1] or stages[1]["log_ids"] != ids[1:]):
+        return []
+    return ids
+
+
 def web_stage_note(rows, seed):
     """已有明确请求特征时，单独核查前置探测。仅统计调查窗口内同一资产、来源的失败路径。"""
     start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
@@ -548,6 +623,16 @@ def web_stage_note(rows, seed):
     targets = {(r["dest_ip"], r["dest_port"]) for r in hits
                if r.get("dest_ip") and r.get("dest_port") and parse_ts(r["timestamp"]) == earliest}
     login = _prior_login_note(prior, targets, earliest)
+    if login and len(targets) == 1 and any(
+        not gap and upload["log_id"] in triggers and access["log_id"] in triggers
+        and (upload.get("dest_ip"), upload.get("dest_port")) in targets
+        and parse_ts(upload["timestamp"]) > earliest
+        for upload, access, gap in _checked_upload_links(direct, direct)
+    ):
+        login += (
+            "登录失败后出现上传及同名访问。分别检查上传前的查询参数、上传请求和后续访问，"
+            "按时间引用各阶段编号。不同客户端的同源记录只能说明活动顺序，执行结果另查。"
+        )
     if not login and not web_evidence.protected_source(seed["src_ip"]):
         pairs = web_evidence.failure_pairs(prior, triggers)
         if pairs and (pairs[0][0]["dest_ip"], pairs[0][0]["dest_port"]) in targets:

@@ -153,6 +153,7 @@ function description(r) {
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["调查结论",r.diagnosis_source==="local"?"本地告警待复核":
       r.diagnosis_source==="authorized_scan"?"授权扫描已核实，未执行处置":
+      r.stage_review?.session_access_ids?.length?"脚本提交后会话换源并访问多个对象，疑似越权，待核对授权":
       r.diagnosis_source==="joint_web_review"?"联合复核 · "+label(r.diagnosis):
       r.diagnosis_source==="network_review"?"跨采集点复核 · "+label(r.diagnosis):
       r.local_alert && r.state==="investigating" && r.diagnosis==="unknown"?"等待恒脑回执":label(r.diagnosis)],
