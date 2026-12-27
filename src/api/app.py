@@ -207,6 +207,52 @@ def _dns_advice_enabled(case):
     return bool(case and case.startswith("INV-STREAM-") and mode == "1")
 
 
+def _scan_note(context, source, stamps, *, counts_key):
+    """向恒脑说明实际查回的请求与扫描计划的关系，不改变原回执、授权或处置范围。"""
+    if rate_evidence.protected_source(source):
+        return None, ""
+    timing = asset_context.scan_timing(context, source, stamps)
+    if not timing:
+        return None, ""
+    if (counts := _tool_counts.get()) is not None:
+        counts[counts_key] = timing["status"]
+    covered, outside = timing["inside"], timing["outside"]
+    message = f"本案初始来源的已查网站请求中，{covered}条在授权扫描时段内，{outside}条在时段外。"
+    if outside:
+        message += "时段外的请求不具备本次扫描授权。处置白名单只限制动作，异常探测仍须报告。"
+    if covered:
+        message += "时段内仍须核对允许操作和禁止豁免项，判为授权扫描时逐条引用请求和关联连接。"
+    return timing, message
+
+
+def _scan_context(case, context, notes):
+    """按本案已登记证据计算覆盖范围，独立于单次资产查询使用的 at_time。"""
+    if not context or not context.get("maintenance_windows"):
+        return context
+    # MCP 不展示台账自由备注中的案例编号及其他背景说明。保留可核实的日期、范围和动作。
+    def fields(plan):
+        if "CHAIN-" in str(plan.get("activity", "")):
+            return {k: v for k, v in plan.items() if k != "activity"}
+        return dict(plan)
+
+    result = {**context, "maintenance_windows": [fields(w) for w in context["maintenance_windows"]]}
+    if context.get("matched_window"):
+        result["matched_window"] = fields(context["matched_window"])
+    if not case:
+        return result
+    evidence = [r for r in registry.snapshot(case_id=case)
+                if r.scope_anchor is True and r.asset_id == context["asset_id"] and r.observed_at
+                and r.addresses and r.query_params.get("data_source") == "clickhouse"]
+    if not evidence or len({r.addresses[0] for r in evidence}) != 1:
+        return result
+    timing, note = _scan_note(context, evidence[0].addresses[0], [r.observed_at for r in evidence],
+                              counts_key="scan_context")
+    if timing:
+        result["scan_timing"] = timing
+        notes.append(note + "scan_timing 按已查日志逐条计算，in_maintenance_window 只核对 at_time。")
+    return result
+
+
 def _followup_notes(case, rows, anchors, notes):
     """仅提示当前批次、本案来源且已登记的编号。补查接口仍独立核对权限和证据。"""
     live = case.startswith("INV-STREAM-")
@@ -234,6 +280,15 @@ def _followup_notes(case, rows, anchors, notes):
         labels = {"login_success": "成功", "login_failure": "失败"}
         examples = "、".join(f"{labels[action]} {key}" for action, key in logins.items())
         notes.append(f"补查登录只传 case_id 和 login_log_id。本批可用示例为{examples}。")
+        failures = [r for r in rows if r.log_id in anchors and r.log_source == "auth_log"
+                    and r.action_or_method == "login_failure"]
+        web = [r for r in rows if r.log_id in anchors and r.log_source == "nginx_access"
+               and r.action_or_method == "POST" and r.status_code == 401]
+        if len(failures) >= 5 and len(web) >= 5:
+            notes.append(
+                f"本批同源认证失败{len(failures)}条，网站 POST 401 共{len(web)}条。分别按服务、账号和时间核对。"
+                "判为口令攻击时，在 evidence_log_ids 逐条引用支持判断的两类日志。跨端口不能只按时间合并或累加。"
+            )
     if captures:
         notes.append("关联抓包时，capture_log_id 可用 " + "、".join(captures.values()) + "。")
     elif not live:
@@ -806,6 +861,16 @@ def query_logs(req: QueryLogsRequest):
         notes.append("本次按调查编号绑定的唯一来源、资产和时段查询，仅返回该来源的日志。")
     if scope:
         anchors = {item.log_id for item in validated_items if item.src_ip == scope.source}
+        # 只有指向本资产的同源网站请求可用于核对扫描时段，不能混入主机外连、其他访客或审计事务。
+        observed_times = {
+            item.log_id: item.timestamp for item in validated_items
+            if item.log_id in anchors and item.dest_ip == host and item.log_source in {"nginx_access", "zeek_http"}
+            and not (item.payload_summary or "").startswith('{"object_audit_v1":')
+        }
+        if observed_times and tool_channel.get() == "mcp":
+            _, note = _scan_note(info, scope.source, list(observed_times.values()), counts_key="scan_batch")
+            if note:
+                notes.append(note + "此处仅统计本批。")
         if anchors.intersection(dns_peers) and _dns_advice_enabled(req.case_id):
             batch = [r for r in validated_items if r.log_id in anchors] if result.total == len(validated_items) else []
             _add_dns_advice(notes, batch)
@@ -851,6 +916,7 @@ def query_logs(req: QueryLogsRequest):
         (row.log_id for row in validated_items),
         case_id=req.case_id,
         scope_anchors=anchors,
+        observed_times=observed_times if scope else None,
         failure_tags=failure_tags,
         log_sources={row.log_id: row.log_source for row in validated_items} if scope else None,
         login_actions=login_actions,
@@ -991,6 +1057,8 @@ def get_context(req: GetContextRequest):
             if req.asset_id
             else None
         )
+        if tool_channel.get() == "mcp":
+            context = _scan_context(req.case_id, context, notes)
         entities = asset_context.list_entities()
     except asset_context.AssetContextUnavailable as exc:
         _audit("get_context:unavailable", {"reason": exc.reason, "details": exc.details})

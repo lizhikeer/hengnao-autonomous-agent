@@ -10,7 +10,11 @@ from unittest.mock import Mock
 import pytest
 
 from api import app, datasource
-from mcp_server.server import seclog_query_logs, seclog_search_knowledge
+from mcp_server.server import (
+    seclog_get_context,
+    seclog_query_logs,
+    seclog_search_knowledge,
+)
 from scripts.ops import holdout_regression as gate
 from scripts.ops import realtime_watch_trigger as watch
 from src import investigation_scope as scope
@@ -38,6 +42,108 @@ def source(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "_log_source", lambda: backend)
     yield rows, query
     app.registry.clear()
+
+
+def _scanner(rows, index, stamp, **changes):
+    sample = {
+        **ROW, "timestamp": stamp, "log_source": "nginx_access", "action_or_method": "GET",
+        "log_id": f"LOG-20261105-{index:04d}", "uri_or_target": "/fixture", "status_code": 404,
+        "src_ip": "10.0.0.77", "dest_port": 443, **changes,
+    }
+    rows.append(sample)
+    return sample
+
+
+@pytest.mark.parametrize(("first", "second", "expected", "hits"), [
+    ("2026-11-05T06:00:00Z", "2026-11-05T06:30:00Z", "inside", 2),
+    ("2026-11-05T05:59:59Z", "2026-11-05T06:00:00Z", "mixed", 1),
+    ("2026-11-05T06:30:00Z", "2026-11-05T06:30:01Z", "mixed", 1),
+    ("2026-11-08T06:00:00Z", "2026-11-08T06:05:00Z", "outside", 0),
+    ("2026-11-05T14:00:00Z", "2026-11-05T14:02:00Z", "outside", 0),
+])
+def test_scan_clock_uses_registered_times_even_if_requested_time_differs(source, first, second, expected, hits):
+    rows, _ = source
+    rows.clear()
+    case = "INV-STREAM-" + "d" * 18
+    data = {**SEED, "case_id": case, "src_ip": "10.0.0.77", "time_start": "2026-11-01T00:00:00Z",
+            "time_end": "2026-11-10T00:00:00Z"}
+    scope.bind(data)
+    args = {"case_id": case, "asset_id": SEED["asset_id"], "at_time": "2026-11-05T06:10:00Z"}
+    before = seclog_get_context(**args)["asset_context"]
+    assert "scan_timing" not in before and "CHAIN-" not in str(before)
+    _scanner(rows, 1, first)
+    _scanner(rows, 2, second, log_source="zeek_http")
+    _scanner(rows, 3, first, src_ip="10.0.0.78")
+    _scanner(rows, 4, first, dest_ip="10.0.0.33")
+    _scanner(rows, 5, first, log_source="zeek_conn")
+    for _ in range(2):
+        result = seclog_query_logs(case_id=case, log_source="nginx_access")
+        assert any(f"{hits}条在授权扫描时段内，{2-hits}条在时段外" in n for n in result["meta"]["notes"])
+    result = seclog_get_context(**args)
+    context = result["asset_context"]
+    assert context["in_maintenance_window"] is True
+    assert "CHAIN-" not in str(context)
+    assert context["scan_timing"]["status"] == expected
+    assert context["scan_timing"]["inside"] == hits and context["scan_timing"]["outside"] == 2-hits
+    assert datetime.fromisoformat(context["scan_timing"]["first_local"]) == datetime.fromisoformat(first)
+    assert "scan_timing" not in seclog_get_context(**{**args, "case_id": SEED["case_id"]})["asset_context"]
+    assert "scan_timing" not in seclog_get_context(**{**args, "asset_id": "db-core-01"})["asset_context"]
+    full = app.get_context(app.GetContextRequest(**args)).asset_context
+    assert "scan_timing" not in full and "activity" in full["matched_window"]
+
+
+def test_non_scanner_has_no_scan_note_and_unscoped_evidence_has_no_event_time(source):
+    rows, _ = source
+    rows.clear()
+    _scanner(rows, 1, SEED["time_start"], src_ip=SEED["src_ip"])
+    result = seclog_query_logs(case_id=SEED["case_id"], src_ip=SEED["src_ip"])
+    assert not any("扫描时段" in n for n in result["meta"]["notes"])
+    result = seclog_get_context(case_id=SEED["case_id"], asset_id=SEED["asset_id"])
+    assert "scan_timing" not in result["asset_context"]
+    seclog_query_logs(case_id="ordinary", src_ip=SEED["src_ip"])
+    assert app.registry.snapshot(case_id="ordinary")[0].observed_at is None
+
+
+def test_context_reloads_only_changed_schedule_and_policy_without_process_restart(tmp_path, monkeypatch):
+    ac = app.asset_context
+    monkeypatch.setenv("SECLOG_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "assets.yaml").write_text("assets: [{asset_id: service}]", encoding="utf-8")
+    plan = tmp_path / "maintenance-windows.yaml"
+    policy = tmp_path / "response-policy.yaml"
+    args = {"target": "service", "at_time": "2026-11-05T06:15:00Z"}
+    assert ac.get_asset_context(**args)["in_maintenance_window"] is False
+    plan.write_text(
+        'timezone: Asia/Shanghai\nwindows: [{asset_id: service, days: [thu], start: "14:00", end: "14:30"}]',
+        encoding="utf-8",
+    )
+    policy.write_text("allowlist: {assets: [{asset_id: service}]}", encoding="utf-8")
+    assert ac.get_asset_context(**args)["in_maintenance_window"] is True
+    assert ac.get_asset_context(**args)["whitelisted"] is True
+    plan.write_text("windows: []", encoding="utf-8")
+    assert ac.get_asset_context(**args)["in_maintenance_window"] is False
+    policy.unlink()
+    assert ac.get_asset_context(**args)["whitelisted"] is False
+    plan.write_text("windows: [", encoding="utf-8")
+    with pytest.raises(ac.AssetContextUnavailable):
+        ac.get_asset_context(**args)
+    plan.write_text("timezone: invalid/local", encoding="utf-8")
+    with pytest.raises(ac.AssetContextUnavailable):
+        ac.get_asset_context(**args)
+
+
+def test_login_counts_only_use_distinct_returned_log_sources(source):
+    rows, _ = source
+    rows.clear()
+    for i in range(5):
+        _scanner(rows, i, SEED["time_start"], src_ip=SEED["src_ip"], action_or_method="POST", status_code=401)
+        _scanner(rows, i+5, SEED["time_start"], src_ip=SEED["src_ip"], action_or_method="login_failure",
+                 log_source="auth_log", user="private_visitor", status_code=None)
+    result = seclog_query_logs(case_id=SEED["case_id"], src_ip=SEED["src_ip"])
+    notes = str(result["meta"]["notes"])
+    assert "同源认证失败5条" in notes and "跨端口" in notes and "private_visitor" not in notes
+    rows[0]["src_ip"] = "192.0.2.12"
+    result = seclog_query_logs(case_id=SEED["case_id"], log_source="nginx_access")
+    assert "同源认证失败" not in str(result["meta"]["notes"])
 
 
 def test_dns_note_is_bound_to_returned_sources_and_not_query_text(source, monkeypatch, caplog):

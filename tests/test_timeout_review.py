@@ -172,6 +172,8 @@ def test_balance_failure_is_not_requeued_as_an_investigation_timeout(incident, t
 
 @pytest.mark.parametrize(("gap", "patrol", "eligible"), [
     ("missing_trigger", True, True), ("patrol_source_mismatch", True, True),
+    ("empty_platform_result", True, True), ("empty_platform_result", False, True),
+    ("asset_mismatch", True, False), ("invalid_verdict", False, False),
     ("missing_trigger", False, False), ("case_mismatch", True, False), ("duplicate_snapshot", True, False),
 ])
 def test_read_only_retry_requires_recoverable_patrol_gap(incident, tmp_path, gap, patrol, eligible):
@@ -181,3 +183,40 @@ def test_read_only_retry_requires_recoverable_patrol_gap(incident, tmp_path, gap
     with queue.connect(tmp_path) as db:
         db.execute("UPDATE investigations SET updated=?, result=?", (time.time() - 65, json.dumps(event)))
         assert bool(recheck._pending(db, time.time())) is eligible
+
+
+@pytest.mark.parametrize("change", ["normal", "balance", "action", "candidate", "result", "late", "approved"])
+def test_empty_receipt_only_gets_one_independent_read_only_review(incident, tmp_path, monkeypatch, change):
+    event, log = incident
+    event.update(error="invalid_evidence", evidence_gap="empty_platform_result", platform_code=None,
+                 out_of_scope_count=0, result=None, diagnosis="Scan", local_alert={"diagnosis": "Scan"})
+    event["input"]["patrol"] = True
+    event.update({
+        "normal": {}, "balance": {"platform_category": "provider_balance"}, "action": {"action": {"status": "executed"}},
+        "candidate": {"candidate": "candidate-id"}, "result": {"result": {"case_id": "unrelated"}},
+        "late": {"late_review": {"verified": True}}, "approved": {"approval_id": "approval-id"},
+    }[change])
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET updated=?, result=?", (time.time() - 70, json.dumps(event)))
+    requests = []
+
+    def again(seed, cfg):
+        requests.append(seed)
+        return {"status": "failed", "error": "TimeoutError"}
+
+    monkeypatch.setattr(recheck.watch, "post_to_hengnao", again)
+    with ThreadPoolExecutor(1) as pool:
+        job = recheck.schedule(tmp_path, pool, {}, [log])
+        if change != "normal":
+            assert job is None and not requests
+            return
+        job.result(timeout=5)
+        request, = requests
+        assert request["subject_only"] and request["patrol"]
+        assert request["case_id"] != event["case_id"] and "private" not in str(request)
+        assert request["asset_id"] == log["asset_id"] and request["src_ip"] == log["src_ip"]
+        with queue.connect(tmp_path) as db:
+            assert json.loads(db.execute("SELECT result FROM investigations").fetchone()[0]) == event
+            assert json.loads(db.execute("SELECT result FROM timeout_reviews").fetchone()[0])["status"] == "manual_only"
+            db.execute("UPDATE timeout_reviews SET started=?", (time.time() - 320,))
+        assert recheck.schedule(tmp_path, pool, {}, [log]) is None

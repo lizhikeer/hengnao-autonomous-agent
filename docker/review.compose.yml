@@ -14,6 +14,7 @@ services:
       SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
     volumes:
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/app.py:/app/src/api/app.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/api/asset_context.py:/app/src/api/asset_context.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:/app/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/evidence_check.py:/app/src/api/evidence_check.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/response_http.py:/app/src/api/response_http.py:ro

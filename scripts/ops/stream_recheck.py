@@ -143,6 +143,11 @@ def prepare(original, rows):
     if (not re.fullmatch("INV-STREAM-[a-f0-9]{18}", seed["case_id"]) or seed["case_id"] != original["case_id"]
             or seed["run_mode"] != "evaluation" or seed["asset_id"] in ("", "unknown")):
         return None
+    return _focused_request(seed, rows, empty=original.get("evidence_gap") == "empty_platform_result")
+
+
+def _focused_request(seed, rows, *, empty):
+    """从原始证据重新生成只读请求，避免将空回执的占位资产、来源带入补查。"""
     start, end = (parse_ts(seed[k]) for k in ("time_start", "time_end"))
     if not start or not end or start >= end:
         return None
@@ -169,8 +174,15 @@ def prepare(original, rows):
         ),
     }
     targets = {r.get("dest_ip") for r in scope}
-    if seed.get("subject_only"):
+    if seed.get("subject_only") or empty:
         request["subject_only"] = True
+    if empty:
+        request["alert_summary"] += (
+            "核对本来源所有触发记录，再用 get_context 传本案 asset_id 和触发时刻 at_time 核实资产。"
+            "返回一份完整的结构化结果。victim_asset 沿用本案资产，evidence_log_ids 仅引用本次查回的编号。"
+        )
+        if seed.get("patrol"):
+            request["patrol"] = True
     if any(stream_evidence.audit_fact(r) for r in scope):
         request["alert_summary"] += stream_evidence.AUDIT_PROMPT
     if len(targets) == 1 and None not in targets:
@@ -248,6 +260,8 @@ def _pending(db, now):
            AND (json_extract(result,'$.platform_code')=-504 OR json_extract(result,'$.error')='TimeoutError'
                 OR (json_extract(result,'$.error')='invalid_evidence'
                     AND (json_extract(result,'$.out_of_scope_count')>0 OR
+                         (json_extract(result,'$.evidence_gap')='empty_platform_result'
+                          AND json_extract(result,'$.result') IS NULL AND json_extract(result,'$.candidate') IS NULL) OR
                          (json_extract(result,'$.input.patrol')=1 AND
                           json_extract(result,'$.evidence_gap') IN ('missing_trigger','patrol_source_mismatch')))))
            AND NOT EXISTS (SELECT 1 FROM timeout_reviews t WHERE t.case_id=i.case_id)

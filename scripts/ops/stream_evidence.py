@@ -1081,7 +1081,11 @@ def shared_web_chain(seed, verdict, timeline, signal, rows):
         return []
     # 登录失败只能作为首段，上传须有同名访问。普通 2xx 只说明收到了响应。
     login = kinds[0] == "Brute_Force"
+    revisit = kinds == ["Scan", "Path_Traversal_Privilege"] and timeline["order_conflict"]
     expected = {"SQL_Injection": "response_only", "XSS": "response_only", "Malicious_Upload": "same_file_accessed"}
+    if revisit:
+        # 只纠正已引用的探测与同一路径回访的顺序，不从零散的拒绝响应推断扫描。
+        expected.update(Scan="denied_path_revisited", Path_Traversal_Privilege="response_only")
     if ((login and stages[0]["observation"] != "failed_logins")
             or any(s["observation"] != expected.get(s["kind"]) for s in stages[int(login):])
             or any(parse_ts(a["last"]) >= parse_ts(b["first"]) for a, b in pairwise(stages))
@@ -1094,7 +1098,7 @@ def shared_web_chain(seed, verdict, timeline, signal, rows):
             or (timeline["unsupported"] != ["Brute_Force"] and common != keys)):
         return []
     proof = [r for r in rows if r["log_id"] in keys]
-    prior = set(stages[0]["log_ids"]) if login else set()
+    prior = set(stages[0]["log_ids"]) if login or revisit else set()
     if (len(proof) != len(ids) or {r["log_id"] for r in proof} != keys
             or any(r.get("src_ip") != seed["src_ip"] or r.get("asset_id") != seed["asset_id"]
                    or r.get("log_source") not in {"nginx_access", "zeek_http"}
@@ -1109,6 +1113,13 @@ def shared_web_chain(seed, verdict, timeline, signal, rows):
     if login and not _confirmed_login_group([r for r in proof if r["log_id"] in prior],
                                             {subjects[0][1:3]}, parse_ts(stages[1]["first"]), prior):
         return []
+    if revisit:
+        links = path_revisits(proof)
+        if (web_evidence.protected_source(seed["src_ip"]) or len(links) != 1
+                or links[0]["probe_ids"] != stages[0]["log_ids"]
+                or links[0]["followup_id"] not in stages[1]["log_ids"]
+                or not keys <= set(seed["evidence_log_ids"])):
+            return []
     return ids
 
 

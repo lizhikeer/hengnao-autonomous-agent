@@ -50,6 +50,8 @@ class EvidenceRecord:
     log_source: str | None = None
     replay_login_at: str | None = None
     login_action: str | None = None
+    # 时间取自日志本身，不能从模型传来的 at_time 或查询窗口推断记录发生时间。
+    observed_at: str | None = None
 
 
 @dataclass
@@ -97,6 +99,7 @@ class EvidenceRegistry:
         log_sources: dict[str, str] | None = None,
         replay_logins: dict[str, str] | None = None,
         login_actions: dict[str, str] | None = None,
+        observed_times: dict[str, str] | None = None,
     ) -> int:
         """登记一次查询返回的证据编号，返回新登记条数。"""
         if not case_id or not case_id.strip() or case_id == UNSCOPED_BUCKET:
@@ -134,6 +137,7 @@ class EvidenceRegistry:
                     log_source=(log_sources or {}).get(log_id),
                     replay_login_at=(replay_logins or {}).get(log_id),
                     login_action=(login_actions or {}).get(log_id),
+                    observed_at=(observed_times or {}).get(log_id),
                 )
                 self._registered_ids.add(log_id)
                 added += 1

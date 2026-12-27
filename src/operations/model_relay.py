@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,6 +22,10 @@ from starlette.routing import Route
 
 MAX_BODY = 4 * 1024 * 1024
 PATH = "/model/v1/chat/completions"
+# 一次调查会调用多次模型。为工具查询、输出核验和平台回传保留时间，不由中转重复提交请求。
+MODEL_WAIT_SECONDS = 90
+MODEL_TOTAL_SECONDS = 120
+_log = logging.getLogger("uvicorn.error")
 
 
 def _error(code, reason):
@@ -53,23 +60,54 @@ async def lifespan(app):
     app.state.thinking = os.getenv("SECLOG_RELAY_THINKING", "inherit")
     if app.state.thinking not in {"inherit", "disabled"}:
         raise ValueError("中转思考模式应为 inherit 或 disabled")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(240, connect=10), trust_env=False, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(MODEL_WAIT_SECONDS, connect=10), trust_env=False, follow_redirects=False) as client:
         app.state.client = client
         yield
+
+
+def _report(started, stats, status, outcome):
+    # 只输出计时、字节数和固定枚举。错误响应、异常正文、模型输入与身份信息不进入诊断日志。
+    _log.info("MODEL_CALL %s", json.dumps({
+        **stats, "status": status, "outcome": outcome,
+        "ms": round((time.monotonic() - started) * 1000),
+    }))
 
 
 class Completion(StreamingResponse):
     """客户端提前断开或上游中断时，均归还上游连接。"""
 
-    def __init__(self, upstream, media):
+    def __init__(self, upstream, media, first, chunks, started, stats):
         self.upstream = upstream
-        super().__init__(upstream.aiter_bytes(), media_type=media, headers={"Cache-Control": "no-store"})
+        self.started = started
+        self.stats = stats
+        self.outcome = "disconnected"
+        super().__init__(self._chunks(first, chunks), media_type=media, headers={"Cache-Control": "no-store"})
+
+    async def _chunks(self, first, chunks):
+        self.stats["bytes"] = len(first)
+        yield first
+        try:
+            async for part in chunks:
+                self.stats["bytes"] += len(part)
+                yield part
+            self.outcome = "complete"
+        except httpx.HTTPError as exc:
+            # HTTP 状态已发出，保留断流事实，不能把半截工具调用包装成完整回答。
+            self.outcome = "body_timeout" if isinstance(exc, httpx.TimeoutException) else "body_error"
+            raise RuntimeError("Upstream stream interrupted") from None
 
     async def __call__(self, scope, receive, send):
         try:
-            await super().__call__(scope, receive, send)
+            # 按整次模型调用计时。上游定期发心跳时，单次读取超时不会触发。
+            left = self.started + MODEL_TOTAL_SECONDS - time.monotonic()
+            async with asyncio.timeout(max(0, left)):
+                await super().__call__(scope, receive, send)
+        except TimeoutError:
+            self.outcome = "body_deadline"
+            raise RuntimeError("Upstream response exceeded deadline") from None
         finally:
             await self.upstream.aclose()
+            _report(self.started, self.stats, 200, self.outcome)
 
 
 async def chat(request: Request):
@@ -107,18 +145,42 @@ async def chat(request: Request):
         "Authorization": "Bearer " + key, "Content-Type": "application/json",
         "Accept": "text/event-stream" if data.get("stream") else "application/json",
     })
+    return await _forward(state.client, upstream, bool(data.get("stream")))
+
+
+async def _forward(client, upstream, stream):
+    started = time.monotonic()
+    stats = {"stream": stream, "headers_ms": None, "first_byte_ms": None, "bytes": 0}
+    response = None
+    handed_off = False
     try:
-        response = await state.client.send(upstream, stream=True, follow_redirects=False)
-    except httpx.TimeoutException:
+        # 先读到首段内容再向平台返回 200。响应头与首段正文共用截止时间，避免分别耗尽两次预算。
+        async with asyncio.timeout(MODEL_WAIT_SECONDS):
+            response = await client.send(upstream, stream=True, follow_redirects=False)
+            stats["headers_ms"] = round((time.monotonic() - started) * 1000)
+            media = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+            if response.status_code != 200 or media not in {"application/json", "text/event-stream"}:
+                code = response.status_code if 400 <= response.status_code < 600 else 502
+                _report(started, stats, code, "rejected")
+                return _error(code, "Insufficient Balance" if code == 402 else "Upstream request failed")
+            chunks = response.aiter_bytes()
+            first = await anext(chunks, None)
+            if not first:
+                _report(started, stats, 502, "empty")
+                return _error(502, "Empty upstream response")
+            stats["first_byte_ms"] = round((time.monotonic() - started) * 1000)
+        reply = Completion(response, media, first, chunks, started, stats)
+        handed_off = True
+        return reply
+    except (TimeoutError, httpx.TimeoutException):
+        _report(started, stats, 504, "headers_timeout" if response is None else "first_byte_timeout")
         return _error(504, "Upstream timeout")
     except httpx.HTTPError:
+        _report(started, stats, 502, "connection_error")
         return _error(502, "Upstream connection failed")
-    media = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-    if response.status_code == 200 and media in {"application/json", "text/event-stream"}:
-        return Completion(response, media)
-    code = response.status_code if 400 <= response.status_code < 600 else 502
-    await response.aclose()
-    return _error(code, "Insufficient Balance" if code == 402 else "Upstream request failed")
+    finally:
+        if response is not None and not handed_off:
+            await response.aclose()
 
 
 app = Starlette(routes=[Route(PATH, chat, methods=["POST"])], lifespan=lifespan)

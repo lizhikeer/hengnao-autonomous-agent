@@ -248,6 +248,40 @@ def test_unconfirmed_scan_preserves_only_independently_verified_stages(incident,
         assert record["diagnosis"] == "SQL_Injection" and "shared_chain_ids" not in record["stage_review"]
 
 
+@pytest.mark.parametrize("change", ["confirmed", "stale", "missing_citation", "other_visit"])
+def test_unconfirmed_egress_keeps_only_the_verified_upload(incident, tmp_path, monkeypatch, change):
+    seed, rows = incident
+    del rows[2:]
+    rows.reverse()
+    rows[0].update(trace_id="historical", action_or_method="POST", uri_or_target="/submit",
+                   payload_summary="filename=sample.jsp", status_code=200)
+    rows[1].update(uri_or_target="/uploads/sample.jsp", status_code=200)
+    ids = seed["evidence_log_ids"] = [r["log_id"] for r in rows]
+    review = local.examine(seed, rows)
+    assert local.current_alert(seed, review, rows)["diagnosis"] == "Malicious_Upload"
+    if change == "stale":
+        review["verified"] = False
+    if change == "other_visit":
+        rows[1]["uri_or_target"] = "/uploads/other.jsp"
+    verdict = {
+        "case_id": seed["case_id"], "is_malicious": True, "risk_level": "HIGH", "recommended_action": "block_ip",
+        "attack_type": "C2_Exfiltration_After_Malicious_Upload", "attacker_ip": seed["src_ip"],
+        "victim_asset": seed["asset_id"], "requires_human_approval": True,
+        "evidence_log_ids": ids[:1] if change == "missing_citation" else ids,
+        "attack_chain_summary": "上传后有外连。", "unknown_items": "外连对端待核实。",
+    }
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    record = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review=review, queued_guard={})
+    assert record["error"] == "unconfirmed_remote_endpoint" and record["result"] == verdict
+    assert record["status"] == "needs_review" and record["disposition"]["status"] == "manual_only"
+    assert not any(record.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
+    if change == "confirmed":
+        assert record["diagnosis"] == "Malicious_Upload" and record["diagnosis_source"] == "joint_web_review"
+        assert set(record["stage_review"]["shared_chain_ids"]) == set(ids)
+    else:
+        assert record["diagnosis"] == "insufficient_evidence"
+
+
 def test_recovery_preserves_independent_alert_without_publishing(incident, tmp_path):
     seed, logs = incident
     review = local.examine(seed, logs)

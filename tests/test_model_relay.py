@@ -1,5 +1,6 @@
 """在本地模拟上游，核对单模型、单密钥、流式工具调用与错误脱敏。"""
 
+import asyncio
 import hashlib
 import json
 from unittest.mock import AsyncMock
@@ -102,3 +103,91 @@ def test_explicit_fast_mode_keeps_tool_requests(service, monkeypatch):
 def test_target_must_be_a_fixed_https_base(url):
     with pytest.raises(ValueError):
         relay._target(url)
+
+
+class Parts(httpx.AsyncByteStream):
+    def __init__(self, steps):
+        self.steps = steps
+        self.closed = False
+
+    async def __aiter__(self):
+        for step in self.steps:
+            if step is None:
+                await asyncio.sleep(2)
+            elif isinstance(step, Exception):
+                raise step
+            else:
+                yield step
+
+    async def aclose(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize(("steps", "status", "outcome"), [
+    ([], 502, "empty"), ([None], 504, "first_byte_timeout"),
+    ([httpx.ReadTimeout(KEY)], 504, "first_byte_timeout"),
+    ([httpx.ReadError(KEY)], 502, "connection_error"),
+    ([b"data: first\n\n", b"data: [DONE]\n\n"], 200, "complete"),
+])
+def test_relay_checks_first_chunk_and_only_logs_timing(service, monkeypatch, caplog, steps, status, outcome):
+    client, send = service
+    caplog.set_level("INFO", logger="uvicorn.error")
+    monkeypatch.setattr(relay, "MODEL_WAIT_SECONDS", 0.25)
+    stream = Parts(steps)
+    send.side_effect = None
+    send.return_value = httpx.Response(200, stream=stream, headers={"content-type": "text/event-stream"})
+    r = client.post(relay.PATH, headers=AUTH, json={**REQUEST, "stream": True})
+    assert r.status_code == status and stream.closed and send.call_count == 1
+    if status == 200:
+        assert r.content == b"".join(steps)
+    metric, = [json.loads(m.message.removeprefix("MODEL_CALL ")) for m in caplog.records
+               if m.message.startswith("MODEL_CALL ")]
+    assert metric["status"] == status and metric["outcome"] == outcome and metric["headers_ms"] is not None
+    assert (metric["first_byte_ms"] is not None) == (status == 200)
+    assert metric["bytes"] == (len(r.content) if status == 200 else 0)
+    assert KEY not in r.text and all(x not in caplog.text for x in [KEY, "hello", "data: first"])
+
+
+def test_headers_share_a_single_deadline_with_the_first_chunk(service, monkeypatch, caplog):
+    client, send = service
+    caplog.set_level("INFO", logger="uvicorn.error")
+    monkeypatch.setattr(relay, "MODEL_WAIT_SECONDS", 0.1)
+
+    async def delayed(*args, **kwargs):
+        await asyncio.sleep(2)
+        pytest.fail("请求应提前结束")
+
+    send.side_effect = delayed
+    r = client.post(relay.PATH, headers=AUTH, json=REQUEST)
+    assert r.status_code == 504 and "headers_timeout" in caplog.text
+    assert send.call_count == 1 and KEY not in caplog.text
+
+
+def test_body_failure_closes_response_and_does_not_report_success(service, caplog):
+    client, send = service
+    caplog.set_level("INFO", logger="uvicorn.error")
+    stream = Parts([b"data: part\n\n", httpx.ReadTimeout(KEY)])
+    send.side_effect = None
+    send.return_value = httpx.Response(200, stream=stream, headers={"content-type": "text/event-stream"})
+    with pytest.raises((RuntimeError, ExceptionGroup)):
+        client.post(relay.PATH, headers=AUTH, json={**REQUEST, "stream": True})
+    assert stream.closed and "body_timeout" in caplog.text and KEY not in caplog.text
+
+
+def test_stream_heartbeats_cannot_extend_total_deadline(service, caplog, monkeypatch):
+    client, send = service
+    caplog.set_level("INFO", logger="uvicorn.error")
+    monkeypatch.setattr(relay, "MODEL_TOTAL_SECONDS", 0.15)
+
+    class Heartbeats(Parts):
+        async def __aiter__(self):
+            for _ in range(100):
+                yield b": keepalive\n\n"
+                await asyncio.sleep(0.02)
+
+    stream = Heartbeats([])
+    send.side_effect = None
+    send.return_value = httpx.Response(200, stream=stream, headers={"content-type": "text/event-stream"})
+    with pytest.raises(RuntimeError, match="exceeded deadline"):
+        client.post(relay.PATH, headers=AUTH, json={**REQUEST, "stream": True})
+    assert stream.closed and "body_deadline" in caplog.text and send.call_count == 1

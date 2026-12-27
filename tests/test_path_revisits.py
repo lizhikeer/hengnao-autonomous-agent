@@ -122,6 +122,32 @@ def test_replay_before_activation_and_next_utc_day(monkeypatch):
     assert old == access(4, FIRST, 403, source="8.8.8.8", seconds=-1)
 
 
+@pytest.mark.parametrize("change", [
+    "intact", "different_path", "no_trigger", "missing_local", "missing_model", "authorized", "wrong_order", "masked",
+])
+def test_reversed_path_sequence_is_only_corrected_on_shared_evidence(change):
+    rows = sequence(source="8.8.8.8" if change == "masked" else "192.0.2.4")
+    seed, verdict, gap, timeline = review(rows, claim="Scan_After_Path_Traversal_Privilege")
+    ids = [row["log_id"] for row in rows]
+    signal = {"diagnosis": "Path_Traversal_Privilege_After_Scan", "log_ids": ids}
+    if change == "different_path":
+        rows[-1] = access(3, SECOND + "-other", 200)
+    elif change == "no_trigger":
+        seed["evidence_log_ids"] = ids[1:]
+    elif change == "missing_local":
+        signal["log_ids"] = ids[:-1]
+    elif change == "missing_model":
+        verdict["evidence_log_ids"] = ids[1:]
+    elif change == "authorized":
+        timeline["authorized_scan_ids"] = ids[:1]
+    elif change == "wrong_order":
+        signal["diagnosis"] = verdict["attack_type"]
+    proof = stream_evidence.shared_web_chain(seed, verdict, timeline, signal, rows)
+    assert proof == (ids if change == "intact" else [])
+    if change == "intact":
+        assert gap == "unconfirmed_scan" and timeline["order_conflict"]
+
+
 def test_supplement_requires_entire_chain_and_original_references():
     rows = sequence()
     ids = [r["log_id"] for r in rows]

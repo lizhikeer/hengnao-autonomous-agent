@@ -1037,7 +1037,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                     and (logins := stream_evidence.independent_login_failures(seed, result, signal, scope))):
                 record["stage_review"]["local_login_ids"] = logins
                 record.update(diagnosis="Brute_Force", diagnosis_source="local")
-            if (conflict in {"unverified_chain", "unconfirmed_remote_endpoint"} and signal and not exercise
+            if (conflict in {"unverified_chain", "unconfirmed_remote_endpoint", "unconfirmed_scan"}
+                    and signal and not exercise
                     and not host_flows
                     and (chain := stream_evidence.shared_web_chain(seed, result, record["stage_review"], signal, scope))):
                 cited = set(result["evidence_log_ids"])
@@ -1048,10 +1049,14 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 record.update(diagnosis=signal["diagnosis"], diagnosis_source="joint_web_review")
             if host_flows and conflict in {"upload_outbound_review", "unconfirmed_remote_endpoint"}:
                 record.update(diagnosis="C2_Exfiltration", diagnosis_source="local")
-            if (conflict == "unconfirmed_web_signal" and signal and not exercise
+            # 单独的上传阶段也可独立成立。后续外连缺证时保留同名提交和访问，不认定已执行或外传。
+            upload_only = (conflict == "unconfirmed_remote_endpoint"
+                           and result["attack_type"] == "C2_Exfiltration_After_Malicious_Upload"
+                           and record["stage_review"]["unsupported"] == ["C2_Exfiltration"])
+            if ((conflict == "unconfirmed_web_signal" or upload_only) and signal and not exercise
                     and record["diagnosis"] == "insufficient_evidence"):
                 timeline = record["stage_review"]
-                if shared := stream_evidence.shared_web_request(seed, result, timeline, signal, scope):
+                if not upload_only and (shared := stream_evidence.shared_web_request(seed, result, timeline, signal, scope)):
                     timeline["shared_request_ids"] = shared
                     record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
                 elif upload := stream_evidence.shared_upload(seed, result, timeline, signal):
