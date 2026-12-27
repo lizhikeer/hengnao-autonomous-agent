@@ -251,11 +251,12 @@ def investigations(*, stream=False):
             feedback=None if feedback is None else feedback.get(item["case_id"]),
             feedback_unavailable=feedback is None,
         )
-        # 仅在排队期间展示本地回读结果。正式调查有独立的网络核验，不能由旧结果代替。
-        if stream and item["state"] == "investigating" and item["phase"] == "ready" and local.get("network_review"):
-            link = local["network_review"]
+        # 排队时使用独立核查。派发后仅展示本次回读，模型引用和审批状态仍等正式回执。
+        if stream and item["state"] == "investigating":
+            link = (local if item["phase"] == "ready" else result).get("network_review")
             item["network_review"] = link
-            if link.get("rechecked") and link.get("finding"):
+            if (link and link.get("rechecked") and link.get("finding")
+                    and not item["audit_attempt_ids"] and not item["audit_violation_ids"]):
                 item.update(diagnosis=link["finding"], diagnosis_source="network_review")
         recent.append(item)
     if signals:

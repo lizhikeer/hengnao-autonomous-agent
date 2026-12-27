@@ -37,7 +37,7 @@ def test_probe_sends_only_health_request_and_requires_our_service(monkeypatch, r
 
     transport = Mock(return_value=httpx.MockTransport(respond))
     monkeypatch.setattr(ingress.httpx, "HTTPTransport", transport)
-    assert ingress.check() == state
+    assert ingress._check_http() == state
     transport.assert_called_once_with(local_address="0.0.0.0", trust_env=False)
     request, = sent
     assert str(request.url) == ingress.URL and request.method == "GET"
@@ -58,7 +58,32 @@ def test_slow_health_stream_releases_the_probe_thread(monkeypatch):
     response = httpx.Response(200, stream=httpx.ByteStream(b""))
     response.iter_bytes = chunks
     monkeypatch.setattr(ingress.httpx, "HTTPTransport", lambda **_: httpx.MockTransport(lambda _: response))
-    assert ingress.check() == "timeout" and response.is_closed
+    assert ingress._check_http() == "timeout" and response.is_closed
+
+
+def test_blocked_probe_is_stopped_and_next_check_can_run(tmp_path, monkeypatch):
+    helper = tmp_path / "probe.py"
+    helper.write_text("import time\ntime.sleep(30)\nprint('ok')", encoding="utf-8")
+    monkeypatch.setattr(ingress, "__file__", str(helper))
+    monkeypatch.setattr(ingress, "DEADLINE", 0.4)
+    monkeypatch.setenv("SECLOG_RESPONSE_SUBMIT_TOKEN", "isolated")
+    start = time.monotonic()
+    assert ingress.check() == "timeout"
+    assert time.monotonic() - start < 5
+    helper.write_text("import os\nassert not os.getenv('SECLOG_RESPONSE_SUBMIT_TOKEN')\nprint('ok')", encoding="utf-8")
+    monkeypatch.setattr(ingress, "DEADLINE", 5)
+    assert ingress.check() == "ok"
+
+
+@pytest.mark.parametrize(("output", "expected"), [
+    ("print('ok'); raise SystemExit(1)", "connection_error"), ("print('ok and unexpected')", "invalid_response"),
+    ("print('connection_error')", "connection_error"), ("print('http_error')", "http_error"),
+])
+def test_probe_accepts_only_clean_exit_and_known_status(tmp_path, monkeypatch, output, expected):
+    helper = tmp_path / "probe.py"
+    helper.write_text(output, encoding="utf-8")
+    monkeypatch.setattr(ingress, "__file__", str(helper))
+    assert ingress.check() == expected
 
 
 @pytest.fixture

@@ -723,6 +723,27 @@ def _recheck_network(seed, query, *, register=True):
         return False
 
 
+def _show_network_finding(task, seed, directory, attempt, done):
+    """连接和登录记录回读完成即可显示本地告警，恒脑仍须按原案独立核验。"""
+    if done.is_set() or task.cancelled() or task.exception() is not None or task.result() is not True:
+        return
+    # 只写不含账号、日志编号和模型引用的摘要。按尝试次数和原始证据摘要核对，不能覆盖重试或结案。
+    link = stream_evidence.network_review(seed, [], {}, rechecked=True)
+    try:
+        with queue.connect(directory, timeout=0.05) as db:
+            db.execute(
+                """UPDATE investigations SET updated=?,result=json_set(result,'$.network_review',json(?))
+                   WHERE state='investigating' AND case_id=? AND json_extract(result,'$.attempts')=?
+                     AND json_extract(result,'$.phase') IN ('running','receiving_late')
+                     AND json_extract(result,'$.input.network_support.digest')=?
+                     AND json_extract(result,'$.network_review') IS NULL""",
+                (time.time(), json.dumps(link), seed["case_id"], attempt, seed["network_support"]["digest"]),
+            )
+    except sqlite3.Error as exc:
+        # 临时展示失败时，最终结果仍由调查线程写回。
+        print(seed["case_id"], "network_progress_unavailable", type(exc).__name__, flush=True)
+
+
 def _review_login(result, check, *, verification=None):
     """在 NAS 复用恒脑候选节点，仅记录核验通过的只读结论，原始模型结果独立保留。"""
     from design.hengnao_workflows.platform_nodes import v3_code_login_review
@@ -782,7 +803,7 @@ def _review_while_waiting(done, started, directory, seed, records, attempt, *, q
         return None
     review = _read_only_review(seed, records)
     alert = stream_investigation.current_alert(seed, review, records)
-    # 入口中断时不能等待云端派发才回读两处采集记录。仅展示本地结果，不给云端登记引用或授予处置权限。
+    # 入口中断或平台名额占满时均先回读两处采集记录。这里只展示本地结果。
     if queued and query and seed.get("network_support") and not any(
         stream_evidence.is_audit_exercise(r) for r in records if r["log_id"] in seed["evidence_log_ids"]
     ):
@@ -903,6 +924,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             _review_while_waiting, done, started, directory, seed, records, attempt, required=priority,
         )
     parallel_check = _network_workers.submit_check(_recheck_network, seed, query) if seed.get("network_support") else None
+    if can_defer and not exercise and parallel_check is not None:
+        parallel_check.add_done_callback(lambda task: _show_network_finding(task, seed, directory, attempt, done))
     request = {k: v for k, v in seed.items()
                if k not in {"request_prompt", "network_support", "memory_unavailable", "export_followup"}}
     late = False
@@ -1306,7 +1329,8 @@ def _recover_local_alert(state):
     """只恢复中断前已经登记的独立告警。记录来源，禁止把本地编号补进云端回执。"""
     signal = state.get("local_alert")
     local = state.get("local_review") or {}
-    link = local.get("network_review") or {}
+    # 派发后只信任本次重新回读的结果，排队阶段的摘要不能替代它。
+    link = (local if state.get("phase") == "ready" else state).get("network_review") or {}
     if (link.get("rechecked") and link.get("finding") and (state.get("input") or {}).get("network_support")
             and not state.get("audit_attempt_ids") and not state.get("audit_violation_ids")):
         return {"network_review": link, "local_review": local, "diagnosis": link["finding"],
@@ -1382,7 +1406,10 @@ def _finish(directory, case, record, *, timeout=3):
                              (case,)).fetchone()
             if not row:
                 return
-            _sync_early(record, json.loads(row[0] or "{}"))
+            progress = json.loads(row[0] or "{}")
+            _sync_early(record, progress)
+            if progress.get("attempts") == record["attempts"] and progress.get("network_review"):
+                record["network_review"] = progress["network_review"]
             db.execute(
                 "UPDATE investigations SET result=?,updated=? WHERE case_id=? AND state='investigating'",
                 (json.dumps(record, ensure_ascii=False), time.time(), case),
@@ -1655,7 +1682,7 @@ class Scheduler:
                 started = time.monotonic() - max(0, time.time() - job["started"])
                 task = _local_workers.submit_check(
                     _review_while_waiting, threading.Event(), started, directory, seed, records, 1, queued=True,
-                    query=query if self.ingress.waiting else None,
+                    query=query,
                 )
                 if task is not None:
                     self.queued_reviews[case] = task

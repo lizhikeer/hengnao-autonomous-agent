@@ -1,6 +1,8 @@
 """核对网络连接与登录失败的时间、端点和授权边界，测试不向任何主机发起登录。"""
 
 import json
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -293,6 +295,70 @@ def test_disconnected_queue_checks_network_before_cloud_without_registering_it(t
     item, = review_console.investigations(stream=True)
     assert item["state"] == "needs_review" and not item["registry_verified"]
     assert (item["diagnosis_source"] == "network_review") == (mode == "complete")
+
+
+@pytest.mark.parametrize("mode", ["running", "receiving_late", "cooldown", "stale", "new_attempt", "interrupted"])
+def test_network_finding_is_visible_before_the_model_returns(tmp_path, monkeypatch, mode):
+    from api import review_console
+
+    stream = stream_watch
+    rows = cross_asset_batch()
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    for flag in ("SECLOG_STREAM_INGRESS_CHECK", "SECLOG_SCOPE_DATABASE", "SECLOG_LATE_REVIEW"):
+        monkeypatch.delenv(flag, raising=False)
+    monkeypatch.setattr(stream.watch, "run_detection", lambda *a, **kw: [])
+    monkeypatch.setattr(stream.stream_response, "submit", lambda *_: pytest.fail("本地核查不能提交处置"))
+    (seed, records), = stream.cases(rows)
+    case = seed["case_id"]
+    stream.queue.initialize(tmp_path)
+    stream.queue.register(tmp_path, {"case_id": case, "source": seed["src_ip"], "diagnosis": "unknown"}, records,
+                          job={"phase": "ready", "input": seed, "attempts": 0})
+    check = Future()
+    sent, release = threading.Event(), threading.Event()
+
+    def send(request, config):
+        assert "network_support" not in request
+        sent.set()
+        assert release.wait(5)
+        if mode == "cooldown":
+            return {"status": "failed", "error": "platform_rejected", "code": -301}
+        return {"status": "failed", "error": "TimeoutError"}
+
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", send)
+    monkeypatch.setattr(stream._network_workers, "submit_check", lambda *_: check)
+    monkeypatch.setattr(stream, "_read_only_review", lambda *_: {"verified": True})
+    with ThreadPoolExecutor(2) as pool:
+        worker = stream.Scheduler(pool)
+        worker.dispatch(tmp_path, records, {}, None)
+        try:
+            assert sent.wait(3)
+            if mode in {"receiving_late", "stale", "new_attempt"}:
+                edit = {"receiving_late": ("$.phase", "receiving_late"), "stale": ("$.input.network_support.digest", "changed"),
+                        "new_attempt": ("$.attempts", 2)}[mode]
+                with stream.queue.connect(tmp_path) as db:
+                    db.execute("UPDATE investigations SET result=json_set(result,?,?)", edit)
+            check.set_result(True)
+            current, = review_console.investigations(stream=True)
+            assert not current["registry_verified"] and not current["cited_log_ids"] and not current["candidate"]
+            if mode in {"stale", "new_attempt"}:
+                assert current["network_review"] is None and current["diagnosis"] == "unknown"
+                return
+            assert current["diagnosis"] == "Brute_Force" and current["diagnosis_source"] == "network_review"
+            link = current["network_review"]
+            assert link["rechecked"] and link["pairs"] == 6 and not link["aligned"] and not link["cited_failures"]
+            assert "member-" not in json.dumps(link) and all(r["log_id"] not in json.dumps(link) for r in rows)
+            if mode == "interrupted":
+                stream.recover(tmp_path)
+        finally:
+            release.set()
+        worker.running[case].result(timeout=3)
+        if mode != "interrupted":
+            worker.collect(tmp_path)
+        final, = review_console.investigations(stream=True)
+        assert final["network_review"] == link and final["diagnosis"] == "Brute_Force"
+        assert not final["registry_verified"] and not final["action"] and not final["candidate"]
+        if mode == "cooldown":
+            assert final["phase"] == mode and final["model_attempts"] == 1
 
 
 def test_dns_evidence_reconstructs_window_with_repeated_tail():

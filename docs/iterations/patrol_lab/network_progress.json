@@ -1,0 +1,57 @@
+{
+  "date_local": "2026-12-28",
+  "baseline": "ae3333d4d625bb242c6bf7ba10b3153b35746780",
+  "deployed_sha256": {
+    "scripts/ops/stream_watch.py": "ea00fa71fa15caf991e1934c7c76f91b9b756f71a5f035a97fbc1e30e09b43b6",
+    "src/api/review_console.py": "051c30facea6cbb3f8e031d44a9a00e9052c42059c5468586ac09fbd42313be1",
+    "scripts/ops/stream_ingress.py": "5d4e9d63bbbb655a54a2c36e767f4a28e8fdc44eabfcb62c30915690323a1282"
+  },
+  "network_progress": {
+    "backend": "NAS ClickHouse",
+    "timing": "seconds from dispatch to first read with a finding in review_console.investigations",
+    "poll_seconds": 0.025,
+    "simulated_model_delay_seconds": 2,
+    "simulated_late_start_seconds": 1.5,
+    "before": {
+      "trials": [{"scene":11,"first_visible_seconds":null,"stages":[],"final":"Brute_Force","pairs":6,"elapsed":2.029},{"scene":13,"first_visible_seconds":null,"stages":[],"final":"Brute_Force_After_Scan","pairs":3,"elapsed":2.014}],
+      "calls": {"local":2,"query":2,"stub":2},
+      "live_cloud": 0
+    },
+    "after": {
+      "trials": [{"scene":11,"first_visible_seconds":0.159,"stages":["receiving_late","running"],"final":"Brute_Force","pairs":6,"elapsed":2.021},{"scene":13,"first_visible_seconds":0.028,"stages":["receiving_late","running"],"final":"Brute_Force_After_Scan","pairs":3,"elapsed":2.015}],
+      "calls": {"local":2,"query":2,"stub":2},
+      "live_cloud": 0
+    },
+    "both_slots_occupied": {
+      "trials": [{"scene":11,"ready_seconds":0.289,"pairs":6,"finding":"Brute_Force"},{"scene":13,"ready_seconds":0.275,"pairs":3,"finding":"Brute_Force_After_Scan"}],
+      "calls": {"local":2,"query":2},
+      "live_cloud": 0
+    },
+    "actions": 0,
+    "candidates": 0
+  },
+  "health_check": {
+    "fixture": "isolated HTTP server emitting partial headers for 15 seconds",
+    "before": {"stall":"timeout","elapsed":15.039,"limit":10,"next_probe":"ok","next_elapsed":0.036},
+    "after": {"stall":"timeout","elapsed":10.011,"limit":10,"next_probe":"ok","next_elapsed":0.618}
+  },
+  "offline_replay": {
+    "cases": 30,
+    "checks": 31,
+    "failed": 0,
+    "first_alerts": 18,
+    "after_followup_alerts": 19,
+    "attack_cases": 20,
+    "missed": ["23"],
+    "benign_cases": 8,
+    "false_alerts": 0,
+    "benign_inconclusive": 5,
+    "uncertain_cases": 2,
+    "uncertain_alerts": 0,
+    "changed_cases": [],
+    "ingress": "timeout",
+    "cloud_attempts": 0,
+    "median_seconds": 0.276,
+    "max_seconds": 0.62
+  }
+}
