@@ -178,6 +178,38 @@ def test_knowledge_total_excludes_citations_and_preserves_registered_scope(sourc
     assert not hint()
 
 
+@pytest.mark.parametrize("key", [
+    "INV-STREAM-" + "c" * 18, "inv-stream-typo", "INV-STREAM-" + "1" * 17, " INV-STREAM-" + "b" * 18,
+    "INV-" + "e" * 16, "INV-" + "f" * 15, "inv-invalid",
+])
+def test_unbound_investigation_never_runs_an_explicit_query(source, monkeypatch, caplog, key):
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    _, query = source
+    args = {"src_ip": SEED["src_ip"], "time_start": SEED["time_start"], "time_end": SEED["time_end"]}
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        reply = seclog_query_logs(case_id=key, **args)
+    assert reply["code"] == "invalid_params" and "case_id" in reply["message"]
+    assert not query.called and not app.registry.known_log_ids(case_id=key)
+    events = [json.loads(r.message.removeprefix("INVESTIGATION_TOOL ")) for r in caplog.records
+              if r.message.startswith("INVESTIGATION_TOOL ")]
+    assert events[-1]["parameter_issue"] == "unregistered_case" and key not in caplog.text
+    assert SEED["src_ip"] not in caplog.text
+    retry = seclog_query_logs(case_id=SEED["case_id"], **args)
+    assert [item["log_id"] for item in retry["items"]] == [ROW["log_id"]]
+    assert query.call_count == 1 and not app.registry.known_log_ids(case_id=key)
+
+
+def test_named_trace_and_regular_queries_stay_separate_from_scoped_investigations(source, monkeypatch):
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    _, query = source
+    for key in ("ordinary", None, "INV-OPENAPI-" + "a" * 12):
+        assert seclog_query_logs(case_id=key, src_ip=SEED["src_ip"])["items"]
+    assert seclog_query_logs(case_id="INV-" + "a" * 16, trace_id="CHAIN-CASE-01")["items"]
+    assert seclog_query_logs(case_id="INV-STREAM-" + "a" * 18, trace_id="CHAIN-CASE-01")["code"] == "invalid_params"
+    assert query.call_count == 4
+
+
 def test_non_scanner_has_no_scan_note_and_unscoped_evidence_has_no_event_time(source):
     rows, _ = source
     rows.clear()

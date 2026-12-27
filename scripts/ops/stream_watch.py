@@ -1086,6 +1086,12 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
+            if (conflict == "missing_web_evidence" and not exercise and not early and not host_flows
+                    and (source_ids := stream_evidence.local_web_source(
+                        seed, result, signal, scope, stream_ingest.asset_registry(),
+                    ))):
+                record["stage_review"]["local_source_ids"] = source_ids
+                record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
             if (conflict == "contradictory_diagnosis" and signal and not exercise
                     and result["attack_type"] != "C2_Exfiltration"
                     and signal["diagnosis"] == result["attack_type"] and seed["src_ip"] == result["attacker_ip"]

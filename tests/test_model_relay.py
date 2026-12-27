@@ -28,6 +28,7 @@ def service(tmp_path, monkeypatch):
     monkeypatch.delenv("SECLOG_RELAY_THINKING", raising=False)
     monkeypatch.delenv("SECLOG_RELAY_FINAL_NOTE", raising=False)
     monkeypatch.delenv("SECLOG_RELAY_FIRST_QUERY", raising=False)
+    monkeypatch.delenv("SECLOG_RELAY_CASE_BINDING", raising=False)
     with TestClient(relay.app) as client:
         send = AsyncMock(side_effect=AssertionError("不应请求上游"))
         monkeypatch.setattr(relay.app.state.client, "send", send)
@@ -126,8 +127,101 @@ def test_replay_shape_only_records_fixed_metadata(service, caplog, suffix):
     reports = [json.loads(r.message.removeprefix("MODEL_OUTPUT ")) for r in caplog.records
                if r.message.startswith("MODEL_OUTPUT ")]
     expected = {"case": hashlib.sha256(case.encode()).hexdigest()[:16], "finish": "stop",
-                "tool": False, "done": True, "characters": len(text), "shape": "object", "citations": 1}
+                "tool": False, "done": True, "characters": len(text), "shape": "object", "citations": 1,
+                "verdict_case": "matched"}
     assert reports == ([] if suffix else [expected])
+
+
+def _case_tool(name, prop):
+    return {"type": "function", "function": {"name": name, "parameters": {
+        "type": "object", "properties": {"case_id": prop, "query": {"type": "string"}},
+        "required": ["query"],
+    }}}
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("followup", [False, True])
+def test_case_binding_is_per_request_and_preserves_raw_answer(service, caplog, stream, followup):
+    client, send = service
+    caplog.set_level("INFO", logger="uvicorn.error")
+    case = "INV-STREAM-" + "7" * 18 if stream else "INV-" + "8" * 16
+    other = "INV-" + "9" * 16
+    msg = [{"role": "system", "content": "Return attack_type and evidence_log_ids"},
+           {"role": "user", "content": json.dumps({"case_id": case, "time_start": "s", "time_end": "e"})}]
+    if followup:
+        msg += [{"role": "assistant", "tool_calls": [{"id": "r", "function": {"name": "seclog_query_logs"}}]},
+                {"role": "tool", "tool_call_id": "r", "content": "LOG-20261227-0001"}]
+    tools = [_case_tool("mcp__seclog_query_logs", {"type": "string"}),
+             _case_tool("seclog_get_context", {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None}),
+             _case_tool("seclog_search_knowledge", {"type": "string", "description": "case"}),
+             _case_tool("seclog_request_response", {"type": "string"}),
+             _case_tool("other", {"type": "string"})]
+    verdict = dict.fromkeys(relay._RESULT_FIELDS, True)
+    verdict.update(case_id=other, evidence_log_ids=["secret-ref"])
+    raw = json.dumps({"choices": [{"message": {"content": json.dumps(verdict)}, "finish_reason": "stop"}]}).encode()
+    send.side_effect = None
+    send.return_value = httpx.Response(200, content=raw, headers={"content-type": "application/json"})
+    data = {**REQUEST, "tools": tools, "messages": msg}
+    assert client.post(relay.PATH, headers=AUTH, json=data).content == raw
+    sent = json.loads(send.call_args.args[0].content)
+    assert sent["tools"][3:] == tools[3:] and sent["messages"][1:] == msg[1:]
+    for tool in sent["tools"][:3]:
+        schema = tool["function"]["parameters"]
+        assert schema["properties"]["case_id"]["enum"] == [case]
+        assert schema["required"] == ["query", "case_id"] and schema["properties"]["query"] == {"type": "string"}
+    assert all(secret not in caplog.text for secret in (case, other, "secret-ref", KEY))
+    reports = [json.loads(r.message.removeprefix("MODEL_OUTPUT ")) for r in caplog.records
+               if r.message.startswith("MODEL_OUTPUT ")]
+    if stream:
+        assert not reports
+    else:
+        assert reports[0]["verdict_case"] == "different" and reports[0]["bound_tools"] == 3
+
+
+@pytest.mark.parametrize("change", ["two_cases", "explicit", "off", "eval_only", "history", "no_window", "no_schema"])
+def test_case_binding_respects_user_scope_and_caller_choice(change):
+    case = "INV-STREAM-" + "a" * 18
+    prompt = "attack_type evidence_log_ids case_id time_start time_end " + case
+    data = {"messages": [{"role": "user", "content": prompt}], "tools": [_case_tool("seclog_query_logs", {"type": "string"})]}
+    if change == "two_cases":
+        data["messages"][0]["content"] += " INV-" + "b" * 16
+    if change == "explicit":
+        data["tool_choice"] = "none"
+    if change == "history":
+        data["messages"].append({"role": "assistant", "content": "previous"})
+    if change in ("no_window", "no_schema"):
+        data["messages"][0]["content"] = prompt.replace("time_end" if change == "no_window" else "attack_type", "")
+    original = json.dumps(data)
+    mode = {"off": "off", "eval_only": "evaluation"}.get(change, "on")
+    assert relay._bind_read_tools(data, mode) == 0 and json.dumps(data) == original
+
+
+@pytest.mark.parametrize("prop", [
+    None, {"type": "integer"}, {"type": "string", "enum": ["other"]}, {"type": "string", "pattern": "a"},
+    {"type": "string", "default": "other"}, {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+])
+def test_case_binding_never_overwrites_existing_constraints(prop):
+    prompt = "attack_type evidence_log_ids case_id time_start time_end INV-" + "a" * 16
+    data = {"messages": [{"role": "user", "content": prompt}], "tools": [_case_tool("seclog_query_logs", prop)]}
+    original = json.dumps(data)
+    assert not relay._bind_read_tools(data, "on") and json.dumps(data) == original
+
+
+def test_split_tool_case_comparison_keeps_indices_distinct_and_reports_no_content():
+    case = "INV-" + "d" * 16
+    tag = hashlib.sha256(case.encode()).hexdigest()[:16]
+    args = [json.dumps({"case_id": case, "private": KEY}), json.dumps({"case_id": "INV-" + "b" * 16}),
+            '{"case_id":"partial"}', '{}', '{"case_id":"x","case_id":"y"}']
+    raw = b""
+    for step in range(2):
+        calls = [{"index": i, "function": {"name": "mcp__seclog_" if not step else "query_logs",
+                                            "arguments": text[:12] if not step else text[12:]}}
+                 for i, text in enumerate(args)]
+        raw += b"data: " + json.dumps({"choices": [{"delta": {"tool_calls": calls}}]}).encode() + b"\n"
+    stats = relay._output_stats(raw, "text/event-stream", tag)
+    assert stats["query_cases"] == ["matched", "different", "malformed", "missing", "invalid"]
+    assert KEY not in str(stats) and case not in str(stats)
+    assert "query_cases" not in relay._output_stats(raw, "text/event-stream")
 
 
 def test_guidance_matches_workflow_field_order_and_optional_keys():

@@ -562,6 +562,21 @@ def _invalid_query(reason: str, message: str, details=None) -> JSONResponse:
     return _error(HTTP_422, "invalid_params", message, details or {})
 
 
+def _requires_query_scope(req):
+    """有范围登记库时，MCP 巡检不能因编号输错而退回普通过滤查询。"""
+    key = (req.case_id or "").strip().upper()
+    if tool_channel.get() != "mcp" or not key.startswith("INV-"):
+        return False
+    if key.startswith("INV-STREAM-"):
+        return bool(os.getenv("SECLOG_SCOPE_DATABASE"))
+    # 固定场景回放用明确的 trace_id 隔离，连通性诊断有独立编号。两者不登记自由调查窗口。
+    replay = re.fullmatch(r"INV-[0-9a-f]{16}", req.case_id or "") and re.fullmatch(
+        r"CHAIN-CASE-[0-9]{2}", req.trace_id or ""
+    )
+    diagnostic = re.fullmatch(r"INV-OPENAPI-[0-9a-f]{12}", req.case_id or "")
+    return bool(os.getenv("SECLOG_EVAL_SCOPE_DATABASE") and not replay and not diagnostic)
+
+
 def _mock_meta(total: int) -> QueryMeta:
     return QueryMeta(total=total, data_source="mock", mock=True, backend_available=False)
 
@@ -936,6 +951,10 @@ def query_logs(req: QueryLogsRequest):
 
         try:
             scope = investigation_scope.lookup(req.case_id)
+            if scope is None and _requires_query_scope(req):
+                return _invalid_query(
+                    "unregistered_case", "当前 case_id 未登记。请逐字复制原告警中的 case_id，保留筛选条件重新查询。"
+                )
             if scope:
                 info = asset_context.get_asset_context(scope.asset, at_time=scope.start.isoformat()) or {}
                 host = info.get("ip")

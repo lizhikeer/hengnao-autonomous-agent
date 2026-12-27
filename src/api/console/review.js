@@ -163,6 +163,8 @@ function description(r) {
     [r.diagnosis_source==="platform_login_review"?"恒脑登录复核结果":"恒脑原判",
       r.model_diagnosis==="none"?"未发现攻击":label(r.model_diagnosis)],
     ["判定冲突",missingType?"恒脑标记为恶意，但未确认攻击类型。请结合已核实的日志复核。":""],
+    ["来源冲突",r.stage_review?.local_source_ids?.length?
+      "恒脑给出的来源无法与本案日志对应。仅保留本地告警，未提交处置。依据 "+r.stage_review.local_source_ids.join("、"):""],
     ["共同引用的异常请求",r.stage_review?.shared_request_ids?.length?
       r.stage_review.shared_request_ids.join("、")+" · 后续攻击阶段缺少证据，保留请求告警待核实。":""],
     ["批量操作待核实",batch?

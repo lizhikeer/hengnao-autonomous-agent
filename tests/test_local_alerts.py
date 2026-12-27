@@ -234,6 +234,61 @@ def test_missing_privilege_evidence_preserves_only_independent_request(
         assert record["diagnosis"] == "insufficient_evidence" and "shared_request_ids" not in timeline
 
 
+@pytest.mark.parametrize("change", [
+    "unseen", "malformed", "unverified", "stale", "different_kind", "missing_reference",
+    "known_endpoint", "different_service", "different_user", "missing_approval", "profile",
+])
+def test_unknown_model_source_can_only_preserve_a_verified_local_alert(incident, tmp_path, monkeypatch, change):
+    seed, rows = incident
+    marker = "SQL 语句结构"
+    for row in rows[:2]:
+        row.update(status_code=200, user="demo", uri_or_target="/catalog",
+                   payload_summary=json.dumps({"web_v1": {"参数": [marker], "结构": [marker]}}))
+    del rows[2:]
+    if change == "different_service":
+        rows[1]["dest_port"] = 8443
+    if change == "different_user":
+        rows[1]["user"] = "other"
+    seed["evidence_log_ids"] = [r["log_id"] for r in rows]
+    review = local.examine(seed, rows)
+    assert local.current_alert(seed, review, rows)["diagnosis"] == "SQL_Injection"
+    verdict = {
+        "case_id": seed["case_id"], "attack_type": "SQL_Injection", "attacker_ip": "192.0.2.201",
+        "victim_asset": seed["asset_id"], "is_malicious": True, "risk_level": "HIGH",
+        "requires_human_approval": True, "recommended_action": "block_ip_short_term",
+        "evidence_log_ids": list(seed["evidence_log_ids"]), "unknown_items": "来源待核实。",
+        "attack_chain_summary": "两条异常请求。",
+    }
+    if change == "malformed":
+        verdict["attacker_ip"] = "unresolved-source"
+    if change == "unverified":
+        review["verified"] = False
+    if change == "stale":
+        rows[1]["trace_id"] = "changed"
+    if change == "different_kind":
+        verdict["attack_type"] = "XSS"
+    if change == "missing_reference":
+        verdict["evidence_log_ids"].pop()
+    if change == "known_endpoint":
+        rows.append(dict(rows[0], src_ip=verdict["attacker_ip"], log_id="LOG-20261226-9801"))
+    if change == "missing_approval":
+        verdict.update(recommended_action="none", requires_human_approval=False)
+    if change == "profile":
+        seed["profile_only"] = True
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("不能收录来源存疑的原判"))
+    record = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review=review, queued_guard={})
+    assert record["error"] == "missing_web_evidence" and record["result"] == verdict
+    assert record["status"] == "needs_review" and record["disposition"]["status"] == "manual_only"
+    assert not any(record.get(k) for k in ("action", "approval_id", "candidate"))
+    if change in {"unseen", "malformed"}:
+        assert record["diagnosis"] == "SQL_Injection" and record["diagnosis_source"] == "local"
+        assert set(record["stage_review"]["local_source_ids"]) == set(seed["evidence_log_ids"])
+        assert not record.get("correction_digest")
+    else:
+        assert record["diagnosis"] == "insufficient_evidence" and "local_source_ids" not in record["stage_review"]
+
+
 @pytest.mark.parametrize("change", ["shared", "stale", "unverified", "partial", "bookends", "one_endpoint"])
 def test_unconfirmed_scan_preserves_only_independently_verified_stages(incident, tmp_path, monkeypatch, change):
     seed, rows = incident

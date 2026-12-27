@@ -36,6 +36,7 @@ _OUTPUT_ORDER = (
 _RESULT_FIELDS = set(_OUTPUT_ORDER) - {"attacker_ip", "unknown_items"}
 _CASE = re.compile(r"(?<![A-Za-z0-9_-])INV-(?:STREAM-[0-9a-f]{18}|[0-9a-f]{16})(?![A-Za-z0-9_-])")
 _LOG_TOOL = re.compile(r"(?:^|[.:_-])seclog_query_logs$")
+_READ_TOOL = re.compile(r"(?:^|[.:_-])seclog_(query_logs|get_context|search_knowledge)$")
 _FINAL_NOTE = (
     "\n完成必要取证再作答。需要补查时继续调用工具，避免重复相同查询。"
     "最后只输出一个完整 JSON 对象，直接以 { 开始、以 } 结束，不加代码块和额外说明。"
@@ -86,7 +87,8 @@ async def lifespan(app):
         raise ValueError("中转思考模式应为 inherit 或 disabled")
     app.state.final_note = os.getenv("SECLOG_RELAY_FINAL_NOTE", "on")
     app.state.first_query = os.getenv("SECLOG_RELAY_FIRST_QUERY", "on")
-    if not {app.state.final_note, app.state.first_query} <= {"off", "evaluation", "on"}:
+    app.state.case_binding = os.getenv("SECLOG_RELAY_CASE_BINDING", "on")
+    if not {app.state.final_note, app.state.first_query, app.state.case_binding} <= {"off", "evaluation", "on"}:
         raise ValueError("取证与结果提示模式应为 off、evaluation 或 on")
     async with httpx.AsyncClient(timeout=httpx.Timeout(MODEL_WAIT_SECONDS, connect=10), trust_env=False, follow_redirects=False) as client:
         app.state.client = client
@@ -140,6 +142,55 @@ def _contract(messages, mode):
     if len(case_ids) != 1 or (mode == "evaluation" and next(iter(case_ids)).startswith("INV-STREAM-")):
         return [], "other_scope"
     return parts, None
+
+
+def _bind_read_tools(data, mode):
+    """单案调查沿用输入中的唯一编号。只约束已有的只读工具定义，不修改工具调用记录和模型回执。"""
+    messages = data["messages"]
+    tools = data.get("tools")
+    if (mode == "off" or not isinstance(tools, list) or not all(isinstance(m, dict) for m in messages)
+            or not any(m.get("role") == "user" for m in messages)
+            or messages[-1].get("role") not in {"user", "tool"}
+            or data.get("tool_choice") not in (None, "auto") or data.get("function_call") is not None):
+        return 0
+    parts, skip = _contract(messages, mode)
+    if skip:
+        return 0
+    prompt = "\n".join(obj[key] for obj, key in parts)
+    if not all(key in prompt for key in ("case_id", "time_start", "time_end")):
+        return 0
+    case = _CASE.search(prompt)[0]
+    bound = 0
+    for tool in tools:
+        if not isinstance(tool, dict) or tool.get("type") != "function":
+            continue
+        fn = tool.get("function")
+        if not isinstance(fn, dict) or not _READ_TOOL.search(str(fn.get("name") or "")):
+            continue
+        schema = fn.get("parameters")
+        if not isinstance(schema, dict) or not isinstance(schema.get("properties"), dict):
+            continue
+        prop = schema["properties"].get("case_id")
+        required = schema.get("required", [])
+        if (not isinstance(prop, dict) or not isinstance(required, list)
+                or not set(prop) <= {"type", "anyOf", "description", "title", "default"}
+                or prop.get("default") not in (None, case)):
+            continue
+        # 兼容可空字符串定义。调用方已有枚举、格式或其他约束时保留原样。
+        options = prop.get("anyOf")
+        if options is None:
+            if prop.get("type") != "string":
+                continue
+        elif ("type" in prop or not isinstance(options, list) or {"type": "string"} not in options
+              or any(option not in ({"type": "string"}, {"type": "null"}) for option in options)):
+            continue
+        schema["properties"]["case_id"] = {
+            "type": "string", "enum": [case], "description": "本案唯一 case_id，逐字沿用，最终结果也使用同一编号。",
+        }
+        if "case_id" not in required:
+            schema["required"] = [*required, "case_id"]
+        bound += 1
+    return bound
 
 
 def _first_query(data, mode):
@@ -234,7 +285,16 @@ def _decode_result(text):
     return "wrapped" if wrapped else "object", value
 
 
-def _result_shape(text):
+def _case_status(value, tag):
+    """只输出比对状态。编号本身和错误值均不进入遥测。"""
+    if not isinstance(value, str) or not value:
+        return "missing"
+    if not _CASE.fullmatch(value):
+        return "malformed"
+    return "matched" if hashlib.sha256(value.encode()).hexdigest()[:16] == tag else "different"
+
+
+def _result_shape(text, tag=None):
     """只记录结构类别、缺失的标准字段及引用数。重复字段必须先于普通字典解码识别。"""
     if not text.strip():
         return {"shape": "empty"}
@@ -254,15 +314,34 @@ def _result_shape(text):
             return {"shape": "summary_from_evidence"}
         return {"shape": "missing_fields", "missing": sorted(missing)}
     refs = value["evidence_log_ids"]
-    return {"shape": shape, "citations": len(refs) if isinstance(refs, list) else -1}
+    stats = {"shape": shape, "citations": len(refs) if isinstance(refs, list) else -1}
+    if tag:
+        stats["verdict_case"] = _case_status(value.get("case_id"), tag)
+    return stats
 
 
-def _output_stats(raw, media):
-    """在转发完毕后解析流式分片，忽略推理内容、工具参数和原始文本。"""
+def _query_cases(calls, tag):
+    """按流内工具序号拼接分片，只保留各次日志查询的编号比对状态。"""
+    states = []
+    for names, args in calls.values():
+        if not _LOG_TOOL.search("".join(names)):
+            continue
+        try:
+            values = json.loads("".join(args), object_pairs_hook=_unique)
+        except (ValueError, RecursionError):
+            states.append("invalid")
+            continue
+        states.append(_case_status(values.get("case_id"), tag) if isinstance(values, dict) else "invalid")
+    return states
+
+
+def _output_stats(raw, media, tag=None):
+    """转发完毕后检查冻结回放。只记录结构和编号匹配状态，不记原文、参数或推理内容。"""
     events = [raw] if media == "application/json" else [
         line[5:].strip() for line in raw.splitlines() if line.startswith(b"data:")
     ]
     parts = []
+    calls = {}
     finish, tool, done = "unknown", False, False
     for event in events:
         if event == b"[DONE]":
@@ -275,24 +354,40 @@ def _output_stats(raw, media):
                 continue
             delta = choice.get("delta") or choice.get("message") or {}
             tool |= bool(delta.get("tool_calls") or delta.get("function_call"))
+            if tag and isinstance(delta.get("tool_calls"), list):
+                for i, call in enumerate(delta["tool_calls"]):
+                    if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+                        continue
+                    index = call.get("index", i)
+                    if type(index) is not int or not 0 <= index < 64:
+                        continue
+                    names, args = calls.setdefault(index, ([], []))
+                    for key, dest in (("name", names), ("arguments", args)):
+                        part = call["function"].get(key)
+                        if isinstance(part, str):
+                            dest.append(part)
             if isinstance(delta.get("content"), str):
                 parts.append(delta["content"])
             reason = choice.get("finish_reason")
             if reason in ("stop", "tool_calls", "function_call", "length", "content_filter"):
                 finish = reason
     text = "".join(parts)
-    return {"finish": finish, "done": done, "tool": tool, "characters": len(text), **_result_shape(text)}
+    stats = {"finish": finish, "done": done, "tool": tool, "characters": len(text), **_result_shape(text, tag)}
+    if states := _query_cases(calls, tag):
+        stats["query_cases"] = states
+    return stats
 
 
 class Completion(StreamingResponse):
     """客户端提前断开或上游中断时，均归还上游连接。"""
 
-    def __init__(self, upstream, media, first, chunks, started, stats, tag=None, guidance=None):
+    def __init__(self, upstream, media, first, chunks, started, stats, tag=None, guidance=None, bound=0):
         self.upstream = upstream
         self.started = started
         self.stats = stats
         self.tag = tag
         self.guidance = guidance
+        self.bound = bound
         self.sample = bytearray() if tag else None
         self.outcome = "disconnected"
         super().__init__(self._chunks(first, chunks), media_type=media, headers={"Cache-Control": "no-store"})
@@ -332,12 +427,14 @@ class Completion(StreamingResponse):
             _report(self.started, self.stats, 200, self.outcome)
             if self.tag and self.outcome == "complete":
                 try:
-                    info = (_output_stats(self.sample, self.media_type) if self.sample is not None
+                    info = (_output_stats(self.sample, self.media_type, self.tag) if self.sample is not None
                             else {"shape": "over_limit"})
                 except (AttributeError, TypeError, ValueError, RecursionError):
                     info = {"shape": "unreadable"}
                 if self.guidance not in (None, "off", "no_tool"):
                     info["guidance"] = self.guidance
+                if self.bound:
+                    info["bound_tools"] = self.bound
                 _log.info("MODEL_OUTPUT %s", json.dumps({"case": self.tag, **info}))
             self.sample = None
 
@@ -363,6 +460,7 @@ async def chat(request: Request):
             return _error(400, "Missing messages")
         if data.get("model") != state.model:
             return _error(403, "Model not allowed")
+        bound = _bind_read_tools(data, state.case_binding)
         guidance = _first_query(data, state.first_query) or _guide_after_logs(data, state.final_note)
         # 仅在配置为普通模式时显式关闭上游默认思考，保留工具定义和完整消息。
         if state.thinking == "disabled":
@@ -378,10 +476,10 @@ async def chat(request: Request):
         "Authorization": "Bearer " + key, "Content-Type": "application/json",
         "Accept": "text/event-stream" if data.get("stream") else "application/json",
     })
-    return await _forward(state.client, upstream, bool(data.get("stream")), guidance)
+    return await _forward(state.client, upstream, bool(data.get("stream")), guidance, bound)
 
 
-async def _forward(client, upstream, stream, guidance=None):
+async def _forward(client, upstream, stream, guidance=None, bound=0):
     started = time.monotonic()
     stats = {"stream": stream, "headers_ms": None, "first_byte_ms": None, "bytes": 0}
     response = None
@@ -403,7 +501,7 @@ async def _forward(client, upstream, stream, guidance=None):
                 return _error(502, "Empty upstream response")
             stats["first_byte_ms"] = round((time.monotonic() - started) * 1000)
         tag = _evaluation_tag(upstream.content)
-        reply = Completion(response, media, first, chunks, started, stats, tag, guidance)
+        reply = Completion(response, media, first, chunks, started, stats, tag, guidance, bound)
         handed_off = True
         return reply
     except (TimeoutError, httpx.TimeoutException):

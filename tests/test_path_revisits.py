@@ -148,6 +148,40 @@ def test_reversed_path_sequence_is_only_corrected_on_shared_evidence(change):
         assert gap == "unconfirmed_scan" and timeline["order_conflict"]
 
 
+@pytest.mark.parametrize("change", [
+    "complete", "partial", "another_source", "not_triggered", "different_path", "block", "no_approval",
+    "extra_citation", "unrelated_type", "account_conflict",
+])
+def test_unknown_source_keeps_only_fully_verified_local_revisit(change):
+    rows = sequence()
+    seed, verdict, _, _ = review(rows, claim="Path_Traversal_Privilege")
+    ids = [r["log_id"] for r in rows]
+    signal = {"diagnosis": "Path_Traversal_Privilege_After_Scan", "log_ids": ids}
+    verdict.update(attacker_ip="unknown", requires_human_approval=True)
+    if change == "partial":
+        verdict["evidence_log_ids"] = ids[1:]
+    if change == "another_source":
+        verdict["attacker_ip"] = "192.0.2.55"
+    if change == "not_triggered":
+        seed["evidence_log_ids"] = ids[1:]
+    if change == "different_path":
+        rows[-1]["uri_or_target"] = SECOND + "-other"
+    if change == "block":
+        verdict["recommended_action"] = "block_ip"
+    if change == "no_approval":
+        verdict["requires_human_approval"] = False
+    if change == "extra_citation":
+        verdict["evidence_log_ids"] = ids + ["another"]
+    if change == "unrelated_type":
+        verdict["attack_type"] = "SQL_Injection"
+    if change == "account_conflict":
+        rows[1]["user"] = "other"
+    original = verdict["attacker_ip"]
+    proof = stream_evidence.local_web_source(seed, verdict, signal, rows, {seed["asset_id"]: rows[0]["dest_ip"]})
+    assert proof == (sorted(ids) if change == "complete" else [])
+    assert verdict["attacker_ip"] == original
+
+
 def test_supplement_requires_entire_chain_and_original_references():
     rows = sequence()
     ids = [r["log_id"] for r in rows]

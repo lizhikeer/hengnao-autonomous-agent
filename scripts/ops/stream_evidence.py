@@ -1450,6 +1450,52 @@ def shared_upload(seed, verdict, timeline, signal, *, flows=()):
     return sorted(ids) if ids <= common else []
 
 
+def local_web_source(seed, verdict, signal, rows, registry):
+    """模型填写的来源无法对应本案日志时，核对独立本地告警。不能改写原地址或授权处置。"""
+    asset, source = seed["asset_id"], seed["src_ip"]
+    host, actor = registry.get(asset), verdict.get("attacker_ip")
+    if (not signal or verdict["victim_asset"] != asset
+            or verdict.get("is_malicious") is not True or verdict.get("requires_human_approval") is not True
+            or not host or host == source or not actor or actor in registry.values() or actor == source
+            or seed.get("network_support") or seed.get("profile_only") or seed.get("related_asset_count")
+            or web_evidence.protected_source(source)):
+        return []
+    kinds = verdict["attack_type"].split("_After_")
+    if kinds[0] not in WEB_TYPES or not set(kinds) <= WEB_TYPES | {"Brute_Force"}:
+        return []
+    # 来源未知且未建议处置时，允许保留本地独立核实的前置探测。要求整组引用和触发编号完全一致。
+    revisit = (actor == "unknown" and verdict["recommended_action"] == "none"
+               and verdict["attack_type"] == "Path_Traversal_Privilege"
+               and signal["diagnosis"] == "Path_Traversal_Privilege_After_Scan")
+    if signal["diagnosis"] != verdict["attack_type"] and not revisit:
+        return []
+    # 另一端点实际出现在本案中时，涉及归属争议，不能用本地来源替代。
+    # 模型返回的无效地址只作为原判保留，不能成为告警或处置对象。
+    if any(actor in (row.get("src_ip"), row.get("dest_ip")) for row in rows):
+        return []
+    keys = set(signal["log_ids"])
+    cited = set(verdict["evidence_log_ids"])
+    if (not keys <= cited or not keys.intersection(seed["evidence_log_ids"])
+            or len(keys) != len(signal["log_ids"]) or len(cited) != len(verdict["evidence_log_ids"])):
+        return []
+    proof = [row for row in rows if row["log_id"] in keys]
+    if (len(proof) != len(keys) or {row["log_id"] for row in proof} != keys
+            or any(row.get("asset_id") != asset or row.get("src_ip") != source or row.get("dest_ip") != host
+                   or not row.get("dest_port") or row.get("log_source") not in {"nginx_access", "zeek_http"}
+                   or audit_fact(row) for row in proof)):
+        return []
+    subjects = [probe_subject(row) for row in proof]
+    if (None in subjects or len({s[:3] for s in subjects}) != 1
+            or any(len({s[i] for s in subjects if s[i]}) > 1 for i in (3, 4))):
+        return []
+    if revisit:
+        links = path_revisits(proof)
+        if (keys != cited or keys != set(seed["evidence_log_ids"]) or len(links) != 1
+                or not (set(links[0]["probe_ids"]) | {links[0]["followup_id"]}) <= keys):
+            return []
+    return sorted(keys)
+
+
 def shared_web_request(seed, verdict, timeline, signal, rows):
     """末段缺证时只保留本地与恒脑共同核实的异常请求，不推断会话失窃或越权结果。"""
     kind = (signal or {}).get("diagnosis")
