@@ -57,17 +57,24 @@ def _measure(receipt, events, *, view=None):
     metrics = {"model_seconds": seconds, "calls": len(calls), "log_calls": 0, "repeat_log_calls": 0,
                "returned_rows": 0, "new_log_ids": 0, "empty_log_calls": 0, "truncated": 0, "knowledge_calls": 0,
                "repeat_card_calls": 0, "failed": 0, "unmeasured": 0,
-               "partial_log_calls": 0, "known_rows": 0}
+               "partial_log_calls": 0, "known_rows": 0,
+               "lookup_notes": 0, "login_examples": 0, "capture_unavailable": 0, "login_rejected": 0}
     total_ms = 0
     for _, event in calls:
         ms = event["ms"]
         if not math.isfinite(ms) or ms < 0:
             raise ValueError("工具耗时无效")
         total_ms += ms
+        kind = event["tool"]
         if event["status"] != 200:
             metrics["failed"] += 1
+            if event["status"] == 422:
+                issue = event.get("parameter_issue")
+                if kind == "query_logs" and issue == "capture_missing":
+                    metrics["capture_unavailable"] += 1
+                if kind == "get_context" and issue in ("login_scope", "login_history", "login_subject", "login_evidence"):
+                    metrics["login_rejected"] += 1
             continue
-        kind = event["tool"]
         if kind == "get_context":
             continue
         count = event.get("returned")
@@ -75,6 +82,13 @@ def _measure(receipt, events, *, view=None):
         new = event.get(field)
         if kind == "query_logs":
             metrics["log_calls"] += 1
+            # 根据工具实际提供的编号统计，不能用预设分组推断模型是否收到了提示。
+            if event.get("capture_replay") is True:
+                options = event.get("login_options")
+                if view == "compact_no_refs" or type(options) is not int or not 0 <= options <= 2:
+                    raise ValueError("补查提示与分组或数量不一致")
+                metrics["lookup_notes"] += 1
+                metrics["login_examples"] += options
         else:
             metrics["knowledge_calls"] += 1
         if type(count) is not int or count < 0 or (count and new is None):
@@ -138,7 +152,7 @@ def _measure(receipt, events, *, view=None):
 def report(folder, lines):
     meta = folder / "run.json"
     view = json.loads(meta.read_text(encoding="utf-8")).get("format") if meta.is_file() else None
-    if view is not None and (view not in {"compact", "full", "table"} or view != folder.name):
+    if view is not None and (view not in {"compact", "full", "table", "compact_no_refs"} or view != folder.name):
         raise ValueError("评测格式与目录不一致")
     by_case = defaultdict(list)
     cases = set()

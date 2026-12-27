@@ -109,6 +109,13 @@ def test_paired_format_order_alternates_and_only_session_changes():
         bench.collect(paired_formats=True, paired_tables=True)
     with pytest.raises(ValueError):
         bench.collect(paired_tables=True, timeline=True)
+    with pytest.raises(ValueError):
+        bench.collect(paired_lookups=True, timeline=True)
+    with pytest.raises(ValueError):
+        bench.collect(paired_tables=True, paired_lookups=True)
+    pairs = list(bench._paired_jobs([(seed, "first"), (seed, "next")], ("compact_no_refs", "compact")))
+    assert [view for view, _ in pairs] == ["compact_no_refs", "compact", "compact", "compact_no_refs"]
+    assert len({job[0]["case_id"] for _, job in pairs}) == 4
     rotated = list(bench._paired_jobs([(seed, "first"), (seed, "next")], ("compact", "table")))
     assert [view for view, _ in rotated] == ["compact", "table", "table", "compact"]
 

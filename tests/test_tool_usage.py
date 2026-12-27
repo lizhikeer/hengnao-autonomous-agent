@@ -38,6 +38,26 @@ def test_report_counts_distinct_ids_and_keeps_http_checks_out(tmp_path):
     assert item["tool_ms"] == 105
 
 
+def test_lookup_notes_exclude_other_channels_and_reject_mixed_controls(tmp_path):
+    folder = tmp_path / "compact_no_refs"
+    folder.mkdir()
+    (folder / "run.json").write_text(json.dumps({"format": folder.name}), encoding="utf-8")
+    (folder / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+    events = [line(1), line(2, status=422, parameter_issue="capture_missing"),
+              line(3, status=422, parameter_issue="login_scope", tool="get_context"),
+              line(4, channel="api", status=422, parameter_issue="capture_missing")]
+    original, = tool_usage.report(folder, events)
+    assert original["capture_unavailable"] == original["login_rejected"] == 1
+    assert original["lookup_notes"] == original["login_examples"] == 0
+    events.append(line(5, capture_replay=True, login_options=2))
+    with pytest.raises(ValueError, match="分组"):
+        tool_usage.report(folder, events)
+    with pytest.raises(ValueError, match="数量"):
+        tool_usage._measure(RECEIPT, list(tool_usage._events([line(5, capture_replay=True, login_options=True)])))
+    trial = tool_usage._measure(RECEIPT, list(tool_usage._events(events)))
+    assert trial["lookup_notes"] == 1 and trial["login_examples"] == 2
+
+
 def test_late_mcp_calls_never_count_as_on_time_results(tmp_path):
     item = {**RECEIPT, "receipt": {"status": "failed", "error": "TimeoutError"}}
     (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(item), encoding="utf-8")

@@ -49,6 +49,7 @@ class EvidenceRecord:
     dns_peer: str | None = None
     log_source: str | None = None
     replay_login_at: str | None = None
+    login_action: str | None = None
 
 
 @dataclass
@@ -95,6 +96,7 @@ class EvidenceRegistry:
         dns_peers: dict[str, str] | None = None,
         log_sources: dict[str, str] | None = None,
         replay_logins: dict[str, str] | None = None,
+        login_actions: dict[str, str] | None = None,
     ) -> int:
         """登记一次查询返回的证据编号，返回新登记条数。"""
         if not case_id or not case_id.strip() or case_id == UNSCOPED_BUCKET:
@@ -131,6 +133,7 @@ class EvidenceRegistry:
                     dns_peer=(dns_peers or {}).get(log_id),
                     log_source=(log_sources or {}).get(log_id),
                     replay_login_at=(replay_logins or {}).get(log_id),
+                    login_action=(login_actions or {}).get(log_id),
                 )
                 self._registered_ids.add(log_id)
                 added += 1
@@ -178,6 +181,11 @@ class EvidenceRegistry:
     def known_log_ids(self, *, case_id: str) -> set[str]:
         with self._lock:
             return set(self._buckets.get(case_id or UNSCOPED_BUCKET, {}))
+
+    def lookup(self, case_id: str, log_id: str) -> EvidenceRecord | None:
+        """补查只读取本案首次登记的单条事实，避免复制、排序全部历史。"""
+        with self._lock:
+            return self._buckets.get(case_id, {}).get(log_id)
 
     def capture_anchor(self, case_id: str, log_id: str) -> EvidenceRecord | None:
         """抓包补查只接受本案从 ClickHouse 查到的网络证据，不能由调用者指定文件。"""

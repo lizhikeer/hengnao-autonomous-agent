@@ -92,7 +92,7 @@ def _read_tool(function, request):
         result = function(request)
         data = _unwrap(result)
         compact = (case.startswith("INV-STREAM-") and os.getenv("SECLOG_MCP_COMPACT") == "1") or view in {
-            "compact", "compact_no_dns_note", "table",
+            "compact", "compact_no_dns_note", "compact_no_refs", "table",
         }
         eligible = (isinstance(result, (QueryLogsResponse, SearchKnowledgeResponse))
                     and not result.meta.mock and result.meta.backend_available)

@@ -144,11 +144,13 @@ def _paired_jobs(jobs, formats=("full", "compact")):
             yield view, ({**seed, "case_id": "INV-" + uuid4().hex[:16]}, *rest)
 
 
-def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tables=False):
-    if paired_formats and paired_tables:
+def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tables=False, paired_lookups=False):
+    if sum((paired_formats, paired_tables, paired_lookups)) > 1:
         raise ValueError("一次只比较两种格式")
     formats = ("compact", "table") if paired_tables else ("full", "compact")
-    paired = paired_formats or paired_tables
+    if paired_lookups:
+        formats = ("compact_no_refs", "compact")
+    paired = paired_formats or paired_tables or paired_lookups
     if timeline and paired:
         raise ValueError("格式对照只比较首查")
     cfg = gate.replay.watch.openapi_config()
@@ -233,7 +235,7 @@ def score(folder):
     versions = json.loads((folder / "run.json").read_text(encoding="utf-8"))
     timeline = versions.get("timeline") is True
     expected = _version(timeline)
-    if folder.name in {"full", "compact", "table"}:
+    if folder.name in {"full", "compact", "table", "compact_no_refs"}:
         expected["format"] = folder.name
     if versions != expected:
         raise ValueError("巡检评测配置不一致")
@@ -335,9 +337,10 @@ if __name__ == "__main__":
     layouts = cli.add_mutually_exclusive_group()
     layouts.add_argument("--paired-formats", action="store_true", help="在同一批首查中轮换完整和精简的 MCP 响应")
     layouts.add_argument("--paired-tables", action="store_true", help="对比精简记录与共享字段名的日志表格")
+    layouts.add_argument("--paired-lookups", action="store_true", help="对照同一首查有无抓包和登录补查编号提示")
     args = cli.parse_args()
     if args.score:
         print(json.dumps(score(args.score)))
     else:
         collect(preflight=args.preflight, timeline=args.timeline, paired_formats=args.paired_formats,
-                paired_tables=args.paired_tables)
+                paired_tables=args.paired_tables, paired_lookups=args.paired_lookups)

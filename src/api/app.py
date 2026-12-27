@@ -203,8 +203,45 @@ def _dns_advice_enabled(case):
     view = replay_tool_format.get()
     mode = os.getenv("SECLOG_DNS_POLICY_NOTES")
     if view is not None:
-        return view in {"compact", "full", "table"} and mode in {"1", "evaluation"}
+        return view in {"compact", "compact_no_refs", "full", "table"} and mode in {"1", "evaluation"}
     return bool(case and case.startswith("INV-STREAM-") and mode == "1")
+
+
+def _followup_notes(case, rows, anchors, notes):
+    """仅提示当前批次、本案来源且已登记的编号。补查接口仍独立核对权限和证据。"""
+    live = case.startswith("INV-STREAM-")
+    logins = {}
+    captures = {}
+    network = False
+    # 查询按时间升序返回。成功、失败各给一个最新示例，抓包按文件与端点去重。
+    for row in reversed(rows):
+        if row.log_id not in anchors or not re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", row.log_id):
+            continue
+        if row.log_source in {"zeek_conn", "zeek_http", "zeek_dns"}:
+            network = True
+            if live and row.capture_id and len(captures) < 2:
+                entry = registry.capture_anchor(case, row.log_id)
+                if (entry and entry.scope_anchor and entry.asset_id == row.asset_id and entry.capture_id == row.capture_id
+                        and entry.addresses == (row.src_ip, row.dest_ip)):
+                    captures.setdefault((entry.capture_id, entry.addresses), row.log_id)
+        elif row.log_source == "auth_log" and row.user and row.action_or_method not in logins:
+            entry = registry.lookup(case, row.log_id)
+            if (entry and entry.login_action and entry.login_action == row.action_or_method
+                    and entry.user == row.user and entry.asset_id == row.asset_id
+                    and (entry.stream if live else entry.replay_login_at == row.timestamp)):
+                logins[entry.login_action] = row.log_id
+    if logins:
+        labels = {"login_success": "成功", "login_failure": "失败"}
+        examples = "、".join(f"{labels[action]} {key}" for action, key in logins.items())
+        notes.append(f"补查登录只传 case_id 和 login_log_id。本批可用示例为{examples}。")
+    if captures:
+        notes.append("关联抓包时，capture_log_id 可用 " + "、".join(captures.values()) + "。")
+    elif not live:
+        notes.append("本次回放没有抓包索引，请省略 capture_log_id。")
+    elif network:
+        notes.append("本批初始来源没有可用的抓包编号，请省略 capture_log_id。")
+    if (counts := _tool_counts.get()) is not None:
+        counts.update(login_options=len(logins), capture_options=len(captures), capture_replay=not live)
 
 
 def _add_dns_advice(notes, rows=()):
@@ -738,6 +775,8 @@ def query_logs(req: QueryLogsRequest):
         ]
         if any(not item.log_id.strip() for item in validated_items):
             raise ValueError("日志编号不能为空白")
+        if scope and len({item.log_id for item in validated_items}) != len(validated_items):
+            raise ValueError("同批日志编号重复，无法确定补查对象")
         if other_source and (validated_items or result.total):
             raise ValueError("查询来源与本案范围无交集，后端却返回了记录")
         if scope and (result.data_source != "clickhouse" or any(
@@ -754,6 +793,7 @@ def query_logs(req: QueryLogsRequest):
         return _error(HTTP_503, "backend_unavailable", "日志后端返回无效记录", {"reason": str(exc)})
 
     anchors = None
+    login_actions = {}
     failure_tags = {}
     notes = list(result.notes or [])
     dns_peers = response_http.dns_peers(validated_items)
@@ -775,6 +815,8 @@ def query_logs(req: QueryLogsRequest):
                          "时间线已截断，请缩短时间窗或按来源补查，再判断前后阶段。")
         for item in validated_items:
             if item.log_id in anchors and item.log_source == "auth_log":
+                if item.user and item.action_or_method in {"login_success", "login_failure"}:
+                    login_actions[item.log_id] = item.action_or_method
                 tag = investigation_scope.failure_tag(item.model_dump())
                 if tag:
                     failure_tags[item.log_id] = tag
@@ -782,9 +824,10 @@ def query_logs(req: QueryLogsRequest):
             f"本案绑定资产 {scope.asset}。引用证据时，victim_asset 须沿用该资产编号，"
             "并至少引用一条本案已查回的初始来源日志。其他访客记录只供对照。"
         )
-        if anchors:
-            notes.append("本批初始来源编号（最多列 3 条）：" + "、".join(sorted(anchors)[:3]))
-        elif validated_items:
+        examples = sorted(k for k in anchors if re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", k))[:3]
+        if examples:
+            notes.append("本批初始来源编号（最多列 3 条）：" + "、".join(examples))
+        elif validated_items and not anchors:
             notes.append("本批没有初始来源记录，需保留此前的本案直接证据，或按初始来源补查。")
     response = QueryLogsResponse(
         meta=QueryMeta(
@@ -810,10 +853,10 @@ def query_logs(req: QueryLogsRequest):
         scope_anchors=anchors,
         failure_tags=failure_tags,
         log_sources={row.log_id: row.log_source for row in validated_items} if scope else None,
+        login_actions=login_actions,
         replay_logins={
             row.log_id: row.timestamp for row in validated_items
-            if row.log_source == "auth_log" and row.action_or_method in {"login_success", "login_failure"}
-            and not row.trace_id.startswith("STREAM-") and row.log_id in anchors
+            if row.log_id in login_actions and not row.trace_id.startswith("STREAM-")
         } if scope and re.fullmatch(r"INV-[0-9a-f]{16}", req.case_id or "") else None,
         dns_peers=dns_peers,
         captures={
@@ -847,6 +890,9 @@ def query_logs(req: QueryLogsRequest):
         trace_ids=[req.trace_id, *(row.trace_id for row in validated_items)],
     )
     if scope:
+        if (anchors and tool_channel.get() == "mcp" and not req.capture_log_id
+                and replay_tool_format.get() != "compact_no_refs"):
+            _followup_notes(req.case_id, validated_items, anchors, response.meta.notes)
         remaining = max(0, result.total - len(validated_items))
         if (counts := _tool_counts.get()) is not None:
             counts.update(new_log_ids=registered, remaining=remaining)
@@ -907,13 +953,17 @@ def get_context(req: GetContextRequest):
     notes: list[str] = []
     if req.login_log_id:
         case = req.case_id or ""
-        entry = next((e for e in registry.snapshot(case_id=case) if e.log_id == req.login_log_id), None)
+        entry = registry.lookup(case, req.login_log_id)
         if (not entry or not entry.user or not entry.asset_id
                 or entry.asset_id == "unknown" or entry.query_params.get("data_source") != "clickhouse"):
             return _invalid_query("login_evidence", "请先在本案查询 auth_log，用带账号的登录记录编号填写 login_log_id。")
         if req.user not in (None, entry.user) or req.asset_id not in (None, entry.asset_id):
             return _invalid_query("login_subject", "账号或资产与登录记录不符。用 case_id 和 login_log_id 可核对原记录。")
+        if entry.scope_anchor is not None and (not entry.scope_anchor or not entry.login_action):
+            return _invalid_query("login_scope", "请使用本案来源的 auth_log 登录成功或失败记录。")
         if case.startswith("INV-STREAM-"):
+            if entry.scope_anchor is not None and not entry.stream:
+                return _invalid_query("login_scope", "请使用本案已查回的现场登录记录。")
             try:
                 source = _log_source()
                 if source.name != "clickhouse":

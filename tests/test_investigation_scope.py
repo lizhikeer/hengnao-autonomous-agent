@@ -184,6 +184,107 @@ def test_replay_refuses_non_login_and_unrelated_anchors(source, monkeypatch, cli
     assert client.post("/tools/get_context", json=args).status_code == 422
 
 
+def _login_row(n, action="login_failure", **fields):
+    return {**ROW, "log_id": f"LOG-20261222-{2300 + n}", "timestamp": f"2026-12-22T10:0{n}:00Z",
+            "log_source": "auth_log", "action_or_method": action, "user": "private_test_user", **fields}
+
+
+def test_replay_notes_give_only_queryable_login_ids(source, monkeypatch, client):
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    a, b = ("INV-" + digit * 16 for digit in ("4", "8"))
+    for case, view in ((a, "compact"), (b, "compact_no_refs")):
+        scope.bind({**SEED, "case_id": case}, replay_format=view)
+    with pytest.raises(ValueError, match="独立只读"):
+        scope.bind(SEED, replay_format="compact_no_refs")
+    calls = Mock(side_effect=AssertionError("历史回放不能读取现场历史"))
+    monkeypatch.setattr(datasource.ClickHouseLogSource, "login_history", calls)
+    rows = source[0]
+    rows[:] = [{**r, "trace_id": "CHAIN-CASE-91"} for r in [
+        _login_row(1), _login_row(2), _login_row(3, "login_success"), _login_row(4, "session_opened"),
+        _login_row(5, user=None), _login_row(6, src_ip="192.0.2.99"), _login_row(7, log_source="nginx_access"),
+    ]]
+    trial = seclog_query_logs(case_id=a, log_source="auth_log")
+    base = seclog_query_logs(case_id=b, log_source="auth_log")
+    notes = trial["meta"]["notes"]
+    hint, = [n for n in notes if "login_log_id" in n]
+    assert rows[1]["log_id"] in hint and rows[2]["log_id"] in hint
+    assert all(row["log_id"] not in hint for row in [rows[0], *rows[3:]])
+    assert "private_test_user" not in hint and "省略 capture_log_id" in "".join(notes)
+    assert not any("login_log_id" in n or "capture_log_id" in n for n in base["meta"]["notes"])
+    assert trial["items"] == base["items"]
+    for row in rows[1:3]:
+        reply = client.post("/tools/get_context", json={"case_id": a, "login_log_id": row["log_id"]})
+        assert reply.status_code == 200 and reply.json()["login_history"] is None
+    assert not calls.called
+    assert client.post("/tools/query_logs", json={"case_id": a, "capture_log_id": rows[1]["log_id"]}).status_code == 422
+
+
+def test_capture_examples_are_bound_deduplicated_and_usable(client, source):
+    rows = source[0]
+    case = SEED["case_id"]
+    rows[:] = [{**ROW, "log_id": f"LOG-20261222-{2500+i}", "capture_id": marker * 64}
+               for i, marker in enumerate("abcc")]
+    rows.append({**ROW, "src_ip": "192.0.2.98", "capture_id": "f" * 64})
+    first = seclog_query_logs(case_id=case, log_source="zeek_conn")
+    hint, = [n for n in first["meta"]["notes"] if "capture_log_id" in n]
+    assert rows[3]["log_id"] in hint and rows[1]["log_id"] in hint
+    assert all(rows[i]["log_id"] not in hint for i in (0, 2, 4))
+    assert rows[3]["capture_id"] not in hint
+    pick = rows[3]
+    rows[:] = [pick]
+    request = {"case_id": case, "capture_log_id": pick["log_id"]}
+    reply = seclog_query_logs(**request)
+    assert reply["items"][0]["log_id"] == pick["log_id"]
+    assert "capture_log_id" not in "".join(reply["meta"]["notes"])
+    assert client.post("/tools/query_logs", json={**request, "case_id": "other"}).status_code == 422
+    rows[0] = {**pick, "capture_id": "d" * 64}
+    later = seclog_query_logs(case_id=case, log_source="zeek_conn")
+    assert "省略 capture_log_id" in "".join(later["meta"]["notes"])
+    assert client.post("/tools/query_logs", json=request).status_code == 503
+
+
+@pytest.mark.parametrize("change", [
+    {"src_ip": "192.0.2.99"}, {"action_or_method": "session_closed"}, {"log_source": "nginx_access"},
+    {"trace_id": "CHAIN-CASE-91"}, {"user": None},
+])
+def test_live_lookup_rejects_unrelated_or_non_login_rows_before_history(client, source, monkeypatch, change):
+    row = _login_row(2, **change)
+    source[0][:] = [row]
+    history = Mock(side_effect=AssertionError("非本案登录事件不能触发画像查询"))
+    monkeypatch.setattr(datasource.ClickHouseLogSource, "login_history", history)
+    case = SEED["case_id"]
+    reply = seclog_query_logs(case_id=case, log_source=row["log_source"])
+    assert "login_log_id" not in "".join(reply["meta"]["notes"])
+    assert client.post("/tools/get_context", json={"case_id": case, "login_log_id": row["log_id"]}).status_code == 422
+    assert not history.called
+
+
+def test_login_history_uses_one_registered_record_without_copying_the_case(client, source, monkeypatch):
+    row = _login_row(1)
+    source[0][:] = [row]
+    case = SEED["case_id"]
+    history = Mock(return_value={"source": "clickhouse", "log_id": row["log_id"], "event_time": row["timestamp"],
+                                 "sample_days": 2, "successes": 7, "same_source_successes": 0, "hours_utc": [12]})
+    monkeypatch.setattr(datasource.ClickHouseLogSource, "login_history", history)
+    monkeypatch.setattr(app.registry, "snapshot", lambda **_: pytest.fail("补查无需复制全部记录"))
+    notes = seclog_query_logs(case_id=case, log_source="auth_log")["meta"]["notes"]
+    assert any("login_log_id" in line and row["log_id"] in line for line in notes)
+    for key, expected in ((case, 200), ("another", 422)):
+        assert client.post("/tools/get_context", json={"case_id": key, "login_log_id": row["log_id"]}).status_code == expected
+    assert history.call_count == 1
+
+
+def test_duplicate_identifiers_and_malformed_examples_are_not_suggested(client, source):
+    first = _login_row(1)
+    source[0][:] = [first, {**first, "user": "changed"}]
+    args = {"case_id": SEED["case_id"], "log_source": "auth_log"}
+    assert client.post("/tools/query_logs", json=args).status_code == 503
+    assert not app.registry.known_log_ids(case_id=SEED["case_id"])
+    source[0][:] = [{**first, "log_id": "untrusted-text"}]
+    notes = "".join(seclog_query_logs(**args)["meta"]["notes"])
+    assert "untrusted-text" not in notes and "login_log_id" not in notes
+
+
 def test_compact_scoped_logs_keep_ids_and_zero_values(source, monkeypatch, client):
     from api.schemas import LogItem
 
