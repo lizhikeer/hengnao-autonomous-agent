@@ -1213,6 +1213,14 @@ def stage_review(verdict, rows):
                    for step in sequences):
             order_conflict = True
             break
+    followups = web_followups(cited_rows, supported, sessions)
+    # 缺端口仍可展示会话换源的线索。长效审批另须核实提交、浏览和换源访问属于同一服务。
+    confirmed_sessions = []
+    for change in followups["sessions"]:
+        keys = [change["script_id"], change["view_id"], *change["reuse_ids"]]
+        ports = [records[k].get("dest_port") for k in keys]
+        if all(type(port) is int and 0 < port <= 65535 for port in ports) and len(set(ports)) == 1:
+            confirmed_sessions.append(change["view_id"])
     return {
         "stages": stages, "unsupported": missing,
         "independent_probes": detached,
@@ -1221,7 +1229,8 @@ def stage_review(verdict, rows):
         "probe_context": sequences,
         "upload_outbound": links,
         # 关联只用于说明调查依据，不作为自动处置或追加攻击阶段的授权。
-        "web_followups": web_followups(cited_rows, supported, sessions),
+        "web_followups": followups,
+        "session_service_views": confirmed_sessions,
         "object_access": batches,
         "object_audits": audits,
         "omitted": sorted(observed - set(claimed)),

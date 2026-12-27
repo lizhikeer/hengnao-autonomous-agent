@@ -180,6 +180,8 @@ def _audit(event: str, payload: dict[str, Any]) -> None:
 
 # 同一进程同时处理恒脑的 MCP 调用、平台校验和本地复核。请求结束即恢复上下文，避免线程复用串案。
 tool_channel = ContextVar("tool_channel", default="api")
+# 只有受管调查入口明确提供按本案初始来源查询的默认行为。通用 MCP 和 REST 仍要求指定过滤条件。
+use_initial_source = ContextVar("use_initial_source", default=False)
 replay_tool_format = ContextVar("replay_tool_format", default=None)
 _tool_counts = ContextVar("tool_counts", default=None)
 
@@ -880,7 +882,7 @@ def query_logs(req: QueryLogsRequest):
             })
     case_as_scenario = bool(req.case_id and req.case_id.upper().startswith("CHAIN-"))
     needs_source = not filters and req.log_source == "all" and not case_as_scenario
-    # 仅 MCP 已登记的单来源任务可以沿用本案来源。显式输入、REST 和未绑定调查保持原约束。
+    # 无筛选查询只在 MCP 入口尝试绑定，须先查到当前案件的来源和时段。
     if needs_source and (tool_channel.get() != "mcp" or not re.fullmatch(
             r"INV-(?:STREAM-[0-9a-f]{18}|[0-9a-f]{16})", req.case_id or "")):
         return _invalid_query(
@@ -967,7 +969,7 @@ def query_logs(req: QueryLogsRequest):
             return _error(HTTP_503, "backend_unavailable", "调查范围暂不可用", {})
 
     if needs_source:
-        if not scope or not scope.subject_only or not scope.source:
+        if not scope or not scope.source or not (scope.subject_only or use_initial_source.get()):
             return _invalid_query("missing_filter", "请保留原告警的 src_ip，或指定一类 log_source，如 nginx_access。")
         req = req.model_copy(update={"src_ip": scope.source})
         filters.append("src_ip")
@@ -1029,6 +1031,8 @@ def query_logs(req: QueryLogsRequest):
             raise ValueError("同批日志编号重复，无法确定补查对象")
         if other_source and (validated_items or result.total):
             raise ValueError("查询来源与本案范围无交集，后端却返回了记录")
+        if needs_source and any(item.src_ip != scope.source for item in validated_items):
+            raise ValueError("默认查询仅允许本案初始来源")
         if scope and (result.data_source != "clickhouse" or any(
             not scope.contains(item, host) for item in validated_items
         )):
@@ -1052,8 +1056,11 @@ def query_logs(req: QueryLogsRequest):
                      "无法据此排除资产外连。请在报告中注明未覆盖的方向。")
         if (counts := _tool_counts.get()) is not None:
             counts["outside_source"] = True
-    elif needs_source:
+    elif needs_source and scope.subject_only:
         notes.append("本次按调查编号绑定的唯一来源、资产和时段查询，仅返回该来源的日志。")
+    elif needs_source:
+        notes.append("省略筛选条件时仅查告警初始来源。补查其他访客请指定 log_source=nginx_access，"
+                     "核对资产主动外连请指定 log_source=zeek_conn。")
     if scope:
         anchors = {item.log_id for item in validated_items if item.src_ip == scope.source}
         # 只有指向本资产的同源网站请求可用于核对扫描时段，不能混入主机外连、其他访客或审计事务。
@@ -1887,8 +1894,15 @@ def _review_address_action(reply, verdict, records):
                                    "original_requires_approval": verdict.requires_human_approval, "effective_action": "none"}
 
 
-def _rejection_category(req, records):
+def _rejection_category(req, records, schema_error=None):
     """按登记快照区分引用不实和格式问题，不把模型填写的字段值写到工具计时里。"""
+    from ai_engine.verify import (
+        HIGH_RISK_ACTIONS,
+        INSUFFICIENT,
+        REQUIRED_FIELDS,
+        VALID_ATTACK_SEGMENTS,
+    )
+
     data = req.results
     if not isinstance(data, dict):
         return "invalid_output"
@@ -1909,6 +1923,28 @@ def _rejection_category(req, records):
             return "wrong_asset"
         if not any(known[k].scope_anchor for k in ids):
             return "missing_anchor"
+    # 优先保留上面的证据拒绝原因。字段名仅从固定契约取值，未知键名和异常原文不写入计时日志。
+    for field in ("is_malicious", "requires_human_approval"):
+        if field in data and type(data[field]) is not bool:
+            return f"type_{field}"
+    if schema_error is not None:
+        errors = schema_error.errors(include_input=False, include_context=False, include_url=False)
+        for error in errors:
+            location = error["loc"]
+            if location and location[0] in REQUIRED_FIELDS:
+                kind = {"missing": "missing", "literal_error": "enum", "string_type": "type"}.get(
+                    error["type"], "invalid",
+                )
+                return f"{kind}_{location[0]}"
+        if any(e["type"] == "extra_forbidden" for e in errors):
+            return "extra_field"
+    if (data.get("requires_human_approval") is not True
+            and (data.get("attack_type") == INSUFFICIENT or data.get("recommended_action") in HIGH_RISK_ACTIONS)):
+        return "approval_required"
+    parts = str(data.get("attack_type") or "").split("_After_")
+    if any(part not in VALID_ATTACK_SEGMENTS or (len(parts) > 1 and part in ("none", INSUFFICIENT))
+           for part in parts):
+        return "invalid_attack_type"
     return "invalid_output"
 
 
@@ -1922,6 +1958,7 @@ def verify_results(req: VerifyResultsRequest):
 
     records = registry.snapshot(case_id=req.case_id)
     result = verify_triage(req.results, case_id=req.case_id, evidence_log_ids=[r.log_id for r in records])
+    schema_error = None
     try:
         verdict = AgentResults.model_validate(req.results)
         if result.ok and verdict.evidence_log_ids and any(r.scope_anchor is not None for r in records):
@@ -1934,11 +1971,12 @@ def verify_results(req: VerifyResultsRequest):
                 result.ok = False
                 result.problems.append("引用缺少初始来源与目标资产的关联")
     except ValidationError as exc:
+        schema_error = exc
         result.ok = False
         result.problems.append(str(exc))
     reply = {"verified": result.ok, "verify_msg": result.summary(), "triage": result.data}
     if not result.ok and (counts := _tool_counts.get()) is not None:
-        counts["verification_issue"] = _rejection_category(req, records)
+        counts["verification_issue"] = _rejection_category(req, records, schema_error)
     if result.ok and verdict.evidence_log_ids:
         _review_dns_action(reply, verdict, records)
         _review_address_action(reply, verdict, records)

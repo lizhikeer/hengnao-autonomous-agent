@@ -20,6 +20,7 @@ services:
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/response_http.py:/app/src/api/response_http.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/schemas.py:/app/src/api/schemas.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/service.py:/app/src/api/service.py:ro
+      - ${SECLOG_REVIEW_ROOT:-..}/src/mcp_server/server.py:/app/src/mcp_server/server.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/review_console.py:/app/src/api/review_console.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/tool_history.py:/app/src/api/tool_history.py:ro
       - ${SECLOG_REVIEW_ROOT:-..}/src/api/console:/app/src/api/console:ro

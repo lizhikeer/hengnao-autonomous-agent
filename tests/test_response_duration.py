@@ -134,6 +134,31 @@ def test_export_after_another_request_does_not_extend_block(incident):
     assert not gap and result["action"] == "block_ip_short_term" and verdict["recommended_action"] == "block_ip"
 
 
+@pytest.mark.parametrize(("port", "expected"), [
+    (443, "block_ip"), (None, "block_ip_short_term"), (0, "block_ip_short_term"),
+    (-1, "block_ip_short_term"), (65536, "block_ip_short_term"), (True, "block_ip_short_term"),
+])
+def test_session_switch_requires_known_web_service_for_extended_request(incident, port, expected):
+    seed, verdict, rows = incident
+    marker = "浏览器脚本或事件属性"
+    rows[0].update(dest_port=port, action_or_method="POST", uri_or_target="/comment",
+                   payload_summary=json.dumps({"web_v1": {"正文": [marker], "结构": [marker]}}, separators=(",", ":")))
+    for i, (src, path) in enumerate([("192.0.2.80", "/comment"), (SOURCE, "/profile"), (SOURCE, "/export")], 1):
+        rows.append({**rows[0], "log_id": f"LOG-20261226-70{i:02d}", "src_ip": src, "uri_or_target": path,
+                     "action_or_method": "GET", "user": "person", "session_id": "session", "payload_summary": None,
+                     "trace_id": "STREAM-" + str(i) * 24, "timestamp": (NOW + timedelta(seconds=i)).isoformat(),
+                     "bytes_out": 80000 if i == 3 else 300})
+    verdict.update(attack_type="XSS", evidence_log_ids=[r["log_id"] for r in rows])
+    timeline = stream_evidence.stage_review(verdict, rows)
+    assert timeline["web_followups"]["sessions"][0]["view_id"] == rows[1]["log_id"]
+    assert bool(timeline["session_service_views"]) == (expected == "block_ip")
+    timeline.pop("session_service_views")
+    assert stream_response.block_request(verdict, timeline) == "block_ip_short_term"
+    body, reason = stream_response.proposal(seed, verdict, rows, now=NOW + timedelta(seconds=5))
+    assert not reason and body["action"] == expected and body["target_ip"] == SOURCE
+    assert verdict["recommended_action"] == "block_ip"
+
+
 def test_delayed_export_does_not_refresh_attack_time(incident):
     seed, verdict, rows = incident
     export = {**rows[0], "log_id": "LOG-20261226-6902", "uri_or_target": "/export", "bytes_out": 70000,

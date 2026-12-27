@@ -1,5 +1,6 @@
 """首查和补查必须共享同一调查范围，查询出错时不允许登记不合格的证据。"""
 
+import asyncio
 import json
 import logging
 import os
@@ -919,7 +920,7 @@ def test_foreign_audit_in_same_asset_is_rejected(client, source):
     assert not app.registry.known_log_ids(case_id=SEED["case_id"])
 
 
-def test_only_mcp_direct_scope_can_supply_missing_source(client, source):
+def test_general_mcp_only_supplies_a_missing_source_for_direct_scope(client, source):
     rows, query = source
     case = "INV-STREAM-" + "7" * 18
     scope.bind({**SEED, "case_id": case, "subject_only": True})
@@ -941,6 +942,59 @@ def test_only_mcp_direct_scope_can_supply_missing_source(client, source):
     rows.append({**ROW, "log_id": "LOG-20261222-1145", "src_ip": "192.0.2.89"})
     assert seclog_query_logs(case_id=case)["code"] == "backend_unavailable"
     assert app.registry.known_log_ids(case_id=case) == {ROW["log_id"]}
+
+
+def _managed_logs(**kwargs):
+    from api.service import investigation_mcp
+
+    _, result = asyncio.run(investigation_mcp.call_tool("seclog_query_logs", kwargs))
+    return result
+
+
+@pytest.mark.parametrize("replay", [True, False])
+def test_managed_default_source_preserves_explicit_comparisons(source, monkeypatch, tmp_path, replay):
+    rows, query = source
+    case = SEED["case_id"]
+    if replay:
+        case = "INV-" + "7" * 16
+        monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", str(tmp_path / "eval.db"))
+        # 独立回放进程写自己的登记库，API 同时只读两份登记库。
+        with monkeypatch.context() as worker:
+            worker.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "eval.db"))
+            scope.bind({**SEED, "case_id": case}, replay_format="compact")
+    result = _managed_logs(case_id=case, log_source="all", src_ip=None, time_start=SEED["time_start"], limit=7)
+    actual = query.call_args.args[0]
+    assert actual.src_ip == actual.scope_source == SEED["src_ip"] and not actual.subject_only
+    assert actual.scope_asset == SEED["asset_id"] and actual.limit == 7
+    assert actual.end_time == datetime.fromisoformat(SEED["time_end"])
+    assert "仅查告警初始来源" in "".join(result["meta"]["notes"])
+    assert app.registry.known_log_ids(case_id=case) == {ROW["log_id"]}
+    # 对照查询不沿用默认来源。通用入口也不能继承刚才的调查设置。
+    assert not app.use_initial_source.get()
+    assert seclog_query_logs(case_id=case)["code"] == "invalid_params"
+    rows[:] = [{**ROW, "src_ip": "192.0.2.89", "log_id": "LOG-20261222-1147"}]
+    assert _managed_logs(case_id=case, log_source="zeek_conn")["items"]
+    assert query.call_args.args[0].src_ip is None
+    assert _managed_logs(case_id=case, src_ip="192.0.2.89")["items"]
+    assert query.call_args.args[0].src_ip == "192.0.2.89"
+
+
+@pytest.mark.parametrize("args", [
+    {"source_ip": "192.0.2.89"}, {"src_ip": ""}, {"time_window": "30m"}, {"time_start": ""},
+    {"case_id": "INV-STREAM-" + "c" * 18}, {"case_id": "ordinary"},
+])
+def test_managed_default_refuses_unknown_conditions_or_unbound_case(source, args):
+    _, query = source
+    reply = _managed_logs(**{"case_id": SEED["case_id"], **args})
+    assert reply["code"] == "invalid_params" and not query.called
+    assert not app.registry.known_log_ids(case_id=SEED["case_id"])
+
+
+def test_managed_default_rechecks_source_before_registering_batch(source):
+    rows, _ = source
+    rows.append({**ROW, "src_ip": "192.0.2.89", "log_id": "LOG-20261222-1147"})
+    assert _managed_logs(case_id=SEED["case_id"])["code"] == "backend_unavailable"
+    assert not app.registry.known_log_ids(case_id=SEED["case_id"])
 
 
 @pytest.mark.parametrize("direct", [True, False])

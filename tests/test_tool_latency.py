@@ -82,6 +82,36 @@ def test_rejection_logs_reason_without_raw_case_or_evidence(client, caplog, monk
     assert all(s not in caplog.text for s in (case, "LOG-20261220-0234", "private-content"))
 
 
+@pytest.mark.parametrize(("change", "issue"), [
+    (None, "missing_is_malicious"),
+    ({"is_malicious": "false"}, "type_is_malicious"),
+    ({"requires_human_approval": "private-value"}, "type_requires_human_approval"),
+    ({"risk_level": "private-value"}, "enum_risk_level"),
+    ({"attack_type": "private-value"}, "invalid_attack_type"),
+    ({"requires_human_approval": False}, "approval_required"),
+    ({"private-key": "private-value"}, "extra_field"),
+])
+def test_rejected_result_explains_contract_without_logging_unknown_fields(client, caplog, monkeypatch, change, issue):
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    case = "INV-" + "2" * 16
+    ids = ["LOG-20261220-0250"]
+    app.registry.register(ids, case_id=case)
+    data = {"case_id": case, "is_malicious": False, "attack_type": "insufficient_evidence", "risk_level": "LOW",
+            "attacker_ip": "192.0.2.78", "victim_asset": "web-prod-01", "evidence_log_ids": ids,
+            "attack_chain_summary": "private-summary", "recommended_action": "none", "requires_human_approval": True,
+            "unknown_items": "private-items"}
+    if change is None:
+        del data["is_malicious"]
+    else:
+        data.update(change)
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        reply = client.post("/tools/verify_results", json={"case_id": case, "results": data})
+    assert reply.status_code == 200 and not reply.json()["verified"]
+    event, = [r.message for r in caplog.records if r.message.startswith("INVESTIGATION_TOOL ")]
+    assert json.loads(event.partition(" ")[2])["verification_issue"] == issue
+    assert all(value not in event for value in ("private-", case, ids[0], data["attacker_ip"]))
+
+
 def test_workflow_rejection_is_not_a_network_timeout():
     body = json.dumps({"code": -504, "message": "代码执行失败，原始引用不属于本次查询 private"}).encode()
     result = watch.post_to_hengnao({"run_mode": "evaluation"}, CONFIG, opener=lambda *a, **kw: io.BytesIO(body))

@@ -86,6 +86,10 @@ class SecLogMCP(FastMCP):
                 if key in properties and key in fields:
                     properties[key] = {k: v for k, v in fields[key].items() if k not in {"description", "examples"}}
             if self._requires_case(tool.name):
+                tool.description += (
+                    " 本入口省略地址、线索编号和日志类型时，只查告警初始来源。"
+                    "对照其他访客或主机外连时，保留 case_id 并指定单一 log_source。"
+                )
                 properties["case_id"] = {"type": "string", "description": "每次查询均须传入原告警的 case_id。"}
                 required = tool.inputSchema.setdefault("required", [])
                 if "case_id" not in required:
@@ -96,9 +100,18 @@ class SecLogMCP(FastMCP):
         wall_started = time.time()
         started = time.monotonic()
         case = arguments.get("case_id") if isinstance(arguments, dict) else None
-        if self._requires_case(name) and (not isinstance(case, str) or not case.strip()):
+        managed = self._requires_case(name)
+        if managed and (not isinstance(case, str) or not case.strip()):
             issue, message = "missing_case", "缺少调查编号。沿用原告警 case_id 和查询条件重新调用。"
         else:
+            # SDK 会忽略额外参数。未知筛选词、相对时间和空字符串均不能被解释成默认来源查询。
+            default_source = managed and all(
+                key in {"case_id", "log_source", "limit"}
+                or (key in {"time_start", "time_end"} and value != "")
+                or (key in {"src_ip", "dest_ip", "trace_id", "capture_log_id", "time_window"} and value is None)
+                for key, value in arguments.items()
+            )
+            token = api_app.use_initial_source.set(default_source)
             try:
                 return await super().call_tool(name, arguments)
             except ToolError as exc:
@@ -109,6 +122,8 @@ class SecLogMCP(FastMCP):
                         or error.title not in {name + "Arguments", model.__name__}):
                     raise
                 issue, message = _input_error(name, error)
+            finally:
+                api_app.use_initial_source.reset(token)
         if os.getenv("SECLOG_TOOL_TIMINGS") == "1":
             tool_history.report(case if isinstance(case, str) else None, {
                 "tool": name.removeprefix("seclog_"), "channel": "mcp", "status": 422,

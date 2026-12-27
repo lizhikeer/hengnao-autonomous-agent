@@ -280,6 +280,27 @@ def test_unrelated_download_does_not_start_export_review(change):
     assert result is None
 
 
+@pytest.mark.parametrize(("extra", "keep"), [
+    (["maintenance_window"], False), (["allowlisted_context"], False),
+    (["maintenance_window", "allowlisted_context"], False),
+    (["maintenance_window", "new_source_then_sensitive_access"], True),
+])
+def test_mitigation_tags_do_not_promote_export_context_to_another_trigger(monkeypatch, extra, keep):
+    request, export = export_events()
+    registry = {"web-prod-01": request["dest_ip"]}
+    monkeypatch.setattr(stream_watch.stream_ingest, "asset_registry", lambda: registry)
+    common = {"src_ip": request["src_ip"], "risk_level": "high", "rule_hits": ["fixture"]}
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *_a, **_kw: [
+        {**common, "attack_type": "SQL_Injection", "related_event_ids": [request["log_id"]]},
+        {**common, "attack_type": "data_exfiltration", "related_event_ids": [export["log_id"]],
+         "reason_codes": ["download_volume_spike", "sensitive_resource_access", *extra]},
+    ])
+    monkeypatch.setattr(stream_watch.watch, "is_high_suspicion", lambda *_: True)
+    (seed, _), = stream_watch.cases([request, export])
+    assert seed["export_followup"] and request["log_id"] in seed["evidence_log_ids"]
+    assert (export["log_id"] in seed["evidence_log_ids"]) is keep
+
+
 def test_export_boundary_and_unbound_clients(monkeypatch):
     request, export = export_events()
     for row in (request, export):

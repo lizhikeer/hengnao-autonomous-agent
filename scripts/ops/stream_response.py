@@ -197,8 +197,10 @@ def _linked_impact(verdict, timeline):
     if any(e.get("same_session") is True and e["request_id"] in requests and e["export_id"] in cited
            for e in follows.get("exports", [])):
         return True
+    services = set(timeline.get("session_service_views", ()))
     return "XSS" in claimed and any(
-        s["script_id"] in requests and s["view_id"] in cited and set(s["reuse_ids"]).intersection(cited)
+        s["script_id"] in requests and s["view_id"] in services and s["view_id"] in cited
+        and set(s["reuse_ids"]).intersection(cited)
         for s in follows.get("sessions", [])
     )
 

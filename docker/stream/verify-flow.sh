@@ -10,7 +10,7 @@ cd "$root"
 # 检索、词法存储和向量客户端必须来自同一版本，防止与镜像内旧接口混用。
 mounts=()
 for file in src/knowledge/{search,qdrant_client,text}.py src/memory/knowledge_store.py \
-            src/ai_engine/*.py src/api/*.py src/detection/*.py src/operations/*.py \
+            src/ai_engine/*.py src/api/*.py src/mcp_server/server.py src/detection/*.py src/operations/*.py \
             src/web_signals.py src/investigation_scope.py; do
     test -f "$file" || { echo "缺少模块 $file" >&2; exit 1; }
     mounts+=(-v "$root/$file:/app/$file:ro")

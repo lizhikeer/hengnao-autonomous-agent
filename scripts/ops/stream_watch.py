@@ -388,7 +388,8 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             if export and export["context_ids"]:
                 standalone, other = set(), set()
                 for clue in clues:
-                    codes = set(clue.get("reason_codes") or [])
+                    # 维护时段和白名单只影响风险评估。它们不能把同会话下载变成新的攻击触发记录。
+                    codes = set(clue.get("reason_codes") or []) - {"maintenance_window", "allowlisted_context"}
                     download = "download_volume_spike" in codes and codes <= {
                         "download_volume_spike", "sensitive_resource_access",
                     }
