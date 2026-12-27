@@ -185,6 +185,56 @@ def test_read_only_retry_requires_recoverable_patrol_gap(incident, tmp_path, gap
         assert bool(recheck._pending(db, time.time())) is eligible
 
 
+@pytest.mark.parametrize(("change", "eligible"), [
+    ({"platform_category": "ambiguous_output"}, True), ({"platform_category": "empty_citations"}, True),
+    ({"platform_category": None}, False), ({"platform_category": "provider_balance"}, False),
+    ({"platform_code": -504}, False), ({"error": "TimeoutError"}, False),
+    ({"late_review": {"verified": False}}, False), ({"evidence_gap": "missing_trigger"}, False),
+    ({"registry_verified": True}, False), ({"candidate": "pending"}, False), ({"approval_id": "existing"}, False),
+    ({"result": {"case_id": "unverified"}}, False), ({"action": {"status": "executed"}}, False),
+])
+def test_only_classified_final_empty_responses_skip_the_wait(incident, tmp_path, change, eligible):
+    event, _ = incident
+    event.update(error="invalid_evidence", platform_code=None, evidence_gap="empty_platform_result",
+                 platform_category="empty_citations", result=None)
+    event.update(change)
+    now = time.time()
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET updated=?,result=?", (now, json.dumps(event)))
+        assert bool(recheck._pending(db, now)) is eligible
+        assert not recheck._pending(db, now - 1)
+        assert not recheck._pending(db, now + 1801)
+
+
+def test_immediate_empty_review_keeps_budget_and_claims_only_once(incident, tmp_path, monkeypatch):
+    event, log = incident
+    event.update(error="invalid_evidence", platform_code=None, evidence_gap="empty_platform_result",
+                 platform_category="ambiguous_output", result=None)
+    now = time.time()
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET updated=?,result=?", (now, json.dumps(event)))
+        db.execute("INSERT INTO timeout_reviews(case_id,started,review_id) VALUES(?,?,?)",
+                   ("other", now - 299, "past"))
+        assert not recheck._pending(db, now)
+        db.execute("UPDATE timeout_reviews SET started=?", (now - 301,))
+    calls = []
+
+    def send(request, _):
+        calls.append(request)
+        return {"status": "failed", "error": "TimeoutError"}
+
+    monkeypatch.setattr(recheck.watch, "post_to_hengnao", send)
+    with ThreadPoolExecutor(2) as submitters, ThreadPoolExecutor(1) as workers:
+        claims = [submitters.submit(recheck.schedule, tmp_path, workers, {}, [log]) for _ in range(2)]
+        job, = [submitted for f in claims if (submitted := f.result(timeout=5))]
+        job.result(timeout=5)
+    request, = calls
+    assert request["subject_only"] and request["case_id"] != event["case_id"]
+    with queue.connect(tmp_path) as db:
+        assert not recheck._pending(db, now + 400)
+        assert json.loads(db.execute("SELECT result FROM investigations").fetchone()[0]) == event
+
+
 @pytest.mark.parametrize("change", ["normal", "balance", "action", "candidate", "result", "late", "approved"])
 def test_empty_receipt_only_gets_one_independent_read_only_review(incident, tmp_path, monkeypatch, change):
     event, log = incident

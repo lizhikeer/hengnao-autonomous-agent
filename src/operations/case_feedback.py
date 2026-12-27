@@ -266,6 +266,11 @@ def inspect_case(root, case):
         added = supplement.get("added")
         refs = supplement.get("log_ids") or []
         expected = verdict["attack_type"] + "_After_" + str(added)
+        if "upload_access" in supplement or (verdict["attack_type"] == "Malicious_Upload" and added == "Scan"):
+            from .web_evidence import upload_scan_supplement
+
+            if upload_scan_supplement(seed, verdict, result["stage_review"], rows) != supplement:
+                raise ValueError("上传前探测与原始证据不一致")
         if ("path_revisit" in supplement or any(stage.get("observation") == "denied_path_revisited"
                                                  for stage in result["stage_review"].get("stages", []))):
             from .web_evidence import revisit_supplement

@@ -1059,6 +1059,9 @@ def _confirmed_login_group(prior, services, start, ids):
 def web_chain_supplement(seed, verdict, timeline, rows):
     """从已核验的引用补回一个阶段。原判与处置建议保持不变。"""
     missing = timeline["omitted"]
+    if (missing == ["Scan"] and verdict.get("attack_type") == "Malicious_Upload"
+            and any(s["observation"] == "distinct_probes" for s in timeline["stages"])):
+        return web_evidence.upload_scan_supplement(seed, verdict, timeline, rows)
     if (not verdict.get("is_malicious") or timeline["unsupported"] or timeline["order_conflict"]
             or missing not in (["Brute_Force"], ["Scan"]) or seed.get("network_support")
             or seed.get("asset_id") != verdict["victim_asset"] or seed.get("src_ip") != verdict["attacker_ip"]):

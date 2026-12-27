@@ -148,7 +148,10 @@ def _bind_web_visit(row, source, message):
     else:
         data = {}
     signed = row["log_source"] == "nginx_access" and message.startswith("{") and '"web_visit_v1":' in message
-    if not (probe or signed or data.get("结构") or
+    # 上传文件摘要只核对同名访问。自启用时刻起，提交记录另带当天的访客摘要，与前置探测配对。
+    upload_since = os.getenv("SECLOG_UPLOAD_VISIT_SINCE")
+    upload = upload_since and stamp >= _visit_start(upload_since) and upload_key(row)
+    if not (probe or signed or upload or data.get("结构") or
             ((row.get("bytes_out") or 0) >= 50_000 and export_path(row.get("uri_or_target")))):
         return
     if signed:
@@ -225,18 +228,18 @@ def _bind_upload_origin(row, source):
     row["payload_summary"] = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
-@lru_cache(maxsize=1)
-def _port_start(value):
+@lru_cache(maxsize=2)
+def _visit_start(value):
     stamp = datetime.fromisoformat(value)
     if not stamp.tzinfo:
-        raise ValueError("服务端口启用时间必须包含时区")
+        raise ValueError("访问字段启用时间必须包含时区")
     return stamp
 
 
 def _server_port(message, row):
     """仅接收服务端明确记录的监听端口。旧事件重放不改变已入库的字段。"""
     since = os.getenv("SECLOG_WEB_PORT_SINCE")
-    if not since or datetime.fromisoformat(row["timestamp"]) < _port_start(since):
+    if not since or datetime.fromisoformat(row["timestamp"]) < _visit_start(since):
         return None
     if row["log_source"] == "nginx_access":
         if not message.lstrip().startswith("{"):
@@ -465,7 +468,9 @@ def flink():
 
     # 启动时先校验配置，避免配置错误被当成单条脏数据而提交消费进度。
     if port_since := os.getenv("SECLOG_WEB_PORT_SINCE"):
-        _port_start(port_since)
+        _visit_start(port_since)
+    if upload_since := os.getenv("SECLOG_UPLOAD_VISIT_SINCE"):
+        _visit_start(upload_since)
     if since := os.getenv("SECLOG_OBJECT_LINK_SINCE"):
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since)
     if since := os.getenv("SECLOG_PATH_LINK_SINCE"):

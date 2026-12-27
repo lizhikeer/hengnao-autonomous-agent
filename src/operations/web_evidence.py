@@ -18,7 +18,9 @@ if __package__ == "src.operations":
         STRUCTURES,
         confirmed_types,
         path_revisits,
+        probe_subject,
         probe_windows,
+        upload_pairs,
     )
 else:
     from ai_engine.behavior_rules import parse_ts
@@ -27,7 +29,9 @@ else:
         STRUCTURES,
         confirmed_types,
         path_revisits,
+        probe_subject,
         probe_windows,
+        upload_pairs,
     )
 
 
@@ -149,6 +153,66 @@ def early_login_ids(seed, rows, *, now):
     if len(pairs) < threshold or len(pairs) * 2 != len(ids):
         return set()
     return ids if {r["log_id"] for pair in pairs for r in pair} == ids else set()
+
+
+def upload_scan_supplement(seed, verdict, timeline, rows):
+    """从本案引用重建先探测、后提交并访问同名文件的证据。处置仍采用恒脑原始回执。"""
+    source = seed.get("src_ip")
+    stages = timeline.get("stages") or []
+    if (verdict.get("attack_type") != "Malicious_Upload" or verdict.get("is_malicious") is not True
+            or verdict.get("attacker_ip") != source or verdict.get("victim_asset") != seed.get("asset_id")
+            or seed.get("network_support") or seed.get("profile_only") or seed.get("related_asset_count")
+            or protected_source(source) not in {None, "masked_source"}
+            or timeline.get("omitted") != ["Scan"] or timeline.get("authorized_scan_ids")
+            or timeline.get("unsupported") or timeline.get("order_conflict") or timeline.get("web_client_conflict")
+            or timeline.get("independent_probes") or timeline.get("object_audits")
+            or [(s["kind"], s["observation"]) for s in stages] != [
+                ("Scan", "distinct_probes"), ("Malicious_Upload", "same_file_accessed")]):
+        return None
+    probes, files = [s["log_ids"] for s in stages]
+    keys = set(probes + files)
+    cited = verdict["evidence_log_ids"]
+    if (len(keys) != len(probes) + len(files) or len(set(cited)) != len(cited) or not keys <= set(cited)
+            or not set(files) <= set(seed["evidence_log_ids"]) or len(files) != 2):
+        return None
+    proof = [r for r in rows if r.get("log_id") in keys]
+    lower, upper = parse_ts(seed.get("time_start")), parse_ts(seed.get("time_end"))
+    if (len(proof) != len(keys) or {r["log_id"] for r in proof} != keys
+            or not lower or not upper
+            or any(r.get("asset_id") != seed["asset_id"] or r.get("src_ip") != source
+                   or not r.get("dest_ip") or not r.get("dest_port")
+                   or not (stamp := parse_ts(r.get("timestamp"))) or not lower <= stamp < upper
+                   or (seed.get("dest_ip") and seed["dest_ip"] != r["dest_ip"]) for r in proof)):
+        return None
+    # 未引用的同名覆盖可以排除错误配对，不能补充可用证据。
+    if not any([a["log_id"], b["log_id"]] == files for a, b in upload_pairs(rows)):
+        return None
+    indexed = {r["log_id"]: r for r in proof}
+    upload, access = [indexed[key] for key in files]
+    visitor = probe_subject(upload)
+    if not visitor:
+        return None
+    start, end = parse_ts(upload["timestamp"]), parse_ts(access["timestamp"])
+    # 访问来源由同名文件配对核实。网站会话不能与 Zeek 连接编号混用。
+    subjects = [probe_subject(indexed[k]) for k in probes]
+    if any(not s or s[:3] != visitor[:3] for s in subjects):
+        return None
+    clients = [r for r in proof if r.get("log_source") == "nginx_access"]
+    if any(len({r[k] for r in clients if r.get(k)}) > 1 for k in ("user", "session_id")):
+        return None
+    prior = [indexed[k] for k in probes]
+    if any(r.get("log_source") not in {"nginx_access", "zeek_http"} or r.get("status_code") not in {403, 404}
+           or r.get("action_or_method") not in {"GET", "HEAD"} or not _path(r).startswith("/")
+           or parse_ts(r["timestamp"]) >= start for r in prior):
+        return None
+    hits = probe_windows((parse_ts(r["timestamp"]), r["asset_id"], probe_subject(r), _path(r), r["log_id"])
+                         for r in prior)
+    if (not hits or {k for ids in hits.values() for k in ids} != set(probes)
+            or end - min(parse_ts(r["timestamp"]) for r in prior) > timedelta(minutes=15)):
+        return None
+    ordered = sorted(prior, key=lambda r: (parse_ts(r["timestamp"]), r["log_id"]))
+    return {"diagnosis": "Malicious_Upload_After_Scan", "added": "Scan",
+            "log_ids": [r["log_id"] for r in ordered] + files, "upload_access": files}
 
 
 def revisit_supplement(seed, verdict, timeline, rows):

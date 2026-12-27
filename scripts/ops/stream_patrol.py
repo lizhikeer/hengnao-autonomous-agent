@@ -127,10 +127,10 @@ def schedule(directory, rows, excluded, *, now=None):
         "case_id": case, "attacker_ip": source, "victim_asset": asset, "evidence_log_ids": ids,
     }, sample)
     seed.update(patrol=True, alert_summary=(
-        "定时抽查仅判断本来源在给定时段对该资产的活动。先查各类日志、按时间关联并核对资产用途。"
-        "已查全且行为有正常解释时填 none。仅当关键记录缺失或异常仍无法解释时填 insufficient_evidence，"
-        "指出哪条记录需要哪项证据。抽查范围以外的活动不参与本次定性。"
-        "公网地址按网段脱敏，不能仅凭同网段认定同一访客。只引用本次查询返回的日志编号。"
+        "定时抽查本来源在给定时段对该资产的活动。先调用 query_logs，"
+        "传入 case_id、src_ip、time_start、time_end，一次查询全部日志源。"
+        "按时间核对行为与资产用途。记录完整且行为有正常解释时填 none。"
+        "证据不足时填 insufficient_evidence，说明还缺哪项记录。脱敏网段内可能有多名访客。"
     ))
     # 若整次抽查来自同一份抓包，围绕采集时段查证，避免引入前后半小时内其他访客的请求。
     # 相邻一秒用于兼容秒级时间戳与查询结束边界。混合来源沿用完整调查时间窗。
@@ -173,9 +173,9 @@ def schedule(directory, rows, excluded, *, now=None):
     # 定时抽查核验只接受同一来源，混合日志也应在查询阶段匹配这一条件。效果复核使用独立入口。
     seed["subject_only"] = True
     seed["alert_summary"] += (
-        "首查 query_logs 传 case_id、src_ip、time_start、time_end。仅补查缺失的日志类型，"
-        "get_context 使用本案 asset_id。按时间引用关键行为和样本编号。"
-        "抽查回执的 attacker_ip 表示本次核查的来源。判为正常或证据不足时也原样填写输入的 src_ip。"
+        "get_context 使用本案 asset_id。仅在查询截断、遗漏样本或需要旁证时补查。"
+        "只输出一份完整结果，evidence_log_ids 按时间列出实际查回的关键日志和样本编号。"
+        "正常或证据不足时也在 attacker_ip 原样填写输入的 src_ip。"
     )
     # 单条首页访问仅调整查询顺序。完整时间窗里可能还有其他记录，不能预判正常或省略核查。
     first = sample[0]

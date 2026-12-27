@@ -74,7 +74,7 @@ def test_duplicate_port_or_unzoned_activation_is_rejected(monkeypatch):
     assert stream.parse_event(web)["row"]["dest_port"] is None
     assert stream.parse_event(auth)["row"]["dest_port"] is None
     with pytest.raises(ValueError, match="时区"):
-        stream._port_start("2026-12-26T00:00:00")
+        stream._visit_start("2026-12-26T00:00:00")
 
 
 def test_recorded_auth_audit():

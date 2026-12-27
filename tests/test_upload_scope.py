@@ -117,6 +117,73 @@ def test_upload_page_visit_does_not_establish_a_scan():
     assert stream_evidence.stage_review(verdict, rows)["upload_steps"][0]["entry"] is None
 
 
+@pytest.mark.parametrize("change", [
+    "same_visitor", "other_visitor", "other_reader", "same_path", "new_port", "new_account", "partial",
+    "entry_only", "mixed_verb", "late_trigger", "outside_scan", "outside_chain", "outside_scope", "authorization",
+    "overwritten", "old_record", "missing_origin", "shared_proxy", "ambiguous_source",
+])
+def test_probe_before_upload_needs_both_visitor_and_file_evidence(configured, monkeypatch, change):
+    monkeypatch.setenv("SECLOG_OBJECT_KEY", str(configured))
+    for key in ("SECLOG_WEB_FOLLOWUP_SINCE", "SECLOG_UPLOAD_VISIT_SINCE", "SECLOG_PROBE_LINK_SINCE",
+                "SECLOG_WEB_PORT_SINCE"):
+        monkeypatch.setenv(key, START.isoformat())
+    if change == "old_record":
+        monkeypatch.setenv("SECLOG_UPLOAD_VISIT_SINCE", (START + timedelta(minutes=1)).isoformat())
+    if change == "missing_origin":
+        monkeypatch.delenv("SECLOG_PROBE_LINK_SINCE")
+    visitor = "8.8.8.27"
+    probe = "8.8.8.28" if change == "other_visitor" else visitor
+    reader = "8.8.8.28" if change == "other_reader" else visitor
+    times = [0, 2, 3, 4, 5]
+    if change == "late_trigger":
+        times[-1] = 11
+    if change == "outside_scan":
+        times[-1] = 303
+    paths = [f"/fictional/page-{i}" for i in range(5)]
+    if change == "same_path":
+        paths[4] = paths[0] + "?next=1"
+    rows = [event(i, "GET", path, address=probe, status=404, server_port=443)
+            for i, path in zip(times, paths, strict=True)]
+    upload_time = 310 if change == "outside_scan" else 10
+    upload = event(upload_time, "POST", "/submit", address=visitor, server_port=443)
+    read = event(910 if change == "outside_chain" else upload_time + 3, "GET", "/uploads/sample.jsp",
+                 address=reader, server_port=443)
+    if change == "new_port":
+        upload["dest_port"] = read["dest_port"] = 8443
+    if change == "new_account":
+        for row in rows:
+            row["user"] = "guest"
+        upload["user"] = "other"
+    if change == "mixed_verb":
+        rows[0]["action_or_method"] = "POST"
+    if change == "shared_proxy":
+        monkeypatch.setenv("SECLOG_SHARED_SOURCES", upload["src_ip"])
+    if change == "ambiguous_source":
+        rows[1]["payload_summary"] = None
+    if change == "entry_only":
+        rows = [event(3, "GET", "/submit", server_port=443)]
+    rows.extend([upload, read])
+    ids = [r["log_id"] for r in rows]
+    seed = {"asset_id": upload["asset_id"], "src_ip": upload["src_ip"], "evidence_log_ids": ids,
+            "time_start": START.isoformat(), "time_end": (START + timedelta(minutes=20)).isoformat()}
+    verdict = {"attack_type": "Malicious_Upload", "is_malicious": True, "victim_asset": seed["asset_id"],
+               "attacker_ip": seed["src_ip"], "evidence_log_ids": ids[1:] if change == "partial" else ids}
+    if change == "outside_scope":
+        seed["time_end"] = read["timestamp"]
+    if change == "overwritten":
+        rows.append(event(11, "POST", "/submit", address=visitor, server_port=443))
+    timeline = stream_evidence.stage_review(verdict, rows)
+    if change == "authorization":
+        timeline["authorized_scan_ids"] = ids[:5]
+    supplement = stream_evidence.web_chain_supplement(seed, verdict, timeline, rows[::-1])
+    if change == "same_visitor":
+        assert supplement == {"diagnosis": "Malicious_Upload_After_Scan", "added": "Scan",
+                              "log_ids": ids, "upload_access": ids[-2:]}
+    else:
+        assert not supplement
+    assert verdict["attack_type"] == "Malicious_Upload"
+
+
 def test_upload_links_order_by_instant_not_local_clock(configured):
     upload = event(1, "POST", "/submit")
     accessed = event(2, "GET", "/uploads/sample.jsp")

@@ -249,9 +249,19 @@ def _run(directory, parent, request, scope, config):
 def _pending(db, now):
     if db.execute("SELECT 1 FROM timeout_reviews WHERE started>=? LIMIT 1", (now - 300,)).fetchone():
         return []
+    # 已收到结束节点的空占位结果，无须再等迟到回执。只有明确分类的空回执可在下一轮空闲时补查。
+    # 超时、网络错误和其他证据缺口仍等一分钟，所有补查共用五分钟预算和单案唯一登记。
     return db.execute(
         """SELECT case_id,result FROM investigations AS i
            WHERE state='needs_review' AND updated BETWEEN ? AND ? AND action_id IS NULL
+           AND (updated<=? OR (
+               json_extract(result,'$.error')='invalid_evidence'
+               AND json_extract(result,'$.evidence_gap')='empty_platform_result'
+               AND json_extract(result,'$.platform_category') IN ('empty_citations','ambiguous_output')
+               AND json_extract(result,'$.platform_code') IS NULL
+               AND json_extract(result,'$.late_review') IS NULL
+               AND json_extract(result,'$.result') IS NULL
+               AND json_extract(result,'$.candidate') IS NULL))
            AND json_extract(result,'$.registry_verified')=0
            AND coalesce(json_extract(result,'$.late_review.verified'),0)=0
            AND coalesce(json_extract(result,'$.platform_category'),'')!='provider_balance'
@@ -265,7 +275,7 @@ def _pending(db, now):
                          (json_extract(result,'$.input.patrol')=1 AND
                           json_extract(result,'$.evidence_gap') IN ('missing_trigger','patrol_source_mismatch')))))
            AND NOT EXISTS (SELECT 1 FROM timeout_reviews t WHERE t.case_id=i.case_id)
-           ORDER BY updated DESC LIMIT 20""", (now - 1800, now - 60),
+           ORDER BY updated DESC LIMIT 20""", (now - 1800, now, now - 60),
     ).fetchall()
 
 

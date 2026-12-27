@@ -104,6 +104,8 @@ def test_mixed_patrol_binds_report_to_sampled_source_even_for_normal_activity(tm
     prompt = seed["alert_summary"]
     assert seed["subject_only"] and prompt.count("attacker_ip") == 1
     assert "正常或证据不足" in prompt and "原样填写输入的 src_ip" in prompt
+    assert prompt.index("query_logs") < prompt.index("get_context") < prompt.index("evidence_log_ids")
+    assert "实际查回" in prompt and "只输出一份完整结果" in prompt
     assert "多路径成功访问" not in prompt
 
 

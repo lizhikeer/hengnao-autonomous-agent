@@ -52,6 +52,47 @@ def fixture(tmp_path, monkeypatch):
     return root, seed, records, verdict, {"Authorization": "Bearer " + reviewer}
 
 
+def test_scan_upload_supplement_does_not_rewrite_action_or_allow_modified_evidence(fixture, client, monkeypatch):
+    from src.web_signals import summarize
+
+    root, seed, rows, verdict, reviewer = fixture
+    queue.initialize(root)
+    start = datetime.fromisoformat(rows[0]["timestamp"])
+    for index, row in enumerate(rows):
+        row.update(timestamp=(start + timedelta(seconds=index)).isoformat(), dest_port=443)
+    upload = dict(rows[0], timestamp=(start + timedelta(seconds=10)).isoformat(), action_or_method="POST",
+                  log_id="LOG-20261221-3010", trace_id="STREAM-" + "a" * 24, status_code=200,
+                  uri_or_target="/submit", payload_summary=summarize(seed["asset_id"], "/submit", "", "filename=sample.jsp"))
+    access = dict(rows[0], timestamp=(start + timedelta(seconds=15)).isoformat(), status_code=200,
+                  log_id="LOG-20261221-3011", trace_id="STREAM-" + "b" * 24, uri_or_target="/uploads/sample.jsp")
+    rows.extend([upload, access])
+    ids = [r["log_id"] for r in rows]
+    seed.update(evidence_log_ids=ids)
+    verdict.update(attack_type="Malicious_Upload", evidence_log_ids=ids, recommended_action="none",
+                   requires_human_approval=True, attack_chain_summary="同名文件访问，需核实执行结果。")
+    monkeypatch.setattr(response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    sent = []
+
+    def submit(folder, actual_seed, original, evidence):
+        sent.append((original["attack_type"], original["recommended_action"]))
+        return {"status": "no_action"}
+
+    monkeypatch.setattr(response, "submit", submit)
+    record = stream._run(seed, rows, {}, root, None)
+    assert record["result"] == verdict and sent == [("Malicious_Upload", "none")]
+    assert record["diagnosis"] == "Malicious_Upload_After_Scan"
+    case = seed["case_id"]
+    snapshot = client.get("/review/cases/" + case, headers=reviewer).json()
+    assert snapshot["supplement"]["upload_access"] == ids[-2:]
+    path = root / case / "evidence.json"
+    changed = json.loads(path.read_text("utf-8"))
+    changed[0]["uri_or_target"] = changed[1]["uri_or_target"]
+    path.write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ValueError, match="上传前探测"):
+        case_feedback.inspect_case(root, case)
+    assert not case_feedback.statuses()
+
+
 def test_path_supplement_is_rechecked_before_card_review(fixture, client, monkeypatch):
     root, seed, rows, verdict, reviewer = fixture
     queue.initialize(root)
