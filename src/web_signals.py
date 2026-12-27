@@ -13,27 +13,35 @@ from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address, ip_network
 from urllib.parse import parse_qsl, unquote, unquote_plus
 
-SQLI_PATTERN = re.compile(
-    r"(union\s+(?:all\s+)?select|or\s+1\s*=\s*1|'\s*or\s*'|sleep\s*\(|benchmark\s*\("
-    r"|information_schema|into\s+outfile|load_file\s*\(|;\s*drop\s+table)",
-    re.IGNORECASE,
-)
-XSS_PATTERN = re.compile(
-    r"(<script|onerror\s*=|onload\s*=|javascript:|alert\s*\(|document\.cookie)",
-    re.IGNORECASE,
-)
-TRAVERSAL_PATTERN = re.compile(
-    r"(\.\./|\.\.\\|%2e%2e|%252e|/etc/passwd|/etc/shadow|win\.ini|boot\.ini)",
-    re.IGNORECASE,
-)
-PHP_OR_JSP_PAYLOAD = re.compile(r"(<\?php|<%|eval\s*\(|base64_decode\s*\()", re.IGNORECASE)
+
+def _patterns(*, legacy=False):
+    """标识符只按完整名称匹配，历史事件重投时保留原版摘要。"""
+    # 例如 retrieval() 中的 eval 和 darwin.ini 中的 win.ini 都只是名称的一部分。
+    left = "" if legacy else r"(?<![a-z0-9_])"
+    right = "" if legacy else r"(?![a-z0-9_])"
+    return {
+        "SQL 语句结构": re.compile(
+            rf"({left}(?:union\s+(?:all\s+)?select|or\s+1\s*=\s*1|information_schema|into\s+outfile){right}"
+            rf"|{left}(?:sleep|benchmark|load_file)\s*\(|'\s*or\s*'|;\s*drop\s+table{right})", re.IGNORECASE,
+        ),
+        "浏览器脚本或事件属性": re.compile(
+            rf"(<script{right}|{left}(?:onerror\s*=|onload\s*=|javascript:|alert\s*\(|document\.cookie{right}))",
+            re.IGNORECASE,
+        ),
+        "上级目录或系统文件引用": re.compile(
+            rf"(\.\./|\.\.\\|%2e%2e|%252e|/etc/passwd|/etc/shadow|{left}(?:win|boot)\.ini{right})", re.IGNORECASE,
+        ),
+        "服务端脚本结构": re.compile(rf"(<\?php|<%|{left}(?:eval|base64_decode)\s*\()", re.IGNORECASE),
+    }
+
+
+FEATURES = _patterns()
+_LEGACY_FEATURES = _patterns(legacy=True)
+SQLI_PATTERN = FEATURES["SQL 语句结构"]
+XSS_PATTERN = FEATURES["浏览器脚本或事件属性"]
+TRAVERSAL_PATTERN = FEATURES["上级目录或系统文件引用"]
+PHP_OR_JSP_PAYLOAD = FEATURES["服务端脚本结构"]
 OBJECT_FIELDS = {"id", "user_id", "order_id", "coupon_id", "account_id"}
-FEATURES = {
-    "SQL 语句结构": SQLI_PATTERN,
-    "浏览器脚本或事件属性": XSS_PATTERN,
-    "上级目录或系统文件引用": TRAVERSAL_PATTERN,
-    "服务端脚本结构": PHP_OR_JSP_PAYLOAD,
-}
 # 采集端保留宽松命中以触发调查。只有结构明确的输入才支持本地定性，单个关键词继续补查。
 STRUCTURES = {
     "SQL 语句结构": re.compile(r"\bunion\s+(?:all\s+)?select\b|\bor\s+1\s*=\s*1\b|\binto\s+outfile\b", re.IGNORECASE),
@@ -464,15 +472,16 @@ def _resource_field(path, field):
     return "id" if field == path.rsplit("/", 1)[-1].lower() + "_id" else field
 
 
-def summarize(asset: str, path: str, query: str, body: str, *, link_objects=False) -> str | None:
+def summarize(asset: str, path: str, query: str, body: str, *, link_objects=False, legacy_tokens=False) -> str | None:
     data = {}
+    features = _LEGACY_FEATURES if legacy_tokens else FEATURES
     if body and (name := _submitted_file(asset, body)):
         data["上传文件摘要"] = name
     structures = set()
     for location, raw in (("参数", query), ("正文", body)):
         if raw:
             decoded = unquote_plus(raw)
-            matches = [key for key, pattern in FEATURES.items() if pattern.search(decoded)]
+            matches = [key for key, pattern in features.items() if pattern.search(decoded)]
             if matches:
                 data[location] = matches
                 structures.update(key for key in matches if STRUCTURES[key].search(decoded)

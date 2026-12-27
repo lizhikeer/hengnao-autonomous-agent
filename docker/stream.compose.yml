@@ -74,6 +74,8 @@ services:
     environment:
       FLINK_LOG_DIR: /var/log/pyflink
       SECLOG_WEB_PORT_SINCE: ${SECLOG_WEB_PORT_SINCE:-}
+      # 升级已有库时填 UTC 切换时间，旧日志重投沿用原摘要。新库留空即使用新规则。
+      SECLOG_WEB_TOKEN_SINCE: ${SECLOG_WEB_TOKEN_SINCE:-}
     volumes:
       - ../src/web_signals.py:/app/src/web_signals.py:ro
     tmpfs:

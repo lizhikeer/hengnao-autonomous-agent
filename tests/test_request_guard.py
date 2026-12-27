@@ -10,6 +10,76 @@ from operations.lab_target import TargetApp
 from scripts.ops import patrol_queue, stream_ingest
 from scripts.ops.lab_target_server import make_server
 from scripts.ops.verify_guard import verify
+from src.ai_engine.investigation import InvestigationSession
+from src.detection.from_full_chain import to_normalized
+from src.detection.full_chain_rules import detect_supplementary
+
+
+def access(method, target, body):
+    return {
+        "log": {"file": {"path": "/logs/access.log"}, "offset": 120},
+        "fields": {"asset_id": "web-prod-01", "asset_ip": "10.0.0.15"},
+        "message": json.dumps({
+            "remote_addr": "192.0.2.24", "time_iso8601": "2026-12-28T00:00:00Z",
+            "request": f"{method} {target} HTTP/1.1", "request_body": body, "status": 200,
+        }),
+    }
+
+
+@pytest.mark.parametrize(("method", "path", "body"), [
+    ("GET", "/search?q=customer_information_schema_v2", ""),
+    ("GET", "/search?q=runBenchmark%28%29", ""),
+    ("GET", "/search?q=download_file%28%29", ""),
+    ("GET", "/search?q=deepSleep%28%29", ""),
+    ("POST", "/comment", "validationError=invalid"),
+    ("POST", "/comment", "buttonLoad=complete"),
+    ("POST", "/comment", "sendAlert()"),
+    ("POST", "/comment", "myDocument.cookieCount"),
+    ("POST", "/comment", "<scripture>"),
+    ("GET", "/docs/darwin.ini", ""),
+    ("GET", "/docs/reboot.ini", ""),
+    ("POST", "/upload", "retrieval()"),
+])
+def test_business_names_do_not_trigger_guard_collection_or_review(method, path, body, tmp_path, monkeypatch):
+    monkeypatch.delenv("SECLOG_WEB_TOKEN_SINCE", raising=False)
+    log = tmp_path / "access.log"
+    app = TargetApp(access_log=log, request_guard=True, actions_fn=lambda _: [],
+                    on_block=lambda _: pytest.fail("普通标识符不能生成拒绝记录"))
+    assert app.handle(method, path, "127.0.0.3", {"Content-Type": "text/plain"}, body.encode())[0] == 200
+    parsed = stream_ingest.parse_event(access(method, path, body))
+    row = {**parsed["row"], "log_id": "LOG-20261228-0001"}
+    assert not row["payload_summary"]
+    assert not detect_supplementary([to_normalized(row)])
+    original = {**row, "trace_id": "REPLAY", "uri_or_target": path, "payload_summary": body}
+    assert not InvestigationSession._request_signals(original)[1]["strong"]
+
+
+@pytest.mark.parametrize(("method", "path", "body", "rule"), [
+    ("GET", "/search?q=INFORMATION_SCHEMA", "", "query"),
+    ("POST", "/comment", "validationError=invalid&text=document.cookie", "script"),
+    ("GET", "/docs/WIN.INI", "", "path"),
+    ("POST", "/upload", "retrieval()\neval(", "upload"),
+])
+def test_standalone_signal_survives_normal_fields(method, path, body, rule, tmp_path):
+    log = tmp_path / "access.log"
+    app = TargetApp(access_log=log, request_guard=True, actions_fn=lambda _: [])
+    status, headers, _ = app.handle(method, path, "127.0.0.3", {"Content-Type": "text/plain"}, body.encode())
+    assert status == 403 and headers["X-SecLog-Guard"] == rule
+    row = stream_ingest.parse_event(access(method, path, body))["row"]
+    assert detect_supplementary([to_normalized({**row, "log_id": "LOG-20261228-0010"})])
+    assert app.handle("GET", "/", "127.0.0.3")[0] == 200
+    assert app.handle("GET", "/", "127.0.0.4")[0] == 200
+
+
+def test_replayed_event_keeps_legacy_feature_summary_across_restarts(monkeypatch):
+    event = access("POST", "/comment", "validationError=invalid")
+    monkeypatch.setenv("SECLOG_WEB_TOKEN_SINCE", "2026-12-28T08:00:01+08:00")
+    prior = stream_ingest.parse_event(event)
+    assert json.loads(prior["row"]["payload_summary"]) == {"web_v1": {"正文": ["浏览器脚本或事件属性"]}}
+    assert prior == stream_ingest.parse_event(event)
+    monkeypatch.setenv("SECLOG_WEB_TOKEN_SINCE", "2026-12-28T08:00:00+08:00")
+    current = stream_ingest.parse_event(event)
+    assert current["key"] == prior["key"] and current["row"]["payload_summary"] is None
 
 
 def test_request_only_audit(tmp_path):

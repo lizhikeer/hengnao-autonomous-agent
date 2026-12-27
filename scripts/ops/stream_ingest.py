@@ -77,8 +77,11 @@ def _web_summary(message, row, file=None):
     body = row.get("payload_summary") if row["log_source"] == "nginx_access" else None
     link_objects = (row["log_source"] == "nginx_access" and row.get("status_code") == 200
                     and _object_links_enabled(row["timestamp"]))
+    # 同一文件偏移重投必须复现原摘要。切换按事件时间判断，不受消费积压和进程重启影响。
+    since = os.getenv("SECLOG_WEB_TOKEN_SINCE")
+    legacy = bool(since and datetime.fromisoformat(row["timestamp"]) < datetime.fromisoformat(since))
     summary = summarize(row["asset_id"], row["uri_or_target"] or "", uri.partition("?")[2], body or "",
-                        link_objects=link_objects)
+                        link_objects=link_objects, legacy_tokens=legacy)
     if row["log_source"] == "zeek_http" and re.fullmatch(r"request_body_len=\d{1,20}", row["payload_summary"] or ""):
         if not summary:
             return row["payload_summary"]

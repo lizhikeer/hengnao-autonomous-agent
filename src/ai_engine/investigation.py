@@ -38,6 +38,7 @@ from ai_engine.redaction import redact_text  # noqa: E402
 from ai_engine.results_schema import AgentResults, build_insufficient_evidence  # noqa: E402
 from web_signals import (
     SQLI_PATTERN,
+    XSS_PATTERN,
     audit_fact,
     blocked_object_attempts,
     confirmed_types,
@@ -554,8 +555,10 @@ class InvestigationSession:
         if log.get("log_source") in {"nginx_access", "zeek_http"}:
             text = unquote_plus(text)
         signals = attack_types.classify_signals(text)
-        if "SQL_Injection" in signals["strong"] and not SQLI_PATTERN.search(text):
-            signals["strong"].remove("SQL_Injection")
+        # 关键词初筛会匹配名称片段。原始日志与入口防护、采集摘要按同一组完整标识符核验。
+        for kind, pattern in (("SQL_Injection", SQLI_PATTERN), ("XSS", XSS_PATTERN)):
+            if kind in signals["strong"] and not pattern.search(text):
+                signals["strong"].remove(kind)
         signals["strong"] = list(dict.fromkeys([*signals["strong"], *sorted(confirmed_types(log))]))
         return text, signals
 
