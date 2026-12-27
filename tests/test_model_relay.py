@@ -98,6 +98,61 @@ def test_explicit_fast_mode_keeps_tool_requests(service, monkeypatch):
     assert sent == {k: v for k, v in data.items() if k != "reasoning_effort"}
 
 
+@pytest.mark.parametrize("suffix", ["", " INV-STREAM-" + "b" * 18, " INV-" + "c" * 16])
+def test_replay_shape_only_records_fixed_metadata(service, caplog, suffix):
+    client, send = service
+    caplog.set_level("INFO", logger="uvicorn.error")
+    case = "INV-" + "a" * 16
+    message = {"role": "user", "content": case + " evidence_log_ids " + suffix}
+    verdict = dict.fromkeys(relay._RESULT_FIELDS, "机密")
+    verdict.update(case_id=case, evidence_log_ids=["secret-ref"])
+    text = json.dumps(verdict, ensure_ascii=False)
+    events = [{"choices": [{"delta": {"content": part, "reasoning_content": KEY}, "finish_reason": reason}]}
+              for part, reason in [(text[:12], None), (text[12:], "stop")]]
+    raw = b"".join(b"data: " + json.dumps(e, ensure_ascii=False).encode() + b"\r\n\r\n" for e in events)
+    raw += b"data: [DONE]\n\n"
+    split = raw.index("机".encode()) + 1
+    send.side_effect = None
+    send.return_value = httpx.Response(200, stream=Parts([raw[:split], raw[split:]]),
+                                       headers={"content-type": "text/event-stream"})
+    request = {**REQUEST, "stream": True, "messages": [message]}
+    reply = client.post(relay.PATH, headers=AUTH, json=request)
+    assert reply.content == raw and json.loads(send.call_args.args[0].content) == request
+    assert all(t not in caplog.text for t in (case, KEY, "机密", "secret-ref"))
+    reports = [json.loads(r.message.removeprefix("MODEL_OUTPUT ")) for r in caplog.records
+               if r.message.startswith("MODEL_OUTPUT ")]
+    expected = {"case": hashlib.sha256(case.encode()).hexdigest()[:16], "finish": "stop",
+                "tool": False, "done": True, "characters": len(text), "shape": "object", "citations": 1}
+    assert reports == ([] if suffix else [expected])
+
+
+def test_output_classification_preserves_ambiguities():
+    data = dict.fromkeys(relay._RESULT_FIELDS, True)
+    obj = json.dumps(data)
+    assert relay._result_shape(obj + obj) == {"shape": "multiple"}
+    assert relay._result_shape("prefix" + obj) == {"shape": "wrapped", "citations": -1}
+    data.pop("attack_type")
+    assert relay._result_shape(json.dumps(data)) == {"shape": "missing_fields", "missing": ["attack_type"]}
+    assert relay._result_shape(obj[:-1]) == {"shape": "invalid_json"}
+    assert relay._result_shape("  ") == {"shape": "empty"}
+    assert relay._result_shape(KEY) == {"shape": "plain_text"}
+    event = {"choices": [{"message": {"tool_calls": [{"name": KEY}]}, "finish_reason": KEY}]}
+    stats = relay._output_stats(json.dumps(event).encode(), "application/json")
+    assert stats["tool"] and stats["finish"] == "unknown" and KEY not in str(stats)
+
+
+@pytest.mark.parametrize("limit,shape", [(4, "over_limit"), (100, "unreadable")])
+def test_output_diagnostics_cannot_break_forwarding(service, caplog, monkeypatch, limit, shape):
+    client, send = service
+    caplog.set_level("INFO", logger="uvicorn.error")
+    monkeypatch.setattr(relay, "OBSERVATION_LIMIT", limit)
+    send.side_effect = None
+    send.return_value = httpx.Response(200, headers={"content-type": "application/json"}, content=KEY.encode())
+    request = dict(REQUEST, messages=[{"role": "user", "content": "INV-0123456789abcdef evidence_log_ids"}])
+    assert client.post(relay.PATH, headers=AUTH, json=request).content == KEY.encode()
+    assert shape in caplog.text and KEY not in caplog.text
+
+
 @pytest.mark.parametrize("url", ["http://example.invalid/v1", "https://secret@host/v1",
                                   "https://example.invalid/v1?x=y", "https://example.invalid/v1/not-chat"])
 def test_target_must_be_a_fixed_https_base(url):

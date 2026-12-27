@@ -13,6 +13,8 @@
 
 单次模型调用等待首段内容最多 90 秒，总时长最多 120 秒。一次恒脑调查可能包含多次模型调用。中转日志 `MODEL_CALL` 中的 `headers_ms`、`first_byte_ms` 和 `ms` 分别记录从发出请求到收到响应头、首段内容和调用结束的毫秒数。流式响应中断时，按 `outcome` 核对结果。
 
+冻结回放可将中转和 API 的 `docker logs --timestamps` 一并送入 `python -m scripts.ops.tool_usage <回执目录>`。`MODEL_OUTPUT` 记录结束原因、结果结构和引用数量，按案件摘要关联。工具轮次的空正文属于正常调用。最终输出为 `wrapped` 表示完整对象外还有其他内容。服务端拒绝引用时，查看 `INVESTIGATION_TOOL` 中的 `verification_issue`。
+
 在仓库根目录运行 `docker compose --env-file <环境文件> -p seclog-model -f docker/model-relay.compose.yml up -d`。将以下配置加入现有 Caddy 站点，保留原有 API 转发规则。
 
 ~~~caddyfile

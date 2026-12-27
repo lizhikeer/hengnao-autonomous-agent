@@ -11,6 +11,7 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
+from itertools import islice
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -25,6 +26,12 @@ PATH = "/model/v1/chat/completions"
 # 一次调查会调用多次模型。为工具查询、输出核验和平台回传保留时间，不由中转重复提交请求。
 MODEL_WAIT_SECONDS = 90
 MODEL_TOTAL_SECONDS = 120
+# 只对冻结回放检查结构。限制每次请求的观察量，超过上限仍按原样转发。
+OBSERVATION_LIMIT = 512 * 1024
+_RESULT_FIELDS = {
+    "case_id", "is_malicious", "attack_type", "risk_level", "victim_asset", "evidence_log_ids",
+    "attack_chain_summary", "recommended_action", "requires_human_approval",
+}
 _log = logging.getLogger("uvicorn.error")
 
 
@@ -73,22 +80,99 @@ def _report(started, stats, status, outcome):
     }))
 
 
+def _evaluation_tag(payload):
+    """与查询工具沿用同一案件摘要。现场调查、无编号和多案请求不观察正文。"""
+    if b"INV-STREAM-" in payload or b"evidence_log_ids" not in payload:
+        return None
+    found = re.finditer(rb"(?<![A-Za-z0-9_-])INV-[0-9a-f]{16}(?![A-Za-z0-9_-])", payload)
+    first = next(found, None)
+    if first and all(m[0] == first[0] for m in found):
+        return hashlib.sha256(first[0]).hexdigest()[:16]
+    return None
+
+
+def _result_shape(text):
+    """比对平台提取规则，只返回枚举和数量。缺字段、无引用与多份结果分开计数。"""
+    if not text.strip():
+        return {"shape": "empty"}
+    decoder = json.JSONDecoder()
+    candidate = None
+    missing = _RESULT_FIELDS
+    for match in islice(re.finditer(r"\{", text), 32):
+        try:
+            value, end = decoder.raw_decode(text, match.start())
+        except (ValueError, RecursionError):
+            continue
+        absent = _RESULT_FIELDS.difference(value)
+        if not absent:
+            if candidate:
+                return {"shape": "multiple"}
+            refs = value["evidence_log_ids"]
+            exact = not (text[:match.start()].strip() or text[end:].strip())
+            candidate = {"shape": "object" if exact else "wrapped",
+                         "citations": len(refs) if isinstance(refs, list) else -1}
+        elif len(absent) < len(missing):
+            missing = absent
+    if candidate:
+        return candidate
+    if len(missing) == len(_RESULT_FIELDS):
+        return {"shape": "invalid_json" if "{" in text else "plain_text"}
+    return {"shape": "missing_fields", "missing": sorted(missing)}
+
+
+def _output_stats(raw, media):
+    """在转发完毕后解析流式分片，忽略推理内容、工具参数和原始文本。"""
+    events = [raw] if media == "application/json" else [
+        line[5:].strip() for line in raw.splitlines() if line.startswith(b"data:")
+    ]
+    parts = []
+    finish, tool, done = "unknown", False, False
+    for event in events:
+        if event == b"[DONE]":
+            done = True
+            break
+        if not event:
+            continue
+        for choice in json.loads(event).get("choices", []):
+            if choice.get("index", 0) != 0:
+                continue
+            delta = choice.get("delta") or choice.get("message") or {}
+            tool |= bool(delta.get("tool_calls") or delta.get("function_call"))
+            if isinstance(delta.get("content"), str):
+                parts.append(delta["content"])
+            reason = choice.get("finish_reason")
+            if reason in ("stop", "tool_calls", "function_call", "length", "content_filter"):
+                finish = reason
+    text = "".join(parts)
+    return {"finish": finish, "done": done, "tool": tool, "characters": len(text), **_result_shape(text)}
+
+
 class Completion(StreamingResponse):
     """客户端提前断开或上游中断时，均归还上游连接。"""
 
-    def __init__(self, upstream, media, first, chunks, started, stats):
+    def __init__(self, upstream, media, first, chunks, started, stats, tag=None):
         self.upstream = upstream
         self.started = started
         self.stats = stats
+        self.tag = tag
+        self.sample = bytearray() if tag else None
         self.outcome = "disconnected"
         super().__init__(self._chunks(first, chunks), media_type=media, headers={"Cache-Control": "no-store"})
 
+    def _count(self, part):
+        self.stats["bytes"] += len(part)
+        if self.sample is not None:
+            if self.stats["bytes"] > OBSERVATION_LIMIT:
+                self.sample = None
+            else:
+                self.sample.extend(part)
+
     async def _chunks(self, first, chunks):
-        self.stats["bytes"] = len(first)
+        self._count(first)
         yield first
         try:
             async for part in chunks:
-                self.stats["bytes"] += len(part)
+                self._count(part)
                 yield part
             self.outcome = "complete"
         except httpx.HTTPError as exc:
@@ -108,6 +192,14 @@ class Completion(StreamingResponse):
         finally:
             await self.upstream.aclose()
             _report(self.started, self.stats, 200, self.outcome)
+            if self.tag and self.outcome == "complete":
+                try:
+                    info = (_output_stats(self.sample, self.media_type) if self.sample is not None
+                            else {"shape": "over_limit"})
+                except (AttributeError, TypeError, ValueError, RecursionError):
+                    info = {"shape": "unreadable"}
+                _log.info("MODEL_OUTPUT %s", json.dumps({"case": self.tag, **info}))
+            self.sample = None
 
 
 async def chat(request: Request):
@@ -169,7 +261,8 @@ async def _forward(client, upstream, stream):
                 _report(started, stats, 502, "empty")
                 return _error(502, "Empty upstream response")
             stats["first_byte_ms"] = round((time.monotonic() - started) * 1000)
-        reply = Completion(response, media, first, chunks, started, stats)
+        tag = _evaluation_tag(upstream.content)
+        reply = Completion(response, media, first, chunks, started, stats, tag)
         handed_off = True
         return reply
     except (TimeoutError, httpx.TimeoutException):

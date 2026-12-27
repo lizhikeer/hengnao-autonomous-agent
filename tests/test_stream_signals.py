@@ -272,7 +272,9 @@ def test_session_alert_requires_matching_independent_records(change, monkeypatch
     assert ids == (result["evidence_log_ids"] if change == "complete" else [])
 
 
-@pytest.mark.parametrize("mode", ["insufficient", "block", "missing_view"])
+@pytest.mark.parametrize("mode", [
+    "insufficient", "block", "missing_view", "rejected_block", "rejected_partial", "reversed", "reversed_partial",
+])
 def test_session_alert_cannot_authorize_a_block_or_case(mode, monkeypatch, tmp_path):
     from scripts.ops import patrol_queue, stream_investigation, stream_watch
 
@@ -280,7 +282,13 @@ def test_session_alert_cannot_authorize_a_block_or_case(mode, monkeypatch, tmp_p
     if mode == "block":
         verdict.update(attack_type="Path_Traversal_Privilege_After_XSS", is_malicious=True,
                        risk_level="HIGH", recommended_action="block_ip_short_term")
-    if mode == "missing_view":
+    if mode in {"reversed", "reversed_partial"}:
+        verdict.update(attack_type="XSS_After_Path_Traversal_Privilege", is_malicious=True,
+                       risk_level="HIGH", recommended_action="block_ip_short_term")
+    if mode in {"rejected_block", "rejected_partial"}:
+        verdict.update(recommended_action="block_ip_short_term")
+        monkeypatch.setattr(stream_watch.stream_response, "restriction", lambda _: None)
+    if mode in {"missing_view", "rejected_partial", "reversed_partial"}:
         verdict["evidence_log_ids"].pop(1)
     patrol_queue.initialize(tmp_path)
     monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.sqlite3"))
@@ -293,7 +301,15 @@ def test_session_alert_cannot_authorize_a_block_or_case(mode, monkeypatch, tmp_p
     assert result["result"] == verdict and result["registry_verified"]
     assert result["status"] == "needs_review" and result["disposition"]["status"] == "manual_only"
     assert not any(result.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
-    if mode == "missing_view":
+    if mode in {"rejected_block", "rejected_partial"}:
+        assert result["policy_restriction"] == "no_attack_basis"
+        assert result["result"]["recommended_action"] == "block_ip_short_term"
+    if mode == "reversed":
+        assert result["error"] == "unverified_chain" and result["stage_review"]["order_conflict"]
+    if mode == "reversed_partial":
+        assert "session_access_ids" not in result["stage_review"]
+        assert result["diagnosis"] != "Path_Traversal_Privilege_After_XSS"
+    elif mode in {"missing_view", "rejected_partial"}:
         assert result["diagnosis"] == "XSS" and "session_access_ids" not in result["stage_review"]
     else:
         assert result["diagnosis"] == "Path_Traversal_Privilege_After_XSS"

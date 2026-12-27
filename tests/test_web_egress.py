@@ -91,6 +91,7 @@ def seed_for(rows):
 def test_single_or_unrelated_indicators_do_not_authorize_action(mode):
     rows = records(mode)
     assert not any(g.corroborated for g in assess_outbound(rows))
+    assert not stream_evidence.outbound_lead(ASSET, rows, {ASSET: HOST})
     verdict = investigate(rows)
     assert not verdict.is_malicious and verdict.recommended_action == "none"
     assert not stream_evidence.outbound_note(seed_for(rows), rows, {ASSET: HOST})
@@ -124,6 +125,42 @@ def test_egress_observation_uses_only_returned_flow_and_request_evidence(mode):
     assert "90 秒" in note and not any(value in note for value in ("/service", "/submit", HOST, PEER, "LOG-"))
     partial = {**answer.model_dump(), "evidence_log_ids": [r["log_id"] for r in rows[1:]]}
     assert stream_evidence.review(partial, rows)[1]["unsupported"] == ["C2_Exfiltration"]
+
+
+@pytest.mark.parametrize("mode", ["combined", "untagged", "surge"])
+def test_trigger_includes_each_observed_phase_before_cloud_review(mode, monkeypatch):
+    rows = records(mode)
+    earlier = event(100, 10, "GET", path="/unrelated")
+    background = dict(event(101, 20, "TCP"), dest_ip="192.0.2.90")
+    # 关闭其他初筛规则，确认不依赖既有连接告警或模型返回才发现整组通信。
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *_a, **_kw: [])
+    monkeypatch.setattr(stream_watch.stream_ingest, "asset_registry", lambda: {ASSET: HOST})
+    (seed, _), = stream_watch.cases([*rows[::-1], earlier, background])
+    assert set(seed["evidence_log_ids"]) == {r["log_id"] for r in rows}
+    assert seed["src_ip"] == HOST and seed["asset_id"] == ASSET
+    assert not any(value in seed["alert_summary"] for value in (PEER, "/service", "LOG-", "/submit"))
+    if mode != "surge":
+        assert "周期 GET" in seed["alert_summary"] and "POST" in seed["alert_summary"]
+    assert "candidate" not in seed and "recommended_action" not in seed
+
+
+@pytest.mark.parametrize("change", ["foreign", "duplicate", "shared_host", "protected", "ambiguous", "wrong_asset"])
+def test_outbound_trigger_rejects_unattributable_evidence(change):
+    rows = records("combined")
+    registry = {ASSET: HOST}
+    if change == "foreign":
+        rows[-1]["src_ip"] = "10.0.0.88"
+    if change == "duplicate":
+        rows.append(dict(rows[-1]))
+    if change == "shared_host":
+        registry["other"] = HOST
+    if change == "protected":
+        registry["other"] = PEER
+    if change == "ambiguous":
+        rows.extend(dict(r, log_id=r["log_id"] + "-other", dest_ip="192.0.2.90") for r in list(rows))
+    if change == "wrong_asset":
+        rows[-1]["asset_id"] = "web-prod-02"
+    assert not stream_evidence.outbound_lead(ASSET, rows, registry)
 
 
 @pytest.mark.parametrize("change", ["account", "duplicate", "scope", "trigger", "registry", "order", "port"])
@@ -160,8 +197,11 @@ def partial_exchange(mode="combined"):
 
 
 @pytest.mark.parametrize("mode", ["combined", "untagged", "surge"])
-def test_local_outbound_notice_survives_incomplete_platform_citations(mode, tmp_path, monkeypatch):
+@pytest.mark.parametrize("conflict", ["unverified_chain", "contradictory_diagnosis"])
+def test_local_outbound_notice_survives_disputed_receipt(mode, conflict, tmp_path, monkeypatch):
     seed, verdict, signal, rows, registry = partial_exchange(mode)
+    if conflict == "contradictory_diagnosis":
+        verdict.update(is_malicious=False, evidence_log_ids=signal["log_ids"])
     seed.update(case_id="INV-STREAM-" + "a" * 18, run_mode="evaluation")
     verdict["case_id"] = seed["case_id"]
     patrol_queue.initialize(tmp_path)
@@ -185,12 +225,27 @@ def test_local_outbound_notice_survives_incomplete_platform_citations(mode, tmp_
     monkeypatch.setattr(stream_watch.stream_response, "call_api", api)
     local = stream_investigation.examine(seed, rows)
     record = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review=local, queued_guard={})
-    assert record["status"] == "needs_review" and record["error"] == "unverified_chain"
+    assert record["status"] == "needs_review" and record["error"] == conflict
     assert record["result"] == verdict and record["diagnosis_source"] == "local"
     assert record["diagnosis"] == signal["diagnosis"]
     assert record["stage_review"]["shared_outbound_ids"] == sorted(verdict["evidence_log_ids"])
     assert record["disposition"]["status"] == "manual_only"
     assert not any(record.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
+
+
+@pytest.mark.parametrize("change", ["partial", "source_as_attacker", "unapproved", "request_block"])
+def test_contradictory_outbound_requires_full_sequence_and_correct_direction(change):
+    seed, verdict, signal, rows, registry = partial_exchange()
+    verdict["is_malicious"] = False
+    if change != "partial":
+        verdict["evidence_log_ids"] = signal["log_ids"]
+    if change == "source_as_attacker":
+        verdict["attacker_ip"] = HOST
+    if change == "unapproved":
+        verdict["requires_human_approval"] = False
+    if change == "request_block":
+        verdict["recommended_action"] = "block_ip"
+    assert not stream_evidence.shared_outbound(seed, verdict, signal, rows, registry)
 
 
 @pytest.mark.parametrize("background", ["unrelated", "trigger", "other_transfer", "different_host"])

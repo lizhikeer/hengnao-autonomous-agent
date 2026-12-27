@@ -42,6 +42,63 @@ def investigate(rows):
     return session.build_results().model_dump()
 
 
+@pytest.mark.parametrize("change", [
+    "complete", "outside", "unrelated_user", "missing_local", "missing_anchor", "ambiguous_flow",
+    "missing_flow", "wrong_order", "different_port", "no_user", "late", "interleaved", "other_host",
+    "foreign_asset", "missing_success", "other_service", "shared", "success_only", "uncited_trigger",
+])
+def test_incomplete_login_citations_need_independent_authentication_results(change, monkeypatch):
+    rows = series(interval=20)
+    success = event(80, 240, user="member-2", log_source="auth_log", action_or_method="login_success",
+                    uri_or_target="sshd", payload_summary=None, dest_ip=ASSET)
+    rows.append(success)
+    accounts = [r["log_id"] for r in rows if r["log_source"] == "auth_log"]
+    seed = {"src_ip": rows[0]["src_ip"], "asset_id": ASSET, "evidence_log_ids": list(accounts),
+            "time_start": START.isoformat(), "time_end": (START + timedelta(minutes=15)).isoformat()}
+    cited = [r["log_id"] for r in rows if r["log_source"] == "zeek_conn"] + [accounts[0], accounts[-1]]
+    verdict = {"attack_type": "Brute_Force", "is_malicious": True, "attacker_ip": seed["src_ip"],
+               "victim_asset": ASSET, "evidence_log_ids": cited}
+    signal = {"diagnosis": "Brute_Force", "log_ids": list(accounts)}
+    if change == "outside":
+        seed["time_end"] = success["timestamp"]
+    if change == "unrelated_user":
+        success["user"] = "someone-else"
+    if change == "missing_local":
+        signal["log_ids"].remove(accounts[1])
+    if change == "missing_anchor":
+        cited.remove(accounts[0])
+    if change == "ambiguous_flow":
+        rows.append(dict(rows[2], log_id="duplicate"))
+    if change == "missing_flow":
+        cited.remove(rows[2]["log_id"])
+    if change == "wrong_order":
+        rows[2]["timestamp"] = (START + timedelta(seconds=143)).isoformat()
+    if change == "different_port":
+        rows[3]["src_port"] = 5000
+    if change == "no_user":
+        rows[3]["user"] = "unknown"
+    if change == "late":
+        success["timestamp"] = (START + timedelta(seconds=423)).isoformat()
+    if change == "interleaved":
+        rows.append(dict(success, log_id="another", timestamp=rows[4]["timestamp"]))
+    if change == "other_host":
+        rows[2]["dest_ip"] = "10.0.0.21"
+    if change == "foreign_asset":
+        rows[2]["asset_id"] = "other"
+    if change == "missing_success":
+        cited.remove(accounts[-1])
+    if change == "other_service":
+        rows[3]["dest_port"] = 443
+    if change == "shared":
+        monkeypatch.setenv("SECLOG_SHARED_SOURCES", seed["src_ip"])
+    if change == "success_only":
+        signal["log_ids"] = [accounts[-1]]
+    if change == "uncited_trigger":
+        seed["evidence_log_ids"].remove(accounts[2])
+    found = stream_evidence.shared_login_sequence(seed, verdict, signal, rows[::-1], REGISTRY)
+    assert found == (accounts[1:-1] if change == "complete" else [])
+
+
 def test_slow_auth_requires_independent_connections(monkeypatch):
     rows = series()
     verdict = investigate(rows[::-1])

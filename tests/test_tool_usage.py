@@ -38,6 +38,26 @@ def test_report_counts_distinct_ids_and_keeps_http_checks_out(tmp_path):
     assert item["tool_ms"] == 105
 
 
+def test_relay_and_api_events_do_not_inflate_each_others_counts(tmp_path):
+    (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+
+    def output(second, **extra):
+        return line(second, **extra).replace(tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
+
+    call = output(2, shape="empty", finish="tool_calls", tool=True)
+    end = output(50, shape="object", finish="stop", tool=False, citations=4)
+    events = [
+        line(4), call, end, output(51, shape="invalid_json", finish="stop", tool=False, case="other"),
+        output(52, shape="private", finish="stop", tool=False), call.replace("06:04:", "06:05:"),
+    ]
+    item, = tool_usage.report(tmp_path, reversed(events))
+    assert item["model_calls"] == 2 and item["model_tool_rounds"] == 1 and item["calls"] == 1
+    assert item["last_model_output"] == "object" and item["last_citations"] == 4
+    assert item["last_finish"] == "stop" and "private" not in str(item)
+    partial, = tool_usage.report(tmp_path, [call])
+    assert partial["last_model_output"] == "tool_call" and "last_citations" not in partial
+
+
 def test_lookup_notes_exclude_other_channels_and_reject_mixed_controls(tmp_path):
     folder = tmp_path / "compact_no_refs"
     folder.mkdir()

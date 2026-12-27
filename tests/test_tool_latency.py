@@ -64,6 +64,24 @@ def test_failed_verify_is_distinct_from_an_http_failure(client, caplog, monkeypa
     assert all("INVESTIGATION_TOOL" not in item.getMessage() for item in caplog.records)
 
 
+@pytest.mark.parametrize(("ids", "reason"), [
+    (["LOG-20261220-0234"], "unregistered_citations"),
+    (["LOG-20261220-0234"] * 2, "duplicate_citations"),
+    ([], "no_citations"), ("invalid", "invalid_citations"),
+])
+def test_rejection_logs_reason_without_raw_case_or_evidence(client, caplog, monkeypatch, ids, reason):
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    case = "INV-" + "4" * 16
+    data = {"case_id": case, "evidence_log_ids": ids, "attack_chain_summary": "private-content"}
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        response = client.post("/tools/verify_results", json={"case_id": case, "results": data})
+    assert response.status_code == 200 and response.json()["verified"] is False
+    event, = [json.loads(r.message.partition(" ")[2]) for r in caplog.records
+              if r.message.startswith("INVESTIGATION_TOOL ")]
+    assert event["verification_issue"] == reason
+    assert all(s not in caplog.text for s in (case, "LOG-20261220-0234", "private-content"))
+
+
 def test_workflow_rejection_is_not_a_network_timeout():
     body = json.dumps({"code": -504, "message": "代码执行失败，原始引用不属于本次查询 private"}).encode()
     result = watch.post_to_hengnao({"run_mode": "evaluation"}, CONFIG, opener=lambda *a, **kw: io.BytesIO(body))

@@ -1707,6 +1707,31 @@ def _review_address_action(reply, verdict, records):
                                    "original_requires_approval": verdict.requires_human_approval, "effective_action": "none"}
 
 
+def _rejection_category(req, records):
+    """按登记快照区分引用不实和格式问题，不把模型填写的字段值写到工具计时里。"""
+    data = req.results
+    if not isinstance(data, dict):
+        return "invalid_output"
+    if data.get("case_id") != req.case_id:
+        return "wrong_case"
+    ids = data.get("evidence_log_ids")
+    if not isinstance(ids, list) or any(not isinstance(key, str) for key in ids):
+        return "invalid_citations"
+    if len(set(ids)) < len(ids):
+        return "duplicate_citations"
+    if not ids:
+        return "no_citations"
+    known = {r.log_id: r for r in records}
+    if not set(ids) <= known.keys():
+        return "unregistered_citations"
+    if any(r.scope_anchor is not None for r in records):
+        if any(known[k].scope_anchor is None or known[k].asset_id != data.get("victim_asset") for k in ids):
+            return "wrong_asset"
+        if not any(known[k].scope_anchor for k in ids):
+            return "missing_anchor"
+    return "invalid_output"
+
+
 @app.post("/tools/verify_results", tags=["调查校验"])
 @_timed_tool
 def verify_results(req: VerifyResultsRequest):
@@ -1732,6 +1757,8 @@ def verify_results(req: VerifyResultsRequest):
         result.ok = False
         result.problems.append(str(exc))
     reply = {"verified": result.ok, "verify_msg": result.summary(), "triage": result.data}
+    if not result.ok and (counts := _tool_counts.get()) is not None:
+        counts["verification_issue"] = _rejection_category(req, records)
     if result.ok and verdict.evidence_log_ids:
         _review_dns_action(reply, verdict, records)
         _review_address_action(reply, verdict, records)

@@ -385,6 +385,67 @@ def independent_login_failures(seed, verdict, signal, rows):
     return sorted(ids) if _confirmed_login_group(matching, services, end, ids) else []
 
 
+def shared_login_sequence(seed, verdict, signal, rows, registry):
+    """平台漏引部分认证失败时，以本地独立回执计数。连接只核对端点和时刻，不推断凭据泄露。"""
+    source, asset = seed["src_ip"], seed["asset_id"]
+    host = registry.get(asset)
+    if (not signal or signal["diagnosis"] != "Brute_Force" or verdict["attack_type"] != "Brute_Force"
+            or verdict["is_malicious"] is not True or source != verdict["attacker_ip"] or asset != verdict["victim_asset"]
+            or seed.get("network_support") or seed.get("profile_only") or seed.get("related_asset_count")
+            or not host or host == source or web_evidence.protected_source(source)):
+        return []
+    ids, cited = set(signal["log_ids"]), set(verdict["evidence_log_ids"])
+    if (not ids <= set(seed["evidence_log_ids"]) or ids <= cited or len(ids) != len(signal["log_ids"])
+            or len(cited) != len(verdict["evidence_log_ids"])):
+        return []
+    lower, upper = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    if not lower or not upper:
+        return []
+    scoped = [r for r in rows if r.get("asset_id") == asset and r.get("src_ip") == source
+              and (r.get("dest_ip") == host or (r.get("log_source") == "auth_log" and r.get("dest_ip") == asset))
+              and (t := parse_ts(r.get("timestamp"))) and lower <= t < upper]
+    facts = sorted((r for r in scoped if r.get("log_id") in ids), key=lambda r: parse_ts(r["timestamp"]))
+    if (len(scoped) != len({r.get("log_id") for r in scoped}) or len(facts) < 6 or len(facts) != len(ids)
+            or any(r["log_source"] != "auth_log" or not r.get("uri_or_target")
+                   or str(r.get("user") or "").strip().lower() in {"", "-", "unknown", "null"}
+                   or type(r.get("dest_port")) is not int or not 1 <= r["dest_port"] <= 65535 for r in facts)
+            or len({(r["dest_port"], r.get("uri_or_target")) for r in facts}) != 1):
+        return []
+    failed, success = facts[:-1], facts[-1]
+    first, last = (parse_ts(r["timestamp"]) for r in (failed[0], success))
+    users = {r["user"] for r in failed}
+    if (any(r.get("action_or_method") != "login_failure" for r in failed)
+            or success.get("action_or_method") != "login_success" or success["user"] not in users
+            or len(users) < 3 or len({parse_ts(r["timestamp"]).replace(microsecond=0) for r in failed}) < 5
+            or not first < parse_ts(failed[-1]["timestamp"]) < last or last - first > timedelta(minutes=5)
+            or not {failed[0]["log_id"], success["log_id"]} <= cited):
+        return []
+    # 窗口内的其他尝试和未引用的重复连接都可能打断配对。禁止一条连接为多次失败背书。
+    flows = defaultdict(list)
+    for row in scoped:
+        if row.get("dest_port") != success["dest_port"]:
+            continue
+        if row["log_source"] == "zeek_conn" and str(row.get("action_or_method")).upper() == "TCP":
+            flows[row.get("src_port")].append((parse_ts(row["timestamp"]), row["log_id"]))
+        if (row["log_source"] == "auth_log" and row.get("action_or_method") in {"login_failure", "login_success"}
+                and first <= parse_ts(row["timestamp"]) <= last and row["log_id"] not in ids):
+            return []
+    used = set()
+    for row in failed:
+        port = row.get("src_port")
+        if type(port) is not int or not 1 <= port <= 65535:
+            return []
+        stamp = parse_ts(row["timestamp"])
+        hits = [k for t, k in flows[port] if timedelta() <= stamp - t <= timedelta(seconds=10)]
+        if len(hits) != 1 or hits[0] in used or hits[0] not in cited:
+            return []
+        used.add(hits[0])
+    auth = assess_authentication(facts)
+    if not auth.brute_force or not {r["log_id"] for r in failed} <= set(auth.evidence_ids):
+        return []
+    return [r["log_id"] for r in failed if r["log_id"] not in cited]
+
+
 def _prior_login_note(prior, targets, earliest):
     failures = next(_prior_login_groups(prior, targets, earliest), None)
     if not failures:
@@ -394,6 +455,37 @@ def _prior_login_note(prior, targets, earliest):
         "核对账号、频次及后续登录结果。判为口令猜测时，在 evidence_log_ids 逐条列出至少5次失败的编号。"
         "登录失败与路径探测分别计证，按时间顺序报告已核实的阶段。"
     )
+
+
+def _outbound_proofs(rows):
+    """初筛和复核共用行为证据，取构成序列的日志，排除同一对端的其他流量。"""
+    for group in assess_outbound(rows):
+        if not group.corroborated:
+            continue
+        for name in ("web_exchange", "transfer"):
+            facts = group.signals.get(name)
+            if facts:
+                ids = [*facts.get("reads", []), *facts["connections"], facts.get("post") or facts["transfer"]]
+                yield group.dest_ip, name, facts, ids
+
+
+def outbound_lead(asset, records, registry):
+    """将周期通信及其后续提交一同交给调查器。多条并行序列不拼成一次提交。"""
+    host = registry.get(asset)
+    if not host or list(registry.values()).count(host) != 1:
+        return None
+    rows = [r for r in records if r.get("asset_id") == asset and r.get("src_ip") == host
+            and r.get("log_source") in {"zeek_http", "zeek_conn"}]
+    if not rows or len({r.get("log_id") for r in rows}) != len(rows):
+        return None
+    matches = list(_outbound_proofs(rows))
+    if len(matches) != 1:
+        return None
+    peer, _, _, ids = matches[0]
+    if peer in registry.values() or len(ids) > 100 or len(set(ids)) != len(ids):
+        return None
+    return {"attack_type": "Suspicious_Outbound", "src_ip": host, "risk_level": "medium",
+            "related_event_ids": ids, "rule_hits": ["周期外连后出现提交或发送量突增"]}
 
 
 def outbound_sequence(seed, records):
@@ -406,23 +498,17 @@ def outbound_sequence(seed, records):
             and (stamp := parse_ts(r["timestamp"])) and start <= stamp < end]
     if len(rows) != len({r["log_id"] for r in rows}):
         return None
-    matches = []
-    for group in assess_outbound(rows):
-        for name in ("web_exchange", "transfer"):
-            facts = group.signals.get(name)
-            if group.corroborated and facts and triggers.intersection(
-                [*facts.get("reads", []), *facts["connections"], facts.get("post") or facts.get("transfer")]
-            ):
-                matches.append((group.dest_ip, name, facts))
+    matches = [(peer, name, facts) for peer, name, facts, ids in _outbound_proofs(rows)
+               if triggers.intersection(ids)]
     return matches[0] if len(matches) == 1 else None
 
 
 def shared_outbound(seed, verdict, signal, rows, registry):
-    """引用不完整时，用独立取证复核同一对端的外连告警，不推断传输内容。"""
+    """引用不完整或恶意标记矛盾时独立核对外连活动，不推断传输内容。"""
     kind = "C2_Exfiltration"
     host = registry.get(seed["asset_id"])
     if (not signal or signal["diagnosis"] != kind or verdict["attack_type"] != kind
-            or verdict["is_malicious"] is not True or verdict["recommended_action"] != "none"
+            or type(verdict["is_malicious"]) is not bool or verdict["recommended_action"] != "none"
             or verdict["requires_human_approval"] is not True or verdict["victim_asset"] != seed["asset_id"]
             or not host or host != seed["src_ip"] or seed.get("network_support") or seed.get("profile_only")
             or seed.get("related_asset_count")):
@@ -444,6 +530,9 @@ def shared_outbound(seed, verdict, signal, rows, registry):
     last = facts.get("post") or facts.get("transfer")
     proof = reads | flows | {last}
     shared = proof & cited
+    # 恒脑同时报告攻击类型和非恶意标记时，只有完整引用同一链路才能保留本地告警。
+    if not verdict["is_malicious"] and shared != proof:
+        return []
     if (not proof <= set(signal["log_ids"]) or len(cited) != len(verdict["evidence_log_ids"])
             or last not in shared or not shared.intersection(seed["evidence_log_ids"])
             or len(shared & flows) < 2 or (reads and len(shared & reads) < 2)):
@@ -485,7 +574,8 @@ def outbound_note(seed, records, registry):
     return (
         f"本案 src_ip 是主动外连的业务主机。采集窗口内同一对端和端口出现 {len(facts['reads'])} 次同路径小响应 GET，"
         f"间隔中位数 {facts['interval']:.0f} 秒，其间有 {len(facts['connections'])} 条已建立的长连接，随后向另一接口 POST。"
-        "用 case_id、src_ip 和给定时段查全来源，按时间引用 zeek_http 读取、提交及 zeek_conn 连接编号。"
+        "用 case_id、src_ip 和给定时段查全来源。按时间将实际查回的周期 GET、同期长连接和最后的 POST "
+        "逐条列入 evidence_log_ids。缺少哪类记录就说明缺口。"
         "核对是否为授权监控或备份，区分普通心跳、可疑控制通信与已证实外传。"
         "若多项证据支持可疑控制通信，按 C2_Exfiltration 告警，attacker_ip 填外连对端。"
         "POST 成功不能证明泄露。缺少进程和传输内容时保留待查项，不封禁业务主机。"
@@ -579,16 +669,19 @@ def session_access(seed, rows):
     return [script, view, *sorted(reads, key=lambda k: (parse_ts(index[k]["timestamp"]), k))]
 
 
-def shared_session_access(seed, verdict, timeline, signal, rows):
+def shared_session_access(seed, verdict, timeline, signal, rows, *, restriction=None):
     """本地复核脚本请求，平台须独立引用浏览和每次读取。只标记疑似越权，等待应用授权审计。"""
+    # 证据不足却建议封禁时，保留拒绝原因及原建议。已被策略拦截的动作不影响对会话记录的复核。
     uncertain = (verdict["attack_type"] == "insufficient_evidence" and verdict["is_malicious"] is False
-                 and verdict["recommended_action"] == "none")
+                 and (verdict["recommended_action"] == "none" or restriction == "no_attack_basis"))
     disputed = verdict["attack_type"] == "Path_Traversal_Privilege_After_XSS" and verdict["is_malicious"] is True
+    # 仅处理已完整观察到的两个阶段恰好填反的情况。原始冲突仍保留，不能据此批准处置。
+    reversed_order = verdict["attack_type"] == "XSS_After_Path_Traversal_Privilege" and verdict["is_malicious"] is True
     if (not signal or signal["diagnosis"] not in {"XSS", "Path_Traversal_Privilege_After_XSS"}
             or verdict["attacker_ip"] != seed["src_ip"]
             or verdict["victim_asset"] != seed["asset_id"] or verdict["requires_human_approval"] is not True
-            or not (uncertain or disputed) or timeline["object_audits"]
-            or timeline["unsupported"] or timeline["order_conflict"] or timeline["web_client_conflict"]):
+            or not (uncertain or disputed or reversed_order) or timeline["object_audits"]
+            or timeline["unsupported"] or timeline["order_conflict"] != reversed_order or timeline["web_client_conflict"]):
         return []
     stages = timeline["stages"]
     if [(s["kind"], s["observation"]) for s in stages] != [

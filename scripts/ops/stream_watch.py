@@ -245,6 +245,7 @@ def _profile_signal(clue):
 
 def cases(rows, *, history=(), failures=(), uploads=()):
     assets = defaultdict(list)
+    registry = stream_ingest.asset_registry()
     for row in rows:
         if not row.get("asset_id") or row["asset_id"] == "unknown":
             continue
@@ -291,6 +292,8 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 })
         for clue in stream_evidence.dns_leads(records):
             groups[clue["src_ip"]].append(clue)
+        if outbound := stream_evidence.outbound_lead(asset, records, registry):
+            groups[outbound["src_ip"]].append(outbound)
         for clue in stream_evidence.network_probes(records):
             groups[clue["src_ip"]].append(clue)
         for batch in stream_evidence.detect_parameter_enumeration(records):
@@ -471,10 +474,10 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 )
             if not upload_ids and not seed.get("profile_only"):
                 seed["alert_summary"] += stream_evidence.inbound_note(
-                    {**seed, "src_ip": source}, records + extra, stream_ingest.asset_registry(),
+                    {**seed, "src_ip": source}, records + extra, registry,
                 )
             seed["alert_summary"] += stream_response.source_policy_note(seed, records + extra)
-            seed["alert_summary"] += stream_evidence.outbound_note(seed, records + extra, stream_ingest.asset_registry())
+            seed["alert_summary"] += stream_evidence.outbound_note(seed, records + extra, registry)
             yield seed, records + extra
 
 
@@ -1049,13 +1052,19 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
             if (conflict == "contradictory_diagnosis" and signal and not exercise
+                    and result["attack_type"] != "C2_Exfiltration"
                     and signal["diagnosis"] == result["attack_type"] and seed["src_ip"] == result["attacker_ip"]
                     and set(signal["log_ids"]).intersection(seed["evidence_log_ids"], result["evidence_log_ids"])):
                 record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
-            if (conflict == "unconfirmed_auth_pattern" and not exercise
-                    and (logins := stream_evidence.independent_login_failures(seed, result, signal, scope))):
-                record["stage_review"]["local_login_ids"] = logins
-                record.update(diagnosis="Brute_Force", diagnosis_source="local")
+            if conflict == "unconfirmed_auth_pattern" and not exercise:
+                logins = stream_evidence.independent_login_failures(seed, result, signal, scope)
+                if not logins and not early:
+                    logins = stream_evidence.shared_login_sequence(
+                        seed, result, signal, scope, stream_ingest.asset_registry(),
+                    )
+                if logins:
+                    record["stage_review"]["local_login_ids"] = logins
+                    record.update(diagnosis="Brute_Force", diagnosis_source="local")
             if (conflict in {"unverified_chain", "unconfirmed_remote_endpoint", "unconfirmed_scan"}
                     and signal and not exercise
                     and not host_flows
@@ -1068,8 +1077,12 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 record.update(diagnosis=signal["diagnosis"], diagnosis_source="joint_web_review")
             if host_flows and conflict in {"upload_outbound_review", "unconfirmed_remote_endpoint"}:
                 record.update(diagnosis="C2_Exfiltration", diagnosis_source="local")
-            if (conflict == "unverified_chain" and not exercise and not host_flows
-                    and record["stage_review"]["unsupported"] == ["C2_Exfiltration"]
+            # 外连由业务主机发起，攻击对端是目的地址。不得把对端按入站来源匹配。
+            unsupported = record["stage_review"]["unsupported"]
+            outbound_gap = conflict == "unverified_chain" and not host_flows and unsupported == ["C2_Exfiltration"]
+            complete_conflict = conflict == "contradictory_diagnosis" and not unsupported
+            if ((outbound_gap or complete_conflict) and result["attack_type"] == "C2_Exfiltration"
+                    and not exercise and not early
                     and not record["stage_review"]["order_conflict"]
                     and (anchors := stream_evidence.shared_outbound(
                         seed, result, signal, scope, stream_ingest.asset_registry(),
@@ -1094,9 +1107,11 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                     and signal.get("observation") != "object_followup"
                     and conflict in {"local_alert_review", "unexplained_activity", "unverified_chain"}):
                 record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
-            if (conflict in {"local_alert_review", "object_permission_unknown"} and not exercise and not early
+            reversed_stages = conflict == "unverified_chain" and record["stage_review"]["order_conflict"]
+            if ((conflict in {"local_alert_review", "object_permission_unknown"} or reversed_stages)
+                    and not exercise and not early
                     and (access := stream_evidence.shared_session_access(
-                        seed, result, record["stage_review"], signal, scope,
+                        seed, result, record["stage_review"], signal, scope, restriction=restriction,
                     ))):
                 record["stage_review"]["session_access_ids"] = access
                 record.update(diagnosis="Path_Traversal_Privilege_After_XSS", diagnosis_source="joint_web_review")

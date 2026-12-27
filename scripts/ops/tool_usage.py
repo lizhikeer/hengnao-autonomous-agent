@@ -14,16 +14,43 @@ from pathlib import Path
 
 MARKER = "INVESTIGATION_TOOL "
 VIEW_MARKER = "INVESTIGATION_VIEW "
+OUTPUT_MARKER = "MODEL_OUTPUT "
+
+
+def _output_event(data):
+    """只接受中转端定义的枚举，工具调用的空正文不作为最终结果。"""
+    if not isinstance(data, dict) or data.get("shape") not in (
+        "empty", "object", "wrapped", "invalid_json", "plain_text", "missing_fields",
+        "multiple", "unreadable", "over_limit",
+    ):
+        return None
+    item = {"case": data.get("case"), "channel": "model", "shape": data["shape"]}
+    if item["shape"] in ("over_limit", "unreadable"):
+        return item
+    finish = data.get("finish")
+    if finish not in ("unknown", "stop", "length", "function_call", "tool_calls", "content_filter"):
+        return None
+    tool, count = data.get("tool"), data.get("citations")
+    if type(tool) is not bool or (count is not None and (type(count) is not int or count < -1)):
+        return None
+    item.update(finish=finish, tool=tool or finish in ("function_call", "tool_calls"), citations=count)
+    return item
 
 
 def _events(lines):
     for line in lines:
-        marker = MARKER if MARKER in line else VIEW_MARKER
+        marker = OUTPUT_MARKER if OUTPUT_MARKER in line else MARKER if MARKER in line else VIEW_MARKER
         if marker not in line:
             continue
         prefix, _, raw = line.partition(marker)
         try:
             event = json.loads(raw)
+            if marker == OUTPUT_MARKER:
+                item = _output_event(event)
+                stamp = datetime.fromisoformat(prefix.split()[0])
+                if item and stamp.tzinfo and isinstance(item["case"], str):
+                    yield stamp.timestamp(), item
+                continue
             if marker == VIEW_MARKER:
                 if event["tool"] not in {"query_logs", "search_knowledge"}:
                     continue
@@ -62,6 +89,16 @@ def _measure(receipt, events, *, view=None):
                "repeat_card_calls": 0, "failed": 0, "unmeasured": 0,
                "partial_log_calls": 0, "known_rows": 0,
                "lookup_notes": 0, "login_examples": 0, "capture_unavailable": 0, "login_rejected": 0}
+    outputs = [e for _, e in selected if e["channel"] == "model"]
+    if outputs:
+        last = outputs[-1]
+        metrics["model_calls"] = len(outputs)
+        metrics["model_tool_rounds"] = sum(e.get("tool") is True for e in outputs)
+        metrics["last_model_output"] = "tool_call" if last.get("tool") else last["shape"]
+        if not last.get("tool") and "finish" in last:
+            metrics["last_finish"] = last["finish"]
+            if last["citations"] is not None:
+                metrics["last_citations"] = last["citations"]
     total_ms = 0
     for _, event in calls:
         ms = event["ms"]
@@ -134,6 +171,9 @@ def _measure(receipt, events, *, view=None):
             metrics["returned_chars"] = sum(e["returned"] for e in sizes)
     metrics["api_log_calls"] = sum(e["tool"] == "query_logs" for e in api)
     metrics["api_verifications"] = sum(e["tool"] == "verify_results" for e in api)
+    metrics["api_verification_failures"] = sum(
+        e["tool"] == "verify_results" and e.get("verified") is False for e in api
+    )
     metrics["api_repeat_logs"] = sum(e["tool"] == "query_logs" and e.get("status") == 200
                                      and bool(e.get("returned")) and e.get("new_log_ids") == 0 for e in api)
     # 客户端超时后平台可能仍在调查。单列已观察到的后续调用，不能计入原等待时间或当作已有回执。
