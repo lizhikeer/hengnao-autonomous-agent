@@ -174,6 +174,8 @@ function description(r) {
     ["周期读取",exchange?`${exchange.reads.length} 次 GET，间隔中位数 ${exchange.interval} 秒 · ${exchange.reads.join("、")}`:""],
     ["同期长连接",exchange?exchange.connections.join("、")+" · "+
       (exchange.matched_sessions?`匹配 ${exchange.matched_sessions} 个会话`:"仅按对端和时间关联"):""],
+    ["共同引用的外连记录",r.stage_review?.shared_outbound_ids?.join("、")],
+    ["仅本地核实的长连接",r.stage_review?.local_outbound_ids?.join("、")],
     ["后续提交",exchange?"POST "+exchange.post+" · 需核对进程、备份授权及实际发送内容，尚未确认数据泄露。":""],
     ["外发量突增",transfer?`小流量连接 ${transfer.connections.join("、")}，间隔中位数 ${transfer.interval} 秒。`+
       `${transfer.transfer} 外发 ${transfer.sent} 字节。需核对备份任务和传输内容。`:""],

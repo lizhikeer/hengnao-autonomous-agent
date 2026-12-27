@@ -327,6 +327,7 @@ def test_session_alert_requires_matching_independent_records(change, monkeypatch
 
 @pytest.mark.parametrize("mode", [
     "insufficient", "block", "missing_view", "rejected_block", "rejected_partial", "reversed", "reversed_partial",
+    "contradictory", "contradictory_partial", "contradictory_block",
 ])
 def test_session_alert_cannot_authorize_a_block_or_case(mode, monkeypatch, tmp_path):
     from scripts.ops import patrol_queue, stream_investigation, stream_watch
@@ -338,10 +339,14 @@ def test_session_alert_cannot_authorize_a_block_or_case(mode, monkeypatch, tmp_p
     if mode in {"reversed", "reversed_partial"}:
         verdict.update(attack_type="XSS_After_Path_Traversal_Privilege", is_malicious=True,
                        risk_level="HIGH", recommended_action="block_ip_short_term")
+    if mode.startswith("contradictory"):
+        verdict.update(is_malicious=True, risk_level="HIGH")
+        if mode == "contradictory_block":
+            verdict["recommended_action"] = "block_ip_short_term"
     if mode in {"rejected_block", "rejected_partial"}:
         verdict.update(recommended_action="block_ip_short_term")
         monkeypatch.setattr(stream_watch.stream_response, "restriction", lambda _: None)
-    if mode in {"missing_view", "rejected_partial", "reversed_partial"}:
+    if mode in {"missing_view", "rejected_partial", "reversed_partial", "contradictory_partial"}:
         verdict["evidence_log_ids"].pop(1)
     patrol_queue.initialize(tmp_path)
     monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.sqlite3"))
@@ -359,7 +364,10 @@ def test_session_alert_cannot_authorize_a_block_or_case(mode, monkeypatch, tmp_p
         assert result["result"]["recommended_action"] == "block_ip_short_term"
     if mode == "reversed":
         assert result["error"] == "unverified_chain" and result["stage_review"]["order_conflict"]
-    if mode == "reversed_partial":
+    if mode.startswith("contradictory"):
+        assert result["error"] == "unverified_chain"
+        assert result["stage_review"]["unsupported"] == ["insufficient_evidence"]
+    if mode in {"reversed_partial", "contradictory_partial", "contradictory_block"}:
         assert "session_access_ids" not in result["stage_review"]
         assert result["diagnosis"] != "Path_Traversal_Privilege_After_XSS"
     elif mode in {"missing_view", "rejected_partial"}:

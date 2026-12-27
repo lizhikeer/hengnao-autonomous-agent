@@ -84,6 +84,45 @@ def seed_for(rows):
             "time_end": (BASE + timedelta(minutes=30)).isoformat(), "evidence_log_ids": [r["log_id"] for r in rows]}
 
 
+@pytest.mark.parametrize("change", [
+    "complete", "inbound", "monitor", "no_flow", "transfer", "incomplete", "untrusted", "two_peers", "mismatch",
+])
+def test_query_identifies_registered_connections_and_requests_separately(change, monkeypatch, tmp_path):
+    from api import app, datasource
+    from api.evidence_check import EvidenceRegistry
+    from mcp_server.server import seclog_query_logs
+    from src import investigation_scope
+
+    rows = records({"monitor": "monitor", "no_flow": "no_flow", "transfer": "surge", "mismatch": "mismatch"}
+                   .get(change, "combined"))
+    if change == "untrusted":
+        rows[0]["log_id"] = "untrusted"
+    if change == "two_peers":
+        rows.extend(dict(r, dest_ip="192.0.2.88", log_id=f"LOG-20261226-{i + 101:04d}")
+                    for i, r in enumerate(records("combined")))
+    if change == "inbound":
+        for row in rows:
+            row.update(src_ip=PEER, dest_ip=HOST)
+    case = "INV-STREAM-" + "d" * 18
+    seed = {**seed_for(rows), "src_ip": rows[0]["src_ip"], "case_id": case, "run_mode": "evaluation"}
+    # 模拟一次无初筛编号的范围查询，仅检验工具返回的编号。
+    seed.pop("evidence_log_ids")
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.sqlite3"))
+    investigation_scope.bind(seed)
+    monkeypatch.setattr(app, "registry", EvidenceRegistry())
+    source = datasource.ClickHouseLogSource()
+    monkeypatch.setattr(app, "_log_source", lambda: source)
+    monkeypatch.setattr(source, "query", lambda _: datasource.LogQueryResult(
+        items=rows, total=len(rows) + (change == "incomplete"), data_source="clickhouse",
+    ))
+    result = seclog_query_logs(case_id=case, src_ip=seed["src_ip"])
+    hints = [text for text in result["meta"]["notes"] if "周期 GET" in text]
+    assert len(hints) == int(change == "complete")
+    if hints:
+        assert all(hints[0].count(row["log_id"]) == 1 for row in rows)
+        assert all(term not in hints[0] for term in (HOST, PEER, "/submit", "conn_state", "request_body_len"))
+
+
 @pytest.mark.parametrize("mode", [
     "monitor", "long", "telemetry", "backup", "no_post", "no_flow", "mismatch", "delayed_post",
     "empty_post", "same_endpoint", "other_peer", "download", "unknown", "late", "other_port",
@@ -187,16 +226,21 @@ def test_egress_summary_is_scoped_and_not_transferred_to_other_alerts(change):
 
 def partial_exchange(mode="combined"):
     rows = records(mode)
+    if mode == "one_missing":
+        # 保留两条不同的长连接。恒脑引用全部请求和第一条连接，本地引用完整序列。
+        rows = [r for r in rows if r["log_source"] != "zeek_conn" or r["session_id"] in {"r1", "r3"}]
     seed = seed_for(rows)
     peer, name, facts = stream_evidence.outbound_sequence(seed, rows)
     signal = {"diagnosis": "C2_Exfiltration", "log_ids": list(seed["evidence_log_ids"]), name: facts}
     ids = [*facts.get("reads", [])[:2], *facts["connections"][:2], facts.get("post") or facts.get("transfer")]
+    if mode == "one_missing":
+        ids = [*facts["reads"], facts["connections"][0], facts["post"]]
     verdict = {**investigate(rows).model_dump(), "attacker_ip": peer, "recommended_action": "none",
                "requires_human_approval": True, "evidence_log_ids": ids}
     return seed, verdict, signal, rows, {ASSET: HOST}
 
 
-@pytest.mark.parametrize("mode", ["combined", "untagged", "surge"])
+@pytest.mark.parametrize("mode", ["combined", "untagged", "surge", "one_missing"])
 @pytest.mark.parametrize("conflict", ["unverified_chain", "contradictory_diagnosis"])
 def test_local_outbound_notice_survives_disputed_receipt(mode, conflict, tmp_path, monkeypatch):
     seed, verdict, signal, rows, registry = partial_exchange(mode)
@@ -229,6 +273,10 @@ def test_local_outbound_notice_survives_disputed_receipt(mode, conflict, tmp_pat
     assert record["result"] == verdict and record["diagnosis_source"] == "local"
     assert record["diagnosis"] == signal["diagnosis"]
     assert record["stage_review"]["shared_outbound_ids"] == sorted(verdict["evidence_log_ids"])
+    if mode == "one_missing" and conflict == "unverified_chain":
+        missed = signal["web_exchange"]["connections"][1]
+        assert record["stage_review"]["local_outbound_ids"] == [missed]
+        assert missed not in record["result"]["evidence_log_ids"]
     assert record["disposition"]["status"] == "manual_only"
     assert not any(record.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
 
@@ -245,6 +293,39 @@ def test_contradictory_outbound_requires_full_sequence_and_correct_direction(cha
         verdict["requires_human_approval"] = False
     if change == "request_block":
         verdict["recommended_action"] = "block_ip"
+    assert not stream_evidence.shared_outbound(seed, verdict, signal, rows, registry)
+
+
+@pytest.mark.parametrize("change", [
+    "missing_read", "no_connections", "not_triggered", "partial_local", "unmatched_local",
+    "other_source", "duplicate", "transfer_only", "request_block", "contradiction", "unapproved",
+])
+def test_one_missing_connection_needs_the_rest_of_the_local_sequence(change):
+    seed, verdict, signal, rows, registry = partial_exchange("one_missing")
+    omitted = signal["web_exchange"]["connections"][1]
+    if change == "missing_read":
+        verdict["evidence_log_ids"].pop(0)
+    if change == "no_connections":
+        verdict["evidence_log_ids"].remove(signal["web_exchange"]["connections"][0])
+    if change == "not_triggered":
+        seed["evidence_log_ids"].remove(omitted)
+    if change == "partial_local":
+        signal["log_ids"].remove(omitted)
+    if change == "unmatched_local":
+        signal["log_ids"].append("unrelated")
+    if change == "other_source":
+        next(r for r in rows if r["log_id"] == omitted)["src_ip"] = "10.0.0.17"
+    if change == "duplicate":
+        verdict["evidence_log_ids"].append(verdict["evidence_log_ids"][0])
+    if change == "transfer_only":
+        seed, verdict, signal, rows, registry = partial_exchange("surge")
+        verdict["evidence_log_ids"].pop(0)
+    if change == "request_block":
+        verdict["recommended_action"] = "block_ip"
+    if change == "contradiction":
+        verdict["is_malicious"] = False
+    if change == "unapproved":
+        verdict["requires_human_approval"] = False
     assert not stream_evidence.shared_outbound(seed, verdict, signal, rows, registry)
 
 

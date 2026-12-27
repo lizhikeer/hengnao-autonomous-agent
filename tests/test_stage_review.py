@@ -157,6 +157,45 @@ def test_uploader_and_outbound_peer_remain_separate_in_review(tmp_path, monkeypa
     assert result["result"] == answer and result["disposition"] == {"status": "manual_only"}
 
 
+@pytest.mark.parametrize("change", [
+    "complete", "missing_visit", "partial_local", "not_triggered", "extra_egress", "no_approval", "masked", "wrong_actor",
+])
+def test_reversed_egress_preserves_only_shared_upload(tmp_path, monkeypatch, change):
+    rows = upload_then_outbound()
+    if change == "masked":
+        for row in rows[2:]:
+            row["dest_ip"] = "192.0.2.0"
+    answer = verdict(rows, "Malicious_Upload_After_C2_Exfiltration")
+    answer.update(recommended_action="none" if change == "no_approval" else "block_ip",
+                  requires_human_approval=change != "no_approval")
+    seed = stream_watch.watch.investigation_input(answer, rows)
+    upload = [r["log_id"] for r in rows[:2]]
+    seed["evidence_log_ids"] = upload[:1] if change == "not_triggered" else upload
+    signal = {"diagnosis": "Malicious_Upload", "log_ids": upload[:1] if change == "partial_local" else upload}
+    if change == "missing_visit":
+        answer["evidence_log_ids"].remove(upload[1])
+    if change == "wrong_actor":
+        answer["attacker_ip"] = "192.0.2.199"
+    if change == "extra_egress":
+        rows.extend(dict(row, log_id=f"LOG-20261222-4{i:03d}", dest_ip="192.0.2.80")
+                    for i, row in enumerate(rows[2:]))
+        answer["evidence_log_ids"] = [r["log_id"] for r in rows]
+    stream_watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(stream_watch.stream_investigation, "current_alert", lambda *_: signal)
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": answer})
+    monkeypatch.setattr(stream_response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("顺序冲突不能授权处置"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("不能将争议结论作为正例"))
+    result = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review={"verified": True}, queued_guard={})
+    assert result["result"] == answer and result["status"] == "needs_review"
+    assert result["disposition"]["status"] == "manual_only"
+    if change == "complete":
+        assert result["diagnosis"] == "Malicious_Upload" and result["error"] == "unverified_chain"
+        assert result["stage_review"]["order_conflict"] and result["stage_review"]["shared_chain_ids"] == upload
+    else:
+        assert "shared_chain_ids" not in result["stage_review"]
+
+
 @pytest.mark.parametrize("mode", ["missing", "prior", "late", "same_session", "dns", "other_asset", "host", "failed"])
 def test_outbound_requires_independent_cited_connections_to_same_peer(mode):
     rows = upload_then_outbound()

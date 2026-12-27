@@ -216,6 +216,8 @@ def test_supplement_excludes_shared_sources_masked_networks_and_ambiguous_sessio
     "same_second", "unrelated_upload", "failed_request", "profile_only", "other_chain",
     "unconfirmed_egress", "unrelated_egress", "missing_middle", "upload_gap",
     "wrong_order", "wrong_order_missing", "wrong_order_overlap", "wrong_order_repeated", "wrong_order_disagree",
+    "misplaced_outbound", "missing_request", "two_outbound_claims", "corroborated_outbound", "outbound_order",
+    "independent_outbound",
 ])
 def test_shared_chain_requires_a_single_visitor_across_all_stages(change):
     # 中间的请求没有会话编号。即使相邻两段都能配对，也要核对首尾的身份。
@@ -264,6 +266,21 @@ def test_shared_chain_requires_a_single_visitor_across_all_stages(change):
         result["attack_type"] = "C2_Exfiltration_After_Malicious_Upload_After_SQL_Injection"
     elif change == "missing_middle":
         result["attack_type"] = "Malicious_Upload_After_Scan_After_SQL_Injection_After_Brute_Force"
+    elif change in {"misplaced_outbound", "missing_request", "two_outbound_claims", "corroborated_outbound",
+                    "outbound_order", "independent_outbound"}:
+        result["attack_type"] = "Malicious_Upload_After_C2_Exfiltration_After_SQL_Injection_After_Brute_Force"
+        if change == "independent_outbound":
+            # 即使恒脑没有引用连接，现场另有能独立成案的周期外连，也不能把这个阶段当作误报去掉。
+            rows.extend(request(i, status=None, src_ip="10.0.0.15", dest_ip="192.0.2.85", dest_port=9443,
+                                action_or_method="TCP", log_source="zeek_conn", payload_summary="conn_state=SF;duration=180")
+                        for i in (100, 190, 280, 370))
+            assert any(group.corroborated for group in evidence.assess_outbound(rows))
+        if change == "missing_request":
+            result["evidence_log_ids"] = ids[:5] + ids[6:]
+        if change == "two_outbound_claims":
+            result["attack_type"] += "_After_C2_Exfiltration"
+        if change == "outbound_order":
+            result["attack_type"] = "Malicious_Upload_After_C2_Exfiltration_After_Brute_Force_After_SQL_Injection"
     elif change.startswith("wrong_order"):
         result["attack_type"] = "SQL_Injection_After_Malicious_Upload"
         if change == "wrong_order_missing":
@@ -277,14 +294,14 @@ def test_shared_chain_requires_a_single_visitor_across_all_stages(change):
     reason, timeline = evidence.review(result, rows)
     if change == "authorized":
         timeline["authorized_scan_ids"] = ids[:1]
-    elif change == "unrelated_egress":
+    elif change in {"unrelated_egress", "corroborated_outbound"}:
         timeline["upload_outbound"] = [{"flow_ids": ["other"]}]
     elif change == "upload_gap":
         timeline["upload_steps"][0]["gap"] = "upload_identity_conflict"
     elif change == "duplicate_stage":
         timeline["stages"].append(timeline["stages"][-1])
     shared = evidence.shared_web_chain(seed, result, timeline, local, rows)
-    assert shared == (ids if change in {"valid", "unconfirmed_egress", "wrong_order"} else [])
+    assert shared == (ids if change in {"valid", "unconfirmed_egress", "wrong_order", "misplaced_outbound"} else [])
     if change == "wrong_order":
         assert reason == "unverified_chain" and timeline["order_conflict"]
 

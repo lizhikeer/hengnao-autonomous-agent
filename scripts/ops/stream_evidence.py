@@ -534,9 +534,17 @@ def shared_outbound(seed, verdict, signal, rows, registry):
     # 恒脑同时报告攻击类型和非恶意标记时，只有完整引用同一链路才能保留本地告警。
     if not verdict["is_malicious"] and shared != proof:
         return []
-    if (not proof <= set(signal["log_ids"]) or len(cited) != len(verdict["evidence_log_ids"])
-            or last not in shared or not shared.intersection(seed["evidence_log_ids"])
-            or len(shared & flows) < 2 or (reads and len(shared & reads) < 2)):
+    # 本地独立查回整组触发记录，恒脑查回全部周期读取、最后提交以及长连接中的一条。
+    # 仅当两份证据恰好相差另一条触发连接时，保留本地告警。不能将这条连接算作恒脑引用。
+    triggers = set(seed["evidence_log_ids"])
+    local = set(signal["log_ids"])
+    single_gap = (
+        name == "web_exchange" and len(flows) == 2 and len(flows & shared) == 1
+        and reads <= shared and proof <= triggers and local - cited == flows - shared and cited < local
+    )
+    if (not proof <= local or len(cited) != len(verdict["evidence_log_ids"])
+            or last not in shared or not shared.intersection(triggers)
+            or (len(shared & flows) < 2 and not single_gap) or (reads and len(shared & reads) < 2)):
         return []
     # 同机其他对端的背景流量不参与计证。涉及另一个触发点或独立异常时保留争议。
     refs = [r for r in rows if r["log_id"] in cited]
@@ -675,14 +683,18 @@ def shared_session_access(seed, verdict, timeline, signal, rows, *, restriction=
     # 证据不足却建议封禁时，保留拒绝原因及原建议。已被策略拦截的动作不影响对会话记录的复核。
     uncertain = (verdict["attack_type"] == "insufficient_evidence" and verdict["is_malicious"] is False
                  and (verdict["recommended_action"] == "none" or restriction == "no_attack_basis"))
+    # “证据不足”与恶意标志冲突时，仍逐项核对已查回的会话变化，不采信恶意标志或处置建议。
+    contradictory = (verdict["attack_type"] == "insufficient_evidence" and verdict["is_malicious"] is True
+                     and verdict["recommended_action"] == "none" and timeline["unsupported"] == ["insufficient_evidence"])
     disputed = verdict["attack_type"] == "Path_Traversal_Privilege_After_XSS" and verdict["is_malicious"] is True
     # 仅处理已完整观察到的两个阶段恰好填反的情况。原始冲突仍保留，不能据此批准处置。
     reversed_order = verdict["attack_type"] == "XSS_After_Path_Traversal_Privilege" and verdict["is_malicious"] is True
     if (not signal or signal["diagnosis"] not in {"XSS", "Path_Traversal_Privilege_After_XSS"}
             or verdict["attacker_ip"] != seed["src_ip"]
             or verdict["victim_asset"] != seed["asset_id"] or verdict["requires_human_approval"] is not True
-            or not (uncertain or disputed or reversed_order) or timeline["object_audits"]
-            or timeline["unsupported"] or timeline["order_conflict"] != reversed_order or timeline["web_client_conflict"]):
+            or not (uncertain or disputed or reversed_order or contradictory) or timeline["object_audits"]
+            or (timeline["unsupported"] and not contradictory)
+            or timeline["order_conflict"] != reversed_order or timeline["web_client_conflict"]):
         return []
     stages = timeline["stages"]
     if [(s["kind"], s["observation"]) for s in stages] != [
@@ -1323,7 +1335,7 @@ def _review_login_interval(verdict, timeline, signal, rows):
 
 
 def _shared_web_stages(verdict, timeline, signal, rows):
-    """区分顺序冲突和首尾缺证，不跨过缺失的中间阶段拼接结论。"""
+    """只返回能按共同证据复核的网站阶段，外连活动独立判断。"""
     attack = verdict["attack_type"]
     missing = timeline["unsupported"]
     stages = timeline["stages"]
@@ -1338,6 +1350,15 @@ def _shared_web_stages(verdict, timeline, signal, rows):
         return attack.removesuffix("_After_Scan"), stages
     if missing == ["Brute_Force"] and attack.endswith("_After_Brute_Force") and not timeline["omitted"]:
         return attack, _review_login_interval(verdict, timeline, signal, rows)
+    # 外连属于主机发起的另一条通信。模型误将其插入入站过程时，独立重建本地已确认的入站顺序。
+    # 其他入站阶段不得跳过。下游仍要求各阶段在同一服务、时间不重叠、两方逐条引用完整。
+    if (missing == ["C2_Exfiltration"] and attack.startswith("Malicious_Upload_After_")
+            and not timeline["omitted"] and not timeline["upload_outbound"] and timeline["upload_steps"]
+            and not any(step["gap"] for step in timeline["upload_steps"])):
+        parts = attack.split("_After_")
+        if (parts.count("C2_Exfiltration") == 1 and "C2_Exfiltration" in parts[1:-1]
+                and not any(group.corroborated for group in assess_outbound(rows))):
+            return "_After_".join(kind for kind in parts if kind != "C2_Exfiltration"), stages
     # 上传者与主机外连对端分开核对。仅保留双方都引用的入站阶段，不认定文件执行或数据外传。
     if (missing == ["C2_Exfiltration"] and attack.startswith("C2_Exfiltration_After_Malicious_Upload")
             and not timeline["upload_outbound"] and not any(s.get("gap") for s in timeline["upload_steps"])
@@ -1403,18 +1424,31 @@ def shared_web_chain(seed, verdict, timeline, signal, rows):
     return ids
 
 
-def shared_upload(seed, verdict, timeline, signal):
-    """其他请求缺证时，仅保留双方都查到的同名上传和访问。配对已在阶段核验中排除覆盖和身份冲突。"""
+def shared_upload(seed, verdict, timeline, signal, *, flows=()):
+    """仅保留双方核实的同名上传和访问，不把业务主机后续的外连归因于上传者。"""
     if (signal["diagnosis"].split("_After_")[0] != "Malicious_Upload"
             or seed["asset_id"] != verdict["victim_asset"] or seed["src_ip"] != verdict["attacker_ip"]
-            or timeline["web_client_conflict"] or timeline["order_conflict"] or timeline["object_audits"]
-            or timeline.get("authorized_scan_ids") or timeline["upload_outbound"]):
+            or timeline["web_client_conflict"] or timeline["object_audits"] or timeline.get("authorized_scan_ids")):
         return []
     links = timeline["upload_steps"]
     if not links or any(item["gap"] for item in links) or len({item["upload"] for item in links}) != 1:
         return []
     ids = {item[key] for item in links for key in ("upload", "access")}
     common = set(signal["log_ids"]).intersection(verdict["evidence_log_ids"], seed["evidence_log_ids"])
+    if timeline["order_conflict"] or timeline["upload_outbound"]:
+        # 只处理两段被填反的情况。独立核对的连接必须发生在同名访问后，且两端证据没有歧义。
+        if (not timeline["order_conflict"] or len(flows) != 1 or flows[0]["kind"] != "upload"
+                or len(timeline["upload_outbound"]) != 1 or timeline["upload_outbound"][0]["masked"]):
+            return []
+        if (timeline["unsupported"] or timeline["omitted"] or timeline["object_access"]
+                or seed.get("related_asset_count") or seed.get("network_support") or seed.get("profile_only")):
+            return []
+        observations = [step["observation"] for step in timeline["stages"]]
+        if (observations != ["same_file_accessed", "outbound_after_access"]
+                or verdict["attack_type"] != "Malicious_Upload_After_C2_Exfiltration"
+                or not verdict["is_malicious"] or verdict["requires_human_approval"] is not True
+                or signal["diagnosis"] != "Malicious_Upload" or set(signal["log_ids"]) != ids):
+            return []
     return sorted(ids) if ids <= common else []
 
 

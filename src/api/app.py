@@ -356,7 +356,26 @@ def _separate_login_note(rows, direct, notes):
         counts["separate_login_hint"] = True
 
 
-def _citation_note(case, rows, anchors, notes, *, complete):
+def _outbound_citations(rows, direct, notes):
+    """本机主动外连时，区分网络连接与 HTTP 请求，避免遗漏同一时间段内的连接编号。"""
+    from src.ai_engine.behavior_rules import assess_outbound
+
+    groups = [g for g in assess_outbound([vars(r) for r in rows if r.log_id in direct]) if g.corroborated]
+    if len(groups) != 1 or not (exchange := groups[0].signals.get("web_exchange")):
+        return
+    reads, connections, post = exchange["reads"], exchange["connections"], exchange["post"]
+    ids = [*reads, *connections, post]
+    if len(ids) > 20 or len(set(ids)) != len(ids) or not set(ids) <= direct:
+        return
+    notes.append(
+        "本批同一对端和端口的周期 GET " + "、".join(reads) + "，同期长连接 " + "、".join(connections)
+        + f"，后续 POST {post}。如据此报告可疑外连，逐条引用这三类日志。核实监控和备份授权，传输内容另查。"
+    )
+    if (counts := _tool_counts.get()) is not None:
+        counts["outbound_hint"] = True
+
+
+def _citation_note(case, rows, anchors, notes, *, complete, outbound):
     """按返回顺序列出本批直接证据，防止模型在不连续编号间补号。"""
     eligible = set()
     ids = []
@@ -381,6 +400,8 @@ def _citation_note(case, rows, anchors, notes, *, complete):
             direct = set(ids)
             _session_citations(rows, direct, eligible, notes)
             if direct == anchors:
+                if outbound:
+                    _outbound_citations(rows, direct, notes)
                 _probe_citations(rows, anchors, notes)
                 if len(ids) >= 4 and any(row.log_source == "auth_log" for row in rows):
                     _separate_login_note(rows, anchors, notes)
@@ -1096,7 +1117,7 @@ def query_logs(req: QueryLogsRequest):
     if scope:
         if anchors and tool_channel.get() == "mcp" and replay_tool_format.get() != "compact_no_refs":
             _citation_note(req.case_id, validated_items, anchors, response.meta.notes,
-                           complete=result.total == len(validated_items))
+                           complete=result.total == len(validated_items), outbound=scope.source == host)
             if not req.capture_log_id:
                 _followup_notes(req.case_id, validated_items, anchors, response.meta.notes)
         remaining = max(0, result.total - len(validated_items))
