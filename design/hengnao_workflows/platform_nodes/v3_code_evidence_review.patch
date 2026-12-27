@@ -1,0 +1,12 @@
+diff --git a/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py b/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py
+--- a/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py
++++ b/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py
+@@ -121,7 +121,7 @@ def _review_window(seed, result, rows):
+     verified = _post_json("/tools/verify_results", {"case_id": seed["case_id"], "results": result})
+     if verified.get("verified") is not True or verified.get("triage") != result:
+         raise ValueError("服务端证据核验未通过")
+-    return {"result_key": result}
++    return {"result_key": verified.get("login_triage", result)}
+
+
+ def _status(row):

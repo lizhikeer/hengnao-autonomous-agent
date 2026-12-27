@@ -919,6 +919,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 if corrected:
                     record["login_review"] = corrected
                     link["receipt_verified"] = True
+                    if not late and result == corrected == verification.get("login_triage"):
+                        record["diagnosis_source"] = "platform_login_review"
     record.update(audit)
     if signal and not record.get("diagnosis") and (not verified or late):
         # 本地证据可保留告警。平台原判、登记状态与迟到回执仍各自独立，不能触发审批或生成记忆。

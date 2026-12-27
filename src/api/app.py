@@ -1581,6 +1581,25 @@ def verify_results(req: VerifyResultsRequest):
             receipt = None
         if receipt:
             reply["login_review"] = receipt
+            # 旧画布要求 triage 与输入逐字段相等。另给新版 node2 一份独立校验的只读结论。
+            try:
+                from design.hengnao_workflows.platform_nodes.v3_code_login_review import (
+                    login_conclusion,
+                )
+
+                reviewed = login_conclusion(reply["triage"], receipt)
+                checked = verify_triage(reviewed, case_id=req.case_id, evidence_log_ids=[r.log_id for r in records])
+                if (checked.ok and checked.data == reviewed and reviewed["recommended_action"] == "none"
+                        and reviewed["requires_human_approval"] is True and all(
+                            reviewed[k] == req.results[k] for k in ("case_id", "victim_asset", "attacker_ip", "evidence_log_ids")
+                        )):
+                    reply["login_triage"] = reviewed
+                    if (counts := _tool_counts.get()) is not None:
+                        counts.update(login_input=verdict.attack_type, login_output=reviewed["attack_type"],
+                                      login_matches=reviewed == reply["triage"])
+            except (ImportError, TypeError, ValueError, KeyError):
+                # 旧部署缺少复核模块或回执不完整时只交付原判。
+                pass
     return reply
 
 

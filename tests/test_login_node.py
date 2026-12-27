@@ -62,6 +62,12 @@ def test_only_registered_matched_failures_can_use_login_check(setup):
     serialized = json.dumps(reply["login_review"])
     assert not any(value in serialized for value in ("member-", "LOG-", "digest", "tags", "web-prod-01"))
     output = node.handler(SimpleNamespace(input=SimpleNamespace(triage=json.dumps(setup.verdict))))["result_key"]
+    assert reply["login_triage"] == output
+    assert set(output) == set(setup.verdict)
+    assert output["requires_human_approval"] and all(output[k] == setup.verdict[k] for k in (
+        "case_id", "victim_asset", "attacker_ip", "evidence_log_ids",
+    ))
+    assert setup.verify(output)["login_triage"] == output
     assert output["attack_type"] == "Brute_Force" and output["recommended_action"] == "none"
     assert output["requires_human_approval"] is True and output["evidence_log_ids"] == setup.verdict["evidence_log_ids"]
     assert setup.verdict["attack_type"] == "insufficient_evidence"
@@ -85,7 +91,8 @@ def test_incomplete_or_mismatched_authentication_is_not_promoted(setup, mode):
     if mode == "shift":
         setup.records[0]["timestamp"] = setup.records[1]["timestamp"]
     setup.read(verdict["case_id"])
-    assert "login_review" not in setup.verify(verdict)
+    reply = setup.verify(verdict)
+    assert "login_review" not in reply and "login_triage" not in reply
     assert node.review(verdict) == verdict
 
 
@@ -130,6 +137,34 @@ def test_stream_keeps_original_and_validated_review_separate(setup, tmp_path, mo
 def test_read_failure_never_converts_weak_claim_to_positive(setup, monkeypatch):
     monkeypatch.setattr(stream_watch.stream_response, "call_api", lambda *_: {})
     assert stream_watch._review_login(setup.verdict, {"finding": "Brute_Force"}) is None
+
+
+@pytest.mark.parametrize("change", [{"accounts": 2}, {"paired": 7}, {"case_id": "other"},
+                                     {"checked": False}, {"read_only": False}, {"elapsed_seconds": 86401}])
+def test_invalid_summary_cannot_replace_verified_triage(setup, monkeypatch, change):
+    assert setup.check()
+    setup.read()
+    original = investigation_scope.login_receipt
+    monkeypatch.setattr(investigation_scope, "login_receipt", lambda *a: {**original(*a), **change})
+    result = setup.verify(setup.verdict)
+    assert result["triage"] == setup.verdict and "login_triage" not in result
+
+
+def test_verified_platform_conclusion_stays_read_only(setup, tmp_path, monkeypatch):
+    assert setup.check()
+    setup.read()
+    original = setup.verify(setup.verdict)
+    platform = original.get("login_triage", original["triage"])
+    stream_watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": platform})
+    monkeypatch.setattr(stream_watch.stream_response, "call_api", lambda name, body: setup.verify(body["results"]))
+    monkeypatch.setattr(stream_watch.stream_response, "submit", lambda *_: pytest.fail("不得申请处置"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("不得生成案例"))
+    record = stream_watch._run(setup.seed, setup.records, {}, tmp_path, None,
+                               query=lambda _: "\n".join(map(json.dumps, setup.rows)))
+    assert record["diagnosis_source"] == "platform_login_review"
+    assert record["registry_verified"] and record["network_review"]["receipt_verified"]
+    assert record["diagnosis"] == "Brute_Force" and record["disposition"] == {"status": "manual_only"}
 
 
 @pytest.mark.parametrize("mode", ["ready", "still_loading", "changed", "other", "incomplete"])

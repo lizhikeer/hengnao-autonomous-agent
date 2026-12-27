@@ -28,6 +28,18 @@ def review(triage, *, verify=None):
     facts = reply.get("login_review")
     if not facts:
         return triage
+    updated = login_conclusion(triage, facts)
+    final = verify(updated)
+    if (final.get("verified") is not True or final.get("triage") != updated
+            or final.get("login_review") != facts):
+        raise ValueError("登录结论或旁证在复核期间发生变化")
+    return updated
+
+
+def login_conclusion(triage, facts):
+    """仅根据服务端配对回执生成只读结论，原判及原有日志编号不变。"""
+    if triage["attack_type"] not in {"insufficient_evidence", "Brute_Force", "Brute_Force_After_Scan"}:
+        raise ValueError("仅支持登录复核")
     if (facts.get("case_id") != triage["case_id"] or facts.get("checked") is not True
             or facts.get("read_only") is not True):
         raise ValueError("登录复核回执不属于本案")
@@ -40,7 +52,7 @@ def review(triage, *, verify=None):
             or (probes and seconds > 300)):
         raise ValueError("登录复核计数或时间范围异常")
     first = f"同源先探测 {probes} 个端口，" if probes else ""
-    updated = {
+    return {
         **triage,
         "is_malicious": True,
         "attack_type": "Brute_Force_After_Scan" if probes else "Brute_Force",
@@ -53,11 +65,6 @@ def review(triage, *, verify=None):
         "requires_human_approval": True,
         "unknown_items": "需核对访问授权及后续会话。失败记录不能证明账号失陷，跨采集点关联仅供复核。",
     }
-    final = verify(updated)
-    if (final.get("verified") is not True or final.get("triage") != updated
-            or final.get("login_review") != facts):
-        raise ValueError("登录结论或旁证在复核期间发生变化")
-    return updated
 
 
 def handler(args):

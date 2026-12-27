@@ -144,7 +144,7 @@ function description(r) {
     ["调查结论",r.diagnosis_source==="local"?"本地告警待复核":
       r.diagnosis_source==="network_review"?"跨采集点复核 · "+label(r.diagnosis):
       r.local_alert && r.state==="investigating" && r.diagnosis==="unknown"?"等待恒脑回执":label(r.diagnosis)],
-    ["恒脑原判",label(r.model_diagnosis)],
+    [r.diagnosis_source==="platform_login_review"?"恒脑登录复核结果":"恒脑原判",label(r.model_diagnosis)],
     ["共同引用的异常请求",r.stage_review?.shared_request_ids?.length?
       r.stage_review.shared_request_ids.join("、")+" · 后续攻击阶段缺少证据，保留请求告警待核实。":""],
     ["批量操作待核实",batch?
@@ -168,7 +168,8 @@ function description(r) {
       r.network_review.rechecked?"后台已复核":"回读未通过",
       r.network_review.finding?label(r.network_review.finding):"",
       r.network_review.receipt_verified?"登录复核回执已核验，待人工确认":"",
-      r.network_review.aligned?"与恒脑判断一致":r.network_review.receipt_verified?"复核补充了恒脑原判":"需独立核实",
+      r.diagnosis_source==="platform_login_review"?"平台已采用配对结论":
+        r.network_review.aligned?"与恒脑判断一致":r.network_review.receipt_verified?"复核补充了恒脑原判":"需独立核实",
       Number.isFinite(r.network_review.elapsed_seconds)?"失败记录跨度 "+r.network_review.elapsed_seconds+" 秒":"",
       "端口 "+r.network_review.port,r.network_review.accounts+" 个账号",
       r.network_review.pairs+" 次连接与失败配对","恒脑引用 "+r.network_review.cited_failures+" 条失败记录",
