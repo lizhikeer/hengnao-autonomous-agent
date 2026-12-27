@@ -182,15 +182,18 @@ def test_fast_response_keeps_original_flow_and_timeout_setting(incident, tmp_pat
     monkeypatch.setattr(watch.watch, "INVESTIGATION_TIMEOUT_SECONDS", 240)
 
     def immediate(request, cfg, *, receive_late, send_by):
-        assert 0 < send_by - time.monotonic() <= 240
-        captured.append(receive_late)
+        captured.append((receive_late, send_by, time.monotonic()))
         return {"status": "sent", "result": verdict}
 
     monkeypatch.setattr(watch.watch, "post_to_hengnao", immediate)
     monkeypatch.setattr(watch.stream_response, "submit", lambda *_: {"status": "fixture"})
     monkeypatch.setattr(watch, "_candidate", lambda *_: "pending")
+    before = time.monotonic()
     result = watch._run(seed, rows, {}, tmp_path, None, can_defer=True)
-    assert captured == [True] and "late_review" not in result
+    # 接收线程会捕获异常。回到主线程比较绝对截止时间，避免同一时钟刻度相减的浮点误差。
+    (receive_late, send_by, observed), = captured
+    assert receive_late is True and "late_review" not in result
+    assert observed < send_by and before + 240 <= send_by <= observed + 240
     assert result["registry_verified"] and result["candidate"] == "pending"
     assert result["diagnosis"] == "Scan" and result["disposition"]["status"] == "fixture"
 

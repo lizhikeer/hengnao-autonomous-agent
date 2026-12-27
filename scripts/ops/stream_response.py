@@ -185,6 +185,22 @@ def call_api(tool, body, *, token=None):
         connection.close()
 
 
+def _linked_impact(verdict, timeline):
+    """只有原判所涉请求的后续活动才参与封禁期限判断，排除同一调查中的其他请求。"""
+    claimed = set(verdict["attack_type"].split("_After_"))
+    cited = set(verdict["evidence_log_ids"])
+    requests = {key for stage in timeline["stages"]
+                if stage["kind"] in claimed and stage["observation"] == "response_only"
+                for key in stage["log_ids"] if key in cited}
+    follows = timeline["web_followups"]
+    if any(e["request_id"] in requests and e["export_id"] in cited for e in follows.get("exports", [])):
+        return True
+    return "XSS" in claimed and any(
+        s["script_id"] in requests and s["view_id"] in cited and set(s["reuse_ids"]).intersection(cited)
+        for s in follows.get("sessions", [])
+    )
+
+
 def block_request(verdict, timeline):
     """仅有请求和响应的 Web 尝试使用短时审批。原建议和实际提交分别保存，不能提升权限。"""
     proposed = verdict["recommended_action"]
@@ -198,7 +214,7 @@ def block_request(verdict, timeline):
                                     "protected_path_probe", "denied_path_revisited", "failed_logins"}
             or timeline["unsupported"] or timeline["order_conflict"] or timeline["web_client_conflict"]
             or timeline["object_audits"] or timeline["upload_outbound"]
-            or any(timeline["web_followups"].values())):
+            or _linked_impact(verdict, timeline)):
         return proposed
     short = "block_ip_short_term"
     if (not verdict.get("requires_human_approval") or restriction(verdict)

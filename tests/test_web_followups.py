@@ -48,6 +48,42 @@ def test_session_switch_and_download_on_same_subnet_require_real_origin_and_cita
         assert not any(stream_evidence.stage_review(partial, rows)["web_followups"].values())
 
 
+def test_export_review_checks_signed_session_and_visitor_before_adding_context(rows, key):
+    post, view, reuse, export = rows
+    trigger = [post["log_id"]]
+
+    def linked(group):
+        return stream_evidence.export_followup(lab.ASSET, post["src_ip"], post["dest_ip"], trigger, group)
+
+    proof = linked(rows[::-1])
+    assert proof["kind"] == "XSS" and proof["same_session"] and proof["bytes_out"] == 85000
+    assert [proof[k] for k in ("script_id", "view_id", "request_id", "export_id")] == [r["log_id"] for r in rows]
+    assert not linked([post, reuse, export])
+    assert not linked([post, view, reuse, export, export])
+    other = lab.message(key, 7, "8.8.8.93", "/reports/export", bytes_out=85000)
+    assert not linked([post, view, reuse, numbered(lab.parse(other, 3), 4)])
+    assert not linked([post, view, reuse, dict(export, session_id="changed")])
+
+
+def test_repeated_signed_download_is_context_when_volume_rule_fires(rows, key):
+    def pick(events):
+        (seed, _), = stream_watch.cases(events)
+        return seed
+
+    first = pick(rows[:-1])
+    linked = pick(rows)
+    assert linked["case_id"] != first["case_id"] and linked["export_followup"]
+    assert linked["evidence_log_ids"] == first["evidence_log_ids"] == [rows[0]["log_id"]]
+    assert any("download_volume_spike" in (c.get("reason_codes") or [])
+               for c in stream_watch.watch.run_detection(rows, stream_watch.watch.ROOT, history=[]))
+    again = lab.message(key, 30, lab.SOURCE, "/reports/export", bytes_out=95000)
+    repeat = numbered(lab.parse(again, 4), 5)
+    assert pick(rows + [repeat])["case_id"] == linked["case_id"]
+    other = lab.message(key, 31, lab.SOURCE, "/inventory/export", bytes_out=96000)
+    independent = numbered(lab.parse(other, 5), 6)
+    assert independent["log_id"] in pick(rows + [repeat, independent])["evidence_log_ids"]
+
+
 @pytest.mark.parametrize("visitor", [lab.OTHER, "1.1.1.2"])
 def test_signed_object_reads_preserve_evidence_across_masked_sources(key, visitor, monkeypatch):
     monkeypatch.setenv("SECLOG_OBJECT_LINK_SINCE", lab.START.isoformat())

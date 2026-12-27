@@ -31,6 +31,7 @@ from src.operations import web_evidence
 from src.web_signals import (
     audit_fact,
     blocked_object_attempts,
+    export_path,
     path_revisits,
     probe_subject,
     probe_windows,
@@ -695,6 +696,56 @@ def shared_session_access(seed, verdict, timeline, signal, rows, *, restriction=
             or stages[0]["log_ids"] != ids[:1] or stages[1]["log_ids"] != ids[1:]):
         return []
     return ids
+
+
+def export_followup(asset, source, host, triggers, rows):
+    """找出已触发调查的异常请求之后，首个能按访问来源和服务关联的导出响应。"""
+    if not host or host == source or not triggers:
+        return None
+    web = [r for r in rows if r.get("log_source") == "nginx_access" and r.get("asset_id") == asset
+           and r.get("dest_ip") == host and r.get("dest_port") and r.get("log_id")]
+    if not any(r.get("src_ip") == source and export_path(r.get("uri_or_target")) for r in web):
+        return None
+    index = {r["log_id"]: r for r in web}
+    if len(index) != len(web):
+        return None
+    keys = set(triggers)
+    kinds = {k: [kind for kind in ("SQL_Injection", "Path_Traversal_Privilege", "XSS")
+                 if _supports_request(r, kind)]
+             for k, r in index.items() if k in keys and r.get("src_ip") == source and not audit_fact(r)}
+    if not any(kinds.values()):
+        return None
+    links = web_followups(web, kinds, detect_session_reuse(web))
+    matches = []
+    for link in links["exports"]:
+        first, last = (index[link[field]] for field in ("request_id", "export_id"))
+        known_session = all(str(last.get(k) or "").strip().lower() not in {"", "-", "unknown", "anonymous", "null"}
+                            for k in ("user", "session_id"))
+        item = {**link, "timestamp": last["timestamp"], "same_session": link["same_session"] and known_session}
+        if (first.get("src_ip") != source or last.get("src_ip") != source or audit_fact(last)
+                or not same_web_client(first, last)):
+            continue
+        # 脚本提交者与浏览该页的用户分开核对。只有同一会话从提交来源再次出现才关联后续导出。
+        changes = [s for s in links["sessions"] if first["log_id"] in s["reuse_ids"]
+                   and last["log_id"] in s["reuse_ids"]]
+        if len(changes) == 1 and item["same_session"]:
+            matches.append({**item, "kind": "XSS", "script_id": changes[0]["script_id"], "view_id": changes[0]["view_id"]})
+            continue
+        direct = kinds.get(first["log_id"], [])
+        if len(direct) == 1 and direct[0] in {"SQL_Injection", "Path_Traversal_Privilege"}:
+            # 无账号或会话时只报告先后顺序。客户端标识冲突的匿名请求不可合并。
+            if (not item["same_session"] and first.get("user_agent") and last.get("user_agent")
+                    and first["user_agent"] != last["user_agent"]):
+                continue
+            matches.append({**item, "kind": direct[0]})
+    if not matches:
+        return None
+    # 同一会话、同一前序事件、同一导出接口的多次下载共享一次调查，其他接口仍保留独立告警。
+    primary = matches[0]
+    path = index[primary["export_id"]]["uri_or_target"].partition("?")[0]
+    combined = [m["export_id"] for m in matches if m["same_session"] and m["request_id"] == primary["request_id"]
+                and index[m["export_id"]]["uri_or_target"].partition("?")[0] == path]
+    return {**primary, "context_ids": combined}
 
 
 def web_stage_note(rows, seed):

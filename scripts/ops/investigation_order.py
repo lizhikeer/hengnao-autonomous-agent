@@ -75,7 +75,33 @@ def _rate_window_note(web):
     return _SCAN_RATE_RULE + "采集快照未满足30秒内5条不同404路径。若实查仍未达到，保留探测告警，不建议地址处置。"
 
 
-def _response_note(seed, rows, reason, host):
+def _export_note(seed, actor, records, host):
+    """给出可复查的时序及响应量，审批仍依据实际查询、引用、资产类型与现行授权。"""
+    ids = set(seed["evidence_log_ids"])
+    if not seed.get("export_followup") or not records or response_executor.recommendation_restriction(
+        "block_ip", seed["asset_id"], actor, seed["evidence_log_ids"], requires_approval=True,
+    ):
+        return ""
+    start, end = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    if not start or not end:
+        return ""
+    scope = [r for r in records if (stamp := parse_ts(r.get("timestamp"))) and start <= stamp < end]
+    export = evidence.export_followup(seed["asset_id"], actor, host, ids, scope)
+    # 只能关联来源和服务时可以追加调查，不能由此提示延长封禁。
+    if not export or not export["same_session"] or (export.get("script_id") or export["request_id"]) not in ids:
+        return ""
+    if export["kind"] == "XSS":
+        context = "核对脚本提交、其他访客浏览同页、同一账号和会话从提交来源再次访问及随后导出。"
+    else:
+        context = "核对异常请求和同一账号、会话随后的导出。"
+    return (
+        context + f"导出响应为 {export['bytes_out']} 字节。逐条引用实际查询到的前序请求和导出编号。"
+        "若核实攻击与后续敏感操作相关、来源可定位且无授权豁免，Web 资产可申请 block_ip，"
+        "requires_human_approval=true。仅有响应量无法确认泄露，证据不足时按已证实的请求评估。"
+    )
+
+
+def _response_note(seed, rows, reason, host, *, records=()):
     """只描述触发记录对应的处置条件。不同服务独立核查，台账或证据不全时不引导扩大动作。"""
     if (reason not in {"response_only", "same_file_accessed", "failed_logins"} or not host
             or seed.get("network_support") or seed.get("profile_only") or seed.get("related_asset_count")):
@@ -113,6 +139,8 @@ def _response_note(seed, rows, reason, host):
             "分别核对提交、同名脚本回访和后续请求。若为 Web 资产，确认恶意上传后同一来源仍反复操作该文件，"
             "且无处置豁免，可申请 block_ip 并要求人工审批。单次响应不证明脚本执行。"
         )
+    if impact := _export_note(seed, actor, records, host):
+        return impact
     # 注入后又发生导出时，平台已有专门的多源核验要求，避免同时提示仅有请求时的短时处置。
     requests = {r["log_id"]: ["SQL_Injection"] for r in direct
                 if r.get("log_source") in {"nginx_access", "zeek_http"}
@@ -189,7 +217,7 @@ def pending_series(seed, rows, lead):
     ids = set(seed["evidence_log_ids"])
     if (not 1 <= len(ids) <= 100 or len(rows) != len(ids) or {r["log_id"] for r in rows} != ids
             or seed.get("patrol") or seed.get("profile_deviations") or seed.get("network_support")
-            or seed.get("related_asset_count") or seed.get("upload_followup")
+            or seed.get("related_asset_count") or seed.get("upload_followup") or seed.get("export_followup")
             or any(r["asset_id"] != seed["asset_id"] or r.get("src_ip") != seed["src_ip"] for r in rows)):
         return None
     if lead == "response_only" and len(ids) <= 50 and not seed.get("profile_only"):
@@ -296,7 +324,7 @@ def rank(jobs, registry):
                    for asset, end in probes[item["endpoint"]]):
                 reason = "followup_login"
                 break
-        note = _response_note(seed, related, reason, registry.get(seed["asset_id"]))
+        note = _response_note(seed, related, reason, registry.get(seed["asset_id"]), records=records)
         if note and note not in seed.get("alert_summary", ""):
             seed = {**seed, "alert_summary": seed.get("alert_summary", "") + note}
         if reason == "distinct_probes":

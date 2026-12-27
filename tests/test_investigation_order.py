@@ -208,6 +208,101 @@ def test_batch_export_guidance_needs_a_related_download(change):
     assert request["log_id"] not in note and "/catalog" not in note
 
 
+def export_events():
+    marker = "SQL 语句结构"
+    request = log(0, src_ip="192.0.2.46", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
+                  action_or_method="GET", uri_or_target="/catalog", status_code=200, trace_id="STREAM-" + "a" * 24,
+                  payload_summary=json.dumps({"web_v1": {"参数": [marker], "结构": [marker]}}),
+                  user_agent="private-agent", user="private-user", session_id="private-session")
+    export = {**request, "timestamp": log(20)["timestamp"], "log_id": log(20)["log_id"],
+              "trace_id": "STREAM-" + "b" * 24, "uri_or_target": "/export", "payload_summary": None,
+              "bytes_out": 70000}
+    return request, export
+
+
+def rank_export(rows, monkeypatch):
+    registry = {"web-prod-01": "10.0.0.15"}
+    monkeypatch.setattr(stream_watch.stream_ingest, "asset_registry", lambda: registry)
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *_a, **_kw: [{
+        "attack_type": "SQL_Injection", "src_ip": rows[0]["src_ip"], "risk_level": "high",
+        "related_event_ids": [rows[0]["log_id"]], "rule_hits": ["异常查询"],
+    }])
+    monkeypatch.setattr(stream_watch.watch, "is_high_suspicion", lambda _: True)
+    (seed, _, reason), = priority.rank(stream_watch.cases(rows), registry)
+    assert reason == "response_only"
+    return seed
+
+
+def test_first_export_reopens_review_once_without_new_block_anchor(tmp_path, monkeypatch):
+    request, export = export_events()
+    before = rank_export([request], monkeypatch)
+    assert "block_ip_short_term" in before["alert_summary"]
+    current = rank_export([request, export], monkeypatch)
+    assert current["export_followup"] and before["case_id"] != current["case_id"]
+    assert current["evidence_log_ids"] == before["evidence_log_ids"] == [request["log_id"]]
+    assert "70000 字节" in current["alert_summary"] and "block_ip_short_term" not in current["alert_summary"]
+    assert "requires_human_approval=true" in current["alert_summary"]
+    assert not any(value in str(current) for value in ("private-", export["log_id"], "/export"))
+    assert not priority.pending_series(current, [request], "response_only")
+    again = {**export, "timestamp": log(80)["timestamp"], "log_id": log(80)["log_id"], "bytes_out": 100000}
+    repeated = rank_export([request, again, export], monkeypatch)
+    assert repeated["case_id"] == current["case_id"] and "70000 字节" in repeated["alert_summary"]
+    queue = stream_watch.queue
+    queue.initialize(tmp_path)
+    queue.register(tmp_path, {"case_id": before["case_id"], "source": before["src_ip"], "diagnosis": "unknown"},
+                   [request], job={"input": before})
+    queue.complete(tmp_path, before["case_id"], {
+        "case_id": before["case_id"], "input": before, "registry_verified": True, "status": "needs_review",
+        "result": {"evidence_log_ids": [request["log_id"], log(7)["log_id"]]},
+    })
+    assert not stream_watch.covered_by_previous(tmp_path, current)
+    assert stream_watch.covered_by_previous(tmp_path, before)
+
+
+@pytest.mark.parametrize("change", [
+    {"src_ip": "192.0.2.88"}, {"dest_ip": "10.0.0.32"}, {"dest_port": 80}, {"user": "another"},
+    {"session_id": "different"}, {"asset_id": "other"}, {"log_source": "zeek_http"},
+    {"timestamp": log(0)["timestamp"]}, {"timestamp": log(901)["timestamp"]}, {"status_code": 403},
+    {"bytes_out": 49999}, {"uri_or_target": "/help?to=/export"},
+])
+def test_unrelated_download_does_not_start_export_review(change):
+    request, export = export_events()
+    result = priority.evidence.export_followup(request["asset_id"], request["src_ip"], request["dest_ip"],
+                                               [request["log_id"]], [request, {**export, **change}])
+    assert result is None
+
+
+def test_export_boundary_and_unbound_clients(monkeypatch):
+    request, export = export_events()
+    for row in (request, export):
+        row.update(user=None, session_id=None)
+    export["timestamp"] = log(900)["timestamp"]
+    seed = rank_export([request, export], monkeypatch)
+    assert datetime.fromisoformat(seed["time_end"]) > datetime.fromisoformat(export["timestamp"])
+    assert seed["export_followup"] and "导出响应为" not in seed["alert_summary"]
+    other = rank_export([request, dict(export, user_agent="other")], monkeypatch)
+    assert not other.get("export_followup")
+    request, export = export_events()
+    monkeypatch.setattr(priority.response_executor, "recommendation_restriction", lambda *_a, **_kw: "protected_asset")
+    assert "导出响应为" not in rank_export([request, export], monkeypatch)["alert_summary"]
+
+
+def test_earlier_export_is_not_a_consequence_of_file_upload():
+    request, export = export_events()
+    seed, _ = candidate([request], "earlier")
+    note = priority._response_note(dict(seed, export_followup=True), [request, export],
+                                   "same_file_accessed", request["dest_ip"], records=[request, export])
+    assert "同名脚本回访" in note and "导出响应为" not in note
+
+
+@pytest.mark.parametrize("value", ["-", "unknown", "null", "anonymous", " "])
+def test_placeholder_session_cannot_support_long_block_hint(monkeypatch, value):
+    request, export = export_events()
+    request["session_id"] = export["session_id"] = value
+    seed = rank_export([request, export], monkeypatch)
+    assert "导出响应为" not in seed["alert_summary"]
+
+
 def test_no_signal_keeps_same_request_without_inventing_attack(monkeypatch):
     monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *_a, **_kw: [])
     original, selected, reason, jobs = route_review.select([log(0, attack_stage_hint="secret")])

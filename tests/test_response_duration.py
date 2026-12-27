@@ -58,6 +58,37 @@ def test_distinct_impact_evidence_not_treated_as_request_only(incident):
     assert stream_response.block_request(verdict, timeline) == "block_ip"
 
 
+def test_export_after_another_request_does_not_extend_block(incident):
+    seed, verdict, rows = incident
+    name = "SQL 语句结构"
+    other = {**rows[0], "log_id": "LOG-20261226-6902", "trace_id": "STREAM-" + "5" * 24,
+             "uri_or_target": "/catalog", "session_id": "other", "user": "customer",
+             "payload_summary": json.dumps({"web_v1": {"参数": [name], "结构": [name]}}, separators=(",", ":")),
+             "timestamp": (NOW + timedelta(seconds=5)).isoformat()}
+    export = {**other, "log_id": "LOG-20261226-6903", "trace_id": "STREAM-" + "6" * 24,
+              "uri_or_target": "/export", "bytes_out": 60000, "payload_summary": None,
+              "timestamp": (NOW + timedelta(seconds=12)).isoformat()}
+    rows.extend([other, export])
+    verdict["evidence_log_ids"] = [r["log_id"] for r in rows]
+    timeline = stream_evidence.stage_review(verdict, rows)
+    assert timeline["web_followups"]["exports"][0]["request_id"] == other["log_id"]
+    assert stream_response.block_request(verdict, timeline) == "block_ip_short_term"
+    result, gap = stream_response.proposal(seed, verdict, rows, now=NOW + timedelta(seconds=15))
+    assert not gap and result["action"] == "block_ip_short_term" and verdict["recommended_action"] == "block_ip"
+
+
+def test_delayed_export_does_not_refresh_attack_time(incident):
+    seed, verdict, rows = incident
+    export = {**rows[0], "log_id": "LOG-20261226-6902", "uri_or_target": "/export", "bytes_out": 70000,
+              "trace_id": "STREAM-" + "5" * 24, "payload_summary": None,
+              "timestamp": (NOW + timedelta(minutes=6)).isoformat()}
+    rows.append(export)
+    verdict["evidence_log_ids"] = [r["log_id"] for r in rows]
+    seed["export_followup"] = True
+    assert stream_evidence.stage_review(verdict, rows)["web_followups"]["exports"]
+    assert stream_response.proposal(seed, verdict, rows, now=NOW + timedelta(minutes=7)) == (None, "stale")
+
+
 @pytest.mark.parametrize("change", [
     {"auto_execute": True}, {"requires_evidence": False}, {"max_duration_minutes": 2000},
     {"max_duration_minutes": 0}, {"risk": "low"}, {"target_types": ["host"]},

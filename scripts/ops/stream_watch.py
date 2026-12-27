@@ -372,6 +372,23 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             for link in path_revisits(related):
                 if link["followup_id"] in ids:
                     ids = sorted(set(ids) | set(link["probe_ids"]))
+            # 下载量规则也会单独触发。只有同一签名会话内的关联导出可降为旁证；
+            # 其他规则同时命中的记录必须继续作为触发证据。
+            export = None
+            if not upload_ids and not profile:
+                export = stream_evidence.export_followup(asset, source, registry.get(asset), ids, records)
+            if export and export["context_ids"]:
+                standalone, other = set(), set()
+                for clue in clues:
+                    codes = set(clue.get("reason_codes") or [])
+                    download = "download_volume_spike" in codes and codes <= {
+                        "download_volume_spike", "sensitive_resource_access",
+                    }
+                    group = standalone if download else other
+                    group.update(clue.get("related_event_ids") or [])
+                    group.add(clue.get("event_id"))
+                only_downloads = set(export["context_ids"]) & (standalone - other)
+                ids = [key for key in ids if key not in only_downloads]
             fingerprint = json.dumps([asset, source, ids]).encode()
             alert.update(case_id="INV-STREAM-" + hashlib.sha256(fingerprint).hexdigest()[:18], evidence_log_ids=ids)
             seed = watch.investigation_input(alert, related)
@@ -450,6 +467,15 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 # 同名访问后出现独立外连时追加一次调查。后续同类连接不再反复改变案件编号。
                 seed["upload_followup"] = True
                 seed["case_id"] = "INV-STREAM-" + hashlib.sha256(fingerprint + b":egress").hexdigest()[:18]
+            # 同一组异常请求只追加一次导出复查。导出本身不加入封禁触发编号，不能刷新处置时限。
+            # 上传与同名访问已有独立调查，提交之前的其他导出不能作为文件执行或回连的依据。
+            if export and not seed.get("network_support") and not seed.get("related_asset_count"):
+                seed["export_followup"] = True
+                seed["case_id"] = "INV-STREAM-" + hashlib.sha256((seed["case_id"] + ":export").encode()).hexdigest()[:18]
+                # 查询采用半开区间，补上正好发生在第十五分钟的响应。
+                stamp = stream_evidence.parse_ts(export["timestamp"])
+                if stamp >= stream_evidence.parse_ts(seed["time_end"]):
+                    seed["time_end"] = (stamp + timedelta(seconds=1)).isoformat()
             # 冻结日志保留原地址，现场日志已脱敏。只在本地用当前分组的来源核对，提示里不写入地址。
             subject = {**seed, "src_ip": source}
             seed["alert_summary"] += stream_evidence.web_stage_note(related, subject)
@@ -838,7 +864,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             _review_while_waiting, done, started, directory, seed, records, attempt, required=priority,
         )
     parallel_check = _network_workers.submit_check(_recheck_network, seed, query) if seed.get("network_support") else None
-    request = {k: v for k, v in seed.items() if k not in {"request_prompt", "network_support", "memory_unavailable"}}
+    request = {k: v for k, v in seed.items()
+               if k not in {"request_prompt", "network_support", "memory_unavailable", "export_followup"}}
     late = False
     try:
         if can_defer and os.getenv("SECLOG_LATE_REVIEW") == "1" and request.get("run_mode") == "evaluation":
@@ -1564,10 +1591,12 @@ def covered_by_previous(directory, seed):
                WHERE started>=? AND source=? AND json_extract(result,'$.input.asset_id')=?
                AND coalesce(json_extract(result,'$.input.patrol'),0)=0
                AND coalesce(json_extract(result,'$.input.upload_followup'),0)>=?
+               AND coalesce(json_extract(result,'$.input.export_followup'),0)>=?
                AND (state='investigating' OR json_extract(result,'$.registry_verified')=1)
                AND coalesce(json_extract(result,'$.input.profile_only'),0)<=?""",
             (time.time() - stream_patrol.WINDOW - 60, seed["src_ip"], seed["asset_id"],
              int(bool(seed.get("upload_followup"))),
+             int(bool(seed.get("export_followup"))),
              int(bool(seed.get("profile_only")))),
         )
         # 一条新证据也允许重新调查。不能把多起历史调查的证据合并后做排除。
