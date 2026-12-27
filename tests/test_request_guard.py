@@ -1,13 +1,15 @@
 """入口防护只拒绝当前请求；记录不写入参数、正文或账号凭据。"""
 
+import hashlib
 import json
 import threading
 from http.client import HTTPConnection
+from pathlib import Path
 
 import pytest
 
 from operations.lab_target import TargetApp
-from scripts.ops import patrol_queue, stream_ingest
+from scripts.ops import patrol_queue, stream_ingest, verify_guard
 from scripts.ops.lab_target_server import make_server
 from scripts.ops.verify_guard import verify
 from src.ai_engine.investigation import InvestigationSession
@@ -80,6 +82,35 @@ def test_replayed_event_keeps_legacy_feature_summary_across_restarts(monkeypatch
     monkeypatch.setenv("SECLOG_WEB_TOKEN_SINCE", "2026-12-28T08:00:00+08:00")
     current = stream_ingest.parse_event(event)
     assert current["key"] == prior["key"] and current["row"]["payload_summary"] is None
+
+
+@pytest.mark.parametrize("drift", [None, "seclog-lab-target", "seclog-stream-parser-1", "missing"])
+def test_deployment_checks_each_guard_and_consumer(monkeypatch, drift):
+    root = Path(__file__).resolve().parents[1]
+    seen = set()
+
+    def read_digest(command, *, timeout, text):
+        docker, run, name, checksum, *paths = command
+        assert (docker, run, checksum) == ("docker", "exec", "sha256sum")
+        assert text and timeout > 0 and "/app/src/web_signals.py" in paths
+        seen.add(name)
+        lines = []
+        for path in paths:
+            raw = (root / path.removeprefix("/app/")).read_bytes()
+            if name == drift and path == "/app/src/web_signals.py":
+                raw = b"old guard"
+            lines.append(hashlib.sha256(raw).hexdigest() + "  " + path)
+        return "\n".join(lines[:-1] if drift == "missing" else lines)
+
+    monkeypatch.setattr(verify_guard.subprocess, "check_output", read_digest)
+    if drift == "missing":
+        with pytest.raises(RuntimeError, match="未返回全部"):
+            verify_guard.deployment(root)
+        return
+    result = verify_guard.deployment(root)
+    assert seen == {"seclog-lab-target", "seclog-patrol", "seclog-stream-parser-1",
+                    "seclog-stream-investigate-1", "seclog-api"}
+    assert result["mismatch"] == ([drift + "/src/web_signals.py"] if drift else [])
 
 
 def test_request_only_audit(tmp_path):
