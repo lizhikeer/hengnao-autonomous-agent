@@ -1033,6 +1033,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
+            if (conflict == "unconfirmed_auth_pattern" and not exercise
+                    and (logins := stream_evidence.independent_login_failures(seed, result, signal, scope))):
+                record["stage_review"]["local_login_ids"] = logins
+                record.update(diagnosis="Brute_Force", diagnosis_source="local")
             if (conflict in {"unverified_chain", "unconfirmed_remote_endpoint"} and signal and not exercise
                     and not host_flows
                     and (chain := stream_evidence.shared_web_chain(seed, result, record["stage_review"], signal, scope))):
@@ -1078,15 +1082,25 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         supplement = None if exercise else stream_evidence.web_chain_supplement(
             seed, result, record["stage_review"], scope,
         )
+        authorized_scan = (
+            not early and not restriction and not exercise and not attempts
+            and stream_investigation.confirmed_scan(seed, result, local, scope, record["stage_review"])
+        )
         if early:
             # 恒脑结果只用于复核，不能重复申请、延长时限或把本地动作升级为封禁。
             disposition = early
         elif restriction:
             # 诊断可以成立而动作越权。保留原判并单独记录拒绝原因，不改换对象或扩大权限。
             disposition = {"status": "blocked_by_policy", "action": "none"}
-        elif clear:
+        elif (local or {}).get("authorized_scan_ids") and result["attack_type"] == "none" and not authorized_scan:
+            # 抽查与告警复核共用同一授权要求。漏引、撤销授权等情况不能按普通访问直接结案。
+            record["error"] = "incomplete_scan_authorization"
+            disposition = {"status": "manual_only", "action": "none"}
+        elif clear or authorized_scan:
             record["status"] = "patrol_clear"
             disposition = {"status": "no_action"}
+            if authorized_scan:
+                record["diagnosis_source"] = "authorized_scan"
         elif exercise or attempts:
             disposition = {"status": "manual_only", "action": "none"}
         else:
@@ -1102,7 +1116,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         try:
             ungrounded = (result["recommended_action"] in stream_response.BLOCK_ACTIONS
                           and disposition["status"] in {"stale", "no_direct_evidence", "no_block_trigger"})
-            if exercise or attempts or ungrounded or disposition["status"] in stream_response.BLOCK_DUPLICATES:
+            if (authorized_scan or record.get("error") == "incomplete_scan_authorization"
+                    or exercise or attempts or ungrounded or disposition["status"] in stream_response.BLOCK_DUPLICATES):
                 # 已拦截的尝试、重复申请和演练仅保留原始调查，不能直接当作成功处置经验。
                 write(folder / "evidence.json", evidence)
                 write(folder / "hengnao.json", result)

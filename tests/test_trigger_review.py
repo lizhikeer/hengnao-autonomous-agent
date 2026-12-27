@@ -78,6 +78,75 @@ def test_omissions_cannot_clear_or_enter_memory(tmp_path, monkeypatch, kind, ext
     assert [r["log_id"] for r in saved] == verdict["evidence_log_ids"]
 
 
+@pytest.mark.parametrize(("path", "method", "status", "pending"), [
+    ("/admin/config_save.php", "POST", 200, True), ("/api/console/settings", "PATCH", 204, True),
+    ("/manage/site/configuration/apply", "PUT", 201, True), ("/admin/config%5Fsave", "POST", 200, True),
+    ("/admin/config", "GET", 200, False), ("/admin/config", "PUT", 403, False),
+    ("/admin/configuration/list", "POST", 200, False), ("/search?path=/admin/config", "PUT", 200, False),
+])
+def test_management_writes_require_authorization_for_normal_patrol(path, method, status, pending):
+    rows = [row(1), row(2, action_or_method=method, uri_or_target=path, status_code=status)]
+    seed, verdict = investigation(rows)
+    reason, timeline = stream_evidence.review(verdict, rows, seed=seed, triggers=rows)
+    assert reason == ("config_permission_unknown" if pending else None)
+    assert timeline.get("pending_config_ids", []) == ([rows[1]["log_id"]] if pending else [])
+
+
+def test_normal_verdict_for_config_write_stays_manual(tmp_path, monkeypatch):
+    rows = [row(1), row(2, action_or_method="POST", uri_or_target="/admin/config_save.php")]
+    seed, verdict = investigation(rows)
+    stream_watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(stream_response, "call_api", lambda *a, **k: {"verified": True})
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("不处置"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("不写记忆"))
+    result = stream_watch._run(seed, rows, {}, tmp_path, None, queued_guard={})
+    assert result["status"] == "needs_review" and result["diagnosis"] == "insufficient_evidence"
+    assert result["error"] == "config_permission_unknown" and result["disposition"]["status"] == "manual_only"
+
+
+@pytest.mark.parametrize("change", [
+    "both", "unregistered", "different_time", "other_login", "mixed_port", "shared_address",
+    "wrong_path", "unknown_user", "duplicate", "uncited", "not_triggered",
+])
+def test_independent_login_warning_requires_two_failure_sequences(change):
+    rows = []
+    for i in range(5):
+        user = f"staff-{i}"
+        rows.extend([
+            row(i, age=i*10, action_or_method="POST", uri_or_target="/signin", user=user, status_code=401),
+            row(i+10, age=i*10, log_source="auth_log", action_or_method="login_failure", uri_or_target="sshd",
+                user=user, status_code=None, dest_port=22),
+        ])
+    seed, verdict = investigation(rows, "Brute_Force")
+    verdict["evidence_log_ids"] = [r["log_id"] for r in rows[1::2]]
+    local = {"diagnosis": "Brute_Force", "log_ids": seed["evidence_log_ids"]}
+    if change == "unregistered":
+        local["log_ids"] = local["log_ids"][1:]
+    elif change == "different_time":
+        rows[3]["timestamp"] = row(1, age=500)["timestamp"]
+    elif change == "other_login":
+        rows[1]["user"] = "other"
+    elif change == "mixed_port":
+        rows[0]["dest_port"] = 8443
+    elif change == "shared_address":
+        seed["src_ip"] = verdict["attacker_ip"] = "172.17.0.1"
+        for r in rows:
+            r["src_ip"] = seed["src_ip"]
+    elif change == "wrong_path":
+        rows[0]["uri_or_target"] = "/profile"
+    elif change == "unknown_user":
+        rows[0]["user"] = rows[1]["user"] = None
+    elif change == "duplicate":
+        rows.append(rows[0])
+    elif change == "uncited":
+        verdict["evidence_log_ids"].pop()
+    elif change == "not_triggered":
+        seed["evidence_log_ids"] = seed["evidence_log_ids"][1:]
+    proof = stream_evidence.independent_login_failures(seed, verdict, local, rows)
+    assert proof == (sorted(r["log_id"] for r in rows[::2]) if change == "both" else [])
+
+
 def test_recheck_must_not_close_on_partial_citation(monkeypatch):
     rows = [row(0), sql(1)]
     seed, verdict = investigation(rows)

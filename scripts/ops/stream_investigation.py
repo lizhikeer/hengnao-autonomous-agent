@@ -57,6 +57,50 @@ def _alert_key(seed, local_id, proof, rows):
     return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
 
+def _scan_key(seed, local_id, rows, window):
+    """把扫描授权与原案、完整查询、触发编号和单个台账窗口绑定。队列只保留摘要。"""
+    proof = {"diagnosis": "none", "risk": "LOW", "log_ids": sorted(seed["evidence_log_ids"])}
+    digest = _alert_key(seed, local_id, proof, rows)
+    data = [digest, seed["time_start"], seed["time_end"], window]
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def confirmed_scan(seed, verdict, local, rows, timeline):
+    """双方均确认授权、同源日志完整且台账仍有效时，免除重复人工复核。"""
+    source = seed["src_ip"]
+    if (not local or not local.get("scan_key") or not local.get("case_id") or local["case_id"] == seed["case_id"]
+            or local.get("verified") is not True or local.get("failures") or local.get("evidence_gap")
+            or local.get("retrieval") != "ok" or local.get("alert") or local.get("diagnosis") != "none"
+            or local.get("risk_level") != "LOW" or local.get("recommendation") != "none"
+            or verdict.get("is_malicious") is not False or verdict.get("attack_type") != "none"
+            or verdict.get("risk_level") != "LOW" or verdict.get("recommended_action") != "none"
+            or verdict.get("requires_human_approval") is not False or verdict.get("attacker_ip") != source
+            or verdict.get("victim_asset") != seed["asset_id"] or verdict.get("case_id") != seed["case_id"]
+            or rate_evidence.protected_source(source) or seed.get("network_support") or seed.get("profile_deviations")
+            or timeline.get("object_access") or timeline.get("object_audits") or timeline.get("upload_steps")
+            or timeline.get("unresolved_signals") or any(timeline.get("web_followups", {}).values())):
+        return False
+    group = [r for r in rows if r.get("src_ip") == source and r.get("asset_id") == seed["asset_id"]]
+    ids = {r["log_id"] for r in group}
+    web = {r["log_id"] for r in group if r["log_source"] in {"nginx_access", "zeek_http"}}
+    if (not web or len(ids) != len(group) or not set(seed["evidence_log_ids"]) <= web
+            or ids != set(local.get("authorized_scan_ids") or []) or ids != set(local.get("evidence_log_ids") or [])
+            or ids != set(verdict.get("evidence_log_ids") or []) or web != set(timeline.get("authorized_scan_ids") or [])
+            or len({(r.get("dest_ip"), r.get("dest_port")) for r in group}) != 1
+            or any(r.get("user") or not r.get("dest_ip") or not r.get("dest_port")
+                   or r["log_source"] not in {"nginx_access", "zeek_http", "zeek_conn"} for r in group)):
+        return False
+    # 本地调查可能提前完成。结案前重新读取当前窗口，已撤销或内容变化时保留人工复核。
+    try:
+        return any(
+            local["scan_key"] == _scan_key(seed, local["case_id"], group, window)
+            and all(stream_response.window_matches(window, row["timestamp"]) for row in group)
+            for window in stream_response.scan_windows(seed)
+        )
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return False
+
+
 def _local_alert(seed, verdict, observed, known, context):
     """核对本地实际引用的各阶段。只产生独立告警，不生成处置申请或可入库的模型回执。"""
     kind = verdict["attack_type"]
@@ -303,6 +347,14 @@ def examine(seed, records, *, for_response=False, replay=False):
                 })
                 if covered:
                     review["authorized_scan_ids"] = covered
+                    decisions = proof["authorized_scan_logs"]
+                    window = decisions[0].get("window")
+                    if (complete_subject and window and context.get("timezone") == "Asia/Shanghai"
+                            and context.get("role") == "web" and context.get("ip")
+                            and len(decisions) == len(known) and set(covered) == known.keys()
+                            and all(d.get("window") == window for d in decisions)
+                            and all(r.get("dest_ip") == context["ip"] for r in known.values())):
+                        review["scan_key"] = _scan_key(seed, local_id, known.values(), window)
         # 仅呈现已登记且核对通过的本地建议。模型失败时不代替它申请动作或发布记忆。
         if (not conflict and not errors and session.retrieval_state == "ok" and context.get("asset_id") == seed["asset_id"]
               and verdict["attack_type"] != "insufficient_evidence"):

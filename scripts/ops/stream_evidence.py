@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import timedelta
 from ipaddress import ip_address, ip_network
 from itertools import pairwise
+from urllib.parse import unquote
 
 from src.ai_engine.behavior_rules import (
     assess_authentication,
@@ -351,6 +352,37 @@ def _prior_login_groups(prior, targets, earliest):
         failures = [r for r in auth.failure_logs if r["log_id"] in supported]
         if auth.brute_force and len(failures) >= 5 and len({parse_ts(r["timestamp"]) for r in failures}) >= 3:
             yield failures
+
+
+def independent_login_failures(seed, verdict, signal, rows):
+    """恒脑只引认证失败时，核对本地已登记的网站登录失败能否独立成案。两个服务的次数分别统计。"""
+    if (not signal or signal["diagnosis"] != "Brute_Force" or verdict["attack_type"] != "Brute_Force"
+            or seed["src_ip"] != verdict["attacker_ip"] or seed["asset_id"] != verdict["victim_asset"]
+            or seed.get("network_support") or seed.get("profile_only")):
+        return []
+    keys = set(signal["log_ids"]).intersection(seed["evidence_log_ids"])
+    cited = set(verdict["evidence_log_ids"])
+    direct = [r for r in rows if r.get("log_id") in keys and r.get("asset_id") == seed["asset_id"]
+              and r.get("src_ip") == seed["src_ip"]]
+    auth = [r for r in direct if r["log_id"] in cited and r["log_source"] == "auth_log"
+            and r.get("action_or_method") == "login_failure"]
+    web = [r for r in direct if r["log_id"] not in cited and r["log_source"] == "nginx_access"]
+    origins = {web_origin(r) for r in direct}
+    if (len(auth) < 5 or len(web) < 5 or len({r["log_id"] for r in direct}) != len(direct)
+            or any(not r.get("dest_ip") or not r.get("dest_port") or not parse_ts(r.get("timestamp")) for r in direct)
+            or None in origins or len(origins) != 1
+            or len({(r["dest_ip"], r["dest_port"]) for r in auth}) != 1):
+        return []
+    # 即使同秒出现，也不推断跨端口的登录是同一笔。只保留两边都重复出现的账号和时段线索。
+    failures = set(assess_authentication(auth).evidence_ids)
+    subjects = {(r.get("user"), parse_ts(r["timestamp"])) for r in auth if r["log_id"] in failures}
+    matching = [r for r in web if (r.get("user"), parse_ts(r["timestamp"])) in subjects]
+    services = {(r["dest_ip"], r["dest_port"]) for r in matching}
+    if len(services) != 1 or len({r.get("user") for r in matching}) < 3:
+        return []
+    ids = [r["log_id"] for r in matching]
+    end = max(parse_ts(r["timestamp"]) for r in matching)
+    return sorted(ids) if _confirmed_login_group(matching, services, end, ids) else []
 
 
 def _prior_login_note(prior, targets, earliest):
@@ -1173,6 +1205,18 @@ def _unresolved_signals(seed, rows, local, authorized):
     return issues
 
 
+def pending_config_write(row):
+    """识别已收到成功响应、仍需核对授权的后台配置写请求。查询参数中的路径不参与判断。"""
+    if (row.get("log_source") != "nginx_access" or row.get("action_or_method") not in {"PUT", "PATCH", "POST", "DELETE"}
+            or not 200 <= (row.get("status_code") or 0) < 300 or audit_fact(row) == "allowed_completed"):
+        return False
+    path = unquote((row.get("uri_or_target") or "").partition("?")[0].partition("#")[0])
+    return bool(re.search(
+        r"/(?:admin|manage|management|console)/(?:[^/]+/)*(?:config(?:uration)?|settings)"
+        r"(?:[/_-](?:save|update|edit|delete|apply))?(?:\.\w+)?/?$", path, re.IGNORECASE,
+    ))
+
+
 def review(verdict, rows, *, patrol=False, triggers=(), seed=None, local=None):
     """线上与离线采用相同的证据检查。检测到矛盾时保留原判供复核。"""
     reason = conflict(verdict, rows)
@@ -1212,6 +1256,12 @@ def review(verdict, rows, *, patrol=False, triggers=(), seed=None, local=None):
     if not reason and verdict["attack_type"] == "none" and any(b.get("followups") for b in timeline["object_access"]):
         reason = "object_permission_unknown"
     if seed and verdict["attack_type"] == "none":
+        if seed.get("patrol"):
+            pending = [r["log_id"] for r in rows if r.get("asset_id") == seed["asset_id"]
+                       and r.get("src_ip") == seed["src_ip"] and pending_config_write(r)]
+            if pending:
+                timeline["pending_config_ids"] = sorted(pending)
+                reason = reason or "config_permission_unknown"
         issues = _unresolved_signals(seed, rows, local, authorized)
         if issues:
             timeline["unresolved_signals"] = issues

@@ -5,18 +5,98 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from http.client import HTTPConnection, HTTPException
 from uuid import uuid4
 
+import yaml
+
 from scripts.ops import stream_evidence
 from scripts.ops.patrol_hengnao import write
+from src.ai_engine.behavior_rules import window_matches
 from src.operations import rate_evidence, response_executor, web_evidence
 from src.web_signals import audit_fact
 
 SERVICE = "api:8000"
 BLOCK_DUPLICATES = {"duplicate_pending_block", "duplicate_active_block"}
 BLOCK_ACTIONS = {"block_ip", "block_ip_short_term"}
+
+
+def scan_windows(seed):
+    """按资产和单一来源读取当期扫描计划。缺失、网段授权或不支持的时区仍交人工核实。"""
+    try:
+        path = response_executor.config_path() / "maintenance-windows.yaml"
+        policy = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(policy, dict) or policy.get("timezone") != "Asia/Shanghai":
+            return []
+        return [
+            w for w in policy.get("windows") or [] if isinstance(w, dict)
+            and w.get("asset_id") == seed["asset_id"] and w.get("start") and w.get("end")
+            and isinstance(w.get("authorized_src_ips"), list) and seed["src_ip"] in w["authorized_src_ips"]
+            and isinstance(w.get("allowed_actions"), list) and "vuln_scan" in w["allowed_actions"]
+        ]
+    except (OSError, UnicodeError, yaml.YAMLError, TypeError, ValueError, KeyError):
+        return []
+
+
+def _scan_timeline(seed, records, windows):
+    """按调查快照统计本来源的全时段记录。查回数与快照不同须先核实，不能靠补写编号凑数。"""
+    start, end = (stream_evidence.parse_ts(seed.get(key)) for key in ("time_start", "time_end"))
+    if not start or not end or start >= end or seed.get("patrol"):
+        return ""
+    rows = [r for r in records if r.get("asset_id") == seed["asset_id"] and r.get("src_ip") == seed["src_ip"]
+            and (not seed.get("dest_ip") or r.get("dest_ip") == seed["dest_ip"])
+            and (t := stream_evidence.parse_ts(r.get("timestamp"))) and start <= t < end]
+    ids = {r.get("log_id") for r in rows}
+    if (not rows or len(rows) > 50 or len(ids) != len(rows) or None in ids
+            or not set(seed["evidence_log_ids"]) <= ids):
+        return ""
+    stamps = [stream_evidence.parse_ts(r["timestamp"]) for r in rows]
+    outside = sum(not any(window_matches(w, r["timestamp"]) for w in windows) for r in rows)
+    return (
+        f"本资产同源快照共{len(rows)}条，首末时间为{min(stamps).astimezone(UTC):%H:%M:%SZ}"
+        f"和{max(stamps).astimezone(UTC):%H:%M:%SZ}，其中{outside}条在扫描时段外。"
+        "先核对实际查回的条数和首末记录，只引用 query_logs 返回的编号。"
+    )
+
+
+def _window_note(seed, triggers, records):
+    """授权核查以实际触发时间为准。查询起止时间包含前后余量，不能用来判断是否在维护窗口内。"""
+    try:
+        times = [datetime.fromisoformat(row["timestamp"]) for row in triggers]
+        if not times or any(t.tzinfo is None for t in times):
+            return ""
+        start, end = min(times).astimezone(UTC), max(times).astimezone(UTC)
+        local = timezone(timedelta(hours=8))
+
+        # 生成固定格式的时间，不把日志原文或台账备注拼入提示。窗口是否命中仍由资产工具核对。
+        def display(stamp):
+            dt = stamp.astimezone(local)
+            return f"{dt:%Y-%m-%d}周{'一二三四五六日'[dt.weekday()]}{dt:%H:%M:%S}"
+
+        periods = display(start) if start == end else f"{display(start)}至{display(end)}"
+        windows = scan_windows(seed)
+        note = ""
+        if windows:
+            # 处置保护和扫描授权可以同时存在。尤其要标出只满足前者的请求。
+            count = sum(any(window_matches(w, row["timestamp"]) for w in windows) for row in triggers)
+            note = f"本资产和来源的扫描时段覆盖{count}/{len(times)}条触发记录。" + _scan_timeline(seed, records, windows)
+            if count < len(times):
+                note += "窗口外的探测必须独立研判，处置白名单只限制动作。"
+                if count == 0:
+                    note += (
+                        "如同一访客对同一服务在5分钟内探测5条以上不同路径且均返回403或404，"
+                        "核对异常路径和业务重试后可报 Scan，扫描无需以成功利用为前提。"
+                    )
+            else:
+                note += "判为授权扫描时，在 evidence_log_ids 逐条列全本来源的扫描请求和配套连接，遗漏则转人工。"
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return ""
+    return (
+        f"触发记录按北京时间为{periods}。{note}调用 get_context 传本案 asset_id 和首条触发时刻"
+        f" at_time={start.isoformat().replace('+00:00', 'Z')}。按返回时区逐条核对扫描来源和允许的操作，"
+        "跨出窗口的请求、never_exempt 列出的行为单独判断。"
+    )
 
 
 def source_policy_note(seed, records):
@@ -41,8 +121,9 @@ def source_policy_note(seed, records):
               else "不得改用其他动作规避限制。")
     return (
         "本案 src_ip 受处置策略保护，禁止对该来源执行 " + "、".join(actions) + "。" + choice
-        + "请独立判断行为。按日志时间核对资产、授权来源、时段与允许操作，"
-        "时段外的异常仍须报告，明确授权范围内的扫描按正常活动处理。"
+        + _window_note(seed, triggers, records)
+        + "按日志时间核对资产、授权来源、时段与允许操作。时段外的异常仍须报告，"
+        "全部属于授权扫描且没有其他异常时使用 attack_type=none，在摘要列明授权依据。"
     )
 
 

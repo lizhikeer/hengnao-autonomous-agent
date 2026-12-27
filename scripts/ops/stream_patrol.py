@@ -59,6 +59,26 @@ def bound_web_sample(seed, records):
         )
 
 
+def _session_note(sample):
+    """提醒核对提交后的同会话访问。只提供计数，不把网页响应当成认证成功。"""
+    web = [r for r in sample if r.get("log_source") == "nginx_access" and r.get("session_id")
+           and r.get("user") and r.get("dest_ip") and r.get("dest_port") and 200 <= (r.get("status_code") or 0) < 300]
+    posts = [r for r in web if r.get("action_or_method") == "POST"]
+    if len(posts) != 1:
+        return ""
+    post = posts[0]
+    identity = ("asset_id", "src_ip", "dest_ip", "dest_port", "session_id", "user")
+    after = [r for r in web if r.get("action_or_method") == "GET"
+             and all(r[k] == post[k] for k in identity)
+             and datetime.fromisoformat(r["timestamp"]) > datetime.fromisoformat(post["timestamp"])]
+    if not after:
+        return ""
+    return (
+        f"抽样中一次网页 POST 返回成功后，同账号、服务和会话还有{len(after)}条成功 GET。"
+        "请逐条引用后续操作，核实其用途。网站会话与其他端口的登录分开判断。"
+    )
+
+
 def schedule(directory, rows, excluded, *, now=None):
     """每轮最多抽查一个来源。重启后从调查台账读取上次时间，不重置调用预算。"""
     asset = os.getenv("SECLOG_STREAM_PATROL_ASSET", "").strip()
@@ -107,8 +127,9 @@ def schedule(directory, rows, excluded, *, now=None):
         "case_id": case, "attacker_ip": source, "victim_asset": asset, "evidence_log_ids": ids,
     }, sample)
     seed.update(patrol=True, alert_summary=(
-        "定时抽查。请查询样本日志，按时间关联访问、认证和网络活动，核对资产用途与授权。"
-        "先判断是否存在异常，再决定是否需要补查。普通访问可判正常，证据不足时说明缺口。"
+        "定时抽查仅判断本来源在给定时段对该资产的活动。先查各类日志、按时间关联并核对资产用途。"
+        "已查全且行为有正常解释时填 none。仅当关键记录缺失或异常仍无法解释时填 insufficient_evidence，"
+        "指出哪条记录需要哪项证据。抽查范围以外的活动不参与本次定性。"
         "公网地址按网段脱敏，不能仅凭同网段认定同一访客。只引用本次查询返回的日志编号。"
     ))
     # 若整次抽查来自同一份抓包，围绕采集时段查证，避免引入前后半小时内其他访客的请求。
@@ -126,7 +147,12 @@ def schedule(directory, rows, excluded, *, now=None):
     if any(row["log_source"] == "zeek_dns" for row in sample):
         seed["alert_summary"] += "查询 zeek_dns，结合查询类型、返回码、应答数量和频次判断。"
     if any(row["log_source"] == "auth_log" for row in sample):
-        seed["alert_summary"] += "查询认证日志后，使用本案 case_id 和 login_log_id 补查登录历史。"
+        seed["alert_summary"] += (
+            "查询认证日志后，使用本案 case_id 和 login_log_id 补查登录历史。"
+            "按账号、服务、时间核对失败和成功记录。同一次登录的网页与认证回执只计一次。"
+            "少量失败后同源同账号成功且会话内只有常规操作，可判正常重试。权限变更和导出须另核授权。"
+        )
+        seed["alert_summary"] += _session_note(sample)
     if any(row["log_source"] == "nginx_access" and export_path(row.get("uri_or_target"))
            and 200 <= (row.get("status_code") or 0) < 300 for row in sample):
         seed["alert_summary"] += (
@@ -136,13 +162,19 @@ def schedule(directory, rows, excluded, *, now=None):
         )
     if any(stream_evidence.audit_fact(row) for row in sample):
         seed["alert_summary"] += stream_evidence.AUDIT_PROMPT
+    if any(stream_evidence.pending_config_write(row) for row in sample):
+        seed["alert_summary"] += (
+            "抽样包含管理配置写请求。分别核对账号访问权限和本次变更的授权、执行结果。"
+            "缺少变更授权依据时保留待核实，单凭 HTTP 成功响应不判定已修改配置。"
+        )
     stream_evidence.bind_scope(seed, rows)
     bound_web_sample(seed, groups[source])
     stream_recheck.focus_audit(seed, rows)
     # 定时抽查核验只接受同一来源，混合日志也应在查询阶段匹配这一条件。效果复核使用独立入口。
     seed["subject_only"] = True
     seed["alert_summary"] += (
-        "首查使用 case_id、src_ip 和指定起止时间，至少引用一条已核对的样本编号。"
+        "首查 query_logs 传 case_id、src_ip、time_start、time_end。仅补查缺失的日志类型，"
+        "get_context 使用本案 asset_id。按时间引用关键行为和样本编号。"
         "抽查回执的 attacker_ip 表示本次核查的来源。判为正常或证据不足时也原样填写输入的 src_ip。"
     )
     # 单条首页访问仅调整查询顺序。完整时间窗里可能还有其他记录，不能预判正常或省略核查。
@@ -150,11 +182,14 @@ def schedule(directory, rows, excluded, *, now=None):
     if (len(groups[source]) == 1 and not seed.get("related_asset_count")
             and first.get("log_source") == "nginx_access" and first.get("action_or_method") == "GET"
             and first.get("status_code") == 200 and first.get("uri_or_target") == "/"
-            and not any(first.get(k) for k in ("payload_summary", "user", "session_id", "user_agent", "capture_id"))):
+            and not any(first.get(k) for k in ("payload_summary", "user", "session_id", "capture_id"))):
+        if first.get("user_agent"):
+            seed["alert_summary"] += "客户端标识仅供核查，若有探测或自动化迹象须核对其用途和其他请求。"
+        else:
+            seed["alert_summary"] += "首查覆盖全部日志源，若已完整查回样本且无其他活动，避免重复查询。"
         seed["alert_summary"] += (
-            "首查 query_logs 只传 case_id、src_ip 和指定时段，覆盖全部日志源。"
-            "若返回结果完整、包含样本且所有记录均为首页 GET 200，无异常特征，不必再按单一日志源重复查询。"
-            "核对资产用途后引用对应编号给出判断。出现其他活动、证据缺失或结果截断时继续调查。"
+            "若结果完整且仅有公开首页 GET 200，无异常特征，引用编号说明本次访问正常，填 none，"
+            "无需用登录或外连日志证明一次公开读取。出现其他活动或结果截断时继续调查。"
         )
     seed["alert_summary"] += stream_response.source_policy_note(seed, sample)
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,

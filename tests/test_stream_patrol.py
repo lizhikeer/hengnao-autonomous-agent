@@ -59,6 +59,23 @@ def test_export_review_keeps_download_direction_and_checks_authorization(tmp_pat
     assert "private" not in prompt and "6000000" not in prompt
 
 
+@pytest.mark.parametrize(("change", "expected"), [
+    ({}, True), ({"session_id": "different"}, False), ({"user": "different"}, False),
+    ({"dest_port": 22}, False), ({"dest_ip": "192.0.2.3"}, False), ({"status_code": 403}, False),
+    ({"action_or_method": "POST"}, False), ({"src_ip": "127.0.0.8"}, False),
+])
+def test_followup_hint_requires_same_web_session(change, expected):
+    post = row(3, action_or_method="POST", dest_ip="192.0.2.2", dest_port=443, user="test-user",
+               session_id="sample-session")
+    follow = dict(post, log_id="other", action_or_method="GET",
+                  timestamp=(datetime.fromisoformat(post["timestamp"]) + timedelta(seconds=2)).isoformat())
+    follow.update(change)
+    note = patrol._session_note([follow, post])
+    assert ("还有1条成功 GET" in note) is expected
+    assert "test-user" not in note and "sample-session" not in note
+    assert not patrol._session_note([post, {**follow, "timestamp": post["timestamp"]}])
+
+
 def test_get_burst_counts_paths_without_disclosing_request_values(tmp_path):
     rows = [row(i, uri_or_target=path) for i, path in enumerate(
         ["/", "/app", "/app/", "/app?private=1", "/private", "/"], 1

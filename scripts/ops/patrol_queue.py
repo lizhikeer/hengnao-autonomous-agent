@@ -212,6 +212,12 @@ def complete(root, case, result, *, persist=None, timeout=3):
              (result.get("action") or {}).get("action_id"), case),
         )
         if result["status"] == "patrol_clear":
+            if result.get("diagnosis_source") == "authorized_scan":
+                # 已核实的授权扫描不再发送积压的初次提醒。已投递、投递中和重试记录保留原状。
+                db.execute(
+                    """UPDATE notifications SET status='cancelled'
+                       WHERE case_id=? AND event='alert' AND status='queued' AND attempts=0""", (case,),
+                )
             return
         _event(db, case, result["status"], now, {
             "case_id": case, "target": row["source"], "attack_type": result.get("diagnosis") or row["diagnosis"],

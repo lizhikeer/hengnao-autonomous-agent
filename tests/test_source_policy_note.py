@@ -135,6 +135,62 @@ def test_scanner_and_regular_patrol_get_the_same_limit_without_changing_evidence
     assert queued["patrol"] and queued["subject_only"] and queued["evidence_log_ids"] == [rows[0]["log_id"]]
 
 
+@pytest.mark.parametrize(("when", "coverage"), [
+    ("2026-11-05T06:00:00Z", "5/5"), ("2026-11-05T14:00:00+08:00", "5/5"),
+    ("2026-11-05T05:59:58Z", "3/5"), ("2026-11-05T06:29:59Z", "2/5"),
+    ("2026-11-08T06:00:00Z", "0/5"), ("2026-11-05T14:00:00Z", "0/5"),
+])
+def test_scan_notice_counts_actual_requests_in_configured_time(when, coverage):
+    seed, rows = sample()
+    start = datetime.fromisoformat(when)
+    for i, row in enumerate(rows):
+        row["timestamp"] = (start + timedelta(seconds=i)).isoformat()
+    note = stream_response.source_policy_note(seed, rows[::-1])
+    assert f"覆盖{coverage}条" in note
+    assert f"at_time={start.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}" in note
+    assert ("窗口外的探测" in note) == (coverage != "5/5")
+    assert all(key not in note for key in [PROTECTED, "LOG-", "CHAIN-", "授权扫描器"])
+
+
+@pytest.mark.parametrize("change", ["missing", "syntax", "timezone", "asset", "action", "source", "bad_time"])
+def test_invalid_or_unrelated_window_does_not_supply_coverage(config, change):
+    seed, rows = sample()
+    path = config / "maintenance-windows.yaml"
+    rule = {"asset_id": HOST, "authorized_src_ips": [PROTECTED], "allowed_actions": ["vuln_scan"],
+            "start": "10:00", "end": "11:00", "activity": "PRIVATE-POLICY-TEXT"}
+    settings = {"timezone": "Asia/Shanghai", "windows": [rule]}
+    if change == "asset":
+        rule["asset_id"] = "other"
+    if change == "source":
+        rule["authorized_src_ips"] = ["10.0.0.78"]
+    if change == "action":
+        rule["allowed_actions"] = ["backup"]
+    if change == "timezone":
+        settings["timezone"] = "UTC"
+    if change == "bad_time":
+        rows[2]["timestamp"] = "invalid"
+    if change != "missing":
+        path.write_text("bad: [" if change == "syntax" else yaml.safe_dump(settings), encoding="utf-8")
+    note = stream_response.source_policy_note(seed, rows)
+    assert "受处置策略保护" in note and "扫描时段覆盖" not in note and "PRIVATE-POLICY-TEXT" not in note
+
+
+def test_window_counts_include_late_same_source_activity_but_exclude_foreign_logs():
+    seed, rows = sample()
+    start = datetime(2026, 11, 5, 6, tzinfo=UTC)
+    for i, row in enumerate(rows):
+        row["timestamp"] = (start + timedelta(seconds=i)).isoformat()
+    seed.update(time_start=start.isoformat(), time_end=(start + timedelta(minutes=40)).isoformat())
+    late = {**rows[0], "timestamp": (start + timedelta(minutes=31)).isoformat(), "log_id": "late"}
+    records = [late, *rows, {**late, "src_ip": "192.0.2.1"}, {**late, "asset_id": "different"},
+               {**late, "timestamp": seed["time_end"]}]
+    note = stream_response.source_policy_note(seed, records)
+    assert "覆盖5/5条触发" in note and "同源快照共6条" in note and "1条在扫描时段外" in note
+    assert "06:00:00Z和06:31:00Z" in note and "late" not in note
+    assert "同源快照" not in stream_response.source_policy_note(seed, [*records, late])
+    assert "同源快照" not in stream_response.source_policy_note({**seed, "patrol": True}, records)
+
+
 @pytest.mark.parametrize(("source", "action", "expected"), [
     (PROTECTED, "rate_limit", "allowlist_ip"),
     ("::ffff:10.0.0.77", "block_ip", "allowlist_ip"),
