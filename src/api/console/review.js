@@ -33,6 +33,7 @@ const labels = {
   effect_scope_mismatch:"处置单与目标、资产或时间不一致",effect_query_incomplete:"回读记录不完整或有重复",
   effect_missing_original:"未找全原始触发记录",
   case_mismatch:"回执编号与调查不符",asset_mismatch:"回执资产与调查不符",
+  empty_platform_result:"恒脑未返回可核实的调查对象和引用",
   duplicate_snapshot:"调查日志编号重复",invalid_verdict:"回执格式或判定无效",
   outside_snapshot:"引用超出本案记录",missing_trigger:"缺少本案触发记录的引用",
   patrol_source_mismatch:"回执来源与抽查来源不一致",
@@ -144,6 +145,7 @@ function description(r) {
     ["调查提示词",label(r.request_prompt)],
     ["来源或目标",r.source || r.target],["处置动作",label(r.action)],["证据编号",r.evidence_log_ids?.join("、")],
     ["调查结论",r.diagnosis_source==="local"?"本地告警待复核":
+      r.diagnosis_source==="joint_web_review"?"联合复核 · "+label(r.diagnosis):
       r.diagnosis_source==="network_review"?"跨采集点复核 · "+label(r.diagnosis):
       r.local_alert && r.state==="investigating" && r.diagnosis==="unknown"?"等待恒脑回执":label(r.diagnosis)],
     [r.diagnosis_source==="platform_login_review"?"恒脑登录复核结果":"恒脑原判",label(r.model_diagnosis)],
@@ -192,7 +194,9 @@ function description(r) {
     ["应用授权与执行",Object.entries(r.stage_review?.object_audits || {}).map(([id,v])=>id+" "+label(v)).join("；")],
     ["分阶段证据",r.stage_review?.stages?.map(s=>[date(s.first),label(s.kind),label(s.observation),s.log_ids.join("、")].join(" · ")).join("；")],
     ["独立核实的阶段",r.stage_review?.supported_primary?.split("_After_").reverse().map(label).join(" → ")],
-    ["待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
+    ["各阶段共同引用",r.stage_review?.shared_chain_ids?.join("、")],
+    ["本地补查的登录失败记录",r.stage_review?.local_login_ids?.join("、")],
+    [r.diagnosis_source==="joint_web_review"?"恒脑原判缺证阶段":"待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
     ["需单独核查的探测",r.stage_review?.independent_probes?.length?
       "访客或服务未匹配 · "+r.stage_review.independent_probes.join("、"):""],
     ["扫描授权覆盖",r.stage_review?.authorized_scan_ids?.join("、")],

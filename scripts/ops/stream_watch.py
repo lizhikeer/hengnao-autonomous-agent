@@ -387,6 +387,7 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                     context += (
                         "同一来源提交文件后访问了上传目录内的同名脚本。请按时间引用提交与访问编号，"
                         "核对上传前的入口访问、授权和执行结果。单次打开上传页不能证明扫描。"
+                        "若报告其他攻击阶段，逐段引用对应的异常请求。外连需单独核实发起主机与对端。"
                     )
             if any("denied_completed" in (c.get("reason_codes") or []) for c in clues):
                 context += stream_evidence.AUDIT_PROMPT
@@ -447,6 +448,11 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                 seed["case_id"] = "INV-STREAM-" + hashlib.sha256(fingerprint + b":egress").hexdigest()[:18]
             # 冻结日志保留原地址，现场日志已脱敏。只在本地用当前分组的来源核对，提示里不写入地址。
             seed["alert_summary"] += stream_evidence.web_stage_note(related, {**seed, "src_ip": source})
+            if any(r["log_id"] in ids and r["log_source"] in {"nginx_access", "zeek_http"} for r in related):
+                seed["alert_summary"] += (
+                    "补查其他访客时，query_logs 传本案 case_id、起止时间和单一 log_source，"
+                    "查全部来源须指定 src_ip 或 dest_ip。核对资产时 get_context 传本案 asset_id。"
+                )
             stream_recheck.focus_audit(seed, rows + extra)
             if any("denied_attempts" in c.get("reason_codes", []) for c in clues):
                 seed["alert_summary"] += (
@@ -675,6 +681,11 @@ def _evidence_gap(seed, result, known, valid):
     """只登记拒绝原因，不把未经核验的模型内容存入回执或案例。"""
     if result.get("case_id") != seed["case_id"]:
         return "case_mismatch"
+    # 平台解析失败或未取到证据时会返回空白占位结果。单列原因，避免误判为其他资产串案。
+    if (result.get("victim_asset") == "unknown" and result.get("attacker_ip") == "unknown"
+            and result.get("attack_type") == "insufficient_evidence" and result.get("is_malicious") is False
+            and result.get("recommended_action") == "none" and result.get("evidence_log_ids") == []):
+        return "empty_platform_result"
     if result.get("victim_asset") != seed["asset_id"]:
         return "asset_mismatch"
     if len(set(known)) != len(known):
@@ -1022,15 +1033,30 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
+            if (conflict in {"unverified_chain", "unconfirmed_remote_endpoint"} and signal and not exercise
+                    and not host_flows
+                    and (chain := stream_evidence.shared_web_chain(seed, result, record["stage_review"], signal, scope))):
+                cited = set(result["evidence_log_ids"])
+                record["stage_review"].update(
+                    supported_primary=signal["diagnosis"], shared_chain_ids=[k for k in chain if k in cited],
+                    local_login_ids=[k for k in chain if k not in cited],
+                )
+                record.update(diagnosis=signal["diagnosis"], diagnosis_source="joint_web_review")
             if host_flows and conflict in {"upload_outbound_review", "unconfirmed_remote_endpoint"}:
                 record.update(diagnosis="C2_Exfiltration", diagnosis_source="local")
             if (conflict == "unconfirmed_web_signal" and signal and not exercise
-                    and record["diagnosis"] == "insufficient_evidence"
-                    and (shared := stream_evidence.shared_web_request(seed, result, record["stage_review"], signal, scope))):
-                record["stage_review"]["shared_request_ids"] = shared
-                record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
+                    and record["diagnosis"] == "insufficient_evidence"):
+                timeline = record["stage_review"]
+                if shared := stream_evidence.shared_web_request(seed, result, timeline, signal, scope):
+                    timeline["shared_request_ids"] = shared
+                    record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
+                elif upload := stream_evidence.shared_upload(seed, result, timeline, signal):
+                    timeline.update(supported_primary="Malicious_Upload", shared_chain_ids=upload)
+                    record.update(diagnosis="Malicious_Upload", diagnosis_source="joint_web_review")
+            # 平台可能同时返回恶意标记和证据不足。保留矛盾原判，只显示独立核验的本地告警。
             if (signal and result["attack_type"] in {"none", "insufficient_evidence"}
-                    and conflict in {"local_alert_review", "unexplained_activity"}):
+                    and signal.get("observation") != "object_followup"
+                    and conflict in {"local_alert_review", "unexplained_activity", "unverified_chain"}):
                 record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
             if link and link.get("finding") and conflict in {"network_review_only", "network_pending"}:
                 record["diagnosis"] = link["finding"]

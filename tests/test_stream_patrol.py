@@ -47,6 +47,18 @@ def test_requires_explicit_asset_new_data_and_idle_queue(tmp_path, monkeypatch):
     assert active["case_id"] == "other"
 
 
+@pytest.mark.parametrize(("route", "status", "expected"), [
+    ("/reports/export?token=private", 200, True), ("/download", 206, True),
+    ("/download", 403, False), ("/reports?next=/download", 200, False),
+])
+def test_export_review_keeps_download_direction_and_checks_authorization(tmp_path, route, status, expected):
+    sample = [row(1, uri_or_target=route, status_code=status, bytes_out=6000000), row(2, log_source="auth_log")]
+    patrol.schedule(tmp_path, sample, set())
+    prompt = json.loads(queue.active(tmp_path)[0]["result"])["input"]["alert_summary"]
+    assert ("访客下载" in prompt and "账号权限" in prompt and "主机为源" in prompt) is expected
+    assert "private" not in prompt and "6000000" not in prompt
+
+
 def test_get_burst_counts_paths_without_disclosing_request_values(tmp_path):
     rows = [row(i, uri_or_target=path) for i, path in enumerate(
         ["/", "/app", "/app/", "/app?private=1", "/private", "/"], 1
@@ -118,6 +130,10 @@ def test_site_patrol_keeps_history_and_excludes_later_arrivals(tmp_path):
     ({"evidence_log_ids": ["outside"]}, "outside_snapshot"),
     ({"attacker_ip": "192.0.2.8"}, "patrol_source_mismatch"),
     ({"victim_asset": "other"}, "asset_mismatch"),
+    ({"victim_asset": "unknown", "attacker_ip": "unknown", "attack_type": "insufficient_evidence",
+      "is_malicious": False, "recommended_action": "none", "evidence_log_ids": []}, "empty_platform_result"),
+    ({"victim_asset": "unknown", "attacker_ip": "unknown", "attack_type": "insufficient_evidence",
+      "is_malicious": False, "recommended_action": "none"}, "asset_mismatch"),
     ({"case_id": "other"}, "case_mismatch"),
 ])
 def test_patrol_gap_does_not_retain_unverified_response(change, expected):

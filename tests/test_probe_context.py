@@ -192,6 +192,115 @@ def test_supplement_excludes_shared_sources_masked_networks_and_ambiguous_sessio
     assert not supplement(rows)
 
 
+@pytest.mark.parametrize("change", [
+    "valid", "other_user", "other_session", "missing_local", "missing_trigger", "missing_port",
+    "other_source", "overlap", "expired", "other_service", "repeated_id", "authorized", "duplicate_stage",
+    "same_second", "unrelated_upload", "failed_request", "profile_only", "other_chain",
+    "unconfirmed_egress", "unrelated_egress", "missing_middle", "upload_gap",
+    "wrong_order", "wrong_order_missing", "wrong_order_overlap", "wrong_order_repeated", "wrong_order_disagree",
+])
+def test_shared_chain_requires_a_single_visitor_across_all_stages(change):
+    # 中间的请求没有会话编号。即使相邻两段都能配对，也要核对首尾的身份。
+    rows = [*login_rows(), signal(70),
+            request(80, "/submit", action_or_method="POST", trace_id="historical", payload_summary="filename=sample.jsp"),
+            request(90, "/uploads/sample.jsp", log_source="zeek_http", session_id="connection")]
+    rows[0]["session_id"] = "account-session"
+    ids = [r["log_id"] for r in rows]
+    chain = "Malicious_Upload_After_SQL_Injection_After_Brute_Force"
+    seed = {"src_ip": rows[0]["src_ip"], "asset_id": "web-prod-01", "evidence_log_ids": ids[-1:]}
+    local = {"diagnosis": chain, "log_ids": ids}
+    result = {"attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"], "is_malicious": True,
+              "attack_type": chain + "_After_Scan", "evidence_log_ids": ids}
+    if change == "other_user":
+        rows[-2]["user"] = "other"
+    elif change == "other_session":
+        rows[-2]["session_id"] = "foreign"
+    elif change == "missing_local":
+        local["log_ids"] = ids[1:]
+    elif change == "missing_trigger":
+        seed["evidence_log_ids"] = ["unrelated"]
+    elif change == "missing_port":
+        for row in rows:
+            row["dest_port"] = None
+    elif change == "other_source":
+        seed["src_ip"] = "192.0.2.6"
+    elif change == "overlap":
+        rows[4]["timestamp"] = rows[5]["timestamp"]
+    elif change == "expired":
+        rows[-1]["timestamp"] = request(1000)["timestamp"]
+    elif change == "other_service":
+        rows[2]["dest_port"] = 8080
+    elif change == "repeated_id":
+        rows.append(rows[0])
+    elif change == "same_second":
+        rows[1]["timestamp"] = rows[0]["timestamp"]
+    elif change == "unrelated_upload":
+        rows[-1]["uri_or_target"] = "/uploads/other.jsp"
+    elif change == "failed_request":
+        rows[5]["status_code"] = 403
+    elif change == "profile_only":
+        seed["profile_only"] = True
+    elif change == "other_chain":
+        local["diagnosis"] = "Malicious_Upload_After_SQL_Injection"
+    elif change in {"unconfirmed_egress", "unrelated_egress", "upload_gap"}:
+        result["attack_type"] = "C2_Exfiltration_After_Malicious_Upload_After_SQL_Injection"
+    elif change == "missing_middle":
+        result["attack_type"] = "Malicious_Upload_After_Scan_After_SQL_Injection_After_Brute_Force"
+    elif change.startswith("wrong_order"):
+        result["attack_type"] = "SQL_Injection_After_Malicious_Upload"
+        if change == "wrong_order_missing":
+            result["evidence_log_ids"] = ids[1:]
+        elif change == "wrong_order_overlap":
+            rows[4]["timestamp"] = rows[5]["timestamp"]
+        elif change == "wrong_order_repeated":
+            result["attack_type"] += "_After_SQL_Injection"
+        elif change == "wrong_order_disagree":
+            local["diagnosis"] = result["attack_type"]
+    reason, timeline = evidence.review(result, rows)
+    if change == "authorized":
+        timeline["authorized_scan_ids"] = ids[:1]
+    elif change == "unrelated_egress":
+        timeline["upload_outbound"] = [{"flow_ids": ["other"]}]
+    elif change == "upload_gap":
+        timeline["upload_steps"][0]["gap"] = "upload_identity_conflict"
+    elif change == "duplicate_stage":
+        timeline["stages"].append(timeline["stages"][-1])
+    shared = evidence.shared_web_chain(seed, result, timeline, local, rows)
+    assert shared == (ids if change in {"valid", "unconfirmed_egress", "wrong_order"} else [])
+    if change == "wrong_order":
+        assert reason == "unverified_chain" and timeline["order_conflict"]
+
+
+@pytest.mark.parametrize("change", ["paired", "local_missing", "model_missing", "not_triggered", "other_source",
+                                    "identity_gap", "two_uploads", "outbound"])
+def test_shared_upload_never_restores_uncited_middle_stage(change):
+    upload = request(80, "/submit", action_or_method="POST", trace_id="historical", payload_summary="filename=sample.jsp")
+    visit = request(90, "/uploads/sample.jsp")
+    rows = [*login_rows(), upload, visit]
+    ids = [r["log_id"] for r in rows]
+    seed = {"src_ip": upload["src_ip"], "asset_id": upload["asset_id"], "evidence_log_ids": ids[-2:]}
+    local = {"diagnosis": "Malicious_Upload_After_SQL_Injection_After_Brute_Force", "log_ids": ids}
+    verdict = {"attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"], "is_malicious": True,
+               "attack_type": "SQL_Injection_After_Brute_Force", "evidence_log_ids": ids}
+    reason, timeline = evidence.review(verdict, rows)
+    assert reason == "unconfirmed_web_signal" and timeline["unsupported"] == ["SQL_Injection"]
+    if change == "local_missing":
+        local["log_ids"] = ids[:-1]
+    elif change == "model_missing":
+        verdict["evidence_log_ids"] = ids[:-1]
+    elif change == "not_triggered":
+        seed["evidence_log_ids"] = ids[:-2]
+    elif change == "other_source":
+        seed["src_ip"] = "192.0.2.6"
+    elif change == "identity_gap":
+        timeline["upload_steps"][0]["gap"] = "upload_identity_unknown"
+    elif change == "two_uploads":
+        timeline["upload_steps"].append({**timeline["upload_steps"][0], "upload": ids[0]})
+    elif change == "outbound":
+        timeline["upload_outbound"] = [{"flow_ids": ["other"]}]
+    assert evidence.shared_upload(seed, verdict, timeline, local) == (ids[-2:] if change == "paired" else [])
+
+
 def paired_rows():
     rows = [request(i, f"/not-found/{i}", 404) for i in range(5)]
     for i in range(10, 60, 10):

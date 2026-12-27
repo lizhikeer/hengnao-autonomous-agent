@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
 from scripts.ops import stream_evidence, stream_recheck, stream_response
+from src.web_signals import export_path
 
 # 轮询每十秒运行。抽查使用独立的时间预算，规则和画像触发的调查不受该预算影响。
 INTERVAL = 600
@@ -126,6 +127,13 @@ def schedule(directory, rows, excluded, *, now=None):
         seed["alert_summary"] += "查询 zeek_dns，结合查询类型、返回码、应答数量和频次判断。"
     if any(row["log_source"] == "auth_log" for row in sample):
         seed["alert_summary"] += "查询认证日志后，使用本案 case_id 和 login_log_id 补查登录历史。"
+    if any(row["log_source"] == "nginx_access" and export_path(row.get("uri_or_target"))
+           and 200 <= (row.get("status_code") or 0) < 300 for row in sample):
+        seed["alert_summary"] += (
+            "区分访客下载和主机主动外连。nginx_access 中导出请求的 bytes_out 是网站发给访客的响应量。"
+            "核对账号权限、导出范围和操作时段。仅有大响应时，记录导出事实和授权缺口。"
+            "判断主机发起的控制通信须引用主机为源、外部对端为目的的连接及异常通信证据。"
+        )
     if any(stream_evidence.audit_fact(row) for row in sample):
         seed["alert_summary"] += stream_evidence.AUDIT_PROMPT
     stream_evidence.bind_scope(seed, rows)

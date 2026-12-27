@@ -131,7 +131,7 @@ def test_reused_evidence_requires_original_scope_and_content(incident, change):
     assert local.current_alert(seed, review, logs) is None
 
 
-@pytest.mark.parametrize("kind", ["none", "insufficient_evidence", "invalid"])
+@pytest.mark.parametrize("kind", ["none", "insufficient_evidence", "contradiction", "invalid"])
 def test_local_evidence_cannot_become_cloud_receipt(incident, tmp_path, monkeypatch, kind):
     seed, logs = incident
     review = local.examine(seed, logs)
@@ -142,8 +142,12 @@ def test_local_evidence_cannot_become_cloud_receipt(incident, tmp_path, monkeypa
         "evidence_log_ids": [logs[0]["log_id"]] if kind != "invalid" else ["LOG-20261226-9999"],
         "attack_chain_summary": "未确认攻击。", "unknown_items": "尚需核对授权。",
     }
+    if kind == "contradiction":
+        verdict.update(attack_type="insufficient_evidence", is_malicious=True, requires_human_approval=True)
     monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
     result = stream_watch._run(seed, logs, {}, tmp_path, None, previous_review=review, can_defer=True)
+    if kind == "contradiction":
+        assert result["error"] == "unverified_chain"
     assert result["diagnosis_source"] == "local" and result["diagnosis"] == "Scan"
     assert result["status"] == "needs_review" and result["disposition"]["status"] == "manual_only"
     assert not any(result.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
@@ -198,6 +202,50 @@ def test_missing_privilege_evidence_preserves_only_independent_request(
         assert not record.get("correction_digest")
     else:
         assert record["diagnosis"] == "insufficient_evidence" and "shared_request_ids" not in timeline
+
+
+@pytest.mark.parametrize("change", ["shared", "stale", "unverified", "partial", "bookends", "one_endpoint"])
+def test_unconfirmed_scan_preserves_only_independently_verified_stages(incident, tmp_path, monkeypatch, change):
+    seed, rows = incident
+    rows.reverse()
+    for row in rows:
+        row.update(status_code=401, action_or_method="POST", uri_or_target="/login", user="member")
+    rows.append({**rows[-1], "log_id": "LOG-20261226-5001", "user": None, "status_code": 200,
+                 "timestamp": seed["time_end"], "uri_or_target": "/catalog", "action_or_method": "GET",
+                 "payload_summary": json.dumps({"web_v1": {"参数": ["SQL 语句结构"], "结构": ["SQL 语句结构"]}})})
+    seed["time_end"] = (datetime.fromisoformat(seed["time_end"]) + timedelta(seconds=1)).isoformat()
+    ids = seed["evidence_log_ids"] = [r["log_id"] for r in rows]
+    review = local.examine(seed, rows)
+    chain = "SQL_Injection_After_Brute_Force"
+    assert local.current_alert(seed, review, rows)["diagnosis"] == chain
+    if change == "stale":
+        rows[0]["session_id"] = "changed"
+    if change == "unverified":
+        review["verified"] = False
+    verdict = {
+        "case_id": seed["case_id"], "is_malicious": True, "risk_level": "HIGH", "recommended_action": "block_ip",
+        "attack_type": chain + "_After_Scan", "attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"],
+        "requires_human_approval": True, "evidence_log_ids": ids[1:] if change == "partial" else ids,
+        "attack_chain_summary": "登录失败后出现异常查询。", "unknown_items": "待核实前置探测。",
+    }
+    if change in {"bookends", "one_endpoint"}:
+        verdict.update(attack_type=chain, evidence_log_ids=ids[:1] + (ids[-2:] if change == "bookends" else ids[-1:]))
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    record = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review=review, can_defer=True)
+    assert record["error"] == "unverified_chain" and record["result"] == verdict
+    assert record["disposition"]["status"] == "manual_only" and record["status"] == "needs_review"
+    assert not any(record.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
+    if change == "bookends":
+        assert record["diagnosis_source"] == "joint_web_review" and record["diagnosis"] == chain
+        assert record["stage_review"]["shared_chain_ids"] == verdict["evidence_log_ids"]
+        assert record["stage_review"]["local_login_ids"] == ids[1:4]
+        assert record["stage_review"]["unsupported"] == ["Brute_Force"]
+    elif change == "shared":
+        assert record["diagnosis_source"] == "joint_web_review" and record["diagnosis"] == chain
+        assert record["stage_review"]["shared_chain_ids"] == ids
+        assert record["stage_review"]["unsupported"] == ["Scan"]
+    else:
+        assert record["diagnosis"] == "SQL_Injection" and "shared_chain_ids" not in record["stage_review"]
 
 
 def test_recovery_preserves_independent_alert_without_publishing(incident, tmp_path):

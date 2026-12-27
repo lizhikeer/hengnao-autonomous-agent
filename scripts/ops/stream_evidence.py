@@ -359,7 +359,7 @@ def _prior_login_note(prior, targets, earliest):
         return ""
     return (
         f"异常输入出现前，同一来源对同一登录入口提交了{len(failures)}次认证请求，均返回401。"
-        "请先核对失败编号、账号、频次及后续登录结果，判断是否存在口令猜测。"
+        "核对账号、频次及后续登录结果。判为口令猜测时，在 evidence_log_ids 逐条列出至少5次失败的编号。"
         "登录失败与路径探测分别计证，按时间顺序报告已核实的阶段。"
     )
 
@@ -883,6 +883,14 @@ def stage_review(verdict, rows):
     }
 
 
+def _confirmed_login_group(prior, services, start, ids):
+    """同一入口须有五个不同秒的失败记录，排除同秒重放、缺失账号与混入的其他请求。"""
+    groups = list(_prior_login_groups(prior, services, start))
+    return (len(groups) == 1 and len({parse_ts(r["timestamp"]).replace(microsecond=0) for r in prior}) >= 5
+            and all((r.get("user") or "").strip().lower() not in {"", "-", "unknown"} for r in prior)
+            and {r["log_id"] for r in groups[0]} == set(ids))
+
+
 def web_chain_supplement(seed, verdict, timeline, rows):
     """从已核验的引用补回一个阶段。原判与处置建议保持不变。"""
     missing = timeline["omitted"]
@@ -946,13 +954,8 @@ def web_chain_supplement(seed, verdict, timeline, rows):
     prior = [r for r in proof if parse_ts(r["timestamp"]) < start]
     if {r["log_id"] for r in prior} != prefix_ids:
         return None
-    if missing == ["Brute_Force"]:
-        groups = list(_prior_login_groups(prior, services, start))
-        # 网关重放、同秒批量请求以及缺失账号的 401 不能独立补成口令攻击。
-        if (len(groups) != 1 or len({parse_ts(r["timestamp"]).replace(microsecond=0) for r in prior}) < 5
-                or any((r.get("user") or "").strip().lower() in {"", "-", "unknown"} for r in prior)
-                or {r["log_id"] for r in groups[0]} != set(first["log_ids"])):
-            return None
+    if missing == ["Brute_Force"] and not _confirmed_login_group(prior, services, start, first["log_ids"]):
+        return None
     ordered = sorted(proof, key=lambda r: (parse_ts(r["timestamp"]), r["log_id"]))
     if parse_ts(ordered[-1]["timestamp"]) - parse_ts(ordered[0]["timestamp"]) > timedelta(minutes=15):
         return None
@@ -991,6 +994,105 @@ def _supported_web_prefix(verdict, timeline, rows, reason, triggers):
             or parse_ts(stages[-1]["last"]) - parse_ts(stages[0]["first"]) > timedelta(minutes=15)):
         return None
     return "_After_".join(previous)
+
+
+def _review_login_interval(verdict, timeline, signal, rows):
+    """恒脑只引用首尾时，本地独立证据可核对中间的连续失败，原回执的引用保持不变。"""
+    cited = set(verdict["evidence_log_ids"])
+    local = stage_review({**verdict, "evidence_log_ids": signal["log_ids"]}, rows)
+    stages = local["stages"]
+    if (local["unsupported"] or local["order_conflict"] or local["web_client_conflict"]
+            or not stages or stages[0]["kind"] != "Brute_Force" or stages[1:] != timeline["stages"]):
+        return []
+    failures = stages[0]["log_ids"]
+    if failures[0] not in cited or failures[-1] not in cited:
+        return []
+    return stages
+
+
+def _shared_web_stages(verdict, timeline, signal, rows):
+    """区分顺序冲突和首尾缺证，不跨过缺失的中间阶段拼接结论。"""
+    attack = verdict["attack_type"]
+    missing = timeline["unsupported"]
+    stages = timeline["stages"]
+    if timeline["order_conflict"]:
+        # 仅当分段完整、声明无重复，才按首条日志时间重排。调用方还要逐段验证时间不重叠、
+        # 双方引用完全一致，且本地独立结论与重排结果相同。原始顺序冲突继续阻止处置和入库。
+        claimed = attack.split("_After_")
+        if missing or len(set(claimed)) != len(claimed) or timeline["omitted"] not in ([], ["Brute_Force"]):
+            return "", []
+        return "_After_".join(s["kind"] for s in reversed(stages)), stages
+    if missing == ["Scan"] and attack.endswith("_After_Scan") and not timeline["omitted"]:
+        return attack.removesuffix("_After_Scan"), stages
+    if missing == ["Brute_Force"] and attack.endswith("_After_Brute_Force") and not timeline["omitted"]:
+        return attack, _review_login_interval(verdict, timeline, signal, rows)
+    # 上传者与主机外连对端分开核对。仅保留双方都引用的入站阶段，不认定文件执行或数据外传。
+    if (missing == ["C2_Exfiltration"] and attack.startswith("C2_Exfiltration_After_Malicious_Upload")
+            and not timeline["upload_outbound"] and not any(s.get("gap") for s in timeline["upload_steps"])
+            and timeline["omitted"] in ([], ["Brute_Force"])):
+        chain = attack.removeprefix("C2_Exfiltration_After_")
+        return chain + ("_After_Brute_Force" if timeline["omitted"] else ""), stages
+    return "", []
+
+
+def shared_web_chain(seed, verdict, timeline, signal, rows):
+    """按来源、服务和时序复核共同证据。仅供展示，保留原冲突。"""
+    if (timeline.get("authorized_scan_ids") or timeline["independent_probes"] or timeline["web_client_conflict"]
+            or timeline["object_access"] or timeline["object_audits"] or not verdict.get("is_malicious")
+            or seed.get("network_support") or seed.get("profile_only")
+            or seed["asset_id"] != verdict["victim_asset"] or seed["src_ip"] != verdict["attacker_ip"]):
+        return []
+    chain, stages = _shared_web_stages(verdict, timeline, signal, rows)
+    kinds = [s["kind"] for s in stages]
+    if (len(kinds) < 2 or len(kinds) != len(set(kinds)) or kinds != chain.split("_After_")[::-1]
+            or signal["diagnosis"] != chain):
+        return []
+    # 登录失败只能作为首段，上传须有同名访问。普通 2xx 只说明收到了响应。
+    login = kinds[0] == "Brute_Force"
+    expected = {"SQL_Injection": "response_only", "XSS": "response_only", "Malicious_Upload": "same_file_accessed"}
+    if ((login and stages[0]["observation"] != "failed_logins")
+            or any(s["observation"] != expected.get(s["kind"]) for s in stages[int(login):])
+            or any(parse_ts(a["last"]) >= parse_ts(b["first"]) for a, b in pairwise(stages))
+            or parse_ts(stages[-1]["last"]) - parse_ts(stages[0]["first"]) > timedelta(minutes=15)):
+        return []
+    ids = [key for stage in stages for key in stage["log_ids"]]
+    keys = set(ids)
+    common = keys.intersection(verdict["evidence_log_ids"])
+    if (len(keys) != len(ids) or keys != set(signal["log_ids"]) or not common.intersection(seed["evidence_log_ids"])
+            or (timeline["unsupported"] != ["Brute_Force"] and common != keys)):
+        return []
+    proof = [r for r in rows if r["log_id"] in keys]
+    prior = set(stages[0]["log_ids"]) if login else set()
+    if (len(proof) != len(ids) or {r["log_id"] for r in proof} != keys
+            or any(r.get("src_ip") != seed["src_ip"] or r.get("asset_id") != seed["asset_id"]
+                   or r.get("log_source") not in {"nginx_access", "zeek_http"}
+                   or not r.get("dest_ip") or not r.get("dest_port")
+                   or (r["log_id"] not in prior and not 200 <= (r.get("status_code") or 0) < 300) for r in proof)):
+        return []
+    # 中间一条无账号的请求可能分别匹配两个访客，须在整个窗口核对身份。Zeek 连接号不参与会话比较。
+    subjects = [probe_subject(r) for r in proof]
+    if (None in subjects or len({s[:3] for s in subjects}) != 1
+            or any(len({s[i] for s in subjects if s[i]}) > 1 for i in (3, 4))):
+        return []
+    if login and not _confirmed_login_group([r for r in proof if r["log_id"] in prior],
+                                            {subjects[0][1:3]}, parse_ts(stages[1]["first"]), prior):
+        return []
+    return ids
+
+
+def shared_upload(seed, verdict, timeline, signal):
+    """其他请求缺证时，仅保留双方都查到的同名上传和访问。配对已在阶段核验中排除覆盖和身份冲突。"""
+    if (signal["diagnosis"].split("_After_")[0] != "Malicious_Upload"
+            or seed["asset_id"] != verdict["victim_asset"] or seed["src_ip"] != verdict["attacker_ip"]
+            or timeline["web_client_conflict"] or timeline["order_conflict"] or timeline["object_audits"]
+            or timeline.get("authorized_scan_ids") or timeline["upload_outbound"]):
+        return []
+    links = timeline["upload_steps"]
+    if not links or any(item["gap"] for item in links) or len({item["upload"] for item in links}) != 1:
+        return []
+    ids = {item[key] for item in links for key in ("upload", "access")}
+    common = set(signal["log_ids"]).intersection(verdict["evidence_log_ids"], seed["evidence_log_ids"])
+    return sorted(ids) if ids <= common else []
 
 
 def shared_web_request(seed, verdict, timeline, signal, rows):
