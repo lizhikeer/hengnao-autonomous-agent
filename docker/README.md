@@ -10,10 +10,14 @@
 | `SECLOG_RELAY_MODEL` | 唯一允许的模型标识，须与恒脑一致 |
 | `SECLOG_RELAY_DIGEST_FILE` | NAS 上的摘要文件绝对路径，仅含令牌的 SHA-256 小写十六进制值，容器用户 10001 可读 |
 | `SECLOG_RELAY_THINKING` | `disabled` 使用普通模式，`inherit` 沿用请求设置 |
+| `SECLOG_RELAY_FIRST_QUERY` | 首轮优先使用已声明的只读日志查询工具 |
+| `SECLOG_RELAY_FINAL_NOTE` | 查回日志编号后，提示模型只输出一个完整对象，缩短摘要和待查说明 |
+
+两个开关独立生效。`on` 默认启用，`evaluation` 仅用于冻结回放，`off` 关闭。首轮选用查询工具须满足单案、有时间窗、查询工具唯一且调用方未指定其他选择。后续工具由模型选择。
 
 单次模型调用等待首段内容最多 90 秒，总时长最多 120 秒。一次恒脑调查可能包含多次模型调用。中转日志 `MODEL_CALL` 中的 `headers_ms`、`first_byte_ms` 和 `ms` 分别记录从发出请求到收到响应头、首段内容和调用结束的毫秒数。流式响应中断时，按 `outcome` 核对结果。
 
-冻结回放可将中转和 API 的 `docker logs --timestamps` 一并送入 `python -m scripts.ops.tool_usage <回执目录>`。`MODEL_OUTPUT` 记录结束原因、结果结构和引用数量，按案件摘要关联。工具轮次的空正文属于正常调用。最终输出为 `wrapped` 表示完整对象外还有其他内容。服务端拒绝引用时，查看 `INVESTIGATION_TOOL` 中的 `verification_issue`。
+冻结回放可将中转和 API 的 `docker logs --timestamps` 一并送入 `python -m scripts.ops.tool_usage <回执目录>`。按案件摘要关联 `MODEL_OUTPUT` 和工具计时。`first_query_requested` 表示指定了首轮查询，`first_tool_result` 是最先返回的工具，`last_round_guided` 表示最后一轮已追加格式提示。模型返回重复字段时标记 `duplicate_key`。服务端拒绝引用时，查看 `INVESTIGATION_TOOL` 中的 `verification_issue`。
 
 在仓库根目录运行 `docker compose --env-file <环境文件> -p seclog-model -f docker/model-relay.compose.yml up -d`。将以下配置加入现有 Caddy 站点，保留原有 API 转发规则。
 

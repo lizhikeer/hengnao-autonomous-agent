@@ -44,8 +44,8 @@ def test_relay_and_api_events_do_not_inflate_each_others_counts(tmp_path):
     def output(second, **extra):
         return line(second, **extra).replace(tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
 
-    call = output(2, shape="empty", finish="tool_calls", tool=True)
-    end = output(50, shape="object", finish="stop", tool=False, citations=4)
+    call = output(2, shape="empty", finish="tool_calls", tool=True, guidance="first_query")
+    end = output(50, shape="object", finish="stop", tool=False, citations=4, guidance="applied")
     events = [
         line(4), call, end, output(51, shape="invalid_json", finish="stop", tool=False, case="other"),
         output(52, shape="private", finish="stop", tool=False), call.replace("06:04:", "06:05:"),
@@ -53,9 +53,13 @@ def test_relay_and_api_events_do_not_inflate_each_others_counts(tmp_path):
     item, = tool_usage.report(tmp_path, reversed(events))
     assert item["model_calls"] == 2 and item["model_tool_rounds"] == 1 and item["calls"] == 1
     assert item["last_model_output"] == "object" and item["last_citations"] == 4
+    assert item["guided_rounds"] == 1 and item["last_round_guided"]
+    assert item["first_query_requested"] and item["first_tool_result"] == "query_logs"
     assert item["last_finish"] == "stop" and "private" not in str(item)
     partial, = tool_usage.report(tmp_path, [call])
     assert partial["last_model_output"] == "tool_call" and "last_citations" not in partial
+    assert partial["guided_rounds"] == 0 and not partial["last_round_guided"]
+    assert partial["first_query_requested"] and partial["first_tool_result"] is None
 
 
 def test_lookup_notes_exclude_other_channels_and_reject_mixed_controls(tmp_path):

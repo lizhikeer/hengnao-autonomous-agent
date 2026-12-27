@@ -11,7 +11,6 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
-from itertools import islice
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,6 +31,15 @@ _RESULT_FIELDS = {
     "case_id", "is_malicious", "attack_type", "risk_level", "victim_asset", "evidence_log_ids",
     "attack_chain_summary", "recommended_action", "requires_human_approval",
 }
+_CASE = re.compile(r"(?<![A-Za-z0-9_-])INV-(?:STREAM-[0-9a-f]{18}|[0-9a-f]{16})(?![A-Za-z0-9_-])")
+_LOG_TOOL = re.compile(r"(?:^|[.:_-])seclog_query_logs$")
+_FINAL_NOTE = (
+    "\n完成必要取证再作答。需要补查时继续调用工具，避免重复相同查询。"
+    "最后只输出一个完整 JSON 对象，直接以 { 开始、以 } 结束，不加代码块和额外说明。"
+    "按原字段和类型填写，11 个字段各出现一次。evidence_log_ids 只列本案查回的完整编号，逐条去重。"
+    "保留各阶段必要证据。attack_chain_summary 简述事件顺序和影响，"
+    "unknown_items 简述待查项与核查记录，两项各控制在 200 字内。"
+)
 _log = logging.getLogger("uvicorn.error")
 
 
@@ -39,10 +47,14 @@ def _error(code, reason):
     return JSONResponse({"error": {"message": reason}}, status_code=code, headers={"Cache-Control": "no-store"})
 
 
+class DuplicateKey(ValueError):
+    """区分字段重复与其他 JSON 错误，不携带字段名和内容。"""
+
+
 def _unique(items):
     record = dict(items)
     if len(record) != len(items):
-        raise ValueError("请求含重复字段")
+        raise DuplicateKey("JSON 含重复字段")
     return record
 
 
@@ -67,6 +79,10 @@ async def lifespan(app):
     app.state.thinking = os.getenv("SECLOG_RELAY_THINKING", "inherit")
     if app.state.thinking not in {"inherit", "disabled"}:
         raise ValueError("中转思考模式应为 inherit 或 disabled")
+    app.state.final_note = os.getenv("SECLOG_RELAY_FINAL_NOTE", "on")
+    app.state.first_query = os.getenv("SECLOG_RELAY_FIRST_QUERY", "on")
+    if not {app.state.final_note, app.state.first_query} <= {"off", "evaluation", "on"}:
+        raise ValueError("取证与结果提示模式应为 off、evaluation 或 on")
     async with httpx.AsyncClient(timeout=httpx.Timeout(MODEL_WAIT_SECONDS, connect=10), trust_env=False, follow_redirects=False) as client:
         app.state.client = client
         yield
@@ -91,33 +107,149 @@ def _evaluation_tag(payload):
     return None
 
 
+def _text_parts(message):
+    """兼容字符串与 OpenAI 文本分段，忽略图片、工具参数和其他非文本项。"""
+    content = message.get("content")
+    if isinstance(content, str):
+        yield message, "content"
+    elif isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                yield part, "text"
+
+
+def _contract(messages, mode):
+    """只识别单案 SecLog 任务。工具返回内容不参与识别。"""
+    # 恒脑也会把任务说明与告警放在同一条用户消息，仅读取首轮已存在的任务字段。
+    parts = []
+    for message in messages:
+        if message.get("role") not in ("system", "user", "developer"):
+            break
+        parts.extend(_text_parts(message))
+    prompt = "\n".join(obj[key] for obj, key in parts)
+    if "attack_type" not in prompt:
+        return [], "other_contract"
+    if "evidence_log_ids" not in prompt:
+        return [], "no_schema"
+    case_ids = set(_CASE.findall(prompt))
+    if len(case_ids) != 1 or (mode == "evaluation" and next(iter(case_ids)).startswith("INV-STREAM-")):
+        return [], "other_scope"
+    return parts, None
+
+
+def _first_query(data, mode):
+    """仅首轮选用客户端已声明的只读查询工具，参数仍由模型按告警和工具定义生成。"""
+    tools, messages = data.get("tools"), data["messages"]
+    if mode == "off" or not all(isinstance(m, dict) for m in messages):
+        return None
+    if any(m.get("role") not in ("user", "system", "developer") for m in messages):
+        return None if messages[-1].get("role") == "tool" else "prefilled"
+    if not isinstance(tools, list) or not tools:
+        return None
+    if data.get("tool_choice") not in (None, "auto") or data.get("function_call") is not None:
+        return "explicit_choice"
+    # 自规划节点可将任务说明和告警拆成多条 user 消息。只要没有历史工具轮次且只指向一个案件，
+    # 就按一次调查处理；多案与调用方已经明确指定工具的请求均保持原样。
+    if not any(m.get("role") == "user" for m in messages):
+        return "system_only"
+    parts, skip = _contract(messages, mode)
+    if skip:
+        return skip
+    prompt = "\n".join(o[f] for o, f in parts)
+    if not all(k in prompt for k in ("case_id", "time_start", "time_end")):
+        return "no_window"
+    names = [tool["function"].get("name") for tool in tools if isinstance(tool, dict)
+             and tool.get("type") == "function" and isinstance(tool.get("function"), dict)]
+    queries = [n for n in names if isinstance(n, str) and _LOG_TOOL.search(n)]
+    if len(queries) != 1:
+        return "query_count"
+    data["tool_choice"] = {"type": "function", "function": {"name": queries[0]}}
+    return "first_query"
+
+
+def _guide_after_logs(data, mode):
+    """仅在调查已收到日志后追加输出要求，保留工具选择、查询结果及原有输出协议。"""
+    messages = data["messages"]
+    if mode == "off" or not all(isinstance(m, dict) for m in messages):
+        return "off"
+    if messages[-1].get("role") != "tool":
+        return "no_tool"
+    parts, skip = _contract(messages, mode)
+    if skip:
+        return skip
+    # 首次取证和仅返回知识卡的请求都不改变，避免将卡片中的示例当成本案证据。
+    calls = {call["id"] for m in messages if m.get("role") == "assistant" and isinstance(m.get("tool_calls"), list)
+             for call in m["tool_calls"] if isinstance(call, dict) and isinstance(call.get("id"), str)
+             and call["id"] and isinstance(call.get("function"), dict)
+             and _LOG_TOOL.search(str(call["function"].get("name") or ""))}
+    if not calls:
+        return "no_query"
+    if not any(m.get("role") == "tool" and isinstance(m.get("tool_call_id"), str)
+               and m["tool_call_id"] in calls and re.search(r"LOG-[0-9]{8}-[0-9]{4}(?![0-9])", obj[key])
+               for m in messages for obj, key in _text_parts(m)):
+        return "no_logs"
+    # 将提示放在输出契约所在的文本片段，不把它拼进作为参数传递的告警 JSON。
+    obj, key = next((o, k) for o, k in parts if "attack_type" in o[k])
+    if obj[key].lstrip().startswith(("{", "[")):
+        return "structured_input"
+    if not obj[key].endswith(_FINAL_NOTE):
+        obj[key] += _FINAL_NOTE
+    return "applied"
+
+
+def _decode_result(text):
+    """对齐私有画布 node2 的 _decode_output。仅检查，不改写转发内容或补造证据。"""
+    text = text.strip()
+    bare = text.startswith("{")
+    fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.IGNORECASE | re.DOTALL)
+    if fence:
+        text = fence[1].strip()
+    if not text.startswith(('"', '[', '{')) and "{" in text:
+        text = text[text.index("{"):]
+    decoder = json.JSONDecoder(object_pairs_hook=_unique)
+    try:
+        value, end = decoder.raw_decode(text)
+    except json.JSONDecodeError:
+        # 只忽略引号外的末尾逗号，字符串内部原样保留。
+        fixed = re.sub(r'"(?:[^"\\]|\\.)*"|,(?=\s*[\]}])',
+                       lambda m: "" if m[0] == "," else m[0], text)
+        if fixed == text:
+            raise
+        text = fixed
+        value, end = decoder.raw_decode(text)
+    if any(c in text[end:] for c in "{}[]"):
+        return "multiple", None
+    wrapped = not bare or end != len(text)
+    if isinstance(value, dict) and set(value) in ({"result_key"}, {"results"}):
+        value = next(iter(value.values()))
+        wrapped = True
+    if isinstance(value, str):
+        value = decoder.decode(value)
+        wrapped = True
+    return "wrapped" if wrapped else "object", value
+
+
 def _result_shape(text):
-    """比对平台提取规则，只返回枚举和数量。缺字段、无引用与多份结果分开计数。"""
+    """只记录结构类别、缺失的标准字段及引用数。重复字段必须先于普通字典解码识别。"""
     if not text.strip():
         return {"shape": "empty"}
-    decoder = json.JSONDecoder()
-    candidate = None
-    missing = _RESULT_FIELDS
-    for match in islice(re.finditer(r"\{", text), 32):
-        try:
-            value, end = decoder.raw_decode(text, match.start())
-        except (ValueError, RecursionError):
-            continue
-        absent = _RESULT_FIELDS.difference(value)
-        if not absent:
-            if candidate:
-                return {"shape": "multiple"}
-            refs = value["evidence_log_ids"]
-            exact = not (text[:match.start()].strip() or text[end:].strip())
-            candidate = {"shape": "object" if exact else "wrapped",
-                         "citations": len(refs) if isinstance(refs, list) else -1}
-        elif len(absent) < len(missing):
-            missing = absent
-    if candidate:
-        return candidate
-    if len(missing) == len(_RESULT_FIELDS):
+    try:
+        shape, value = _decode_result(text)
+    except json.JSONDecodeError:
         return {"shape": "invalid_json" if "{" in text else "plain_text"}
-    return {"shape": "missing_fields", "missing": sorted(missing)}
+    except DuplicateKey:
+        return {"shape": "duplicate_key"}
+    if shape == "multiple":
+        return {"shape": shape}
+    if not isinstance(value, dict):
+        return {"shape": "not_object"}
+    missing = _RESULT_FIELDS.difference(value)
+    if missing:
+        if missing == {"attack_chain_summary"} and value.get("evidence_log_ids"):
+            return {"shape": "summary_from_evidence"}
+        return {"shape": "missing_fields", "missing": sorted(missing)}
+    refs = value["evidence_log_ids"]
+    return {"shape": shape, "citations": len(refs) if isinstance(refs, list) else -1}
 
 
 def _output_stats(raw, media):
@@ -150,11 +282,12 @@ def _output_stats(raw, media):
 class Completion(StreamingResponse):
     """客户端提前断开或上游中断时，均归还上游连接。"""
 
-    def __init__(self, upstream, media, first, chunks, started, stats, tag=None):
+    def __init__(self, upstream, media, first, chunks, started, stats, tag=None, guidance=None):
         self.upstream = upstream
         self.started = started
         self.stats = stats
         self.tag = tag
+        self.guidance = guidance
         self.sample = bytearray() if tag else None
         self.outcome = "disconnected"
         super().__init__(self._chunks(first, chunks), media_type=media, headers={"Cache-Control": "no-store"})
@@ -198,6 +331,8 @@ class Completion(StreamingResponse):
                             else {"shape": "over_limit"})
                 except (AttributeError, TypeError, ValueError, RecursionError):
                     info = {"shape": "unreadable"}
+                if self.guidance not in (None, "off", "no_tool"):
+                    info["guidance"] = self.guidance
                 _log.info("MODEL_OUTPUT %s", json.dumps({"case": self.tag, **info}))
             self.sample = None
 
@@ -223,6 +358,7 @@ async def chat(request: Request):
             return _error(400, "Missing messages")
         if data.get("model") != state.model:
             return _error(403, "Model not allowed")
+        guidance = _first_query(data, state.first_query) or _guide_after_logs(data, state.final_note)
         # 仅在配置为普通模式时显式关闭上游默认思考，保留工具定义和完整消息。
         if state.thinking == "disabled":
             data["thinking"] = {"type": "disabled"}
@@ -237,10 +373,10 @@ async def chat(request: Request):
         "Authorization": "Bearer " + key, "Content-Type": "application/json",
         "Accept": "text/event-stream" if data.get("stream") else "application/json",
     })
-    return await _forward(state.client, upstream, bool(data.get("stream")))
+    return await _forward(state.client, upstream, bool(data.get("stream")), guidance)
 
 
-async def _forward(client, upstream, stream):
+async def _forward(client, upstream, stream, guidance=None):
     started = time.monotonic()
     stats = {"stream": stream, "headers_ms": None, "first_byte_ms": None, "bytes": 0}
     response = None
@@ -262,7 +398,7 @@ async def _forward(client, upstream, stream):
                 return _error(502, "Empty upstream response")
             stats["first_byte_ms"] = round((time.monotonic() - started) * 1000)
         tag = _evaluation_tag(upstream.content)
-        reply = Completion(response, media, first, chunks, started, stats, tag)
+        reply = Completion(response, media, first, chunks, started, stats, tag, guidance)
         handed_off = True
         return reply
     except (TimeoutError, httpx.TimeoutException):

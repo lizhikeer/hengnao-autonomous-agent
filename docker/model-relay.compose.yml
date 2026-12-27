@@ -15,6 +15,8 @@ services:
       SECLOG_RELAY_MODEL: ${SECLOG_RELAY_MODEL:?请指定唯一可用的模型}
       SECLOG_RELAY_ORIGIN: ${SECLOG_RELAY_ORIGIN:?请指定 HTTPS 中转站}
       SECLOG_RELAY_THINKING: ${SECLOG_RELAY_THINKING:-inherit}
+      SECLOG_RELAY_FINAL_NOTE: ${SECLOG_RELAY_FINAL_NOTE:-on}
+      SECLOG_RELAY_FIRST_QUERY: ${SECLOG_RELAY_FIRST_QUERY:-on}
       SECLOG_RELAY_DIGEST_FILE: /run/seclog/relay.sha256
     volumes:
       - ../src/operations/model_relay.py:/app/src/operations/model_relay.py:ro

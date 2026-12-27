@@ -21,10 +21,12 @@ def _output_event(data):
     """只接受中转端定义的枚举，工具调用的空正文不作为最终结果。"""
     if not isinstance(data, dict) or data.get("shape") not in (
         "empty", "object", "wrapped", "invalid_json", "plain_text", "missing_fields",
-        "multiple", "unreadable", "over_limit",
+        "multiple", "unreadable", "over_limit", "duplicate_key", "not_object", "summary_from_evidence",
     ):
         return None
     item = {"case": data.get("case"), "channel": "model", "shape": data["shape"]}
+    item["guided"] = data.get("guidance") == "applied"
+    item["first_query"] = data.get("guidance") == "first_query"
     if item["shape"] in ("over_limit", "unreadable"):
         return item
     finish = data.get("finish")
@@ -94,6 +96,10 @@ def _measure(receipt, events, *, view=None):
         last = outputs[-1]
         metrics["model_calls"] = len(outputs)
         metrics["model_tool_rounds"] = sum(e.get("tool") is True for e in outputs)
+        metrics["first_query_requested"] = outputs[0].get("first_query") is True
+        metrics["first_tool_result"] = calls[0][1]["tool"] if calls else None
+        metrics["guided_rounds"] = sum(e.get("guided") is True for e in outputs)
+        metrics["last_round_guided"] = last.get("guided") is True
         metrics["last_model_output"] = "tool_call" if last.get("tool") else last["shape"]
         if not last.get("tool") and "finish" in last:
             metrics["last_finish"] = last["finish"]

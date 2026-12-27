@@ -24,6 +24,8 @@ def service(tmp_path, monkeypatch):
     monkeypatch.setenv("SECLOG_RELAY_ORIGIN", "https://example.invalid:8443/v1")
     monkeypatch.setenv("SECLOG_RELAY_MODEL", REQUEST["model"])
     monkeypatch.delenv("SECLOG_RELAY_THINKING", raising=False)
+    monkeypatch.delenv("SECLOG_RELAY_FINAL_NOTE", raising=False)
+    monkeypatch.delenv("SECLOG_RELAY_FIRST_QUERY", raising=False)
     with TestClient(relay.app) as client:
         send = AsyncMock(side_effect=AssertionError("不应请求上游"))
         monkeypatch.setattr(relay.app.state.client, "send", send)
@@ -136,9 +138,162 @@ def test_output_classification_preserves_ambiguities():
     assert relay._result_shape(obj[:-1]) == {"shape": "invalid_json"}
     assert relay._result_shape("  ") == {"shape": "empty"}
     assert relay._result_shape(KEY) == {"shape": "plain_text"}
+    for extra in ("true", "false"):
+        repeated = obj[:-1] + ',"is_malicious":' + extra + "}"
+        assert relay._result_shape(repeated) == {"shape": "duplicate_key"}
+        assert relay._result_shape(json.dumps({"result_key": repeated})) == {"shape": "duplicate_key"}
+    assert relay._result_shape("[" + obj + "]") == {"shape": "not_object"}
+    assert relay._result_shape('{"wrapper":' + obj + '}')["shape"] == "missing_fields"
+    assert relay._result_shape(obj[:-1] + ",}")["shape"] == "object"
+    assert relay._result_shape(json.dumps({"results": obj}))["shape"] == "wrapped"
+    assert relay._result_shape("```json\n" + obj + "\n```")["shape"] == "wrapped"
     event = {"choices": [{"message": {"tool_calls": [{"name": KEY}]}, "finish_reason": KEY}]}
     stats = relay._output_stats(json.dumps(event).encode(), "application/json")
     assert stats["tool"] and stats["finish"] == "unknown" and KEY not in str(stats)
+
+
+@pytest.mark.parametrize(("mode", "change", "applied"), [
+    ("evaluation", "matched", True), ("evaluation", "stream", False), ("on", "stream", True),
+    ("off", "matched", False), ("on", "other_contract", False), ("on", "mixed", False),
+    ("on", "knowledge", False), ("on", "empty", False), ("on", "bad_id", False),
+    ("on", "unmatched", False), ("on", "before_tools", False), ("on", "malformed", False),
+])
+def test_only_investigations_with_returned_logs_receive_final_format_note(service, change, mode, applied):
+    client, send = service
+    relay.app.state.final_note = mode
+    send.side_effect = None
+    send.return_value = httpx.Response(200, json={"choices": []})
+    case = "INV-STREAM-" + "a" * 18 if change == "stream" else "INV-" + "a" * 16
+    messages = [
+        {"role": "system", "content": "Use JSON. Return attack_type and evidence_log_ids."},
+        {"role": "user", "content": json.dumps({"case_id": case})},
+        {"role": "assistant", "tool_calls": [{"id": "read", "function": {"name": "seclog_query_logs"}}]},
+        {"role": "tool", "tool_call_id": "read", "content": '{"items":[{"log_id":"LOG-20261227-0001"}]}'},
+    ]
+    if change == "other_contract":
+        messages[0]["content"] = "Reply freely."
+    if change == "mixed":
+        messages[1]["content"] += " INV-" + "b" * 16
+    if change == "knowledge":
+        messages[2]["tool_calls"][0]["function"]["name"] = "seclog_search_knowledge"
+    if change == "empty":
+        messages[3]["content"] = '{"items":[]}'
+    if change == "bad_id":
+        messages[3]["content"] = "LOG-20261227-12345"
+    if change == "unmatched":
+        messages[3]["tool_call_id"] = "other"
+    if change == "before_tools":
+        messages = messages[:2]
+    if change == "malformed":
+        messages[2]["tool_calls"] = 42
+    body = {**REQUEST, "messages": messages, "tool_choice": "auto", "tools": [{"type": "function"}]}
+    assert client.post(relay.PATH, headers=AUTH, json=body).status_code == 200
+    sent = json.loads(send.call_args.args[0].content)
+    if applied:
+        messages[0]["content"] += relay._FINAL_NOTE
+    assert sent == body
+    relay._guide_after_logs(sent, mode)
+    assert sent == body
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_combined_task_and_multipart_text_keep_all_tool_fields(split):
+    prompt = "核对 attack_type 和 evidence_log_ids。案件 INV-0123456789abcdef"
+    data = {"messages": [
+        {"role": "user", "content": [{"type": "text", "text": prompt}] if split else prompt},
+        {"role": "assistant", "tool_calls": [{"id": "x", "function": {"name": "mcp__seclog_query_logs"}}]},
+        {"role": "tool", "tool_call_id": "x", "content": [{"type": "text", "text": "LOG-20261227-0001"}]},
+    ]}
+    original = json.dumps(data["messages"][1:])
+    assert relay._guide_after_logs(data, "evaluation") == "applied"
+    assert json.dumps(data["messages"][1:]) == original
+    data["messages"][0]["content"] = json.dumps({"case_id": "INV-0123456789abcdef",
+                                                 "attack_type": "none", "evidence_log_ids": []})
+    assert relay._guide_after_logs(data, "evaluation") == "structured_input"
+
+
+@pytest.mark.parametrize("mode", ["off", "on", "evaluation", "unknown"])
+def test_final_note_modes_are_checked_at_startup(tmp_path, monkeypatch, mode):
+    path = tmp_path / "digest"
+    path.write_text(hashlib.sha256(KEY.encode()).hexdigest(), encoding="ascii")
+    monkeypatch.setenv("SECLOG_RELAY_DIGEST_FILE", str(path))
+    monkeypatch.setenv("SECLOG_RELAY_MODEL", REQUEST["model"])
+    monkeypatch.setenv("SECLOG_RELAY_ORIGIN", "https://example.invalid/v1")
+    monkeypatch.setenv("SECLOG_RELAY_FINAL_NOTE", mode)
+    if mode == "unknown":
+        with pytest.raises(ValueError, match="提示模式"), TestClient(relay.app):
+            pytest.fail("无效模式不能启动")
+    else:
+        with TestClient(relay.app):
+            assert relay.app.state.final_note == mode
+
+
+def test_live_investigation_selects_query_then_allows_further_tools_without_output_logging(service, caplog):
+    client, send = service
+    caplog.set_level("INFO", logger="uvicorn.error")
+    send.side_effect = None
+    send.return_value = httpx.Response(200, json={"choices": []})
+    tool = {"type": "function", "function": {"name": "seclog_query_logs"}}
+    case = "INV-STREAM-" + "b" * 18
+    messages = [{"role": "user", "content": "Report attack_type and evidence_log_ids."},
+                {"role": "user", "content": json.dumps({"case_id": case, "time_start": "s", "time_end": "e"})}]
+    data = {**REQUEST, "tools": [tool], "messages": messages}
+    assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+    assert json.loads(send.call_args.args[0].content) == {**data, "tool_choice": tool}
+    messages.extend([{"role": "assistant", "tool_calls": [dict(tool, id="read")]},
+                     {"role": "tool", "tool_call_id": "read", "content": "LOG-20261227-0002"}])
+    assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+    sent = json.loads(send.call_args.args[0].content)
+    assert "tool_choice" not in sent and sent["messages"][0]["content"].endswith(relay._FINAL_NOTE)
+    assert sent["messages"][1:] == messages[1:]
+    assert "MODEL_OUTPUT" not in caplog.text and case not in caplog.text
+
+
+@pytest.mark.parametrize(("mode", "change", "forced"), [
+    ("evaluation", "first", True), ("on", "live", True), ("evaluation", "live", False),
+    ("off", "first", False), ("on", "ambiguous", False), ("on", "none", False),
+    ("on", "explicit", False), ("on", "other", False), ("on", "prior_tool", False),
+    ("on", "unrelated", False), ("on", "no_window", False), ("on", "mixed", False),
+    ("on", "task_and_alert", True), ("on", "two_alerts", False), ("on", "prefilled", False),
+])
+def test_first_tool_selection_preserves_user_choice_and_tool_arguments(service, mode, change, forced):
+    client, send = service
+    relay.app.state.first_query = mode
+    send.side_effect = None
+    send.return_value = httpx.Response(200, json={"choices": []})
+    case = "INV-STREAM-" + "a" * 18 if change == "live" else "INV-" + "a" * 16
+    name = "mcp__seclog_query_logs"
+    tool = {"type": "function", "function": {"name": name, "parameters": {"type": "object"}}}
+    messages = [{"role": "system", "content": "Return attack_type and evidence_log_ids"},
+                {"role": "user", "content": json.dumps({"case_id": case, "time_start": "s", "time_end": "e"})}]
+    data = {**REQUEST, "tools": [tool], "tool_choice": "auto", "messages": messages}
+    if change == "ambiguous":
+        data["tools"].append(tool)
+    if change == "none":
+        data["tool_choice"] = "none"
+    if change == "explicit":
+        data["tool_choice"] = {"type": "function", "function": {"name": "seclog_get_context"}}
+    if change == "other":
+        tool["function"]["name"] = "seclog_query_logs_write"
+    if change == "prior_tool":
+        messages.append({"role": "tool", "tool_call_id": "call", "content": "not found"})
+    if change == "unrelated":
+        messages[0]["content"] = "Summarize"
+    if change == "no_window":
+        messages[1]["content"] = case
+    if change == "mixed":
+        messages[1]["content"] += " INV-" + "c" * 16
+    if change in ("task_and_alert", "two_alerts"):
+        messages[0]["role"] = "user"
+        if change == "two_alerts":
+            messages[0]["content"] += " INV-" + "c" * 16
+    if change == "prefilled":
+        messages.append({"role": "assistant", "content": "partial"})
+    assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+    sent = json.loads(send.call_args.args[0].content)
+    if forced:
+        data["tool_choice"] = {"type": "function", "function": {"name": name}}
+    assert sent == data and "response_format" not in sent
 
 
 @pytest.mark.parametrize("limit,shape", [(4, "over_limit"), (100, "unreadable")])
