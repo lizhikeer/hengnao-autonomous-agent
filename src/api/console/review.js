@@ -162,6 +162,7 @@ function description(r) {
   const exchange=r.local_alert?.web_exchange;
   const transfer=r.local_alert?.transfer;
   const batch=r.local_alert?.observation==="object_followup" ? r.local_alert : null;
+  const session=r.local_alert?.session_access_ids;
   // 旧台账把“恶意但没有攻击类型”记为缺证阶段。展示原判冲突，保留其他阶段的补证提示。
   const missingType=r.model_malicious===true && ["none","insufficient_evidence"].includes(r.model_diagnosis);
   const unsupported=r.stage_review?.unsupported?.filter(kind=>!missingType || kind!==r.model_diagnosis);
@@ -187,7 +188,8 @@ function description(r) {
       `同一来源读取 ${batch.reads} 个对象，提交 ${batch.operations} 笔操作，随后查询关联对象。请核对账号权限、对象归属和事务结果。`:""],
     ["本地读取、提交与回查",batch?.followups.map(v=>[v.read_id,v.operation_id,v.followup_id].join(" → ")).join("、")],
     ["独立核验的本地告警",r.local_alert && !batch?[
-      label(r.local_alert.diagnosis),label(r.local_alert.risk),r.local_alert.log_ids.join("、")
+      session?"跨站脚本后会话换源，需核对对象授权":label(r.local_alert.diagnosis),label(r.local_alert.risk),
+      session?`提交 ${session[0]}，浏览 ${session[1]}，换源后读取 ${session.slice(2).join("、")}`:r.local_alert.log_ids.join("、")
     ].join(" · "):""],
     ["周期读取",exchange?`${exchange.reads.length} 次 GET，间隔中位数 ${exchange.interval} 秒 · ${exchange.reads.join("、")}`:""],
     ["同期长连接",exchange?exchange.connections.join("、")+" · "+
@@ -556,6 +558,7 @@ function render() {
     if(breach || conflict) badge.className="attention";
     const title=breach ? "授权拒绝后仍执行 · 查看关联回执" : conflict ? "对象授权回执冲突" :
       pendingObjects ? "批量提交后回查关联对象 · 权限待核实" :
+      localAlert && r.local_alert.session_access_ids ? "跨站脚本后会话换源 · 权限待核实" :
       localAlert ? "本地告警 · "+label(r.local_alert.diagnosis) : r.event_title || label(r.action || r.diagnosis);
     summary.append(badge,el("code",r.case_id || r.action_id),el("span",title),el("code",r.created ? date(r.created) : r.target || r.source));
     d.append(summary,description(r));

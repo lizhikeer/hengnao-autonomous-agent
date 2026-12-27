@@ -3,11 +3,18 @@
 import json
 import secrets
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
-from scripts.ops import object_audit, stream_evidence, stream_watch
+from scripts.ops import (
+    object_audit,
+    stream_evidence,
+    stream_investigation,
+    stream_watch,
+)
 from scripts.ops import verify_web_followups as lab
+from src import investigation_scope
 from src.ai_engine.behavior_rules import web_followups
 
 
@@ -84,8 +91,7 @@ def test_repeated_signed_download_is_context_when_volume_rule_fires(rows, key):
     assert independent["log_id"] in pick(rows + [repeat, independent])["evidence_log_ids"]
 
 
-@pytest.mark.parametrize("visitor", [lab.OTHER, "1.1.1.2"])
-def test_signed_object_reads_preserve_evidence_across_masked_sources(key, visitor, monkeypatch):
+def signed_reads(key, visitor, monkeypatch):
     monkeypatch.setenv("SECLOG_OBJECT_LINK_SINCE", lab.START.isoformat())
     events = [next(lab.samples(key)), lab.parse(lab.message(key, 3, visitor, "/comment"), 1)]
     for i in range(3):
@@ -94,6 +100,12 @@ def test_signed_object_reads_preserve_evidence_across_masked_sources(key, visito
         events.append(lab.parse(line, 2 + i))
     rows = [numbered(event, i) for i, event in enumerate(events, 1)]
     seed, _ = next(stream_watch.cases(rows))
+    return seed, rows
+
+
+@pytest.mark.parametrize("visitor", [lab.OTHER, "1.1.1.2"])
+def test_signed_object_reads_preserve_evidence_across_masked_sources(key, visitor, monkeypatch):
+    seed, rows = signed_reads(key, visitor, monkeypatch)
     ids = [r["log_id"] for r in rows]
     assert stream_evidence.session_access(seed, rows) == ids
     assert "3710500" not in json.dumps(rows) and visitor not in json.dumps(rows)
@@ -109,6 +121,110 @@ def test_signed_object_reads_preserve_evidence_across_masked_sources(key, visito
         assert not stream_evidence.shared_session_access(seed, cloud, timeline, signal, rows)
     else:
         assert local["attack_type"] == "XSS"
+
+
+@pytest.mark.parametrize("mode", [
+    "complete", "same_subnet", "missing", "changed", "truncated", "account", "session", "duplicate",
+    "third", "port", "unavailable", "mock", "direct", "patrol", "early", "unverified", "timeout", "queued", "empty_text",
+])
+def test_local_session_review_rechecks_only_the_page_visit(key, mode, tmp_path, monkeypatch):
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scopes.sqlite3"))
+    seed, rows = signed_reads(key, lab.OTHER if mode == "same_subnet" else "1.1.1.2", monkeypatch)
+    view = rows[1]
+    if mode == "empty_text":
+        view["user_agent"] = ""
+    if mode == "direct":
+        seed["subject_only"] = True
+    if mode == "patrol":
+        seed["patrol"] = True
+    extra = dict(view, log_id="LOG-20261227-1010", src_ip="198.51.100.10",
+                 timestamp=(lab.START + timedelta(seconds=6)).isoformat())
+    separate = mode not in {"direct", "patrol", "early", "same_subnet"}
+    queries = []
+
+    def tools(name, args):
+        if name == "get_context":
+            return {"asset_context": {"asset_id": lab.ASSET, "ip": view["dest_ip"], "role": "web"}}
+        if name == "search_knowledge":
+            return {"meta": {"total": 1, "retrieval_mode": "hybrid", "degraded": False},
+                    "items": [{"card_id": "KB-FIXTURE", "version": 1}]}
+        if name == "verify_results":
+            return {"verified": mode != "unverified"}
+        assert name == "query_logs" and args["case_id"] != seed["case_id"]
+        scope = investigation_scope.lookup(args["case_id"])
+        assert scope.subject_only == (not separate) and scope.asset == seed["asset_id"]
+        assert args["time_start"] == seed["time_start"] and args["time_end"] == seed["time_end"]
+        items = [r for r in rows if r["src_ip"] == seed["src_ip"]]
+        if "src_ip" not in args:
+            assert separate and args["dest_ip"] == view["dest_ip"] and args["log_source"] == "nginx_access"
+            queries.append(args)
+            if mode == "unavailable":
+                return {}
+            changed = {"empty_text": {"user_agent": None}, "account": {"user": "different"}, "session": {"session_id": "other"},
+                       "changed": {"bytes_out": 42}, "port": {"dest_port": 8443}}
+            if mode != "missing":
+                items.append({**view, **changed.get(mode, {})})
+            if mode == "third":
+                items.append(extra)
+            if mode == "duplicate":
+                items.append(view)
+        return {"items": items, "meta": {"total": len(items) + int(bool(queries) and mode == "truncated"),
+                                         "mock": bool(queries) and mode == "mock", "data_source": "clickhouse"}}
+
+    monkeypatch.setattr(stream_watch.stream_response, "call_api", tools)
+    if mode == "queued":
+        queue = stream_watch.queue
+        queue.initialize(tmp_path)
+        worker = stream_watch.Scheduler(None)
+        worker.ingress = SimpleNamespace(tick=lambda _: False, waiting=True)
+        case = seed["case_id"]
+        direct = [r for r in rows if r["log_id"] in seed["evidence_log_ids"]]
+        queue.register(tmp_path, {"case_id": case, "source": seed["src_ip"], "diagnosis": "unknown"}, direct,
+                       job={"phase": "ready", "input": seed, "attempts": 0, "queued_since": 12})
+
+        def check(events):
+            worker.dispatch(tmp_path, events, {}, None)
+            worker.queued_reviews[case].result(timeout=5)
+            job, = queue.active(tmp_path)
+            saved = json.loads(job["result"])
+            assert saved["queued_since"] == 12 and saved["attempts"] == 0 and not worker.running
+            assert not saved.get("action") and not saved.get("candidate")
+            return saved["local_review"]["case_id"], saved["local_alert"]["diagnosis"]
+
+        separate = False
+        first = check(direct)
+        assert first[1] == "XSS"
+        separate = True
+        linked = check(rows)
+        assert linked[0] != first[0] and linked[1] == "Path_Traversal_Privilege_After_XSS"
+        assert check(rows[::-1]) == linked
+        separate = False
+        revised = check([*rows, extra])
+        assert revised[0] != linked[0] and revised[1] == "XSS"
+        assert check([*rows, extra]) == revised and len(queries) == 1
+        return
+    local = stream_investigation.examine(seed, rows, for_response=mode == "early")
+    assert len(queries) == int(separate)
+    alert = stream_investigation.current_alert(seed, local, rows)
+    if mode == "early":
+        assert "proposal" not in local
+    elif mode == "unverified":
+        assert not alert
+    elif mode in {"complete", "same_subnet", "timeout", "empty_text"}:
+        assert alert["diagnosis"] == "Path_Traversal_Privilege_After_XSS"
+        assert alert["session_access_ids"] == [r["log_id"] for r in rows]
+        assert local["recommendation"] == "none" and "proposal" not in local
+        assert not stream_investigation.current_alert(seed, local, [*rows, extra])
+        assert not stream_investigation.current_alert(seed, local, [rows[0], dict(view, bytes_out=18), *rows[2:]])
+        if mode == "timeout":
+            stream_watch.queue.initialize(tmp_path)
+            monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "failed", "error": "timeout"})
+            result = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review=local, queued_guard={})
+            assert result["local_alert"] == alert and result["diagnosis_source"] == "local"
+            assert not result["registry_verified"] and not any(result.get(k) for k in ("action", "approval_id", "candidate"))
+    else:
+        assert alert["diagnosis"] == "XSS" and "session_access_ids" not in alert
+        assert view["log_id"] not in local["evidence_log_ids"]
 
 
 def test_signed_object_read_is_bound_to_service_identity_and_request(key, monkeypatch):

@@ -129,6 +129,8 @@ def _local_alert(seed, verdict, observed, known, context):
     if not proof.intersection(seed["evidence_log_ids"]) or not proof <= ids:
         return None
     alert = {"diagnosis": kind, "risk": verdict["risk_level"], "log_ids": sorted(proof)}
+    if any(stage["observation"] == "session_object_access" for stage in stages):
+        alert["observation"] = "session_object_access"
     alert["key"] = _alert_key(seed, verdict["case_id"], alert, [known[k] for k in ids])
     return alert
 
@@ -150,6 +152,60 @@ def _object_notice(seed, rows):
     return None
 
 
+def _session_chain(seed, records):
+    """仅对已有脚本提交、页面浏览和至少三笔对象读取的告警核对访客。"""
+    if (seed.get("subject_only") or seed.get("related_asset_count") or seed.get("run_mode") != "evaluation"
+            or len(seed.get("evidence_log_ids", [])) < 4):
+        return []
+    return stream_evidence.session_access(seed, records)
+
+
+def _read_session_view(seed, local_id, chain, records, observed):
+    """独立回读同站访问，只向研判器提供经核对的浏览记录，不引入其他访客的活动。"""
+    script, view, *reads = chain
+    if not {script, *reads} <= observed.keys() or view in observed:
+        return None
+    host = observed[script]["dest_ip"]
+    if not host or (seed.get("dest_ip") and seed["dest_ip"] != host):
+        return None
+    result = stream_response.call_api("query_logs", {
+        "case_id": local_id, "dest_ip": host, "log_source": "nginx_access", "limit": 100,
+        "time_start": seed["time_start"], "time_end": seed["time_end"],
+    })
+    meta = result.get("meta") or {}
+    rows = result.get("items") or []
+    if (meta.get("mock") or meta.get("backend_available") is False or meta.get("data_source") != "clickhouse"
+            or not rows or meta.get("total") != len(rows) or len(rows) > 100):
+        return None
+    # 用本次完整回读排除第三个来源、重复编号及晚到的冲突请求，再核对每笔记录的原始字段。
+    start, end = (stream_evidence.parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    if any(r.get("asset_id") != seed["asset_id"] or r.get("dest_ip") != host
+           or r.get("log_source") != "nginx_access" or not r.get("log_id")
+           or not (at := stream_evidence.parse_ts(r.get("timestamp"))) or not start <= at < end for r in rows):
+        return None
+    if stream_evidence.session_access(seed, rows) != chain:
+        return None
+    indexed = {r["log_id"]: r for r in rows}
+    original = [r for r in records if r.get("log_id") in chain]
+    if len(original) != len(chain) or any(not same_event(r, indexed[r["log_id"]]) for r in original):
+        return None
+    return next(r for r in original if r["log_id"] == view), indexed[view]
+
+
+def session_changed(seed, state, records):
+    """离线排队时，匹配的浏览记录晚到或原先的会话顺序被推翻，才重新取证。"""
+    signal = state.get("local_alert") or {}
+    review = state.get("local_review") or {}
+    if not review.get("verified") or state.get("attempts") or state.get("guard_checked") or state.get("early"):
+        return False
+    if signal.get("session_access_ids"):
+        # 整案已滑出采集窗口时沿用原来的到期处理，不能因日志自然过期撤销已核实的记录。
+        return (set(seed["evidence_log_ids"]) <= {r["log_id"] for r in records}
+                and not current_alert(seed, review, records))
+    return (signal.get("diagnosis") == "XSS" and not review.get("session_checked")
+            and bool(_session_chain(seed, records)))
+
+
 def current_alert(seed, local, records):
     """对排队时提前完成的本地结果复核案件、时间、来源和证据快照，只向界面返回必要字段。"""
     if (not local or local.get("verified") is not True or local.get("failures") or local.get("evidence_gap")
@@ -164,9 +220,17 @@ def current_alert(seed, local, records):
     ids = set(local["evidence_log_ids"])
     start, end = (stream_evidence.parse_ts(seed[k]) for k in ("time_start", "time_end"))
     rows = [r for r in records if r.get("log_id") in ids]
+    view = None
+    if proof.get("observation") == "session_object_access":
+        chain = _session_chain(seed, records)
+        if (proof["diagnosis"] != "Path_Traversal_Privilege_After_XSS" or not chain
+                or set(chain) != set(proof["log_ids"]) or local.get("recommendation") != "none"):
+            return None
+        # 唯一例外是查看提交页面的那笔请求。浏览者不能作为攻击来源或处置目标。
+        view = chain[1]
     if (not start or not end or len(rows) != len(ids) or {r["log_id"] for r in rows} != ids
             or not set(proof["log_ids"]) <= ids or not set(proof["log_ids"]).intersection(seed["evidence_log_ids"])
-            or any(r.get("asset_id") != seed["asset_id"] or r.get("src_ip") != seed["src_ip"]
+            or any(r.get("asset_id") != seed["asset_id"] or (r["log_id"] != view and r.get("src_ip") != seed["src_ip"])
                    or (seed.get("dest_ip") and r.get("dest_ip") != seed["dest_ip"])
                    or not (at := stream_evidence.parse_ts(r.get("timestamp"))) or not start <= at < end for r in rows)
             or proof["key"] != _alert_key(seed, local["case_id"], proof, rows)):
@@ -180,6 +244,8 @@ def current_alert(seed, local, records):
     if not proof.get("risk") or proof["risk"] != local.get("risk_level"):
         return None
     alert = {k: proof[k] for k in ("diagnosis", "risk", "log_ids")}
+    if view:
+        alert["session_access_ids"] = chain
     if alert["diagnosis"] == "C2_Exfiltration":
         confirmed = set(alert["log_ids"])
         match = stream_evidence.outbound_sequence(seed, [r for r in rows if r["log_id"] in confirmed])
@@ -195,8 +261,10 @@ def examine(seed, records, *, for_response=False, replay=False):
     local_id = "INV-STREAM-" + uuid4().hex[:18]
     if replay:
         local_id = "INV-" + uuid4().hex[:16]
-    # 独立取证同样登记来源和窗口，避免同源跨资产的日志先占满查询限额。
-    investigation_scope.bind({**seed, "case_id": local_id, "subject_only": True})
+    # 登记前确定范围。仅在原案已包含跨来源浏览证据时允许同站对照，先行处置和抽查仍只查单一来源。
+    chain = [] if for_response else _session_chain(seed, records)
+    cross_view = bool(chain and any(r.get("log_id") == chain[1] and r.get("src_ip") != seed["src_ip"] for r in records))
+    investigation_scope.bind({**seed, "case_id": local_id, "subject_only": not cross_view})
     start, end = (datetime.fromisoformat(seed[name]) for name in ("time_start", "time_end"))
     known = {
         r["log_id"]: r for r in records
@@ -238,6 +306,9 @@ def examine(seed, records, *, for_response=False, replay=False):
             return plan
 
         def _recommended_action(self, *, risk, scan_only, attacker_ip):
+            if chain and set(chain) <= observed.keys():
+                # 会话换源后的读取仍需核对应用授权，不能据此封禁任一访客。
+                return "none"
             if not for_response and not self._is_external(attacker_ip):
                 return "none"
             if login_ids and risk == "MEDIUM" and attacker_ip == seed["src_ip"] and login_ids <= observed.keys():
@@ -285,6 +356,13 @@ def examine(seed, records, *, for_response=False, replay=False):
             # 截断或缺行时，另一笔同订单提交可能未进入本地复核。
             complete_subject = (result["meta"].get("total") == len(result["items"]) == len(rows) == len(known)
                                 and {r["log_id"] for r in rows} == set(known))
+            if complete_subject and cross_view and chain[1] not in observed:
+                steps.append("query_logs")
+                matched = _read_session_view(seed, local_id, chain, records, observed)
+                if matched:
+                    # 与同源日志一致，研判使用实库回读，排队复核绑定原快照。可空文本在两处可能分别为空串和 null。
+                    known[chain[1]], observed[chain[1]] = matched
+                    rows.append(observed[chain[1]])
         if login_ids and args.get("log_source", "all") == "all":
             # 按查询原结果核对。不能先排除初筛后才到达的成功或其他访问。
             current = web_evidence.early_login_ids(seed, result.get("items", []), now=datetime.now(UTC))
@@ -319,6 +397,9 @@ def examine(seed, records, *, for_response=False, replay=False):
         "diagnosis": verdict["attack_type"] if verified else "insufficient_evidence",
         "evidence_log_ids": ids if verified else [],
     }
+    if chain:
+        # 补查截断或失败也已经检查过这批记录，不能在每轮轮询中反复查同一窗口。
+        review["session_checked"] = True
     conflict = None
     if verified:
         conflict = stream_evidence.conflict(verdict, list(observed.values()))

@@ -1574,6 +1574,27 @@ class Scheduler:
             if state.get("retry_at", 0) > time.time():
                 continue
             seed = state["input"]
+            prior = self.queued_reviews.get(case)
+            if (state["phase"] == "ready" and (not prior or prior.done())
+                    and stream_investigation.session_changed(seed, state, rows)):
+                # 仅撤销尚未发送的本地判断。保留触发编号、排队时间和尝试次数，继续使用原有调度限额。
+                state.pop("local_review", None)
+                state.pop("local_alert", None)
+                fresh = json.dumps(state, ensure_ascii=False)
+                try:
+                    with queue.connect(directory, timeout=0.05) as db:
+                        changed = db.execute(
+                            "UPDATE investigations SET updated=?,result=? WHERE case_id=? AND state='investigating' AND result=?",
+                            (time.time(), fresh, case, job["result"]),
+                        ).rowcount
+                except sqlite3.OperationalError:
+                    # 下轮从库中重新读取，不能直接派发旧结论或延误其他案件。
+                    print(case, "session_refresh_deferred", flush=True)
+                    continue
+                if not changed:
+                    continue
+                self.queued_reviews.pop(case, None)
+                job = {**job, "result": fresh}
             # 平台暂停期间继续同一套独立取证和先行防护，调查仍保留在原队列。
             busy = (self.cloud_waiting()
                     or len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2)
