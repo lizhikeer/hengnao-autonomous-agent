@@ -354,13 +354,21 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             if scan_keys:
                 probes = [r for r in related if r["log_id"] in scan_keys]
                 visitors = {probe_subject(r) for r in probes}
-                end = max(datetime.fromisoformat(r["timestamp"]) for r in probes) if probes else None
-                misses = [
-                    r for r in related
-                    if r["log_source"] == "nginx_access" and r["status_code"] in {403, 404}
-                    and end and len(visitors) == 1 and None not in visitors and probe_subject(r) in visitors
-                    and 0 <= (end - datetime.fromisoformat(r["timestamp"])).total_seconds() <= 30
-                ]
+                misses = []
+                if len(visitors) == 1 and None not in visitors:
+                    web = [r for r in related if r["log_source"] == "nginx_access"
+                           and r["status_code"] in {403, 404} and probe_subject(r) in visitors]
+                    first_end = max(datetime.fromisoformat(r["timestamp"]) for r in probes)
+                    timed = [(datetime.fromisoformat(r["timestamp"]), r) for r in web]
+                    # 五分钟内的扫描告警可能早于三十秒内的高频访问。保留此前触发的完整证据，
+                    # 只在短窗口跨过阈值时接续，避免后续每条 404 都触发一次调查。
+                    fast = investigation_order.rate_probe_windows(web)
+                    end = max((stamp for stamp, r in timed if r["log_id"] in fast and stamp > first_end),
+                              default=first_end)
+                    if end > first_end:
+                        ids = sorted(set(ids) | {r["log_id"] for stamp, r in timed
+                                                 if 0 <= (first_end - stamp).total_seconds() <= 30})
+                    misses = [r for stamp, r in timed if 0 <= (end - stamp).total_seconds() <= 30]
                 if misses:
                     ids = sorted(set(ids) | {r["log_id"] for r in misses})
                     paths = {(r["uri_or_target"] or "").partition("?")[0] for r in misses}

@@ -95,6 +95,90 @@ def wire(monkeypatch, rows, maintenance=False):
     return requests
 
 
+def _accelerating(sample, ages=(80, 70, 60, 50, 40, 5, 4, 3, 2, 1)):
+    _, events = sample
+    now = datetime.now(UTC).replace(microsecond=0)
+    rows = [
+        {**events[0], "log_id": f"LOG-20261222-{i:04}", "trace_id": f"STREAM-{i:024x}",
+         "uri_or_target": f"/fictional/page-{i}", "dest_port": 80,
+         "timestamp": (now - timedelta(seconds=age)).isoformat()}
+        for i, age in enumerate(ages)
+    ]
+    return now, rows
+
+
+def test_slow_probe_triggers_one_followup_when_distinct_404s_accelerate(sample, monkeypatch, tmp_path):
+    now, rows = _accelerating(sample)
+    first, _ = next(stream.cases(rows[:5]))
+    pending, _ = next(stream.cases(rows[:9]))
+    assert first["case_id"] == pending["case_id"]
+    assert local.early_scope(first, rows[:9], now=now) is None
+    full, _ = next(stream.cases(rows))
+    assert full["case_id"] != first["case_id"]
+    assert set(full["evidence_log_ids"]) == {r["log_id"] for r in rows}
+    extra = {**rows[-1], "log_id": "LOG-20261222-1000", "trace_id": "STREAM-" + "a" * 24,
+             "uri_or_target": "/fictional/last", "timestamp": now.isoformat()}
+    assert next(stream.cases(rows + [extra]))[0]["case_id"] == full["case_id"]
+    recent = local.early_scope(full, rows, now=now)
+    assert recent["evidence_log_ids"] == [r["log_id"] for r in rows[5:]]
+    assert recent["time_start"] == (now - timedelta(seconds=30)).isoformat()
+    assert full["time_start"] != recent["time_start"] and len(full["evidence_log_ids"]) == 10
+    requests = wire(monkeypatch, rows)
+    folder = tmp_path / "test-accelerating"
+    folder.mkdir()
+    review, action = stream._early_check(full, rows, folder, 1)
+    assert review["verified"] and action["status"] == "executed"
+    assert requests[0]["case_id"] != full["case_id"]
+    assert set(requests[0]["evidence_log_ids"]) == set(recent["evidence_log_ids"])
+    stream._early_check(full, rows, folder, 2)
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("change", [
+    "port", "user", "session", "duplicate_path", "only_four", "denied", "another_origin",
+])
+def test_followup_only_counts_five_distinct_not_found_paths(sample, change):
+    now, rows = _accelerating(sample)
+    initial = next(stream.cases(rows[:5]))[0]
+    rows[-1].update({
+        "port": {"dest_port": 81}, "user": {"user": "another"}, "session": {"session_id": "other"},
+        "duplicate_path": {"uri_or_target": rows[-2]["uri_or_target"] + "?page=1"},
+        "only_four": {"timestamp": (now - timedelta(seconds=36)).isoformat()},
+        "denied": {"status_code": 403}, "another_origin": {"src_ip": "127.0.0.42"},
+    }[change])
+    assert next(stream.cases(rows))[0]["case_id"] == initial["case_id"]
+
+
+@pytest.mark.parametrize("change", [
+    "old_login", "different_asset", "changed_user", "changed_session", "wrong_port", "unknown_id", "duplicate",
+    "future", "recent_success", "payload", "not_live", "expired", "too_short", "no_start",
+])
+def test_old_evidence_cannot_be_ignored_to_bypass_early_limits(sample, change):
+    now, rows = _accelerating(sample)
+    seed, _ = next(stream.cases(rows))
+    rows[0].update({
+        "old_login": {"log_source": "auth_log", "action_or_method": "login_failure"},
+        "different_asset": {"asset_id": "other"}, "changed_user": {"user": "someone"},
+        "changed_session": {"session_id": "someone"}, "wrong_port": {"dest_port": 8080},
+        "payload": {"payload_summary": "unexpected"}, "not_live": {"trace_id": "REPLAY"},
+    }.get(change, {}))
+    if change == "unknown_id":
+        seed["evidence_log_ids"].append("LOG-20261222-9999")
+    if change == "duplicate":
+        rows.append(dict(rows[0]))
+    if change == "future":
+        rows[0]["timestamp"] = (now + timedelta(seconds=1)).isoformat()
+    if change == "recent_success":
+        rows.append({**rows[-1], "log_id": "LOG-20261222-5555", "status_code": 200})
+    if change == "expired":
+        now += timedelta(seconds=26)
+    if change == "too_short":
+        seed["time_start"] = rows[1]["timestamp"]
+    if change == "no_start":
+        del seed["time_start"]
+    assert local.early_scope(seed, rows, now=now) is None
+
+
 def test_maintenance_keeps_local_review_read_only(sample, monkeypatch):
     seed, rows = sample
     requests = wire(monkeypatch, rows, maintenance=True)

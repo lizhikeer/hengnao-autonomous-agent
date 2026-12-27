@@ -284,6 +284,8 @@ class TargetApp:
         remote_ip: str,
         headers: Optional[Dict[str, str]] = None,
         body: bytes = b"",
+        *,
+        server_port: int | None = None,
     ) -> Tuple[int, Dict[str, str], bytes]:
         request_headers = {str(k).lower(): v for k, v in (headers or {}).items()}
         path_only = str(target or "/").split("?", 1)[0]
@@ -323,6 +325,8 @@ class TargetApp:
                 "time_iso8601": moment.astimezone(UTC).isoformat(timespec="seconds"),
                 "remote_addr": remote_ip, "request": f"{method} {path_only} HTTP/1.1",
                 "status": status, "body_bytes_sent": len(payload), "asset_id": self.asset_id,
+                # 仅记录服务端实际监听的端口，Host 和代理请求头里的端口不能作为限速依据。
+                **({"server_port": server_port} if server_port is not None else {}),
                 "action_id": decision.action_id, "guard_rule": rule, "guard_id": request_id,
             }, separators=(",", ":"))
         else:

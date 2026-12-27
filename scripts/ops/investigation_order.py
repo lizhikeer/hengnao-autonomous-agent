@@ -52,6 +52,17 @@ def _address_limits(source):
         return None
 
 
+def rate_probe_windows(web):
+    """返回同一访客在同一服务上首次达到限速频率的编号。持续访问期间不滚动替换触发编号。"""
+    return probe_windows(
+        ((parse_ts(r["timestamp"]), r["asset_id"], probe_subject(r), r.get("uri_or_target") or "", r["log_id"])
+         for r in web if r.get("log_source") == "nginx_access" and r.get("status_code") == 404
+         and r.get("dest_ip") and r.get("dest_port") and (r.get("uri_or_target") or "").startswith("/")
+         and not (r.get("payload_summary") or "").startswith('{"object_audit_v1":') and parse_ts(r.get("timestamp"))),
+        window=timedelta(seconds=30),
+    )
+
+
 def _rate_window_note(web):
     """按与执行端相同的窗口和路径口径提示取证。正式提交仍会再次检查实时性和动作权限。"""
     source = web[0]["src_ip"]
@@ -63,14 +74,7 @@ def _rate_window_note(web):
             "本来源无法自动限速，禁止改用封禁。若核实为未授权扫描，保留 Scan 告警，"
             "recommended_action 必须为 none。行为是否获准与地址能否处置分开核实。"
         )
-    hits = probe_windows(
-        ((parse_ts(r["timestamp"]), r["asset_id"], probe_subject(r), r.get("uri_or_target") or "", r["log_id"])
-         for r in web if r.get("log_source") == "nginx_access" and r.get("status_code") == 404
-         and r.get("dest_ip") and r.get("dest_port") and (r.get("uri_or_target") or "").startswith("/")
-         and not (r.get("payload_summary") or "").startswith('{"object_audit_v1":') and parse_ts(r.get("timestamp"))),
-        window=timedelta(seconds=30),
-    )
-    if hits:
+    if rate_probe_windows(web):
         return _SCAN_RATE_RULE + "采集快照中已有30秒内5条不同404路径，逐条核实并引用这些编号。"
     return _SCAN_RATE_RULE + "采集快照未满足30秒内5条不同404路径。若实查仍未达到，保留探测告警，不建议地址处置。"
 

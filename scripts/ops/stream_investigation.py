@@ -14,7 +14,7 @@ from scripts.ops import stream_evidence, stream_response
 from src import investigation_scope
 from src.ai_engine.investigation import InvestigationSession
 from src.operations import rate_evidence, web_evidence
-from src.web_signals import object_evidence
+from src.web_signals import object_evidence, probe_subject
 
 
 def scan_window(rows, seed):
@@ -418,6 +418,40 @@ def _login_window(seed, records, now):
     return seed if web_evidence.early_login_ids(seed, records, now=now) else None
 
 
+def _recent_scan(seed, records, moment):
+    """原案保留早期扫描。仅同一访客、同一服务的纯 404 序列可另取最近 30 秒先行核查。"""
+    ids = set(seed["evidence_log_ids"])
+    if len(ids) < 6 or len(ids) != len(seed["evidence_log_ids"]):
+        return None
+    triggers = [r for r in records if r.get("log_id") in ids]
+    if len(triggers) != len(ids) or {r["log_id"] for r in triggers} != ids:
+        return None
+    start, end = (stream_evidence.parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    cutoff = moment - timedelta(seconds=30)
+    if not start or not end or start >= cutoff:
+        return None
+    recent = set()
+    visitors = set()
+    for row in triggers:
+        stamp = stream_evidence.parse_ts(row.get("timestamp"))
+        visitor = probe_subject(row)
+        if (not stamp or not start <= stamp < end or stamp > moment or not visitor
+                or not row.get("dest_ip") or not row.get("dest_port")
+                or row.get("asset_id") != seed["asset_id"] or row.get("src_ip") != seed["src_ip"]
+                or row.get("log_source") != "nginx_access" or row.get("action_or_method") not in {"GET", "HEAD"}
+                or row.get("status_code") != 404 or not rate_evidence.event(row)
+                or row.get("capture_id") or row.get("payload_summary")):
+            return None
+        visitors.add(visitor)
+        if stamp >= cutoff:
+            recent.add(row["log_id"])
+    if len(visitors) != 1 or len(recent) < 5 or recent == ids:
+        return None
+    current = {**seed, "time_start": cutoff.isoformat(),
+               "evidence_log_ids": [key for key in seed["evidence_log_ids"] if key in recent]}
+    return current if _early_scan(current, records, moment) else None
+
+
 def early_scope(seed, records, *, now=None):
     """返回本次可供独立取证的范围。保留原案中的其他证据和权限限制。"""
     if (os.getenv("SECLOG_EARLY_RATE_LIMIT") != "1" or seed.get("patrol") or seed.get("profile_deviations")
@@ -430,7 +464,7 @@ def early_scope(seed, records, *, now=None):
     moment = now or datetime.now(UTC)
     if login := _login_window(seed, records, moment):
         return login
-    return seed if _early_scan(seed, records, moment) else None
+    return seed if _early_scan(seed, records, moment) else _recent_scan(seed, records, moment)
 
 
 def early_candidate(seed, records, *, now=None):

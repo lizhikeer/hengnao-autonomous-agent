@@ -142,7 +142,7 @@ class LabTargetHandler(BaseHTTPRequestHandler):
             return
         headers = {key: value for key, value in self.headers.items()}
         status, response_headers, payload = self.server.app.handle(  # type: ignore[attr-defined]
-            self.command, self.path, self.client_address[0], headers, body
+            self.command, self.path, self.client_address[0], headers, body, server_port=self.server.server_port
         )
         self.send_response(status)
         for key, value in response_headers.items():

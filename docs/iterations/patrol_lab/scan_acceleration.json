@@ -1,0 +1,67 @@
+{
+  "date_utc": "2026-12-27",
+  "baseline": "5148e21ac69bb1d4c7b4a2e5ca2ca2d57713baeb",
+  "deployed": {
+    "investigation_order": "39c5ab848c9bff8ee3d789c2955e5dbd4f4ff54723018b37548eb2c863c27049",
+    "stream_investigation": "752530e29f4ef43aeedd8e0b00cd5293d50637200d0b7bbd4e663b3bc7f6eabc",
+    "stream_watch": "69483840c8cc358443378fb4effe061575011b7ef12b1e60df60419c8ace7386",
+    "lab_target": "0c128834cb484338433c083dacb550ce4f1679573a0c0055d33eb260c217f8e6",
+    "lab_target_server": "7e34d65f02370f6978cf3a148ec3131615e05c1279ad0087a99b30ffcc01d3b7"
+  },
+  "arrival": {
+    "basis": "上次整批回放时 9 案的建议已超过 300 秒时限。改动前重新按 30 秒批次寻找同资产、来源、触发类型且与原案有共同触发记录的首次调查。按批次截止时刻加实际模型耗时预检建议，未模拟排队和日志采集延迟，不发起处置。",
+    "columns": ["scene","phase","recommendation","approval_request","precheck_issue","restriction","effective_policy","platform","joint","wait_seconds","trigger_count","citation_count","last_trigger_age_seconds"],
+    "rows": [
+      ["02","first","block_ip","block_ip",null,null,null,"Malicious_Upload","Malicious_Upload",22.859,5,5,32.859],
+      ["04","first","block_ip_short_term","block_ip_short_term",null,null,null,"XSS","XSS",23.162,2,2,28.162],
+      ["07","first","rate_limit",null,"requires_review",null,null,"Scan","Scan",14.062,7,14,23.062],
+      ["12","first","block_ip_short_term",null,"unverified_chain",null,null,"SQL_Injection_After_Scan","SQL_Injection",14.394,4,6,24.394],
+      ["16","first","block_ip_short_term","block_ip_short_term",null,null,null,"SQL_Injection","SQL_Injection",17.361,2,3,47.361],
+      ["17","first","block_ip","block_ip",null,null,null,"Malicious_Upload","Malicious_Upload",17.355,3,3,47.355],
+      ["21","first","block_ip","block_ip",null,null,null,"Malicious_Upload_After_SQL_Injection_After_Brute_Force","Malicious_Upload_After_SQL_Injection_After_Brute_Force",18.729,5,10,48.729],
+      ["24","first","block_ip_short_term",null,"unverified_chain",null,null,"Path_Traversal_Privilege_After_Scan","Path_Traversal_Privilege",14.431,3,4,34.431],
+      ["25","first","rate_limit",null,"unconfirmed_auth_pattern","rate_needs_review",null,"Brute_Force","insufficient_evidence",17.817,8,8,21.817]
+    ]
+  },
+  "replay_delta": {
+    "full": 31,
+    "full_diff": [
+      ["07","first",["alert_summary","evidence_log_ids"]]
+    ],
+    "earlier": 9,
+    "earlier_diff": [
+      ["07","first",["alert_summary","evidence_log_ids"]]
+    ]
+  },
+  "survey": {
+    "basis": "仅 07 号案的调查输入发生变化。前后各按首个触发批次独立调查三次，上线后另跑该批次和整批。404 分组按账号、会话、服务及访客核对。历史来源不具备现场限速资格。",
+    "columns": ["scene","phase","trigger_windows","cited_trigger_windows","cited_windows","needs_approval","recommendation","submission","precheck_issue","restriction","effective_policy","platform","joint","wait_seconds","trigger_count","citation_count","last_trigger_age_seconds"],
+    "before": [
+      ["07","sample0",1,1,1,true,"none",null,"local_alert_review",null,null,"insufficient_evidence","Scan",12.172,7,12,21.172],
+      ["07","sample1",1,1,1,false,"rate_limit",null,"requires_review",null,null,"Scan","Scan",13.438,7,14,22.438],
+      ["07","sample2",1,1,1,false,"rate_limit",null,"requires_review",null,null,"Scan","Scan",13.772,7,11,22.772]
+    ],
+    "candidate": [
+      ["07","sample0",1,1,1,false,"rate_limit",null,"requires_review",null,null,"Scan","Scan",16.402,8,9,25.402],
+      ["07","sample1",1,1,1,false,"rate_limit",null,"requires_review",null,null,"Scan","Scan",10.959,8,13,19.959],
+      ["07","sample2",1,1,1,false,"rate_limit",null,"requires_review",null,null,"Scan","Scan",17.154,8,9,26.154]
+    ],
+    "deployed": [
+      ["07","arrival",1,1,1,false,"rate_limit",null,"requires_review",null,null,"Scan","Scan",19.905,8,13,28.905],
+      ["07","first",1,1,1,false,"rate_limit",null,"stale",null,null,"Scan","Scan",13.348,8,10,533.348]
+    ]
+  },
+  "lab": {
+    "basis": "NAS 断网临时容器使用实际 HTTP 访问记录。第一条时间回拨 45 秒，另 5 条保留采集时刻。ClickHouse、BGE small、Qdrant、OPA 和限速接口均实跑。elapsed 从开始本地复核到取得处置回执，未计启动和预热，按次序记录目标访客和对照访客的 HTTP 状态。",
+    "initial": 5,
+    "full": 6,
+    "early": 5,
+    "delay_seconds": 45,
+    "elapsed": 0.546,
+    "source_verified": true,
+    "retrieval": "ok",
+    "submissions": 1,
+    "during": [429,200],
+    "after": [200,200]
+  }
+}

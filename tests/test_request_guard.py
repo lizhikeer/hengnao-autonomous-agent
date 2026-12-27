@@ -2,11 +2,12 @@
 
 import json
 import threading
+from http.client import HTTPConnection
 
 import pytest
 
 from operations.lab_target import TargetApp
-from scripts.ops import patrol_queue
+from scripts.ops import patrol_queue, stream_ingest
 from scripts.ops.lab_target_server import make_server
 from scripts.ops.verify_guard import verify
 
@@ -31,6 +32,28 @@ def test_request_only_audit(tmp_path):
     assert not patrol_queue.active(tmp_path)
     assert len(path.read_text().splitlines()) == 12
     assert all(term not in path.read_text() for term in ("information_schema", "document.cookie", "plain text"))
+
+
+def test_guard_log_and_collector_bind_the_listener_port(tmp_path, monkeypatch):
+    path = tmp_path / "access.log"
+    app = TargetApp(access_log=path, missing_prefix="/fictional/", request_guard=True, actions_fn=lambda _: [])
+    with make_server("127.0.0.1", 0, app=app, proxy_protocol=False) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+        try:
+            conn.request("GET", "/fictional/page", headers={"Host": "example.invalid:1", "X-Forwarded-Port": "2"})
+            assert conn.getresponse().status == 404
+        finally:
+            conn.close()
+            server.shutdown()
+    line = path.read_text(encoding="utf-8").strip()
+    assert json.loads(line)["server_port"] == server.server_port
+    event = {"fields": {"asset_id": "web-prod-01", "asset_ip": "10.0.0.15"},
+             "message": line, "log": {"file": {"path": "/lab/access.log"}, "offset": 0}}
+    monkeypatch.setenv("SECLOG_WEB_PORT_SINCE", "2020-01-01T00:00:00Z")
+    assert stream_ingest.parse_event(event)["row"]["dest_port"] == server.server_port
+    monkeypatch.delenv("SECLOG_WEB_PORT_SINCE")
+    assert stream_ingest.parse_event(event)["row"]["dest_port"] is None
 
 
 def test_guard_preserves_health_and_never_saves_upload(tmp_path):
