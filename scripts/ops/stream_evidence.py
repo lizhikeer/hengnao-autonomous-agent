@@ -19,6 +19,7 @@ from src.ai_engine.behavior_rules import (
     detect_parameter_enumeration,
     detect_session_reuse,
     dns_channels,
+    dns_resolver,
     network_probes,
     outbound_peer,
     parse_ts,
@@ -190,7 +191,9 @@ def dns_leads(rows):
         # 部分日志只给出单个标签。没有域名归属时，仅接受字符多样的长标签并提高数量门槛。
         if (suffix and "." not in suffix) or (not suffix and len(set(label)) < 7):
             continue
-        scope = row.get("asset_id"), row["src_ip"], row["dest_ip"], suffix, row.get("capture_id") or ""
+        # 旧采集数据仍可提示查询突增。缺少摘要的公网网段只留线索，不得升级为同一解析器的周期通信。
+        resolver = dns_resolver(row)
+        scope = row.get("asset_id"), row["src_ip"], row["dest_ip"], suffix, row.get("capture_id") or "", resolver
         # 一组查询与连接已经相互佐证时直接触发，不再要求六次查询都落在五分钟内。
         # 同一轮保留一个调查入口，后续达标的连接证据优先于较早的纯查询线索。
         group = channels.get(row["log_id"])
@@ -222,7 +225,8 @@ def dns_leads(rows):
                 "src_ip": row["src_ip"], "attack_type": "DNS_Query_Burst",
                 "related_event_ids": ids, "dns_statistics": stats,
                 "dns_matches": len(group["session_pairs"]) if group else 0,
-                "rule_hits": ["同一解析器出现多个不同长标签的 TXT 查询"], "risk_level": "medium",
+                "rule_hits": ["同一解析器出现多个不同长标签的 TXT 查询" if resolver is not None
+                              else "同网段出现多个不同长标签的 TXT 查询，解析器归属待核实"], "risk_level": "medium",
             }
     yield from clues.values()
 

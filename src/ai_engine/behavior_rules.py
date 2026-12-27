@@ -712,8 +712,28 @@ def _dns_pairs(observations, flows):
     return pairs
 
 
+def dns_resolver(log):
+    """完整地址无需摘要。现场日志只剩公网网段时，必须凭采集端摘要确认同一解析器。"""
+    trace = str(log.get("trace_id") or "")
+    if not trace.startswith("STREAM-"):
+        return ""
+    try:
+        peer = ipaddress.ip_address(log.get("dest_ip"))
+    except ValueError:
+        return None
+    prefix = 24 if peer.version == 4 else 64
+    if not peer.is_global or peer != ipaddress.ip_network((peer, prefix), strict=False).network_address:
+        return ""
+    if not re.fullmatch(r"STREAM-[0-9a-f]{24}", trace):
+        return None
+    tags = [part.partition("=")[2] for part in str(log.get("payload_summary") or "").split(";")
+            if part.startswith("resolver_v1=")]
+    return tags[0] if len(tags) == 1 and re.fullmatch(r"[0-9a-f]{32}", tags[0]) else None
+
+
 def _dns_scope(log):
-    return log.get("asset_id"), log.get("src_ip"), log.get("dest_ip"), log.get("capture_id") or ""
+    return (log.get("asset_id"), log.get("src_ip"), log.get("dest_ip"),
+            log.get("capture_id") or "", dns_resolver(log))
 
 
 def dns_channels(logs: list[dict[str, Any]], *, context=()) -> list[dict[str, Any]]:
@@ -731,7 +751,7 @@ def dns_channels(logs: list[dict[str, Any]], *, context=()) -> list[dict[str, An
             continue
         stamp = parse_ts(log.get("timestamp"))
         key = _dns_scope(log)
-        if (not stamp or not all(key[:3]) or key[0] == "unknown" or not log.get("log_id")
+        if (not stamp or not all(key[:3]) or key[4] is None or key[0] == "unknown" or not log.get("log_id")
                 or is_external_ip(key[1]) or not is_external_ip(key[2])):
             continue
         try:
@@ -764,11 +784,16 @@ def dns_channels(logs: list[dict[str, Any]], *, context=()) -> list[dict[str, An
 
     # 其他记录只用于排除矛盾。例如模型漏引了同一会话的 A 查询，不能再用该连接佐证 TXT。
     # 未引用的事件不会参与构造查询序列、补充连接或增加匹配数。
+    if not queries or not connections:
+        return []
     for row in context:
         uid = row.get("session_id")
+        # 网页访问可能占绝大多数。先过滤日志来源，再解析地址和解析器摘要。
+        if (row.get("log_source") not in {"zeek_dns", "zeek_conn"} or not uid or not row.get("log_id")
+                or row["log_id"] in seen_ids or _dest_port(row) != 53):
+            continue
         key = _dns_scope(row)
-        if (not uid or not row.get("log_id") or row["log_id"] in seen_ids or _dest_port(row) != 53
-                or uid not in connections.get(key, {})):
+        if uid not in connections.get(key, {}):
             continue
         if row.get("log_source") == "zeek_dns":
             dns_sessions[key].add(uid)

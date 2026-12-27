@@ -88,7 +88,7 @@ def _web_summary(message, row, file=None):
     return summary
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=6)
 def _object_config(filename, since, purpose=b"web-object-origin-v1"):
     key = Path(filename).read_bytes()
     start = datetime.fromisoformat(since)
@@ -267,12 +267,15 @@ def _server_port(message, row):
 
 def _bind_outbound_peer(row, destination, host):
     """按资产和 UTC 日期区分同一脱敏网段的外连对端。历史重投不改变原来的事件内容。"""
-    since = os.getenv("SECLOG_EGRESS_LINK_SINCE")
+    dns = row.get("dest_port") == 53
+    since = os.getenv("SECLOG_DNS_LINK_SINCE" if dns else "SECLOG_EGRESS_LINK_SINCE")
     if (not since or row["asset_id"] == "unknown" or row.get("src_ip") != host
-            or row["log_source"] not in {"zeek_conn", "zeek_http"} or row.get("dest_port") == 53
+            or row["log_source"] not in {"zeek_conn", "zeek_dns" if dns else "zeek_http"}
             or not destination or not ipaddress.ip_address(destination).is_global):
         return
-    key, start = _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"egress-peer-v1")
+    # 解析器与普通外连使用不同用途的密钥。摘要只用于归组，不能据此解除 DNS 处置保护。
+    purpose = b"dns-resolver-v1" if dns else b"egress-peer-v1"
+    key, start = _object_config(os.environ["SECLOG_OBJECT_KEY"], since, purpose)
     stamp = datetime.fromisoformat(row["timestamp"])
     if stamp < start:
         return
@@ -280,8 +283,9 @@ def _bind_outbound_peer(row, destination, host):
     subject = json.dumps([row["asset_id"], day, str(ipaddress.ip_address(destination))]).encode()
     tag = hmac.digest(key, subject, "sha256").hex()[:32]
     payload = row.get("payload_summary") or ""
-    if row["log_source"] == "zeek_conn":
-        row["payload_summary"] = (payload + ";" if payload else "") + "peer_v1=" + tag
+    if dns or row["log_source"] == "zeek_conn":
+        field = "resolver_v1=" if dns else "peer_v1="
+        row["payload_summary"] = (payload + ";" if payload else "") + field + tag
         return
     if payload.startswith('{"web_v1":'):
         fields = json.loads(payload)["web_v1"]
@@ -469,6 +473,8 @@ def flink():
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"web-visit-origin-v1")
     if since := os.getenv("SECLOG_EGRESS_LINK_SINCE"):
         _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"egress-peer-v1")
+    if since := os.getenv("SECLOG_DNS_LINK_SINCE"):
+        _object_config(os.environ["SECLOG_OBJECT_KEY"], since, b"dns-resolver-v1")
     if key_path := os.getenv("SECLOG_UPLOAD_KEY"):
         _upload_config(key_path, os.environ["SECLOG_UPLOAD_SINCE"])
     env = StreamExecutionEnvironment.get_execution_environment()
