@@ -146,6 +146,9 @@ function description(r) {
   const exchange=r.local_alert?.web_exchange;
   const transfer=r.local_alert?.transfer;
   const batch=r.local_alert?.observation==="object_followup" ? r.local_alert : null;
+  // 旧台账把“恶意但没有攻击类型”记为缺证阶段。展示原判冲突，保留其他阶段的补证提示。
+  const missingType=r.model_malicious===true && ["none","insufficient_evidence"].includes(r.model_diagnosis);
+  const unsupported=r.stage_review?.unsupported?.filter(kind=>!missingType || kind!==r.model_diagnosis);
   const fields=[
     ["调查编号",r.case_id],["审批单",r.approval_id],["处置单",r.action_id],
     ["调查来源",r.scheduled_patrol?"定时抽查":""],["恒脑引用日志",r.cited_log_ids?.join("、")],
@@ -157,7 +160,9 @@ function description(r) {
       r.diagnosis_source==="joint_web_review"?"联合复核 · "+label(r.diagnosis):
       r.diagnosis_source==="network_review"?"跨采集点复核 · "+label(r.diagnosis):
       r.local_alert && r.state==="investigating" && r.diagnosis==="unknown"?"等待恒脑回执":label(r.diagnosis)],
-    [r.diagnosis_source==="platform_login_review"?"恒脑登录复核结果":"恒脑原判",label(r.model_diagnosis)],
+    [r.diagnosis_source==="platform_login_review"?"恒脑登录复核结果":"恒脑原判",
+      r.model_diagnosis==="none"?"未发现攻击":label(r.model_diagnosis)],
+    ["判定冲突",missingType?"恒脑标记为恶意，但未确认攻击类型。请结合已核实的日志复核。":""],
     ["共同引用的异常请求",r.stage_review?.shared_request_ids?.length?
       r.stage_review.shared_request_ids.join("、")+" · 后续攻击阶段缺少证据，保留请求告警待核实。":""],
     ["批量操作待核实",batch?
@@ -206,7 +211,7 @@ function description(r) {
     ["各阶段共同引用",r.stage_review?.shared_chain_ids?.join("、")],
     ["本地补查的登录失败记录",r.stage_review?.local_login_ids?.join("、")],
     ["待核实的配置写请求",r.stage_review?.pending_config_ids?.join("、")],
-    [r.diagnosis_source==="joint_web_review"?"恒脑原判缺证阶段":"待补证阶段",r.stage_review?.unsupported?.map(label).join("、")],
+    [r.diagnosis_source==="joint_web_review"?"恒脑原判缺证阶段":"待补证阶段",unsupported?.map(label).join("、")],
     ["需单独核查的探测",r.stage_review?.independent_probes?.length?
       "访客或服务未匹配 · "+r.stage_review.independent_probes.join("、"):""],
     ["扫描授权覆盖",r.stage_review?.authorized_scan_ids?.join("、")],
@@ -270,7 +275,9 @@ function description(r) {
     ["复查引用日志",r.effect_evidence?.join("、")],
     ["目标重访",observation(r.recovery?.target)],["对照重访",observation(r.recovery?.control)],
     ["请求方法",r.guard_method],["响应状态",r.guard_status],
-    ["调查异常",label(r.stream_error)],["提供的案例",r.memory_unavailable?"案例检索失败，未采用历史经验":r.suggested_cards?.join("、")],
+    ["调查异常",missingType && !unsupported?.length && !r.stage_review?.order_conflict &&
+      r.stream_error==="unverified_chain"?"":label(r.stream_error)],
+    ["提供的案例",r.memory_unavailable?"案例检索失败，未采用历史经验":r.suggested_cards?.join("、")],
     ["案例审核",r.feedback_unavailable?"审核状态暂不可用，恢复后可继续复核":""],
     ["引用核查",label(r.evidence_gap)],
     ["行为偏离",r.profile_deviations?.map(label).join("、")],

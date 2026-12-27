@@ -356,6 +356,34 @@ def _login_row(n, action="login_failure", **fields):
             "log_source": "auth_log", "action_or_method": action, "user": "private_test_user", **fields}
 
 
+def _direct_ids(reply):
+    note, = (text for text in reply["meta"]["notes"] if "本批初始来源可引用编号" in text)
+    return json.loads(note[note.index("["):])
+
+
+def test_citations_only_include_registered_direct_rows_in_this_batch(source, client):
+    rows, _ = source
+    case = SEED["case_id"]
+    args = {"case_id": case, "log_source": "auth_log"}
+    rows[:] = [_login_row(i) for i in (8, 4, 3, 5, 7)]
+    rows.append(_login_row(9, src_ip="192.0.2.99"))
+    assert _direct_ids(seclog_query_logs(**args)) == [row["log_id"] for row in rows[:5]]
+    # 对照记录的来源发生变化，首次登记仍然有效。
+    rows[:] = [_login_row(3), _login_row(9), _login_row(1, log_id="untrusted-text")]
+    assert _direct_ids(seclog_query_logs(**args)) == [rows[0]["log_id"]]
+    api = client.post("/tools/query_logs", json=args).json()
+    assert not any("可引用编号" in text for text in api["meta"]["notes"])
+
+
+def test_citation_note_is_bounded_without_truncating_evidence(source):
+    rows, _ = source
+    rows[:] = [_login_row(i, timestamp=SEED["time_start"]) for i in range(51)]
+    reply = seclog_query_logs(case_id=SEED["case_id"], log_source="auth_log", limit=60)
+    assert len(reply["items"]) == 51
+    assert _direct_ids(reply) == [row["log_id"] for row in rows[:50]]
+    assert len(app.registry.known_log_ids(case_id=SEED["case_id"])) == 51
+
+
 def test_replay_notes_give_only_queryable_login_ids(source, monkeypatch, client):
     monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
     a, b = ("INV-" + digit * 16 for digit in ("4", "8"))
@@ -377,6 +405,8 @@ def test_replay_notes_give_only_queryable_login_ids(source, monkeypatch, client)
     assert rows[1]["log_id"] in hint and rows[2]["log_id"] in hint
     assert all(row["log_id"] not in hint for row in [rows[0], *rows[3:]])
     assert "private_test_user" not in hint and "省略 capture_log_id" in "".join(notes)
+    assert _direct_ids(trial) == [row["log_id"] for row in rows if row["src_ip"] == SEED["src_ip"]]
+    assert not any("可引用编号" in n for n in base["meta"]["notes"])
     assert not any("login_log_id" in n or "capture_log_id" in n for n in base["meta"]["notes"])
     assert trial["items"] == base["items"]
     for row in rows[1:3]:

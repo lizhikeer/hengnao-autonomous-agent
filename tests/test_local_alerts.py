@@ -85,6 +85,7 @@ def test_urgent_review_visible_before_model_timeout(incident, tmp_path, monkeypa
     final, = review_console.investigations(stream=True)
     assert final["diagnosis"] == "Scan" and final["diagnosis_source"] == "local"
     assert not final["registry_verified"] and not final["model_diagnosis"]
+    assert final["model_malicious"] is None
     assert final["disposition"] == "manual_only" and final["stream_error"] == "TimeoutError"
 
 
@@ -179,6 +180,12 @@ def test_local_evidence_cannot_become_cloud_receipt(incident, tmp_path, monkeypa
     else:
         assert result["registry_verified"] and result["result"] == verdict
         assert result["local_alert"]["log_ids"] != verdict["evidence_log_ids"]
+        queue.register(tmp_path, {"case_id": seed["case_id"], "source": seed["src_ip"], "diagnosis": "unknown"},
+                       logs, job={"phase": "running", "input": seed})
+        stream_watch._finish(tmp_path, seed["case_id"], result)
+        item, = review_console.investigations(stream=True)
+        assert item["model_malicious"] is verdict["is_malicious"]
+        assert item["model_diagnosis"] == verdict["attack_type"] and item["diagnosis"] == "Scan"
 
 
 @pytest.mark.parametrize(("kind", "feature"), [

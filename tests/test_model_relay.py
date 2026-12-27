@@ -1,8 +1,10 @@
 """在本地模拟上游，核对单模型、单密钥、流式工具调用与错误脱敏。"""
 
+import ast
 import asyncio
 import hashlib
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import httpx
@@ -126,6 +128,19 @@ def test_replay_shape_only_records_fixed_metadata(service, caplog, suffix):
     expected = {"case": hashlib.sha256(case.encode()).hexdigest()[:16], "finish": "stop",
                 "tool": False, "done": True, "characters": len(text), "shape": "object", "citations": 1}
     assert reports == ([] if suffix else [expected])
+
+
+def test_guidance_matches_workflow_field_order_and_optional_keys():
+    # 画布节点依赖恒脑 runtime，只读取契约常量，不执行节点。
+    node = Path(__file__).resolve().parents[1] / "design/hengnao_workflows/platform_nodes/v3_code_normalize_verify.py"
+    fields = {stmt.targets[0].id: ast.literal_eval(stmt.value)
+              for stmt in ast.parse(node.read_text(encoding="utf-8")).body
+              if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name)
+              and stmt.targets[0].id in {"FIELDS", "OPTIONAL_FIELDS"}}
+    assert relay._OUTPUT_ORDER == fields["FIELDS"]
+    assert relay._RESULT_FIELDS == set(fields["FIELDS"]) - fields["OPTIONAL_FIELDS"].keys()
+    assert "、".join(fields["FIELDS"]) in relay._FINAL_NOTE
+    assert all(relay._FINAL_NOTE.count(key) == 1 for key in fields["FIELDS"])
 
 
 def test_output_classification_preserves_ambiguities():

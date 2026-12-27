@@ -27,18 +27,23 @@ MODEL_WAIT_SECONDS = 90
 MODEL_TOTAL_SECONDS = 120
 # 只对冻结回放检查结构。限制每次请求的观察量，超过上限仍按原样转发。
 OBSERVATION_LIMIT = 512 * 1024
-_RESULT_FIELDS = {
-    "case_id", "is_malicious", "attack_type", "risk_level", "victim_asset", "evidence_log_ids",
-    "attack_chain_summary", "recommended_action", "requires_human_approval",
-}
+# 与恒脑结构化节点的顺序一致。提示要求完整填写，观测仍允许节点可补齐的两个可选字段。
+_OUTPUT_ORDER = (
+    "case_id", "is_malicious", "attack_type", "risk_level", "attacker_ip",
+    "victim_asset", "evidence_log_ids", "attack_chain_summary",
+    "recommended_action", "requires_human_approval", "unknown_items",
+)
+_RESULT_FIELDS = set(_OUTPUT_ORDER) - {"attacker_ip", "unknown_items"}
 _CASE = re.compile(r"(?<![A-Za-z0-9_-])INV-(?:STREAM-[0-9a-f]{18}|[0-9a-f]{16})(?![A-Za-z0-9_-])")
 _LOG_TOOL = re.compile(r"(?:^|[.:_-])seclog_query_logs$")
 _FINAL_NOTE = (
     "\n完成必要取证再作答。需要补查时继续调用工具，避免重复相同查询。"
     "最后只输出一个完整 JSON 对象，直接以 { 开始、以 } 结束，不加代码块和额外说明。"
-    "按原字段和类型填写，11 个字段各出现一次。evidence_log_ids 只列本案查回的完整编号，逐条去重。"
-    "保留各阶段必要证据。attack_chain_summary 简述事件顺序和影响，"
-    "unknown_items 简述待查项与核查记录，两项各控制在 200 字内。"
+    f"按原类型依次写入以下键，每个键只写一次，最后一个键写完立即闭合对象。{'、'.join(_OUTPUT_ORDER)}。"
+    "仅用本案日志中逐条查回的 log_id，按阶段选取、去重，禁止补号。"
+    "多阶段类型按从晚到早用 _After_ 连接，只写有证据的阶段。"
+    "区分已观察到的攻击尝试和待核实的影响。类型为 none 或 insufficient_evidence 时，恶意标志填 false，动作填 none。"
+    "摘要按从早到晚写事件和影响，待查项合并到最后一个字段，两项各限 200 字。"
 )
 _log = logging.getLogger("uvicorn.error")
 

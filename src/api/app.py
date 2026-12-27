@@ -281,6 +281,26 @@ def _scan_context(case, context, notes):
     return result
 
 
+def _citation_note(case, rows, anchors, notes):
+    """按返回顺序列出本批直接证据，防止模型在不连续编号间补号。"""
+    ids = []
+    for row in rows:
+        key = row.log_id
+        if key not in anchors or not re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", key):
+            continue
+        # 同一编号以首次登记为准，不能将此前的对照记录提升为直接证据。
+        entry = registry.lookup(case, key)
+        if (entry and entry.scope_anchor is True and entry.asset_id == row.asset_id
+                and entry.log_source == row.log_source and entry.query_params.get("data_source") == "clickhouse"):
+            ids.append(key)
+    if ids:
+        # 只给默认一页的编号。补查时仍可引用此前已登记的证据。
+        limit = 50
+        tail = "，其余见 items 的 log_id" if len(ids) > limit else ""
+        notes.append(f"本批初始来源可引用编号（按证据选取，禁止补号{tail}）"
+                     + json.dumps(ids[:limit], separators=(",", ":")))
+
+
 def _followup_notes(case, rows, anchors, notes):
     """仅提示当前批次、本案来源且已登记的编号。补查接口仍独立核对权限和证据。"""
     live = case.startswith("INV-STREAM-")
@@ -921,10 +941,11 @@ def query_logs(req: QueryLogsRequest):
             f"本案绑定资产 {scope.asset}。引用证据时，victim_asset 须沿用该资产编号，"
             "并至少引用一条本案已查回的初始来源日志。其他访客记录只供对照。"
         )
-        examples = sorted(k for k in anchors if re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", k))[:3]
-        if examples:
-            notes.append("本批初始来源编号（最多列 3 条）：" + "、".join(examples))
-        elif validated_items and not anchors:
+        if tool_channel.get() != "mcp":
+            examples = sorted(k for k in anchors if re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", k))[:3]
+            if examples:
+                notes.append("本批初始来源编号（最多列 3 条）：" + "、".join(examples))
+        if validated_items and not anchors:
             notes.append("本批没有初始来源记录，需保留此前的本案直接证据，或按初始来源补查。")
     response = QueryLogsResponse(
         meta=QueryMeta(
@@ -988,9 +1009,10 @@ def query_logs(req: QueryLogsRequest):
         trace_ids=[req.trace_id, *(row.trace_id for row in validated_items)],
     )
     if scope:
-        if (anchors and tool_channel.get() == "mcp" and not req.capture_log_id
-                and replay_tool_format.get() != "compact_no_refs"):
-            _followup_notes(req.case_id, validated_items, anchors, response.meta.notes)
+        if anchors and tool_channel.get() == "mcp" and replay_tool_format.get() != "compact_no_refs":
+            _citation_note(req.case_id, validated_items, anchors, response.meta.notes)
+            if not req.capture_log_id:
+                _followup_notes(req.case_id, validated_items, anchors, response.meta.notes)
         remaining = max(0, result.total - len(validated_items))
         if (counts := _tool_counts.get()) is not None:
             counts.update(new_log_ids=registered, remaining=remaining)

@@ -177,6 +177,7 @@ def investigations(*, stream=False):
             address_policy=result.get("address_policy") if stream else None,
             dns_policy=result.get("dns_policy") if stream else None,
             model_diagnosis=model.get("attack_type") if stream else None,
+            model_malicious=model.get("is_malicious") if stream and isinstance(model.get("is_malicious"), bool) else None,
             stage_review=result.get("stage_review") if stream else None,
             network_review=result.get("network_review") if stream else None,
             dns_review=result.get("dns_review") if stream else None,
