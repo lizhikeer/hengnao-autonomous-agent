@@ -1,0 +1,61 @@
+{
+  "date_local": "2026-12-28",
+  "baseline": "0ad14c64ae79e02d1b7413a30474754022f5fc39",
+  "deployed_sha256": {
+    "scripts/ops/stream_patrol.py": "a1201928b3196acf9a6a2a91a133ce93903c8e3e8360b6e5a0edfe899d01935b",
+    "scripts/ops/investigation_order.py": "03c6fcc72e90af10138df1c8c9773a24031f99c55046f7c6a6a049920aff3c35",
+    "scripts/ops/stream_watch.py": "5c99831df398d2b81dcd07eec632b775503a28ddbbb2cd025c6ba2daa30685ac"
+  },
+  "isolated_nas": {
+    "fixture": "ClickHouse, independent benign GET events, simulated queue ages, no network",
+    "columns": ["simulated_seconds","active_patrols","distinct_sources","new_source_cited"],
+    "before": {"samples":[[0,1,1,1],[601,1,1,0],[1202,1,1,0]],"local_tickets":1,"cloud":0,"actions":0,"alerts":0,"hybrid":true},
+    "after": {"samples":[[0,1,1,1],[601,2,2,1],[1202,3,3,1]],"local_tickets":3,"cloud":0,"actions":0,"alerts":0,"hybrid":true}
+  },
+  "live_nas": {
+    "previous": "live_guard.json",
+    "second": {
+      "http": 200,
+      "previous_unchanged": true,
+      "interval": 606.163,
+      "sources": 2,
+      "ingest_seconds": 2.329,
+      "observed_seconds": 85.449,
+      "patrol": true,
+      "query_redacted": true,
+      "matches": 1,
+      "state": "investigating",
+      "phase": "ready",
+      "cloud_attempts": 0,
+      "verified": true,
+      "retrieval": "ok",
+      "log_cited": true,
+      "diagnosis": "insufficient_evidence",
+      "alert": false,
+      "action": false,
+      "candidate": false
+    },
+    "window_seconds": 1800,
+    "minimum_interval_seconds": 600,
+    "cloud_ingress": "timeout"
+  },
+  "offline_replay": {
+    "cases": 30,
+    "checks": 31,
+    "failed": 0,
+    "first_alerts": 18,
+    "after_followup_alerts": 19,
+    "attack_cases": 20,
+    "missed": ["23"],
+    "benign_cases": 8,
+    "false_alerts": 0,
+    "benign_inconclusive": 5,
+    "uncertain_cases": 2,
+    "uncertain_alerts": 0,
+    "changed_cases": [],
+    "ingress": "timeout",
+    "cloud_attempts": 0,
+    "median_seconds": 0.275,
+    "max_seconds": 0.933
+  }
+}

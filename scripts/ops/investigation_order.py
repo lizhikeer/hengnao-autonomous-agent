@@ -167,7 +167,9 @@ def _response_note(seed, rows, reason, host, *, records=()):
 def queue_order(job):
     state = json.loads(job["result"] or "{}")
     started = state.get("queued_since", job["started"])
-    return started - CREDIT.get(state.get("lead"), 0), started
+    # 公网恢复后的首个名额优先给告警。抽查之间仍按入队时间排序。
+    patrol = bool((state.get("input") or {}).get("patrol"))
+    return patrol, started - CREDIT.get(state.get("lead"), 0), started
 
 
 def _single_login_result(rows):

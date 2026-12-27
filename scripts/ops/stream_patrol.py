@@ -79,7 +79,26 @@ def _session_note(sample):
     )
 
 
-def schedule(directory, rows, excluded, *, now=None):
+def _has_capacity(db, disconnected):
+    """失联时，只让已经完成本地核验、尚未发出的任务让出抽查机会。"""
+    if not disconnected:
+        return not db.execute("SELECT 1 FROM investigations WHERE state='investigating' LIMIT 1").fetchone()
+    waiting = 0
+    for job in db.execute("SELECT result,action_id FROM investigations WHERE state='investigating'"):
+        state = json.loads(job["result"] or "{}")
+        review = state.get("local_review") or {}
+        if (job["action_id"] or state.get("phase") != "ready" or state.get("attempts") != 0 or state.get("early")
+                or review.get("verified") is not True or review.get("failures") or review.get("retrieval") != "ok"):
+            return False
+        if state.get("input", {}).get("patrol"):
+            waiting += 1
+            # 断网期间最多保留一个采集窗口的抽查，避免恢复后集中补发。
+            if waiting * INTERVAL >= WINDOW:
+                return False
+    return True
+
+
+def schedule(directory, rows, excluded, *, now=None, disconnected=False):
     """每轮最多抽查一个来源。重启后从调查台账读取上次时间，不重置调用预算。"""
     asset = os.getenv("SECLOG_STREAM_PATROL_ASSET", "").strip()
     if not rows or not asset or asset == "unknown":
@@ -87,8 +106,7 @@ def schedule(directory, rows, excluded, *, now=None):
     instant = (now or datetime.now(UTC)).timestamp()
     skip = set(excluded)
     with queue.connect(directory) as db:
-        # 保留空闲能力给新告警。已入队、重试中或执行中的调查优先。
-        if db.execute("SELECT 1 FROM investigations WHERE state='investigating' LIMIT 1").fetchone():
+        if not _has_capacity(db, disconnected):
             return
         previous = db.execute(
             """SELECT source,started,json_extract(result,'$.input.patrol') AS patrol

@@ -1625,6 +1625,9 @@ class Scheduler:
             # 平台暂停期间继续同一套独立取证和先行防护，调查仍保留在原队列。
             busy = (self.cloud_waiting()
                     or len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2)
+            # 断网时可积累多份已核验的抽查。恢复后串行处理，给新告警留出名额。
+            if seed.get("patrol") and not busy and self.running:
+                continue
             series = state.get("pending_series")
             if (not busy and state["phase"] == "ready" and not state["attempts"] and series in running_web
                     and any(previous < set(seed["evidence_log_ids"]) for previous in running_web[series])):
@@ -1823,7 +1826,9 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         else:
             _finish(directory, seed["case_id"], _run(seed, records, config, directory, kb, lead=reason))
     if scheduler:
-        stream_patrol.schedule(directory, rows, alerted)
+        # 健康检查仍在进行不代表入口已经失联。只有已收到失败结果时才放宽本地抽查的空闲条件。
+        disconnected = scheduler.ingress.status in {"timeout", "connection_error", "http_error", "invalid_response"}
+        stream_patrol.schedule(directory, rows, alerted, disconnected=disconnected)
         scheduler.dispatch(directory, rows + failures + uploads, config, kb, query=query)
         if (not scheduler.running and (scheduler.effect is None or scheduler.effect.done())
                 and not queue.active(directory) and not scheduler.cloud_waiting()):

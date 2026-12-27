@@ -3,6 +3,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,6 +29,72 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("SECLOG_STREAM_PATROL_ASSET", ASSET)
     monkeypatch.setattr(stream_watch, "ROOT", tmp_path)
     monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("普通抽查不得提交动作"))
+
+
+def test_outage_keeps_sampling_without_replaying_a_source_or_flooding_recovery(tmp_path, monkeypatch):
+    rows = [row(i, source=f"192.0.2.{i}") for i in range(1, 5)]
+    monkeypatch.setattr(stream_watch, "cases", lambda *args, **kw: [])
+    checked, sent = [], []
+
+    def local(seed, records):
+        checked.append(seed["src_ip"])
+        return {"verified": True, "retrieval": "ok", "evidence_log_ids": seed["evidence_log_ids"]}
+
+    def send(seed, *args, **kw):
+        sent.append(seed["case_id"])
+        return {"case_id": seed["case_id"], "status": "needs_review", "input": seed, "registry_verified": True}
+
+    monkeypatch.setattr(stream_watch, "_read_only_review", local)
+    monkeypatch.setattr(stream_watch, "_run", send)
+    with ThreadPoolExecutor(2) as pool:
+        scheduler = stream_watch.Scheduler(pool)
+        scheduler.ingress = SimpleNamespace(tick=lambda _: False, waiting=True, status="timeout")
+
+        def scan():
+            stream_watch.poll(lambda _: "\n".join(map(json.dumps, rows)), {}, tmp_path, scheduler=scheduler)
+            for future in scheduler.queued_reviews.values():
+                future.result(timeout=5)
+            assert not scheduler.running and not sent
+
+        for count in (1, 2, 3, 3):
+            scan()
+            scan()
+            assert len(checked) == len(set(checked)) == len(queue.active(tmp_path)) == count
+            with queue.connect(tmp_path) as db:
+                assert not db.execute("SELECT 1 FROM notifications").fetchone()
+                db.execute("UPDATE investigations SET started=started-601")
+        # 断网期间先到的普通抽查，不能抢占刚刚触发的告警或独占两条模型连接。
+        alert = row(5, source="192.0.2.50")
+        case = "INV-STREAM-" + "c" * 18
+        seed = {"case_id": case, "asset_id": ASSET, "src_ip": alert["src_ip"],
+                "evidence_log_ids": [alert["log_id"]]}
+        queue.register(tmp_path, {"case_id": case, "source": alert["src_ip"], "diagnosis": "unknown"},
+                       [alert], job={"phase": "ready", "input": seed, "attempts": 0})
+        scheduler.ingress = SimpleNamespace(tick=lambda _: False, waiting=False, status="ok")
+        scheduler.platform.require_trial()
+        for n in range(4):
+            scheduler.dispatch(tmp_path, [*rows, alert], {}, None)
+            task, = scheduler.running.values()
+            task.result(timeout=4)
+            if not n:
+                assert sent == [case]
+            scheduler.collect(tmp_path)
+        assert len(set(sent)) == 4 and not queue.active(tmp_path)
+
+
+@pytest.mark.parametrize("state", [
+    {"phase": "running"}, {"phase": "cooldown"}, {"attempts": 1}, {"local_review": None},
+    {"local_review": {"verified": False}}, {"local_review": {"verified": True, "retrieval": "failed"}},
+    {"early": {"status": "executed"}}, {"local_review": {"verified": True, "retrieval": "ok", "failures": ["logs"]}},
+])
+def test_outage_preserves_priority_of_unfinished_work(tmp_path, state):
+    patrol.schedule(tmp_path, [row(1)], set())
+    previous, = queue.active(tmp_path)
+    job = {**json.loads(previous["result"]), "local_review": {"verified": True, "retrieval": "ok"}, **state}
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET result=?,started=started-601", (json.dumps(job),))
+    patrol.schedule(tmp_path, [row(2, source="192.0.2.100")], set(), disconnected=True)
+    assert len(queue.active(tmp_path)) == 1
 
 
 def test_requires_explicit_asset_new_data_and_idle_queue(tmp_path, monkeypatch):
