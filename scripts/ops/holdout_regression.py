@@ -129,7 +129,7 @@ def supplement(folder, cases, config):
     for trace, rows in cases:
         item, _ = _first(folder, trace)
         path = directory / (trace + ".json")
-        if not rpc_error(item) or path.exists():
+        if not rpc_error(item) or path.exists() or item["receipt"].get("category") == "provider_balance":
             continue
         seed = item["seed"]
         if seed != {**replay.free_seed(rows, prompt=prompt), "case_id": seed["case_id"]}:
@@ -142,6 +142,7 @@ def retry_rejected(folder, cases, config):
     prompt = _prompt(folder, config)
     retry_dir = folder / "retry"
     retry_dir.mkdir(mode=0o700, exist_ok=True)
+    submit = replay.batch_investigator()
 
     def resume(pair):
         trace, rows = pair
@@ -159,7 +160,7 @@ def retry_rejected(folder, cases, config):
             else:
                 if attempt:
                     time.sleep(30 * 2 ** (attempt - 1))
-                item = replay.investigate(seed, rows, config, path)
+                item = submit(seed, rows, config, path)
             if not rejected(item):
                 replay.write(retry_dir / name, item)
                 break
@@ -177,9 +178,11 @@ def diagnose_transport(folder, cases, config):
         first, _ = _first(folder, trace)
         extra = folder / "supplement" / (trace + ".json")
         path = directory / (trace + ".json")
-        if not rpc_error(first) or path.exists() or not extra.exists():
+        if (not rpc_error(first) or path.exists() or not extra.exists()
+                or first["receipt"].get("category") == "provider_balance"):
             continue
-        if not rpc_error(json.loads(extra.read_text(encoding="utf-8"))):
+        second = json.loads(extra.read_text(encoding="utf-8"))
+        if not rpc_error(second) or second["receipt"].get("category") == "provider_balance":
             continue
         replay.investigate(replay.free_seed(rows, prompt=prompt), rows, config, path, stream=True)
 
@@ -235,10 +238,11 @@ def collect(resume=None, supplementary=None, diagnostic=None, *, paired=False, c
     if paired:
         return collect_pairs(folder, cases, config, challenger=challenger)
     replay.write(folder / "run.json", run_metadata(config, "baseline"))
+    submit = replay.batch_investigator()
 
     def run(pair):
         trace, rows = pair
-        replay.investigate(replay.free_seed(rows), rows, config, folder / (trace + ".json"))
+        submit(replay.free_seed(rows), rows, config, folder / (trace + ".json"))
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         list(workers.map(run, cases))

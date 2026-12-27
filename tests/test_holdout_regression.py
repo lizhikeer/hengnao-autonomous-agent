@@ -22,6 +22,67 @@ def test_request_contains_no_label_or_scenario():
     assert all(value not in json.dumps(seed) for value in ("hidden", "secret", "LOG-"))
 
 
+def test_balance_failure_preserves_first_receipt_without_rerunning_the_batch(tmp_path, monkeypatch):
+    failure = {"status": "failed", "error": "platform_rejected", "code": -504, "category": "provider_balance"}
+    sent = []
+
+    def fail(seed, config, **kwargs):
+        sent.append(seed["case_id"])
+        return failure
+
+    monkeypatch.setattr(replay.watch, "post_to_hengnao", fail)
+    pairs = [("first", rows()), ("second", rows())]
+    with pytest.raises(replay.ProviderBalanceError, match="已保存"):
+        regression.collect_pairs(tmp_path, pairs, CONFIG, challenger="brief_report")
+    original = tmp_path / "baseline"
+    item = json.loads((original / "first.json").read_text(encoding="utf-8"))
+    assert item["receipt"] == failure and not item["verified_by_registry"]
+    assert not (tmp_path / "brief_report/first.json").exists() and not (original / "second.json").exists()
+    regression.supplement(original, pairs[:1], CONFIG)
+    replay.write(original / "supplement/first.json", item)
+    regression.diagnose_transport(original, pairs[:1], CONFIG)
+    assert len(sent) == 1
+
+
+def test_batch_stops_queued_workers_but_keeps_an_inflight_response(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, release = Event(), Event()
+    sent = []
+
+    def send(seed, config, **options):
+        key = seed["case_id"]
+        sent.append(key)
+        if key == "busy":
+            entered.set()
+            assert release.wait(3)
+            return {"status": "failed", "error": "TimeoutError"}
+        return {"status": "failed", "category": "provider_balance"}
+
+    monkeypatch.setattr(replay.watch, "post_to_hengnao", send)
+    batch = replay.batch_investigator()
+
+    def run(submit, key):
+        return submit({"run_mode": "evaluation", "case_id": key}, [], CONFIG, tmp_path / f"{key}.json")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        busy = pool.submit(run, batch, "busy")
+        try:
+            assert entered.wait(2)
+            with pytest.raises(replay.ProviderBalanceError):
+                pool.submit(run, batch, "empty").result(timeout=2)
+            with pytest.raises(replay.ProviderBalanceError):
+                pool.submit(run, batch, "queued").result(timeout=2)
+        finally:
+            release.set()
+        assert busy.result(timeout=2)["receipt"]["error"] == "TimeoutError"
+    assert sent == ["busy", "empty"] and not (tmp_path / "queued.json").exists()
+    with pytest.raises(replay.ProviderBalanceError):
+        run(replay.batch_investigator(), "new")
+    assert sent[-1] == "new"
+
+
 def test_retry_preserves_every_accepted_answer(tmp_path, monkeypatch):
     replay.write(tmp_path / "run.json", regression.run_metadata(CONFIG))
     seed = replay.free_seed(rows())

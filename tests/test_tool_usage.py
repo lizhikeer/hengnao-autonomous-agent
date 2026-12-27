@@ -58,6 +58,31 @@ def test_lookup_notes_exclude_other_channels_and_reject_mixed_controls(tmp_path)
     assert trial["lookup_notes"] == 1 and trial["login_examples"] == 2
 
 
+def test_slow_local_verification_cannot_shift_the_platform_window():
+    receipt = {**RECEIPT, "received_at": RECEIPT["checked_at"], "checked_at": "2026-12-26T06:05:04+00:00"}
+    events = [
+        line(1), line(5, channel="api"), line(12, tool="get_context"),
+        line(47, channel="api"), line(59, channel="api", tool="verify_results"),
+        line(3, channel="api", tool="verify_results").replace("06:04:", "06:05:"),
+    ]
+    row = tool_usage._measure(receipt, list(tool_usage._events(events)))
+    assert row["first_result_s"] == 1 and row["between_tools_s"] == 11
+    assert row["after_last_s"] == 48 and row["before_workflow_check_s"] == 35
+    assert row["workflow_tail_s"] == 13 and row["local_check_s"] == 4
+    assert row["api_verifications"] == 1 and row["api_log_calls"] == 2
+    assert "before_workflow_check_s" not in tool_usage._measure(RECEIPT, list(tool_usage._events(events)))
+    assert "workflow_tail_s" not in tool_usage._measure(receipt, list(tool_usage._events(events[:3])))
+
+
+@pytest.mark.parametrize("change", [
+    {"seconds": True}, {"seconds": float("nan")}, {"received_at": "2026-12-26T06:05:01+00:00"},
+    {"received_at": "2026-12-26T06:04:59"}, {"checked_at": "2026-12-26T06:05:00"},
+])
+def test_report_rejects_inconsistent_call_boundaries(change):
+    with pytest.raises(ValueError, match="调用时间"):
+        tool_usage._measure({**RECEIPT, **change}, [])
+
+
 def test_late_mcp_calls_never_count_as_on_time_results(tmp_path):
     item = {**RECEIPT, "receipt": {"status": "failed", "error": "TimeoutError"}}
     (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(item), encoding="utf-8")

@@ -155,6 +155,21 @@ def test_review_rejects_exclusive_end_boundary(incident):
     assert recheck.prepare(event, [{**log, "timestamp": event["input"]["time_end"]}]) is None
 
 
+def test_balance_failure_is_not_requeued_as_an_investigation_timeout(incident, tmp_path, monkeypatch):
+    event, log = incident
+    event.update(error="platform_rejected", platform_category="provider_balance")
+    monkeypatch.setattr(recheck.watch, "post_to_hengnao", lambda *_: pytest.fail("余额问题不能自动补交"))
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET updated=?, result=?", (time.time() - 65, json.dumps(event)))
+    stream_watch.recover(tmp_path)
+    with ThreadPoolExecutor(1) as pool:
+        assert recheck.schedule(tmp_path, pool, {}, [log]) is None
+    with queue.connect(tmp_path) as db:
+        assert not recheck._pending(db, time.time())
+        assert json.loads(db.execute("SELECT result FROM investigations").fetchone()[0]) == event
+        assert db.execute("SELECT count(*) FROM timeout_reviews").fetchone()[0] == 0
+
+
 @pytest.mark.parametrize(("gap", "patrol", "eligible"), [
     ("missing_trigger", True, True), ("patrol_source_mismatch", True, True),
     ("missing_trigger", False, False), ("case_mismatch", True, False), ("duplicate_snapshot", True, False),

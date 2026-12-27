@@ -1219,6 +1219,7 @@ class Scheduler:
 
     def __init__(self, workers):
         self.workers = workers
+        self.platform = stream_recheck.PlatformBackoff()
         self.receipts = stream_receipts.ReceiptTracker()
         self.running = {}
         self.pending_writes = {}
@@ -1259,6 +1260,8 @@ class Scheduler:
                 folder = directory / case
                 _restore_action(folder, result)
                 print(case, "worker_error", type(exc).__name__, flush=True)
+            # 只统计实际完成的调用，回执写回重试不能重复计为平台故障。
+            self.platform.observe(case, result)
             self._save_result(directory, case, result)
             del self.running[case]
 
@@ -1288,6 +1291,11 @@ class Scheduler:
         if self.followup_due is not None:
             until = min(until, self.followup_due)
         while (remaining := until - time.monotonic()) > 0:
+            if self.platform.probe is None and self.platform.until is not None and self.platform.waiting():
+                until = min(until, self.platform.until)
+                remaining = until - time.monotonic()
+                if remaining <= 0:
+                    return
             if self.pending_writes:
                 until = min(until, min(due for _, due, _ in self.pending_writes.values()))
                 remaining = until - time.monotonic()
@@ -1360,7 +1368,9 @@ class Scheduler:
             if state.get("retry_at", 0) > time.time():
                 continue
             seed = state["input"]
-            busy = len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2
+            # 平台暂停期间继续同一套独立取证和先行防护，调查仍保留在原队列。
+            busy = (self.platform.waiting()
+                    or len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2)
             series = state.get("pending_series")
             if (not busy and state["phase"] == "ready" and not state["attempts"] and series in running_web
                     and any(previous < set(seed["evidence_log_ids"]) for previous in running_web[series])):
@@ -1448,6 +1458,7 @@ class Scheduler:
                     lead=state.get("lead"),
                     queued_guard=state if state.get("guard_checked") or state.get("early") else None,
                 )
+                self.platform.started(case)
 
 
 def covered_by_previous(directory, seed):
@@ -1550,7 +1561,8 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
     if scheduler:
         stream_patrol.schedule(directory, rows, alerted)
         scheduler.dispatch(directory, rows + failures + uploads, config, kb, query=query)
-        if not scheduler.running and (scheduler.effect is None or scheduler.effect.done()) and not queue.active(directory):
+        if (not scheduler.running and (scheduler.effect is None or scheduler.effect.done())
+                and not queue.active(directory) and not scheduler.platform.waiting()):
             scheduler.effect = stream_effect.schedule(directory, scheduler.workers, config)
             if scheduler.effect is None:
                 scheduler.effect = stream_recheck.schedule(

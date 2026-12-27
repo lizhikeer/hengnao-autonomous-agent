@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 import urllib.request
 from collections import Counter
@@ -19,6 +20,12 @@ TRACES = tuple(f"CHAIN-CASE-{i:02}" for i in range(1, 11))
 BASE_REQUEST = "该资产出现连续活动。请跨日志源核查来源、授权和实际影响，区分入站请求与出站连接。"
 REQUEST_SUFFIXES = {
     "baseline": "",
+    "brief_report": (
+        "按原要求完整取证、核对授权并逐条填写 evidence_log_ids。"
+        "报告中 attack_chain_summary 用两句概括来源、行为顺序和可证实的影响，约 120 字。"
+        "unknown_items 用约 160 字列出待核事项和核查记录，保留关键工具、日志来源、结果、卡号与失败项。"
+        "日志编号集中写在证据数组里，正文省去重复的参数、编号和逐条日志复述。"
+    ),
     "policy": (
         "先查给定来源和绝对时间窗的日志，再核对资产和授权。将证据按阶段和时间归并，"
         "只将已证实属于同一主体的阶段写入攻击链。每个阶段均引用本次工具返回的日志。"
@@ -115,7 +122,27 @@ def verification_receipt(case_id, result):
         return {}
 
 
-def replay(trace, folder, config):
+class ProviderBalanceError(RuntimeError):
+    """已记录上游余额错误。终止这一批评测，保留已收回的结果。"""
+
+
+def batch_investigator():
+    """同批线程共享停止标记。已在途的请求仍收回原回执，未发出的任务不生成占位分数。"""
+    stopped = threading.Event()
+
+    def run(seed, rows, config, path, **options):
+        if stopped.is_set():
+            raise ProviderBalanceError("已停止本批模型调用")
+        try:
+            return investigate(seed, rows, config, path, **options)
+        except ProviderBalanceError:
+            stopped.set()
+            raise
+
+    return run
+
+
+def replay(trace, folder, config, *, submit=None):
     if trace not in TRACES:
         raise ValueError("超出开发集范围")
     query = (
@@ -124,7 +151,7 @@ def replay(trace, folder, config):
     )
     rows = [json.loads(line) for line in ch.ch_query(ch.load_env(Path("/app")), query).splitlines()]
     seed = make_seed(trace, rows)
-    return investigate(seed, rows, config, folder / f"{trace}.json")
+    return (submit or investigate)(seed, rows, config, folder / f"{trace}.json")
 
 
 def investigate(seed, rows, config, path, *, stream=False):
@@ -134,10 +161,13 @@ def investigate(seed, rows, config, path, *, stream=False):
     receipt = watch.post_to_hengnao(seed, config, stream=stream)
     result = receipt.get("result", {})
     ids = result.get("evidence_log_ids", [])
+    received_at = datetime.now(UTC).isoformat()
     elapsed = round(time.monotonic() - started, 2)
     verification = verification_receipt(seed["case_id"], result) if result else {}
     record = {
         "seed": seed,
+        # 事后登记核验可能耗时数秒。工具调用窗口截止于平台返回，避免把本地复查算作恒脑调用。
+        "received_at": received_at,
         "checked_at": datetime.now(UTC).isoformat(),
         "seconds": elapsed,
         "receipt": receipt,
@@ -151,6 +181,8 @@ def investigate(seed, rows, config, path, *, stream=False):
                 record[key] = verification[key]
     write(path, record)
     print(path.stem, receipt["status"], record["ids_in_trace"], record["verified_by_registry"], flush=True)
+    if receipt.get("status") == "failed" and receipt.get("category") == "provider_balance":
+        raise ProviderBalanceError("上游模型余额不足，已保存故障回执并停止本批评测")
     return record
 
 
@@ -161,8 +193,9 @@ def main():
     folder = EXCHANGE / ("dev-" + uuid4().hex[:12])
     folder.mkdir(mode=0o700)
     print(folder, flush=True)
+    submit = batch_investigator()
     with ThreadPoolExecutor(max_workers=2) as workers:
-        list(workers.map(lambda trace: replay(trace, folder, config), TRACES))
+        list(workers.map(lambda trace: replay(trace, folder, config, submit=submit), TRACES))
 
 
 if __name__ == "__main__":

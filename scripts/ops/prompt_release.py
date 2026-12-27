@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sqlite3
+import statistics
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,9 +50,60 @@ def bind(seed, config):
             seed["alert_summary"] = seed.get("alert_summary", "") + request_suffix(name, seed.get("asset_id"))
 
 
+def _brief_case(entry, item, resumed):
+    """只比较有完整原始回执的首查。拒收后的续跑不代表第一次调查的等待时间。"""
+    seconds = item.get("seconds")
+    if (resumed or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+            or not item.get("received_at") or not item.get("checked_at")):
+        return None
+    try:
+        received = datetime.fromisoformat(item["received_at"])
+        checked = datetime.fromisoformat(item["checked_at"])
+    except (TypeError, ValueError):
+        return None
+    if not received.tzinfo or not checked.tzinfo or received > checked:
+        return None
+    rows = gate.index_rows(entry)
+    truth = gate.read_frozen(entry, "truth")
+    proposed = gate.proposed_result(item)
+    metrics = gate.eval_runner.score_case(truth, proposed, {row["log_id"] for row in rows})
+    return {
+        "wait": seconds, "chars": len(proposed["attack_chain_summary"]) + len(proposed["unknown_items"]),
+        "hit": frozenset(metrics["evidence_hit"]), "correct": metrics["label"] in {"TP", "TN"},
+        "diagnosis": metrics["diagnosis_ok"], "action": metrics["action_score"] or 0,
+        "chain": metrics["diagnosis_ok"] and proposed["attack_type"] == truth["attack_type"],
+    }
+
+
+def _brief_comparison(pairs):
+    """简报仅在多数同案更快、典型和长等待均缩短且逐案取证不退化时可发布。"""
+    if not pairs or any(before is None or after is None for before, after in pairs):
+        return {}, ["incomplete_timing"]
+
+    def timing(arm):
+        waits = sorted(row["wait"] for row in arm)
+        return {
+            "median_seconds": statistics.median(waits),
+            "p95_seconds": waits[math.ceil(0.95 * len(waits)) - 1],
+            "median_chars": statistics.median(row["chars"] for row in arm),
+        }
+
+    before, after = (timing(group) for group in zip(*pairs, strict=True))
+    faster = sum(b["wait"] < a["wait"] for a, b in pairs)
+    reasons = []
+    if faster * 2 <= len(pairs) or any(after[k] >= before[k] for k in ("median_seconds", "p95_seconds")):
+        reasons.append("latency")
+    if any(not a["hit"] <= b["hit"] for a, b in pairs):
+        reasons.append("lost_evidence")
+    if any(a[k] > b[k] for a, b in pairs for k in ("correct", "diagnosis", "chain", "action")):
+        reasons.append("case_regression")
+    return {"baseline": before, "brief_report": after, "faster": faster, "pairs": len(pairs)}, reasons
+
+
 def evaluate(folder):
     """重新读取每个分支的原始回执。拒绝直接导入手填分数或混用旧版回执。"""
     reports = {}
+    timings = {}
     used = set()
     reasons = []
     meta = folder / "pair.json"
@@ -69,14 +122,21 @@ def evaluate(folder):
             trace = entry["case_id"]
             if not (arm / (trace + ".json")).is_file():
                 continue
-            item, _ = gate._first(arm, trace)
+            item, resumed = gate._first(arm, trace)
             identifier = item["seed"]["case_id"]
             if identifier in used and "shared_session" not in reasons:
                 reasons.append("shared_session")
             used.add(identifier)
+            if challenger == "brief_report" and not report["summary"]["invalid"]:
+                timings[name, trace] = _brief_case(entry, item, resumed)
         reports[name] = report
     status = gate.compare(reports[challenger], reports[DEFAULT])
     reasons.extend(status["reasons"])
+    if challenger == "brief_report":
+        pairs = [(timings.get((DEFAULT, e["case_id"])), timings.get((challenger, e["case_id"])))
+                 for e in gate.manifest()]
+        reports["timing"], extra = _brief_comparison(pairs)
+        reasons.extend(extra)
     return {**reports, "challenger": challenger, "decision": "retain" if reasons else "eligible", "reasons": reasons}
 
 

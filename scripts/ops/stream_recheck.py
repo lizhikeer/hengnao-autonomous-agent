@@ -21,6 +21,57 @@ from src.ai_engine.verify import verify_triage
 _receivers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="patrol-receive")
 
 
+class PlatformBackoff:
+    """由调度主线程维护。连续故障时只延后新的平台调用，恢复检测复用下一件正常任务。"""
+
+    def __init__(self):
+        self.failures = {}
+        self.until = None
+        self.probe = None
+        self.delay = 30
+
+    def waiting(self):
+        return self.probe is not None or (self.until is not None and time.monotonic() < self.until)
+
+    def started(self, case):
+        if self.until is not None:
+            self.probe = case
+
+    def observe(self, case, record):
+        # 同时已有请求在途时，迟到的旧结果不能再次延长等待或抢先宣布恢复。
+        if self.until is not None and self.probe != case:
+            return
+        verified = record.get("registry_verified") or (record.get("late_review") or {}).get("verified")
+        category = record.get("platform_category")
+        balance_error = category == "provider_balance"
+        unavailable = not verified and (
+            balance_error or (record.get("platform_code") == -504 and category not in {"evidence_scope", "workflow_code"})
+            or record.get("http_status") in {502, 503, 504}
+            or record.get("error") in {"TimeoutError", "URLError"}
+        )
+        if verified or (not unavailable and self.probe is None):
+            if self.probe is not None:
+                print("platform_backoff_end", case, flush=True)
+            self.failures.clear()
+            self.probe = self.until = None
+            self.delay = 30
+            return
+        now = time.monotonic()
+        # 五分钟内三个不同调查连续失败才暂停。个案证据冲突和明确的并发拒收沿用原流程。
+        if self.probe is None:
+            self.failures = {key: t for key, t in self.failures.items() if now - t <= 300}
+            self.failures[case] = now
+        # 试送遇到拒收、无效回执或另一轮服务故障时，等下一件通过核验后才恢复并发。
+        # 明确的余额错误无法靠连续重发解决，首次即采用最长间隔，继续保留本地告警。
+        if balance_error:
+            self.delay = 120
+        if balance_error or self.probe is not None or len(self.failures) >= 3:
+            self.probe = None
+            self.until = now + self.delay
+            print("platform_backoff", case, self.delay, flush=True)
+            self.delay = min(120, self.delay * 2)
+
+
 def receive(request, config, directory, attempt, started):
     """240 秒时在工作台登记超时。仅原连接可继续接收，返回实际耗时和是否迟到。"""
     deadline = started + watch.INVESTIGATION_TIMEOUT_SECONDS
@@ -191,6 +242,7 @@ def _pending(db, now):
            WHERE state='needs_review' AND updated BETWEEN ? AND ? AND action_id IS NULL
            AND json_extract(result,'$.registry_verified')=0
            AND coalesce(json_extract(result,'$.late_review.verified'),0)=0
+           AND coalesce(json_extract(result,'$.platform_category'),'')!='provider_balance'
            AND json_extract(result,'$.disposition.status')='manual_only'
            AND json_extract(result,'$.approval_id') IS NULL AND json_extract(result,'$.action') IS NULL
            AND (json_extract(result,'$.platform_code')=-504 OR json_extract(result,'$.error')='TimeoutError'

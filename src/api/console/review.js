@@ -80,6 +80,8 @@ const labels = {
   window_elapsed:"线索已超出查询窗口",TimeoutError:"请求超时",http_error:"平台接口异常",
   ResponseTooLarge:"平台回执超长，未采用截断结果",URLError:"平台连接失败",
   evidence_scope:"引用与本案范围不符",workflow_code:"工作流代码执行失败",remote_timeout:"恒脑服务超时",
+  platform_internal:"恒脑返回内部服务调用失败",
+  provider_balance:"DeepSeek 返回余额不足，请核对恒脑绑定的模型账户",
   scope_unavailable:"调查范围登记失败",
   query_logs:"日志查询",get_context:"上下文核对",search_knowledge:"知识检索",
   request_blocked:"已拒绝该请求",query:"SQL 语句结构",script:"浏览器脚本特征",path:"文件路径不合规",

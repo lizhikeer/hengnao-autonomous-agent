@@ -456,12 +456,19 @@ def _read_investigation_result(payload: dict[str, Any], case_id: str) -> dict[st
 def _platform_error(payload):
     """仅透传白名单中的错误分类，丢弃可能包含调查输入和运行堆栈的原始报错。"""
     detail = str(payload.get("message") or payload.get("msg") or "")
+    lower = detail.lower()
     if "原始引用不属于本次查询" in detail or "引用缺少初始来源与目标资产的关联" in detail:
         return "evidence_scope"
     if "代码执行失败" in detail:
         return "workflow_code"
-    if "超时" in detail or "timeout" in detail.lower():
+    # 仅凭平台 -504 无法判断上游原因，必须匹配具体服务返回的余额错误。
+    if ("deepseek" in lower and "upstream" in lower
+            and ("insufficient balance" in lower or "余额不足" in detail)):
+        return "provider_balance"
+    if "超时" in detail or "timeout" in lower:
         return "remote_timeout"
+    if "调用失败" in detail and "内部" in detail and "服务" in detail:
+        return "platform_internal"
     return None
 
 
@@ -631,7 +638,7 @@ def post_to_hengnao(
         valid_code = len(numeric) <= 7 and numeric.isascii() and numeric.removeprefix("-").isdigit()
         reason = _platform_error(payload) if isinstance(payload, dict) else None
         if not reason and isinstance(payload, dict) and payload.get("category") in (
-            "evidence_scope", "workflow_code", "remote_timeout",
+            "evidence_scope", "workflow_code", "remote_timeout", "platform_internal", "provider_balance",
         ):
             reason = payload["category"]
         return {"status": "failed", "error": "platform_rejected", "code": int(numeric) if valid_code else None,

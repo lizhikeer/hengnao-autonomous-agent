@@ -71,6 +71,23 @@ def test_workflow_rejection_is_not_a_network_timeout():
     assert watch._stream_results([b"data:" + body]) == {"code": -504, "category": "evidence_scope"}
 
 
+def test_internal_service_failure_does_not_record_private_platform_text():
+    body = json.dumps({"code": -504, "message": "内部服务调用失败，错误信息 private"}).encode()
+    result = watch.post_to_hengnao({"run_mode": "evaluation"}, CONFIG, opener=lambda *a, **kw: io.BytesIO(body))
+    assert result == {"status": "failed", "error": "platform_rejected", "code": -504, "category": "platform_internal"}
+    assert watch._stream_results([b"data:" + body]) == {"code": -504, "category": "platform_internal"}
+
+
+def test_balance_reason_requires_explicit_upstream_message_and_never_leaks_its_text():
+    failure = {"code": -504, "message": "内部服务调用失败 upstream DeepSeek HTTP 402 Insufficient Balance private"}
+    body = json.dumps(failure).encode()
+    result = watch.post_to_hengnao({"run_mode": "evaluation"}, CONFIG, opener=lambda *a, **kw: io.BytesIO(body))
+    assert result == {"status": "failed", "error": "platform_rejected", "code": -504, "category": "provider_balance"}
+    assert watch._stream_results([b"data:" + body]) == {"code": -504, "category": "provider_balance"}
+    for message in ("upstream DeepSeek insufficient", "HTTP 402", "Insufficient Balance", "upstream DeepSeek 502"):
+        assert watch._platform_error({"message": message}) != "provider_balance"
+
+
 @pytest.mark.parametrize(("exception", "label"), [
     (urllib.error.URLError(TimeoutError()), "TimeoutError"),
     (urllib.error.URLError("private text"), "URLError"),

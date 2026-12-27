@@ -201,6 +201,7 @@ def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tab
     else:
         gate.replay.write(folder / "run.json", _version(timeline))
     print(folder, flush=True)
+    submit = gate.replay.batch_investigator()
 
     def run(job, view=None):
         seed, rows, scene, verified, reason, phase = job
@@ -210,7 +211,7 @@ def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tab
         if reason == "periodic_dns":
             local = stream_watch.stream_investigation.examine(seed, rows, replay=True)
             gate.replay.write(destination / (case + ".dns.json"), local)
-        item = gate.replay.investigate(seed, rows, cfg, destination / (case + ".json"))
+        item = submit(seed, rows, cfg, destination / (case + ".json"))
         if verified and item["verified_by_registry"] and item["ids_in_trace"]:
             result = item["receipt"]["result"]
             link = stream_watch.stream_evidence.network_review(seed, rows, result, rechecked=True)

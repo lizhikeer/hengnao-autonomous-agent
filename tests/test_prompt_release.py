@@ -136,3 +136,72 @@ def test_reused_session_fails_even_with_comparable_metrics(tmp_path, monkeypatch
         (tmp_path / name).mkdir()
         replay.write(tmp_path / name / "example.json", {"seed": {"case_id": "same"}, "receipt": {}})
     assert release.evaluate(tmp_path)["reasons"] == ["shared_session"]
+
+
+def _brief_row(seconds, **fields):
+    return {"wait": seconds, "chars": 500, "correct": True, "diagnosis": True, "chain": True,
+            "hit": frozenset({"one", "two"}), "action": 1, **fields}
+
+
+def test_brief_release_requires_typical_and_tail_improvement():
+    pairs = [(_brief_row(n), _brief_row(n - 2, chars=180)) for n in range(5, 25)]
+    timing, reasons = release._brief_comparison(pairs)
+    assert not reasons and timing["faster"] == timing["pairs"] == 20
+    assert timing["baseline"] == {"median_seconds": 14.5, "p95_seconds": 23, "median_chars": 500}
+    assert timing["brief_report"]["p95_seconds"] == 21
+    pairs[-2] = (_brief_row(23), _brief_row(30))
+    pairs[-1] = (_brief_row(24), _brief_row(35))
+    assert release._brief_comparison(pairs)[1] == ["latency"]
+    # 少数极慢案例变快，不能代替多数案件的等待改善。
+    pairs = [(_brief_row(i), _brief_row(i if i <= 10 else i - 1)) for i in range(1, 21)]
+    assert release._brief_comparison(pairs)[1] == ["latency"]
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"hit": frozenset({"one", "new"})}, "lost_evidence"),
+    ({"correct": False}, "case_regression"), ({"diagnosis": False}, "case_regression"),
+    ({"chain": False}, "case_regression"), ({"action": 0.5}, "case_regression"),
+])
+def test_brief_report_cannot_trade_another_cases_gain_for_this_loss(change, reason):
+    pairs = [(_brief_row(12), _brief_row(7, **change)), (_brief_row(11, **change), _brief_row(6))]
+    assert reason in release._brief_comparison(pairs)[1]
+
+
+@pytest.mark.parametrize("change", [
+    {"seconds": -1}, {"seconds": True}, {"seconds": float("nan")}, {"received_at": "bad"},
+    {"received_at": "2026-12-01T10:02:40"}, {"checked_at": "2026-12-01T09:59:59+00:00"},
+])
+def test_incomplete_call_timing_cannot_promote_a_report(change):
+    item = {"seconds": 45, "received_at": "2026-12-01T10:01:00+00:00",
+            "checked_at": "2026-12-01T10:01:01+00:00", **change}
+    assert release._brief_case({}, item, False) is None
+    assert release._brief_comparison([(_brief_row(10), None)])[1] == ["incomplete_timing"]
+
+
+def test_brief_release_reads_actual_pairs_and_refuses_resubmission(tmp_path, monkeypatch):
+    entry = {"case_id": "CHAIN-CASE-01"}
+    monkeypatch.setattr(gate, "manifest", lambda: [entry])
+    monkeypatch.setattr(gate, "index_rows", lambda _: [{"log_id": "one"}])
+    monkeypatch.setattr(gate, "read_frozen", lambda *_: {"attack_type": "Scan"})
+    monkeypatch.setattr(gate.eval_runner, "score_case", lambda *_: {
+        "label": "TP", "diagnosis_ok": True, "action_score": 1, "evidence_hit": ["one"],
+    })
+    monkeypatch.setattr(gate, "score", lambda p: {
+        "versions": gate.run_metadata(CONFIG, p.name), "summary": {"invalid": 0},
+    })
+    monkeypatch.setattr(gate, "compare", lambda *_: {"reasons": []})
+    gate.collect_pairs(tmp_path, [], CONFIG, challenger="brief_report")
+    for name, seconds in (("baseline", 57), ("brief_report", 20)):
+        item = {"seed": {"case_id": name}, "receipt": {"status": "sent", "result": {
+            "attack_type": "Scan", "attack_chain_summary": "扫描", "unknown_items": "范围待查",
+        }}, "seconds": seconds, "received_at": "2026-12-01T10:01:00Z", "checked_at": "2026-12-01T10:01:01Z"}
+        replay.write(tmp_path / name / "CHAIN-CASE-01.json", item)
+    report = release.evaluate(tmp_path)
+    assert report["decision"] == "eligible" and report["timing"]["brief_report"]["median_chars"] == 6
+    folder = tmp_path / "brief_report"
+    (folder / "retry").mkdir()
+    replay.write(folder / "retry/CHAIN-CASE-01.json", item)
+    replay.write(folder / "CHAIN-CASE-01.json", {"seed": item["seed"], "receipt": {
+        "status": "failed", "error": "platform_rejected", "code": -301,
+    }})
+    assert release.evaluate(tmp_path)["reasons"] == ["incomplete_timing"]

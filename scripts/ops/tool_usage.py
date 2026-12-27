@@ -45,8 +45,11 @@ def _events(lines):
 
 def _measure(receipt, events, *, view=None):
     seconds = receipt["seconds"]
-    end = datetime.fromisoformat(receipt["checked_at"])
-    if not end.tzinfo or not math.isfinite(seconds) or seconds < 0:
+    # 旧回执只有本地核验结束时间。新版独立记录恒脑返回时刻，不能把本地验单计入平台耗时。
+    checked = datetime.fromisoformat(receipt["checked_at"])
+    end = datetime.fromisoformat(receipt.get("received_at", receipt["checked_at"]))
+    if (not checked.tzinfo or not end.tzinfo or end > checked or type(seconds) not in (int, float)
+            or not math.isfinite(seconds) or seconds < 0):
         raise ValueError("无效的调用时间")
     start = end.timestamp() - seconds
     # 只统计这次平台等待期间的调用，排除单独复查。回执时间按百分之一秒取整。
@@ -146,6 +149,15 @@ def _measure(receipt, events, *, view=None):
     if calls:
         metrics["first_result_s"] = round(calls[0][0] - start, 2)
         metrics["after_last_s"] = round(end.timestamp() - calls[-1][0], 2)
+        metrics["between_tools_s"] = round(calls[-1][0] - calls[0][0], 2)
+        # 按实际可见的事件划段。核验前的空档也可能包含排队和网络等待，不推算模型推理时长。
+        if "received_at" in receipt:
+            checks = [t for t, e in selected if e["channel"] == "api" and t >= calls[-1][0]]
+            if checks:
+                metrics["before_workflow_check_s"] = round(checks[0] - calls[-1][0], 2)
+                metrics["workflow_tail_s"] = round(end.timestamp() - checks[0], 2)
+    if "received_at" in receipt:
+        metrics["local_check_s"] = round((checked - end).total_seconds(), 3)
     return metrics
 
 
