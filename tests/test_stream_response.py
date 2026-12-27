@@ -182,6 +182,29 @@ def test_login_supplement_is_reviewed_separately_from_the_model_receipt(fixture,
         kb.close()
 
 
+def test_manual_review_flag_survives_rate_suggestion_without_an_automatic_action(fixture, client, monkeypatch):
+    from api.evidence_check import registry
+
+    root, seed, rows, verdict, reviewer = fixture
+    case = seed["case_id"]
+    verdict["requires_human_approval"] = True
+    registry.register(seed["evidence_log_ids"], case_id=case, query_params={"data_source": "clickhouse"},
+                      facts={r["log_id"]: (r["asset_id"], (r["src_ip"], r["dest_ip"]), None) for r in rows})
+    queue.initialize(root)
+    monkeypatch.setattr(response, "call_api", lambda tool, body: client.post("/tools/" + tool, json=body).json())
+    monkeypatch.setattr(response, "submit", lambda *_: pytest.fail("不能取消人工复核并执行限速"))
+    record = stream._run(seed, rows, {}, root, None, queued_guard={})
+    assert record["result"] == verdict and record["diagnosis"] == "Scan"
+    assert record["policy_restriction"] == "rate_needs_review"
+    assert record["disposition"] == {"status": "blocked_by_policy", "action": "none"}
+    assert not record.get("action") and not record.get("approval_id")
+    stream._finish(root, case, record)
+    visible, = client.get("/review/state", headers=reviewer).json()["stream"]
+    assert visible["recommendation"] == "none" and visible["original_recommendation"] == "rate_limit"
+    snapshot = client.get("/review/cases/" + case, headers=reviewer).json()
+    assert snapshot["blocked_proposal"] and not snapshot["executed"] and snapshot["recommended"] == "rate_limit"
+
+
 def test_response_gates_and_repeat_suppression(fixture, monkeypatch):
     root, seed, rows, verdict, _ = fixture
     now = datetime.now(UTC)

@@ -1290,6 +1290,10 @@ def review(verdict, rows, *, patrol=False, triggers=(), seed=None, local=None):
         primary = verdict["attack_type"].split("_After_")[0]
         if primary not in timeline["unsupported"] and not timeline["order_conflict"]:
             timeline["supported_primary"] = primary
+    if (not reason and verdict.get("is_malicious") is False
+            and verdict["attack_type"] not in {"none", "insufficient_evidence"}):
+        # 类型与恶意标志矛盾时，不能用攻击名称单独确认诊断、提交动作或沉淀正例。
+        reason = "contradictory_diagnosis"
     return reason, timeline
 
 

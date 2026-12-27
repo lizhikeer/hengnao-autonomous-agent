@@ -282,6 +282,30 @@ def test_unconfirmed_egress_keeps_only_the_verified_upload(incident, tmp_path, m
         assert record["diagnosis"] == "insufficient_evidence"
 
 
+@pytest.mark.parametrize("evidence", ["independent", "missing", "unverified", "unrelated"])
+def test_non_malicious_flag_cannot_authorize_a_named_attack(incident, tmp_path, monkeypatch, evidence):
+    seed, rows = incident
+    review = None if evidence == "missing" else local.examine(seed, rows)
+    if evidence == "unverified":
+        review["verified"] = False
+    verdict = {
+        "case_id": seed["case_id"], "is_malicious": False, "risk_level": "MEDIUM",
+        "recommended_action": "rate_limit", "requires_human_approval": True,
+        "attack_type": "Brute_Force" if evidence == "unrelated" else "Scan",
+        "attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"],
+        "evidence_log_ids": seed["evidence_log_ids"], "attack_chain_summary": "异常访问。", "unknown_items": "待核实。",
+    }
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    result = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review=review, queued_guard={})
+    assert result["result"] == verdict and result["error"] == "contradictory_diagnosis"
+    assert result["disposition"]["status"] == "manual_only" and result["policy_restriction"] == "no_attack_basis"
+    assert not any(result.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
+    if evidence == "independent":
+        assert result["diagnosis"] == "Scan" and result["diagnosis_source"] == "local"
+    else:
+        assert result["diagnosis"] == "insufficient_evidence"
+
+
 def test_recovery_preserves_independent_alert_without_publishing(incident, tmp_path):
     seed, logs = incident
     review = local.examine(seed, logs)

@@ -171,7 +171,9 @@ def investigations(*, stream=False):
             model_effect=effect.get("verified"), effect_status=effect.get("status") if stream else None,
             effect_error=effect.get("error") if stream else None,
             effect_judgement=effect.get("judgement"), effect_evidence=effect.get("evidence_log_ids", []),
-            recommendation="none" if result.get("dns_policy") or result.get("address_policy") else model.get("recommended_action"),
+            original_recommendation=model.get("recommended_action"),
+            recommendation="none" if (result.get("dns_policy") or result.get("address_policy")
+                                      or (stream and result.get("policy_restriction"))) else model.get("recommended_action"),
             address_policy=result.get("address_policy") if stream else None,
             dns_policy=result.get("dns_policy") if stream else None,
             model_diagnosis=model.get("attack_type") if stream else None,

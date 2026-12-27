@@ -15,7 +15,7 @@ from src.ai_engine.behavior_rules import (
     dns_channels,
     parse_ts,
 )
-from src.operations import web_evidence
+from src.operations import response_executor, web_evidence
 from src.operations.rate_evidence import protected_source
 from src.web_signals import (
     confirmed_types,
@@ -36,14 +36,33 @@ CREDIT = {
 _SCAN_CITATIONS = (
     "判定多路径扫描时，请从本案查回的同来源、同服务记录中逐条引用至少5个不同路径的403或404编号。"
     "核对授权窗口，缺少依据时保留待查。成功请求和其他状态码不计入失败路径数。"
-    "网站限速另查同一访客、服务和会话在30秒内的不同404路径数，排除403和重复路径。"
-    "查看 source_limits.prohibited_actions。若含 rate_limit，即使确认为扫描也用 recommended_action=none，"
-    "保留攻击判断。只有满足限速条件且已排除授权与误报时才建议 rate_limit，普通扫描不直接建议封禁。"
 )
+_SCAN_RATE_RULE = (
+    "网站限速另查同一访客、服务和会话在30秒内的不同404路径数，排除403和重复路径。"
+    "source_limits.prohibited_actions 是禁止动作列表。空列表表示地址预检未发现禁令，仍须检查行为阈值。"
+    "已确认未授权扫描且达到限速阈值、地址无豁免时，建议 rate_limit，requires_human_approval=false。"
+    "若限速被禁止或需要人工确认，保留告警并用 recommended_action=none。"
+)
+
+
+def _address_limits(source):
+    try:
+        return response_executor.protected_address_actions(source)
+    except (response_executor.PolicyLoadError, OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def _rate_window_note(web):
     """按与执行端相同的窗口和路径口径提示取证。正式提交仍会再次检查实时性和动作权限。"""
+    source = web[0]["src_ip"]
+    limits = _address_limits(source)
+    if limits is None:
+        return "处置策略暂时不可用。保留行为判断，动作填 none，交人工核查。"
+    if protected_source(source) or "rate_limit" in limits:
+        return (
+            "本来源无法自动限速，禁止改用封禁。若核实为未授权扫描，保留 Scan 告警，"
+            "recommended_action 必须为 none。行为是否获准与地址能否处置分开核实。"
+        )
     hits = probe_windows(
         ((parse_ts(r["timestamp"]), r["asset_id"], probe_subject(r), r.get("uri_or_target") or "", r["log_id"])
          for r in web if r.get("log_source") == "nginx_access" and r.get("status_code") == 404
@@ -52,8 +71,59 @@ def _rate_window_note(web):
         window=timedelta(seconds=30),
     )
     if hits:
-        return "采集快照中已有30秒内5条不同404路径，逐条核实并引用这些编号。"
-    return "采集快照未满足30秒内5条不同404路径。若实查仍未达到，保留探测告警，不建议地址处置。"
+        return _SCAN_RATE_RULE + "采集快照中已有30秒内5条不同404路径，逐条核实并引用这些编号。"
+    return _SCAN_RATE_RULE + "采集快照未满足30秒内5条不同404路径。若实查仍未达到，保留探测告警，不建议地址处置。"
+
+
+def _response_note(seed, rows, reason, host):
+    """只描述触发记录对应的处置条件。不同服务独立核查，台账或证据不全时不引导扩大动作。"""
+    if (reason not in {"response_only", "same_file_accessed", "failed_logins"} or not host
+            or seed.get("network_support") or seed.get("profile_only") or seed.get("related_asset_count")):
+        return ""
+    ids = set(seed["evidence_log_ids"])
+    direct = [r for r in rows if r["log_id"] in ids and r.get("dest_ip") == host]
+    if not direct or any(evidence.audit_fact(r) for r in direct):
+        return ""
+    # rank 已验证原始来源唯一。快照可能仍有完整地址，不能把输入中的脱敏网段当成原始来源。
+    actor = direct[0].get("src_ip")
+    if not actor or any(r.get("src_ip") != actor or r.get("asset_id") != seed["asset_id"] for r in rows):
+        return ""
+    if protected_source(actor):
+        return "受保护或无法唯一定位的来源保留行为告警，地址动作填 none。"
+    if _address_limits(actor) != ():
+        return ""
+    if reason == "failed_logins":
+        web = [r for r in direct if r.get("log_source") == "nginx_access" and r.get("status_code") == 401]
+        auth = [r for r in rows if r["log_id"] in ids and r.get("log_source") == "auth_log"
+                and r.get("action_or_method") == "login_failure"]
+        if not auth:
+            return ""
+        if web and any(r.get("dest_ip") != host for r in auth):
+            return (
+                "网站与认证记录的目标地址不同。分服务引用失败编号，分别计数，其他主机的失败不能授权本站限速。"
+                "如本站单独证实持续的多账号口令尝试且来源未受保护，可申请 block_ip_short_term，"
+                "requires_human_approval=true。未达到条件时只保留线索。"
+            )
+        return (
+            "登录限速只计同一来源对同一资产地址、端口的认证失败。rate_limit 为自动动作，"
+            "如需人工决定则填 none 并说明依据。"
+        )
+    if reason == "same_file_accessed":
+        return (
+            "分别核对提交、同名脚本回访和后续请求。若为 Web 资产，确认恶意上传后同一来源仍反复操作该文件，"
+            "且无处置豁免，可申请 block_ip 并要求人工审批。单次响应不证明脚本执行。"
+        )
+    # 注入后又发生导出时，平台已有专门的多源核验要求，避免同时提示仅有请求时的短时处置。
+    requests = {r["log_id"]: ["SQL_Injection"] for r in direct
+                if r.get("log_source") in {"nginx_access", "zeek_http"}
+                and 200 <= (r.get("status_code") or 0) < 300
+                and web_evidence.supports_request(r, "SQL_Injection")}
+    if requests and evidence.web_followups(rows, requests, [])["exports"]:
+        return ""
+    return (
+        "注入、脚本提交和目录遍历没有单独的自动限速授权。来源明确且无豁免、仅见攻击请求及响应时，"
+        "可申请 block_ip_short_term 并要求人工审批。Web 端存在独立的后续危害证据时再评估长效封禁。"
+    )
 
 
 def queue_order(job):
@@ -226,6 +296,9 @@ def rank(jobs, registry):
                    for asset, end in probes[item["endpoint"]]):
                 reason = "followup_login"
                 break
+        note = _response_note(seed, related, reason, registry.get(seed["asset_id"]))
+        if note and note not in seed.get("alert_summary", ""):
+            seed = {**seed, "alert_summary": seed.get("alert_summary", "") + note}
         if reason == "distinct_probes":
             # 网页路径探测和端口探测共用优先级，只有前者需要补充失败路径的引用要求。
             web = [r for r in related if r["log_id"] in ids

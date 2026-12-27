@@ -1015,7 +1015,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             conflict = "audit_missed"
         elif attempts and result["recommended_action"] != "none":
             conflict = "audit_ip_action"
-        restriction = stream_response.restriction(result)
+        restriction = stream_response.restriction(result) or stream_response.action_issue(result)
         if verification.get("address_policy"):
             record["address_policy"] = verification["address_policy"]
             restriction = record["address_policy"]["reason"]
@@ -1034,6 +1034,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
             record["diagnosis"] = record["stage_review"].get("supported_primary", "insufficient_evidence")
+            if (conflict == "contradictory_diagnosis" and signal and not exercise
+                    and signal["diagnosis"] == result["attack_type"] and seed["src_ip"] == result["attacker_ip"]
+                    and set(signal["log_ids"]).intersection(seed["evidence_log_ids"], result["evidence_log_ids"])):
+                record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
             if (conflict == "unconfirmed_auth_pattern" and not exercise
                     and (logins := stream_evidence.independent_login_failures(seed, result, signal, scope))):
                 record["stage_review"]["local_login_ids"] = logins

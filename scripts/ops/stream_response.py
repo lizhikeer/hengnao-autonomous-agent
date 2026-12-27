@@ -14,6 +14,7 @@ import yaml
 from scripts.ops import stream_evidence
 from scripts.ops.patrol_hengnao import write
 from src.ai_engine.behavior_rules import window_matches
+from src.api import asset_context
 from src.operations import rate_evidence, response_executor, web_evidence
 from src.web_signals import audit_fact
 
@@ -135,6 +136,32 @@ def restriction(verdict):
     )
 
 
+def action_issue(verdict):
+    """区分地址授权和动作适用条件。保留原判，不替模型改成封禁或取消人工复核。"""
+    action = verdict["recommended_action"]
+    if action == "none":
+        return None
+    if verdict.get("is_malicious") is not True or verdict.get("attack_type") in {"none", "insufficient_evidence"}:
+        return "no_attack_basis"
+    if action == "rate_limit":
+        if verdict.get("attack_type") not in {"Scan", "Brute_Force"}:
+            return "unsupported_rate_category"
+        if verdict.get("requires_human_approval") is not False:
+            return "rate_needs_review"
+    return None
+
+
+def _rate_targets(seed, direct):
+    """和处置 API 使用同一资产地址。先过滤不同目的主机，再由限速器按端口分组。"""
+    try:
+        asset = asset_context.get_asset_context(seed["asset_id"])
+    except (asset_context.AssetContextUnavailable, OSError, ValueError, TypeError):
+        return []
+    if not asset or asset.get("asset_id") != seed["asset_id"] or not asset.get("ip"):
+        return []
+    return [r for r in direct if r.get("dest_ip") == asset["ip"]]
+
+
 def call_api(tool, body, *, token=None):
     # 限定到内网服务，禁用自动重定向，避免处置凭据被传给其他地址。
     if tool not in {"verify_results", "request_response", "response_receipt", "query_logs", "get_context", "search_knowledge"}:
@@ -231,6 +258,12 @@ def proposal(seed, verdict, rows, *, now):
     ]
     if not direct:
         return None, "no_direct_evidence"
+    if decision == "rate_limit":
+        if issue := action_issue(verdict):
+            return None, issue
+        direct = _rate_targets(seed, direct)
+        if not direct:
+            return None, "scope_mismatch"
     if decision in BLOCK_ACTIONS:
         timeline = stream_evidence.stage_review(verdict, rows)
         direct = _block_triggers(verdict, rows, direct, timeline=timeline)
@@ -248,8 +281,6 @@ def proposal(seed, verdict, rows, *, now):
         return None, "stale"
     ids = verdict["evidence_log_ids"]
     if decision == "rate_limit":
-        if verdict["requires_human_approval"] or verdict["attack_type"] not in {"Scan", "Brute_Force"}:
-            return None, "requires_review"
         ids = rate_evidence.select((rate_evidence.event(r) for r in direct), now=now, category=verdict["attack_type"])
         if not ids:
             return None, "requires_review"

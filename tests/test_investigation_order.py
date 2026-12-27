@@ -143,6 +143,7 @@ def test_only_confirmed_web_probe_groups_receive_the_citation_note():
     assert job[0]["alert_summary"].count("至少5个不同路径") == 1
     assert "source_limits" in job[0]["alert_summary"] and "rate_limit" in job[0]["alert_summary"]
     assert "已有30秒内5条不同404路径" in job[0]["alert_summary"]
+    assert "空列表表示地址预检未发现禁令" in job[0]["alert_summary"]
     mixed = [*web[:-1], dict(web[-1], status_code=403)]
     guarded, = priority.rank([candidate(mixed, "mixed")], {})
     assert guarded[2] == "distinct_probes" and "未满足30秒" in guarded[0]["alert_summary"]
@@ -155,6 +156,56 @@ def test_only_confirmed_web_probe_groups_receive_the_citation_note():
                     [*web[:4], dict(web[4], status_code=200)], [log(n) for n in range(5)]):
         seed, = priority.rank([candidate(control, "control")], {})
         assert "至少5个不同路径" not in seed[0]["alert_summary"]
+
+
+@pytest.mark.parametrize(("reason", "note"), [
+    ("same_file_accessed", "同名脚本回访"), ("response_only", "block_ip_short_term"),
+    ("failed_logins", "目标地址不同"),
+])
+def test_action_hints_keep_service_and_source_constraints(reason, note):
+    host = "10.0.0.15"
+    web = log(1, src_ip="192.0.2.46", dest_ip=host, log_source="nginx_access", status_code=401,
+              user="private-user", uri_or_target="/login?token=private")
+    auth = log(2, src_ip=web["src_ip"], dest_ip="10.0.0.35", dest_port=22,
+               log_source="auth_log", action_or_method="login_failure")
+    rows = [web, auth]
+    seed, _ = candidate(rows, "fixture")
+    message = priority._response_note(seed, rows, reason, host)
+    assert note in message and "private" not in message
+    assert all(r["log_id"] not in message and r["dest_ip"] not in message for r in rows)
+    for change in ("network_support", "profile_only", "related_asset_count"):
+        assert not priority._response_note({**seed, change: True}, rows, reason, host)
+    assert not priority._response_note(seed, rows, reason, "10.0.0.90")
+    assert not priority._response_note(seed, [dict(r, src_ip="10.0.0.77") for r in rows], reason, host)
+    assert not priority._response_note(seed, rows, "activity", host)
+
+
+def test_protected_probe_does_not_receive_a_competing_action_instruction(monkeypatch):
+    web = [log(i, src_ip="10.0.0.77", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
+               action_or_method="GET", status_code=404, uri_or_target=f"/fictional/{i}") for i in range(5)]
+    note = priority._rate_window_note(web)
+    assert "保留 Scan" in note and "禁止改用封禁" in note and "建议 rate_limit" not in note
+    monkeypatch.setattr(priority, "_address_limits", lambda *_: None)
+    assert "交人工核查" in priority._rate_window_note(web)
+
+
+@pytest.mark.parametrize("change", [{}, {"src_ip": "192.0.2.11"}, {"dest_port": 80},
+                                    {"uri_or_target": "/home"}, {"bytes_out": 27}, {"status_code": 403}])
+def test_batch_export_guidance_needs_a_related_download(change):
+    request = log(0, src_ip="192.0.2.46", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
+                  action_or_method="GET", uri_or_target="/catalog", status_code=200, trace_id="STREAM-" + "a"*24,
+                  payload_summary=json.dumps({"web_v1": {"参数": ["SQL 语句结构"], "结构": ["SQL 语句结构"]}}))
+    later = {**request, "timestamp": log(10)["timestamp"], "log_id": log(10)["log_id"], "bytes_out": 70000,
+             "uri_or_target": "/export", "payload_summary": None, **change}
+    seed, _ = candidate([request], "test")
+    note = priority._response_note(seed, [later, request], "response_only", request["dest_ip"])
+    if change.get("src_ip"):
+        assert not note  # 混入其他来源时整组不能用于提示
+    elif change:
+        assert "block_ip_short_term" in note
+    else:
+        assert not note  # 同源、同服务且达到导出量时沿用平台多源核验规则
+    assert request["log_id"] not in note and "/catalog" not in note
 
 
 def test_no_signal_keeps_same_request_without_inventing_attack(monkeypatch):

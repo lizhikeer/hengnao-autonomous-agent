@@ -122,6 +122,33 @@ def test_authentication_same_listener_and_no_double_count(client, monkeypatch, n
     assert not proposal(rows, now, "Brute_Force")[0] and not binding(client, monkeypatch, rows)
 
 
+@pytest.mark.parametrize("kind", ["Scan", "Brute_Force"])
+def test_rate_limit_uses_the_registered_destination_even_if_foreign_group_sorts_first(
+    client, monkeypatch, now, kind,
+):
+    local = failures(now) if kind == "Brute_Force" else [event(now, i) for i in range(5)]
+    other = [{**row, "dest_ip": "10.0.0.10", "log_id": f"LOG-20261226-{7000+i:04d}",
+              "trace_id": f"STREAM-{100+i:024x}"} for i, row in enumerate(local)]
+    assert proposal(other, now, kind) == (None, "scope_mismatch")
+    assert not binding(client, monkeypatch, other)
+    request, reason = proposal(other + local, now, kind)
+    assert not reason and set(request["evidence_log_ids"]) == {r["log_id"] for r in local}
+    assert binding(client, monkeypatch, other + local, selected=request["evidence_log_ids"])
+    assert not proposal(other + local[:1], now, kind)[0]
+
+
+@pytest.mark.parametrize("kind", ["SQL_Injection", "XSS", "Path_Traversal_Privilege", "Malicious_Upload",
+                                  "C2_Exfiltration", "Brute_Force_After_Scan"])
+def test_scan_logs_cannot_authorize_rate_limit_for_another_diagnosis(now, kind):
+    assert proposal([event(now, i) for i in range(5)], now, kind) == (None, "unsupported_rate_category")
+
+
+def test_unavailable_asset_register_cannot_authorize_rate_limits(monkeypatch, now):
+    rows = [event(now, i) for i in range(5)]
+    monkeypatch.setattr(stream_response.asset_context, "get_asset_context", lambda *a: None)
+    assert proposal(rows, now) == (None, "scope_mismatch")
+
+
 def test_api_uses_registered_source_even_for_a_different_case_prefix(client, monkeypatch, now):
     rows = [event(now, i) for i in range(4)]
     assert not binding(client, monkeypatch, rows, case="INV-" + uuid4().hex[:16])
