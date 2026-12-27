@@ -650,11 +650,15 @@ def _recheck_network(seed, query):
         return False
 
 
-def _review_login(result, check):
+def _review_login(result, check, *, verification=None):
     """在 NAS 复用恒脑候选节点，仅记录核验通过的只读结论，原始模型结果独立保留。"""
     from design.hengnao_workflows.platform_nodes import v3_code_login_review
 
     def verify(value):
+        # 复用本次原判核验。连接回读若晚于原判，仍须再次取得对应旁证。
+        # 复核后的结论始终独立提交校验，确认关联依据未改变。
+        if value is result and verification and verification.get("login_review"):
+            return verification
         return stream_response.call_api("verify_results", {"case_id": value["case_id"], "results": value})
 
     try:
@@ -911,7 +915,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         if link.get("finding"):
             record["diagnosis"] = link["finding"]
             if verified:
-                corrected = _review_login(result, link)
+                corrected = _review_login(result, link, verification=verification)
                 if corrected:
                     record["login_review"] = corrected
                     link["receipt_verified"] = True
@@ -975,7 +979,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             conflict = "dns_pending"
         # 关联能帮助判断口令尝试，不能让未登记在本案下的连接成为处置或自动学习的依据。
         if link and conflict in {None, "unconfirmed_auth_pattern", "unverified_chain"}:
-            conflict = "network_review_only" if link["aligned"] else "network_pending"
+            conflict = "network_review_only" if link["aligned"] or link.get("receipt_verified") else "network_pending"
         exercise = exercise or any(stream_evidence.is_audit_exercise(r) for r in evidence)
         if exercise:
             record["audit_exercise"] = True
@@ -1018,6 +1022,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
             if link and link.get("finding") and conflict in {"network_review_only", "network_pending"}:
                 record["diagnosis"] = link["finding"]
+                if link.get("receipt_verified") and not link["aligned"]:
+                    record["diagnosis_source"] = "network_review"
             if required:
                 record["diagnosis"] = "Path_Traversal_Privilege"
             if dns and conflict in {"dns_peer_only", "dns_source_only", "dns_risk_review", "unconfirmed_remote_endpoint"}:

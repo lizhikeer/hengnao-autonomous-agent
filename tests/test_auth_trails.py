@@ -105,6 +105,11 @@ def test_cross_asset_probe_links_timeline_without_granting_execution(monkeypatch
     assert set(seed["evidence_log_ids"]).isdisjoint(r["log_id"] for r in network)
     assert seed["network_support"]["probed_ports"] == 4
     assert seed["network_support"]["accounts"] == 3
+    for diagnosis in ("Brute_Force", "Brute_Force_After_Scan"):
+        model = {**result, "attack_type": diagnosis, "evidence_log_ids": seed["evidence_log_ids"]}
+        check = stream_evidence.network_review(seed, logs, model, rechecked=True)
+        assert check["finding"] == "Brute_Force_After_Scan"
+        assert check["aligned"] == (diagnosis == check["finding"])
     assert not authentication_trails([*network[1:], *attempts], REGISTRY)
 
 

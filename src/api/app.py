@@ -596,7 +596,10 @@ def query_logs(req: QueryLogsRequest):
                 "time_window_minutes": anchor.query_params.get("window_minutes"),
             })
     case_as_scenario = bool(req.case_id and req.case_id.upper().startswith("CHAIN-"))
-    if not filters and req.log_source == "all" and not case_as_scenario:
+    needs_source = not filters and req.log_source == "all" and not case_as_scenario
+    # 仅 MCP 已登记的单来源任务可以沿用本案来源。显式输入、REST 和未绑定调查保持原约束。
+    if needs_source and (tool_channel.get() != "mcp" or not re.fullmatch(
+            r"INV-(?:STREAM-[0-9a-f]{18}|[0-9a-f]{16})", req.case_id or "")):
         return _invalid_query(
             "missing_filter",
             "至少提供一个过滤条件。查询全部日志来源时请沿用本案 src_ip 和起止时间，或指定单一 log_source。",
@@ -676,6 +679,14 @@ def query_logs(req: QueryLogsRequest):
         except (OSError, sqlite3.Error, TypeError, ValueError, asset_context.AssetContextUnavailable):
             return _error(HTTP_503, "backend_unavailable", "调查范围暂不可用", {})
 
+    if needs_source:
+        if not scope or not scope.subject_only or not scope.source:
+            return _invalid_query("missing_filter", "本案未绑定唯一来源，请提供 src_ip 或指定单一日志来源。")
+        req = req.model_copy(update={"src_ip": scope.source})
+        filters.append("src_ip")
+        if (counts := _tool_counts.get()) is not None:
+            counts["bound_source"] = True
+
     try:
         if anchor and source.name != "clickhouse":
             return _error(HTTP_503, "backend_unavailable", "抓包补查需要 ClickHouse", {})
@@ -742,6 +753,8 @@ def query_logs(req: QueryLogsRequest):
     failure_tags = {}
     notes = list(result.notes or [])
     dns_peers = response_http.dns_peers(validated_items)
+    if needs_source:
+        notes.append("本次按调查编号绑定的唯一来源、资产和时段查询，仅返回该来源的日志。")
     if scope:
         anchors = {item.log_id for item in validated_items if item.src_ip == scope.source}
         if anchors.intersection(dns_peers) and _dns_advice_enabled(req.case_id):

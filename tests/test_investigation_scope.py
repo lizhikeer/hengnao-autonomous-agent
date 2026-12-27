@@ -440,6 +440,30 @@ def test_foreign_audit_in_same_asset_is_rejected(client, source):
     assert not app.registry.known_log_ids(case_id=SEED["case_id"])
 
 
+def test_only_mcp_direct_scope_can_supply_missing_source(client, source):
+    rows, query = source
+    case = "INV-STREAM-" + "7" * 18
+    scope.bind({**SEED, "case_id": case, "subject_only": True})
+    assert client.post("/tools/query_logs", json={"case_id": case}).status_code == 422
+    for unbound in (None, SEED["case_id"], "INV-STREAM-" + "1" * 18):
+        assert seclog_query_logs(case_id=unbound)["code"] == "invalid_params"
+    assert not query.called
+    result = seclog_query_logs(case_id=case)
+    actual = query.call_args.args[0]
+    assert actual.subject_only and actual.scope_source == actual.src_ip == SEED["src_ip"]
+    assert actual.scope_asset == SEED["asset_id"]
+    assert actual.start_time == datetime.fromisoformat(SEED["time_start"])
+    assert actual.end_time == datetime.fromisoformat(SEED["time_end"])
+    assert "唯一来源" in "".join(result["meta"]["notes"])
+    assert app.registry.known_log_ids(case_id=case) == {ROW["log_id"]}
+    rows.clear()
+    seclog_query_logs(case_id=case, src_ip="192.0.2.89")
+    assert query.call_args.args[0].src_ip == "192.0.2.89"
+    rows.append({**ROW, "log_id": "LOG-20261222-1145", "src_ip": "192.0.2.89"})
+    assert seclog_query_logs(case_id=case)["code"] == "backend_unavailable"
+    assert app.registry.known_log_ids(case_id=case) == {ROW["log_id"]}
+
+
 @pytest.mark.parametrize("direct", [True, False])
 def test_scope_sql_is_bound_before_limit(source, monkeypatch, direct):
     backend = datasource.ClickHouseLogSource()

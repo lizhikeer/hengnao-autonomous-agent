@@ -122,6 +122,7 @@ def test_stream_keeps_original_and_validated_review_separate(setup, tmp_path, mo
     assert item["result"] == setup.verdict and item["result"]["attack_type"] == "insufficient_evidence"
     assert item["login_review"]["attack_type"] == "Brute_Force"
     assert item["network_review"]["receipt_verified"] is True and not item["network_review"]["aligned"]
+    assert item["error"] == "network_review_only" and item["diagnosis_source"] == "network_review"
     assert item["status"] == "needs_review" and item["disposition"]["status"] == "manual_only"
     assert item["login_review"]["recommended_action"] == "none"
 
@@ -129,3 +130,37 @@ def test_stream_keeps_original_and_validated_review_separate(setup, tmp_path, mo
 def test_read_failure_never_converts_weak_claim_to_positive(setup, monkeypatch):
     monkeypatch.setattr(stream_watch.stream_response, "call_api", lambda *_: {})
     assert stream_watch._review_login(setup.verdict, {"finding": "Brute_Force"}) is None
+
+
+@pytest.mark.parametrize("mode", ["ready", "still_loading", "changed", "other", "incomplete"])
+def test_login_review_reuses_only_the_original_verification(setup, monkeypatch, mode):
+    assert setup.check()
+    setup.read()
+    initial = setup.verify(setup.verdict)
+    calls = []
+
+    def request(tool, body):
+        assert tool == "verify_results"
+        calls.append(body["results"]["attack_type"])
+        reply = setup.verify(body["results"])
+        if mode == "changed":
+            reply["login_review"]["elapsed_seconds"] += 1
+        return reply
+
+    monkeypatch.setattr(stream_watch.stream_response, "call_api", request)
+    if mode == "still_loading":
+        initial.pop("login_review")
+    elif mode == "other":
+        initial["login_review"]["case_id"] = "other"
+    elif mode == "incomplete":
+        initial["triage"]["evidence_log_ids"].pop()
+    result = stream_watch._review_login(setup.verdict, {"finding": "Brute_Force"}, verification=initial)
+    if mode in {"other", "incomplete"}:
+        assert not calls and result is None
+    else:
+        assert calls == (["insufficient_evidence", "Brute_Force"] if mode == "still_loading" else ["Brute_Force"])
+        if mode == "changed":
+            assert result is None
+        else:
+            assert result["attack_type"] == "Brute_Force" and result["recommended_action"] == "none"
+    assert setup.verdict["attack_type"] == "insufficient_evidence"

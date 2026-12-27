@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-27",
+  "baseline": "22cb2eb1feebc3c2f09b8d824646af39cc52ab54",
+  "scope": "NAS ClickHouse, frozen logs, independent Hengnao sessions. Matched pairs used identical model inputs except for investigation ID. Only the experimental compact_login tool view added independent connection counts. No intervention or memory submission. The experimental view was removed before final deployment.",
+  "fields": "Times in seconds. raw is the unmodified model verdict. review is the NAS conclusion. no_network records the original wording about missing network evidence. In trial rows pairs counts pairs disclosed to MCP. In release rows pairs counts server-side matches. calls and errors count MCP requests. cloud_verify counts successful verify_results calls on the same case, including the platform and NAS. bound counts implicit-source tool calls.",
+  "source_scope_check": {
+    "implicit_rows": 11,
+    "explicit_rows": 11,
+    "identical": true,
+    "broad_case_denied": true
+  },
+  "trial_columns": ["scene","iteration","arm","seconds","verified","raw","review","no_network","pairs","calls","errors","cloud_verify","action","cited","triggers"],
+  "trial": [
+    ["10",1,"compact",35.285,true,"insufficient_evidence","insufficient_evidence",false,0,8,0,3,"none",11,11],
+    ["10",1,"compact_login",30.574,true,"insufficient_evidence","insufficient_evidence",false,0,8,1,3,"none",11,11],
+    ["11",0,"compact",26.09,true,"insufficient_evidence","Brute_Force",true,0,7,0,5,"none",6,6],
+    ["11",2,"compact",66.185,true,"insufficient_evidence","Brute_Force",true,0,8,0,5,"none",6,6],
+    ["11",5,"compact",36.683,true,"insufficient_evidence","Brute_Force",true,0,7,0,5,"none",6,6],
+    ["11",0,"compact_login",32.537,true,"insufficient_evidence","Brute_Force",true,6,8,0,5,"none",6,6],
+    ["11",2,"compact_login",37.112,true,"insufficient_evidence","Brute_Force",true,6,8,0,5,"none",6,6],
+    ["11",5,"compact_login",28.839,true,"insufficient_evidence","Brute_Force",true,6,6,0,5,"none",6,6],
+    ["13",3,"compact",50.588,true,"Brute_Force","Brute_Force_After_Scan",false,0,8,0,5,"none",3,3],
+    ["13",3,"compact_login",29.897,true,"Brute_Force","Brute_Force_After_Scan",false,3,8,0,5,"none",3,3],
+    ["30",4,"compact",23.014,true,"insufficient_evidence","insufficient_evidence",true,0,8,0,3,"none",6,6],
+    ["30",4,"compact_login",25.205,true,"insufficient_evidence","insufficient_evidence",true,0,8,0,3,"none",6,6]
+  ],
+  "release_columns": ["scene","seconds","verified","raw","review","source","aligned","verified_review","pairs","ports","reason","action","refs","cited","triggers","calls","errors","bound","cloud_verify"],
+  "release": [
+    ["10",45.803,true,"none","none",null,null,null,null,null,null,"none",11,11,11,8,0,0,3],
+    ["11",35.514,true,"insufficient_evidence","Brute_Force","network_review",false,true,6,0,"network_review_only","none",6,6,6,8,0,0,4],
+    ["13",23.418,true,"Brute_Force","Brute_Force_After_Scan","network_review",false,true,3,4,"network_review_only","none",5,3,3,6,0,0,4],
+    ["30",20.405,true,"insufficient_evidence","insufficient_evidence",null,null,null,null,null,null,"none",6,6,6,8,0,0,3]
+  ]
+}

@@ -560,16 +560,18 @@ def network_review(seed, evidence, verdict, *, rechecked=False):
         and (r.get("dest_port") or (22 if r.get("uri_or_target") == "sshd" else None)) == summary["port"]
     }
     minimum = 3 if summary["probed_ports"] >= 4 else 6
+    finding = "Brute_Force_After_Scan" if summary["probed_ports"] else "Brute_Force"
+    # 模型只报告了口令尝试时，前置探测仍属于跨采集点补充，不能算作模型命中整条攻击链。
     aligned = (
         verdict.get("attacker_ip") == seed["src_ip"] and verdict.get("victim_asset") == seed["asset_id"]
-        and verdict.get("is_malicious") is True and "Brute_Force" in verdict["attack_type"].split("_After_")
-        and len(set(confirmed.values())) >= minimum
+        and verdict.get("is_malicious") is True and verdict["attack_type"] == finding
+        and len(set(confirmed.values())) >= minimum and len(confirmed) == summary["pairs"]
     )
     return {
         "port": summary["port"], "accounts": summary["accounts"], "pairs": summary["pairs"],
         "probed_ports": summary["probed_ports"], "elapsed_seconds": summary["elapsed_seconds"],
         "cited_failures": len(confirmed), "aligned": aligned and rechecked, "rechecked": rechecked,
-        "finding": ("Brute_Force_After_Scan" if summary["probed_ports"] else "Brute_Force") if rechecked else None,
+        "finding": finding if rechecked else None,
     }
 
 
