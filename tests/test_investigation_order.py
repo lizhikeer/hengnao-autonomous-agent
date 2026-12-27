@@ -97,8 +97,10 @@ def test_dispatch_picks_urgent_work_without_dropping_earlier_jobs(tmp_path, monk
     assert json.loads((tmp_path / (calls[-1] + ".json")).read_text(encoding="utf-8"))["lead"] == "activity"
 
 
-def test_database_alert_cannot_submit_unsupported_action(tmp_path, monkeypatch):
-    rows = [log(i, log_source="auth_log", action_or_method="login_failure",
+@pytest.mark.parametrize("same_service", [True, False])
+def test_database_alert_cannot_submit_unsupported_action(tmp_path, monkeypatch, same_service):
+    # 同一服务的六次失败能支持类型判断。每个端口各一次仅保留异常线索，两种情况均禁止封禁。
+    rows = [log(i, log_source="auth_log", action_or_method="login_failure", dest_port=3306 if same_service else 1000 + i,
                 user="reader", asset_id="db-core-01", src_ip="192.0.2.45") for i in range(6)]
     seed, _ = candidate(rows, "INV-STREAM-" + "f" * 18)
     result = {
@@ -113,10 +115,16 @@ def test_database_alert_cannot_submit_unsupported_action(tmp_path, monkeypatch):
     monkeypatch.setattr(stream_watch, "_candidate", lambda *_: "pending-only")
     stream_watch.queue.initialize(tmp_path)
     record = stream_watch._run(seed, rows, {}, tmp_path, None)
-    assert record["diagnosis"] == "Brute_Force" and record["result"] == result
+    assert record["result"] == result
     assert record["policy_restriction"] == "target_type_not_allowed"
-    assert record["disposition"] == {"status": "blocked_by_policy", "action": "none"}
     assert record["status"] == "needs_review"
+    if same_service:
+        assert record["diagnosis"] == "Brute_Force"
+        assert record["disposition"] == {"status": "blocked_by_policy", "action": "none"}
+    else:
+        assert record["diagnosis"] == "insufficient_evidence" and record["error"] == "unconfirmed_auth_pattern"
+        assert record["disposition"] == {"status": "manual_only"}
+        assert not any(record.get(k) for k in ("approval_id", "action", "candidate"))
 
 
 def test_highest_priority_does_not_remove_other_alerts():

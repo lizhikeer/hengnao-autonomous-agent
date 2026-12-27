@@ -307,6 +307,55 @@ def _session_citations(rows, direct, eligible, notes):
         counts["session_view_hint"] = True
 
 
+def _probe_citations(rows, direct, notes):
+    """只列出本批可复核的时间顺序，不把路径访问直接判为扫描。"""
+    if len(direct) < 4:
+        return
+    from src.web_signals import web_origin, web_probe_context
+
+    web = [vars(row) for row in rows if row.log_source == "nginx_access" and row.log_id in direct]
+    steps = [s for s in web_probe_context(web) if s["probe_ids"]]
+    if len(steps) != 1 or not all(web_origin(r) for r in web):
+        return
+    step = steps[0]
+    refs = [*step["context_ids"], step["followup_id"]]
+    if len(set(refs)) != 4 or not set(refs) <= direct:
+        return
+    notes.append(
+        "本批同一客户端先访问三个不同路径，含敏感配置文件访问失败，随后回访其中一个接口并出现异常输入。"
+        "若认定前置探测，按时间核对并引用这四条记录 " + "、".join(refs) + "。单次失败不能证明扫描。"
+    )
+    if (counts := _tool_counts.get()) is not None:
+        counts["probe_context_hint"] = True
+
+
+def _separate_login_note(rows, direct, notes):
+    """早期多账号告警按服务核对次数，不以网站和认证两端的记录总数作出结论。"""
+    from src.ai_engine.behavior_rules import assess_authentication
+    from src.web_signals import confirmed_types
+
+    events = [r for r in rows if r.log_id in direct]
+    failures = [r for r in events if r.log_source == "auth_log" and r.action_or_method == "login_failure"]
+    posts = [r for r in events if r.log_source == "nginx_access" and r.action_or_method == "POST" and r.status_code == 401]
+    if (len({r.user for r in failures if r.user}) < 3 or not posts or len(events) != len(failures) + len(posts)
+            or any(not r.dest_ip or not r.dest_port for r in events)):
+        return
+    auth_targets = {(r.dest_ip, r.dest_port) for r in failures}
+    web_targets = {(r.dest_ip, r.dest_port) for r in posts}
+    if len(auth_targets) != 1 or len(web_targets) != 1 or auth_targets == web_targets:
+        return
+    if (any(confirmed_types(vars(row)) for row in posts)
+            or assess_authentication([vars(row) for row in events]).brute_force):
+        return
+    notes.append(
+        f"本批网站返回 401 共 {len(posts)} 条，另一服务认证失败 {len(failures)} 条。两端分别计数，"
+        "均未独立满足口令攻击判定条件。保留多账号失败线索，补查关联连接和后续登录。"
+        "若仅有这些记录，填 insufficient_evidence、is_malicious=false、recommended_action=none，转人工核查。"
+    )
+    if (counts := _tool_counts.get()) is not None:
+        counts["separate_login_hint"] = True
+
+
 def _citation_note(case, rows, anchors, notes, *, complete):
     """按返回顺序列出本批直接证据，防止模型在不连续编号间补号。"""
     eligible = set()
@@ -329,7 +378,12 @@ def _citation_note(case, rows, anchors, notes, *, complete):
         notes.append(f"本批初始来源可引用编号（按证据选取，禁止补号{tail}）"
                      + json.dumps(ids[:limit], separators=(",", ":")))
         if complete:
-            _session_citations(rows, set(ids), eligible, notes)
+            direct = set(ids)
+            _session_citations(rows, direct, eligible, notes)
+            if direct == anchors:
+                _probe_citations(rows, anchors, notes)
+                if len(ids) >= 4 and any(row.log_source == "auth_log" for row in rows):
+                    _separate_login_note(rows, anchors, notes)
 
 
 def _followup_notes(case, rows, anchors, notes):
@@ -1274,6 +1328,16 @@ def search_knowledge(req: SearchKnowledgeRequest):
         if added is not None:
             if (counts := _tool_counts.get()) is not None:
                 counts["new_card_versions"] = added
+            # 检索与日志查询共用 meta.total。卡片比已查日志多时提醒引用上限，不回传编号或扩大证据范围。
+            if live and not lab and tool_channel.get() == "mcp" and replay_tool_format.get() != "compact_no_refs":
+                available = len(registry.known_log_ids(case_id=case_id))
+                if 0 < available < len(items):
+                    notes.append(
+                        f"本次检索返回 {len(items)} 张知识卡。本案已登记 {available} 条不同日志。"
+                        f"未补查时 evidence_log_ids 最多填 {available} 个，只从 query_logs 的 log_id 中选取。"
+                    )
+                    if counts is not None:
+                        counts["citation_limit"] = available
             if _progress_enabled(case_id) or lab:
                 summary = _source_summary(r for r in registry.snapshot(case_id=case_id) if r.scope_anchor is not None)
                 if summary:

@@ -210,14 +210,15 @@ def _matched_failures(entries, seconds, minimum, accounts=0):
     peak = None
     for right, entry in enumerate(entries):
         count += entry["count"]
-        user = entry["logs"][0].get("user")
+        # 网站提交可能先于带账号的认证回执到达。按已核对的账号计数，避免行顺序改变结论。
+        user = entry["user"]
         if user:
             users[user] += 1
         while (entry["stamp"] - entries[left]["stamp"]).total_seconds() > seconds:
             old = entries[left]
             left += 1
             count -= old["count"]
-            previous = old["logs"][0].get("user")
+            previous = old["user"]
             if previous:
                 users[previous] -= 1
                 if not users[previous]:
@@ -232,7 +233,7 @@ def _matched_failures(entries, seconds, minimum, accounts=0):
     if not peak:
         return None, set()
     count, left, right = peak
-    users = sorted({r["user"] for item in entries[left:right + 1] for r in item["logs"] if r.get("user")})
+    users = sorted({item["user"] for item in entries[left:right + 1] if item["user"]})
     span = int((entries[right]["stamp"] - entries[left]["stamp"]).total_seconds())
     return {"attempts": count, "window_seconds": span, "users": users}, matched
 
@@ -383,18 +384,50 @@ def unsupported_multi_user_failures(auth, trails):
     return insufficient
 
 
+def _parallel_retry(parts):
+    """同机网站与认证服务端口不同，仅在低频重试逐次对应时保留认证侧的正常重试线索。"""
+    if len(parts) != 2 or any(p.brute_force for p in parts):
+        return None
+    auth, web = sorted(parts, key=lambda p: not p.benign_retry)
+    if not auth.benign_retry or web.benign_retry or auth.attempts != web.attempts:
+        return None
+    # 同步记录只用于复核重试节奏，不能据此认定跨端口登录成功或授权处置。
+    def events(part, source):
+        keys = set()
+        for row in part.failure_logs:
+            key = tuple(row.get(k) for k in ("asset_id", "dest_ip", "src_ip", "user"))
+            if (row.get("log_source") != source or not all(key) or key[0] == "unknown" or not row.get("dest_port")
+                    or row.get("action_or_method") != ("POST" if source == "nginx_access" else "login_failure")):
+                return None
+            if source == "nginx_access":
+                path = (row.get("uri_or_target") or "").partition("?")[0]
+                if not re.search(r"/(?:login|logon|sign[_-]?in|auth)(?:\.\w+)?/?$", path, re.IGNORECASE):
+                    return None
+            keys.add((*key, parse_ts(row["timestamp"]), row.get("session_id") or ""))
+        return keys if len(keys) == part.attempts else None
+
+    observed = events(auth, "auth_log")
+    if observed and observed == events(web, "nginx_access"):
+        auth.failure_logs.extend(web.failure_logs)
+        return auth
+    return None
+
+
 def assess_authentication(logs: list[dict[str, Any]]) -> AuthAssessment:
-    """认证按实际服务资产单独计数，同一个来源在多台主机上的失败不可拼接成一次爆破。"""
+    """按资产、服务地址和端口独立判断，再汇总各组命中的证据。"""
     groups = defaultdict(list)
     for row in logs:
         asset = row.get("asset_id")
-        target = asset if asset and asset != "unknown" else row.get("dest_ip")
-        groups[target].append(row)
+        # 一台资产可有多个登录服务。端点缺失时保留单独分组，不能给已有服务补足次数。
+        target = asset if asset and asset != "unknown" else None
+        groups[target, row.get("dest_ip") or None, row.get("dest_port") or None].append(row)
     active = [a for items in groups.values() if (a := _assess_auth_asset(items)).attempts]
     if not active:
         return AuthAssessment()
     if len(active) == 1:
         return active[0]
+    if retry := _parallel_retry(active):
+        return retry
     merged = AuthAssessment()
     for part in active:
         merged.attempts += part.attempts
@@ -457,6 +490,7 @@ def _assess_auth_asset(logs: list[dict[str, Any]]) -> AuthAssessment:
             {
                 "stamp": stamp,
                 "logs": rows,
+                "user": user,
                 # 同一次尝试在两侧各留一条 → 计 1 次；同一侧多条 → 按条数计
                 "count": max(per_source.values()) if per_source else 1,
             }

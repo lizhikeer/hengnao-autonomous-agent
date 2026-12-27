@@ -152,6 +152,32 @@ def test_lab_retrieval_separates_memory_and_compares_registered_versions(source,
     assert "上次检索" not in read()
 
 
+def test_knowledge_total_excludes_citations_and_preserves_registered_scope(source, monkeypatch, client):
+    case = SEED["case_id"]
+    cards = [{"card_id": f"KB-{i}", "version": 1, "card_type": "security_knowledge",
+              "title": "访问核查", "score": 1} for i in range(3)]
+    monkeypatch.setattr(app.knowledge_adapter, "search", Mock(return_value=(cards, {})))
+    args = {"case_id": case, "query": "访问核查"}
+
+    def hint():
+        result = seclog_search_knowledge(**args)
+        assert result["meta"]["total"] == len(result["items"]) == 3
+        return "".join(n for n in result["meta"]["notes"] if "未补查时" in n)
+
+    assert not hint()
+    app.registry.register(["LOG-20261222-1110"], case_id="other")
+    for _ in range(2):
+        seclog_query_logs(case_id=case, src_ip=SEED["src_ip"])
+    note = hint()
+    assert "3 张知识卡" in note and "最多填 1 个" in note and "LOG-" not in note
+    assert app.registry.known_log_ids(case_id=case) == {ROW["log_id"]}
+    reply = client.post("/tools/search_knowledge", json=args)
+    assert reply.status_code == 200 and "未补查时" not in str(reply.json()["meta"]["notes"])
+    source[0].extend([{**ROW, "log_id": f"LOG-20261222-{i}"} for i in (1102, 1103)])
+    seclog_query_logs(case_id=case, src_ip=SEED["src_ip"])
+    assert not hint()
+
+
 def test_non_scanner_has_no_scan_note_and_unscoped_evidence_has_no_event_time(source):
     rows, _ = source
     rows.clear()
@@ -359,6 +385,50 @@ def _login_row(n, action="login_failure", **fields):
 def _direct_ids(reply):
     note, = (text for text in reply["meta"]["notes"] if "本批初始来源可引用编号" in text)
     return json.loads(note[note.index("["):])
+
+
+@pytest.mark.parametrize("change", ["complete", "other_user", "other_service", "other_source", "untrusted", "short"])
+def test_query_keeps_probes_tied_to_the_same_visitor(source, change):
+    rows = source[0]
+    rows.clear()
+    for i, (path, code) in enumerate((("/", 200), ("/.env", 404), ("/catalog", 200), ("/catalog", 200))):
+        _scanner(rows, i, f"2026-12-22T10:00:{i:02}Z", src_ip=SEED["src_ip"], user_agent="sqlmap",
+                 uri_or_target=path, status_code=code, user="private_visitor")
+    marker = "SQL 语句结构"
+    rows[-1]["payload_summary"] = json.dumps({"web_v1": {"参数": [marker], "结构": [marker]}}, separators=(",", ":"))
+    rows[1].update({"other_user": {"user": "different"}, "other_service": {"dest_port": 80},
+                    "other_source": {"src_ip": "192.0.2.18"}, "untrusted": {"log_id": "untrusted"}}.get(change, {}))
+    if change == "short":
+        rows.pop(0)
+    result = seclog_query_logs(case_id=SEED["case_id"], log_source="nginx_access")
+    hints = [s for s in result["meta"]["notes"] if "前置探测" in s]
+    assert len(hints) == int(change == "complete")
+    if hints:
+        assert "、".join(r["log_id"] for r in rows) in hints[0]
+        assert all(k not in hints[0] for k in ("sqlmap", "/catalog", "private_visitor", "/.env"))
+
+
+@pytest.mark.parametrize("change", ["separate", "same", "missing", "success", "untrusted", "confirmed", "one_user"])
+def test_partial_login_hint_cannot_override_confirmed_evidence(source, change):
+    rows = source[0]
+    rows.clear()
+    for i in range(5 if change == "confirmed" else 4):
+        account = f"private_account_{0 if change == 'one_user' else i}"
+        rows.append(_login_row(i, dest_port=22, user=account))
+        _scanner(rows, i, rows[-1]["timestamp"], user=account, src_ip=SEED["src_ip"], action_or_method="POST",
+                 uri_or_target="/login", status_code=401, dest_port=22 if change == "same" else 443)
+    if change == "missing":
+        rows[0]["dest_port"] = None
+    if change == "success":
+        rows.append(_login_row(6, action="login_success", dest_port=22))
+    if change == "untrusted":
+        rows[0]["log_id"] = "untrusted"
+    result = seclog_query_logs(case_id=SEED["case_id"], src_ip=SEED["src_ip"])
+    hints = [s for s in result["meta"]["notes"] if "两端分别计数" in s]
+    assert len(hints) == int(change == "separate")
+    if hints:
+        assert "认证失败 4 条" in hints[0] and "private_account" not in hints[0]
+        assert "insufficient_evidence" in hints[0]
 
 
 def test_citations_only_include_registered_direct_rows_in_this_batch(source, client):
