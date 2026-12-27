@@ -211,6 +211,59 @@ def session_case():
 
 
 @pytest.mark.parametrize("change", [
+    "complete", "other_user", "other_session", "port", "unrelated_page", "missing_view",
+    "short", "truncated", "untrusted_id", "other_case", "repeat",
+])
+def test_session_view_is_only_a_supporting_citation(change, monkeypatch, tmp_path):
+    from api import app, datasource
+    from api.evidence_check import EvidenceRegistry
+    from mcp_server.server import seclog_query_logs
+    from src import investigation_scope
+
+    seed, _, _, rows = session_case()
+    post, view, *reads = rows
+    case = seed["case_id"]
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "cases.sqlite3"))
+    investigation_scope.bind(seed)
+    registry = EvidenceRegistry()
+    monkeypatch.setattr(app, "registry", registry)
+    if change == "other_user":
+        view["user"] = "someone_else"
+    if change == "other_session":
+        view["session_id"] = "other"
+    if change == "port":
+        view["dest_port"] = 8080
+    if change == "unrelated_page":
+        view["uri_or_target"] = "/other"
+    if change == "missing_view":
+        rows.remove(view)
+    if change == "short":
+        rows.pop()
+    if change == "untrusted_id":
+        view["log_id"] = "untrusted"
+    if change == "other_case":
+        registry.register([view["log_id"]], case_id="another")
+        rows.remove(view)
+    if change == "repeat":
+        registry.register([view["log_id"]], case_id=case, scope_anchors={view["log_id"]})
+    backend = datasource.ClickHouseLogSource()
+    monkeypatch.setattr(app, "_log_source", lambda: backend)
+    monkeypatch.setattr(backend, "query", lambda req: datasource.LogQueryResult(
+        items=rows, total=len(rows) + (change == "truncated"), data_source="clickhouse",
+    ))
+    response = seclog_query_logs(case_id=case, log_source="nginx_access")
+    notes = response["meta"]["notes"]
+    hints = [n for n in notes if "另一访客浏览同页" in n]
+    assert len(hints) == int(change == "complete")
+    if hints:
+        assert post["log_id"] in hints[0] and view["log_id"] in hints[0]
+        assert all(value not in hints[0] for value in (view["user"], view["session_id"], view["src_ip"]))
+        assert registry.lookup(case, view["log_id"]).scope_anchor is False
+        direct, = (n for n in notes if "初始来源可引用编号" in n)
+        assert view["log_id"] not in direct and reads[-1]["log_id"] in direct
+
+
+@pytest.mark.parametrize("change", [
     "complete", "no_view", "no_read", "missing_local", "missing_trigger", "other_user", "another_session",
     "another_asset", "port", "missing_port", "duplicate", "stale", "same_object", "order", "third_source",
     "return", "rejected", "mismatched_actor", "unrelated", "other_type", "no_approval", "shared", "masked",

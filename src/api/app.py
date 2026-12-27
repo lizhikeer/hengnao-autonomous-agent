@@ -281,24 +281,55 @@ def _scan_context(case, context, notes):
     return result
 
 
-def _citation_note(case, rows, anchors, notes):
+def _session_citations(rows, direct, eligible, notes):
+    """把同页浏览单列为关联证据，保持提交者与浏览者的来源边界。"""
+    if len(direct) < 4:
+        return
+    web = [vars(row) for row in rows if row.log_source == "nginx_access"]
+    if len(web) < 5 or not any(r["action_or_method"] in {"POST", "PUT", "PATCH"} for r in web):
+        return
+    from src.ai_engine.behavior_rules import detect_parameter_enumeration
+
+    # 沿用同账号、同会话、同服务的换源检查。一次只提示一个可追溯序列，归属和授权由复核端独立核实。
+    matches = [b for b in detect_parameter_enumeration(web)
+               if b.get("script_id") in direct and set(b["log_ids"]) <= direct and not b.get("operation_ids")]
+    if len(matches) != 1:
+        return
+    batch = matches[0]
+    view = batch["pivot_id"]
+    if view not in eligible:
+        return
+    notes.append(
+        f"本批提交 {batch['script_id']} 后，另一访客浏览同页 {view}，随后该会话换源读取多个对象。"
+        "核查此线索时，evidence_log_ids 需包括提交、浏览及各次读取编号。浏览仅作关联，不能据此处置浏览者。"
+    )
+    if (counts := _tool_counts.get()) is not None:
+        counts["session_view_hint"] = True
+
+
+def _citation_note(case, rows, anchors, notes, *, complete):
     """按返回顺序列出本批直接证据，防止模型在不连续编号间补号。"""
+    eligible = set()
     ids = []
     for row in rows:
         key = row.log_id
-        if key not in anchors or not re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", key):
+        if not re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", key):
             continue
         # 同一编号以首次登记为准，不能将此前的对照记录提升为直接证据。
         entry = registry.lookup(case, key)
-        if (entry and entry.scope_anchor is True and entry.asset_id == row.asset_id
+        if (entry and entry.scope_anchor is (key in anchors) and entry.asset_id == row.asset_id and entry.user == row.user
                 and entry.log_source == row.log_source and entry.query_params.get("data_source") == "clickhouse"):
-            ids.append(key)
+            eligible.add(key)
+            if key in anchors:
+                ids.append(key)
     if ids:
         # 只给默认一页的编号。补查时仍可引用此前已登记的证据。
         limit = 50
         tail = "，其余见 items 的 log_id" if len(ids) > limit else ""
         notes.append(f"本批初始来源可引用编号（按证据选取，禁止补号{tail}）"
                      + json.dumps(ids[:limit], separators=(",", ":")))
+        if complete:
+            _session_citations(rows, set(ids), eligible, notes)
 
 
 def _followup_notes(case, rows, anchors, notes):
@@ -1010,7 +1041,8 @@ def query_logs(req: QueryLogsRequest):
     )
     if scope:
         if anchors and tool_channel.get() == "mcp" and replay_tool_format.get() != "compact_no_refs":
-            _citation_note(req.case_id, validated_items, anchors, response.meta.notes)
+            _citation_note(req.case_id, validated_items, anchors, response.meta.notes,
+                           complete=result.total == len(validated_items))
             if not req.capture_log_id:
                 _followup_notes(req.case_id, validated_items, anchors, response.meta.notes)
         remaining = max(0, result.total - len(validated_items))

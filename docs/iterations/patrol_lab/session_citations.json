@@ -1,0 +1,24 @@
+{
+  "date_utc": "2026-12-27",
+  "baseline": "9130561cd34747e7a12b43c8fbafdd9e54ca0011",
+  "api_sha256": "50b57308bc23fbf55781c2f2945a60b1627642feb22019a2eeb53e551373c8a9",
+  "basis": "同一恒脑私有工作流，改动前后各 6 次独立会话，除调查编号外输入逐项相同。22 号案重复 3 次，04、23、26 各 1 次。仅回放日志，未生成处置、审批或案例。",
+  "window_check": "本地按 30 案的 31 个调查窗口逐一检查，只有 22 号案触发关联提示。",
+  "original_22": {"basis":"前次完整回放中引用提交和三次读取，漏引中间浏览。该次结果仍计入原统计。","script":true,"view":false,"reads":3},
+  "groups": ["原版","单列同页浏览编号"],
+  "columns": ["group","run","scene","seconds","verified","platform_issue","platform","joint","review_issue","proposal","query_calls","hint_count","cited_submission","cited_view","cited_reads","joint_session_evidence"],
+  "rows": [
+    [0,1,"22",25.986,true,null,"insufficient_evidence","Path_Traversal_Privilege_After_XSS","local_alert_review","none",7,0,true,true,3,5],
+    [0,2,"04",19.591,true,null,"XSS","XSS",null,"block_ip",4,0,null,null,null,0],
+    [0,3,"23",22.719,true,null,"Path_Traversal_Privilege","insufficient_evidence","object_permission_unknown","none",6,0,null,null,null,0],
+    [0,4,"22",19.306,true,null,"Path_Traversal_Privilege_After_XSS","Path_Traversal_Privilege_After_XSS","object_permission_unknown","block_ip_short_term",5,0,true,true,3,5],
+    [0,5,"26",16.365,true,null,"insufficient_evidence","insufficient_evidence",null,"none",3,0,null,null,null,0],
+    [0,6,"22",22.654,true,null,"XSS_After_Path_Traversal_Privilege","insufficient_evidence","unconfirmed_web_signal","block_ip_short_term",4,0,false,true,3,0],
+    [1,1,"22",21.863,true,null,"Path_Traversal_Privilege_After_XSS","Path_Traversal_Privilege_After_XSS","object_permission_unknown","block_ip_short_term",4,1,true,true,3,5],
+    [1,2,"04",20.072,true,null,"Path_Traversal_Privilege_After_XSS","XSS","unconfirmed_web_signal","block_ip",3,0,null,null,null,0],
+    [1,3,"23",20.085,true,null,"Path_Traversal_Privilege","insufficient_evidence","object_permission_unknown","none",5,0,null,null,null,0],
+    [1,4,"22",16.032,true,null,"Path_Traversal_Privilege_After_XSS","Path_Traversal_Privilege_After_XSS","object_permission_unknown","block_ip_short_term",4,2,true,true,3,5],
+    [1,5,"26",26.062,true,null,"insufficient_evidence","insufficient_evidence",null,"none",9,0,null,null,null,0],
+    [1,6,"22",21.939,true,null,"Path_Traversal_Privilege_After_XSS","Path_Traversal_Privilege_After_XSS","object_permission_unknown","block_ip_short_term",6,1,true,true,3,5]
+  ]
+}
