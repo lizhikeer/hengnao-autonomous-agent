@@ -92,8 +92,14 @@ def _export_note(seed, actor, records, host):
     scope = [r for r in records if (stamp := parse_ts(r.get("timestamp"))) and start <= stamp < end]
     export = evidence.export_followup(seed["asset_id"], actor, host, ids, scope)
     # 只能关联来源和服务时可以追加调查，不能由此提示延长封禁。
-    if not export or not export["same_session"] or (export.get("script_id") or export["request_id"]) not in ids:
+    if not export or (export.get("script_id") or export["request_id"]) not in ids:
         return ""
+    if not export["same_session"]:
+        return (
+            "异常请求后同一来源出现下载，缺少可核对的账号或会话。核实请求和下载各自的编号。"
+            "仅凭响应量不能确认数据泄露。若只能确认攻击尝试，可申请 block_ip_short_term，"
+            "requires_human_approval=true。证据不足时保留线索，动作填 none。"
+        )
     if export["kind"] == "XSS":
         context = "核对脚本提交、其他访客浏览同页、同一账号和会话从提交来源再次访问及随后导出。"
     else:

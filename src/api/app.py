@@ -283,16 +283,41 @@ def _scan_context(case, context, notes):
 
 def _session_citations(rows, direct, eligible, notes):
     """把同页浏览单列为关联证据，保持提交者与浏览者的来源边界。"""
-    if len(direct) < 4:
+    if len(direct) < 3:
         return
     web = [vars(row) for row in rows if row.log_source == "nginx_access"]
-    if len(web) < 5 or not any(r["action_or_method"] in {"POST", "PUT", "PATCH"} for r in web):
+    if len(web) < 4 or not any(r["action_or_method"] in {"POST", "PUT", "PATCH"} for r in web):
         return
-    from src.ai_engine.behavior_rules import detect_parameter_enumeration
+    from src.ai_engine.behavior_rules import (
+        detect_parameter_enumeration,
+        detect_session_reuse,
+        web_followups,
+    )
 
     # 沿用同账号、同会话、同服务的换源检查。一次只提示一个可追溯序列，归属和授权由复核端独立核实。
-    matches = [b for b in detect_parameter_enumeration(web)
+    sessions = detect_session_reuse(web)
+    matches = [b for b in detect_parameter_enumeration(web, sessions=sessions)
                if b.get("script_id") in direct and set(b["log_ids"]) <= direct and not b.get("operation_ids")]
+    if not matches:
+        # 已由会话规则核对同页提交和浏览。只在同一账号、同一服务的后续操作中查找导出。
+        scripts = {s["script_id"]: ["XSS"] for s in sessions if s.get("script_id") in direct}
+        if not scripts:
+            return
+        links = web_followups(web, scripts, sessions)
+        pairs = [(s, e) for s in links["sessions"] for e in links["exports"]
+                 if e["same_session"] and e["request_id"] == s["reuse_ids"][0]
+                 and e["export_id"] in s["reuse_ids"] and s["view_id"] in eligible
+                 and {e["request_id"], e["export_id"]} <= direct]
+        if len(pairs) == 1:
+            change, export = pairs[0]
+            notes.append(
+                f"脚本提交 {change['script_id']}，另一访客浏览同页 {change['view_id']}，"
+                f"同一账号和会话换源访问 {export['request_id']}，随后导出 {export['export_id']}。"
+                "请引用这四条记录，分别核查脚本提交、会话归属和导出权限。浏览者仅作关联，导出不等于越权。"
+            )
+            if (counts := _tool_counts.get()) is not None:
+                counts["session_export_hint"] = True
+        return
     if len(matches) != 1:
         return
     batch = matches[0]

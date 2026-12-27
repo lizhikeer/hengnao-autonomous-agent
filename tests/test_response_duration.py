@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.ops import stream_evidence, stream_response
+from scripts.ops import stream_benchmark, stream_evidence, stream_response
 from src.operations import case_feedback, response_executor
 
 NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
@@ -47,15 +47,72 @@ def test_web_attempts_do_not_depend_on_long_or_short_suggestion(incident, status
         assert not stream_response.proposal(seed, {**verdict, **change}, rows, now=NOW)[0]
 
 
-def test_distinct_impact_evidence_not_treated_as_request_only(incident):
+@pytest.mark.parametrize(("identity", "action"), [
+    ({"user": "owner", "session_id": "visit-1"}, "block_ip"),
+    ({}, "block_ip_short_term"),
+    ({"user": "owner"}, "block_ip_short_term"),
+    ({"session_id": "visit-1"}, "block_ip_short_term"),
+    ({"user": "owner", "session_id": " UNKNOWN "}, "block_ip_short_term"),
+    ({"user": "anonymous", "session_id": "visit-1"}, "block_ip_short_term"),
+    ({"user": "-", "session_id": "visit-1"}, "block_ip_short_term"),
+    ({"user": "owner", "session_id": "visit-1", "dest_port": None}, "block_ip_short_term"),
+])
+def test_only_identified_export_can_support_a_long_block(incident, identity, action):
     seed, verdict, rows = incident
+    rows[0].update(identity)
     rows.append({**rows[0], "log_id": "LOG-20261226-6902", "uri_or_target": "/export", "bytes_out": 60000,
                  "trace_id": "STREAM-" + "5" * 24, "payload_summary": None,
                  "timestamp": (NOW + timedelta(seconds=1)).isoformat()})
     seed["evidence_log_ids"].append(rows[-1]["log_id"])
     timeline = stream_evidence.stage_review(verdict, rows)
-    assert timeline["web_followups"]["exports"]
-    assert stream_response.block_request(verdict, timeline) == "block_ip"
+    link, = timeline["web_followups"]["exports"]
+    assert link["same_session"] == (action == "block_ip")
+    assert stream_response.block_request(verdict, timeline) == action
+    body, reason = stream_response.proposal(seed, verdict, rows, now=NOW + timedelta(seconds=5))
+    assert reason is None and body["action"] == action and verdict["recommended_action"] == "block_ip"
+    assert body["evidence_log_ids"] == [r["log_id"] for r in rows]
+    # 旧版时间线没有身份核验结果时，保留时序线索，审批上限按请求证据计算。
+    link.pop("same_session")
+    assert stream_response.block_request(verdict, timeline) == "block_ip_short_term"
+
+
+def test_duration_audit_does_not_copy_reference_evidence_or_upgrade_short_suggestion(incident, monkeypatch):
+    seed, truth, rows = incident
+    result = {**truth, "recommended_action": "block_ip_short_term"}
+    truth = {**truth, "evidence_log_ids": [*result["evidence_log_ids"], "not-in-this-investigation"]}
+    before = deepcopy((result, truth))
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("评测不能发起申请"))
+    timeline = stream_evidence.stage_review(result, rows)
+    report = stream_benchmark.block_audit(seed, result, truth, timeline, conflict=None, permission=None,
+                                          reference_conflict=None)
+    assert report["reference"] == "block_ip" and report["suggestion"] == "block_ip_short_term"
+    assert report["reference_duration"] == report["suggestion_duration"] == "block_ip_short_term"
+    assert report["reference_reason"] == "web_request_only" and report["suggestion_reason"] is None
+    assert (result, truth) == before
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ("network", "network_review_only"), ("target", "scope_mismatch"), ("approval", "requires_review"),
+    ("conflict", "unverified_chain"), ("protected", "allowlist_ip"), ("unknown", "no_attack_basis"),
+])
+def test_duration_audit_explains_other_constraints_before_comparing_terms(incident, change, reason):
+    seed, truth, rows = incident
+    result = dict(truth, recommended_action="none")
+    if change == "network":
+        seed["network_support"] = {"references": ["other"]}
+    if change == "target":
+        truth = dict(truth, attacker_ip="192.0.2.20")
+    if change == "approval":
+        truth = dict(truth, requires_human_approval=False)
+    if change == "unknown":
+        result.update(attack_type="insufficient_evidence", is_malicious=False)
+    report = stream_benchmark.block_audit(
+        seed, result, truth, stream_evidence.stage_review(result, rows),
+        conflict="unverified_chain" if change == "conflict" else None, permission=None,
+        reference_conflict="allowlist_ip" if change == "protected" else None,
+    )
+    assert report["reference_duration"] is None and report["reference_reason"] == reason
+    assert report["suggestion"] == "none" and report["suggestion_duration"] is None
 
 
 def test_export_after_another_request_does_not_extend_block(incident):

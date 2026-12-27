@@ -731,9 +731,7 @@ def export_followup(asset, source, host, triggers, rows):
     matches = []
     for link in links["exports"]:
         first, last = (index[link[field]] for field in ("request_id", "export_id"))
-        known_session = all(str(last.get(k) or "").strip().lower() not in {"", "-", "unknown", "anonymous", "null"}
-                            for k in ("user", "session_id"))
-        item = {**link, "timestamp": last["timestamp"], "same_session": link["same_session"] and known_session}
+        item = {**link, "timestamp": last["timestamp"]}
         if (first.get("src_ip") != source or last.get("src_ip") != source or audit_fact(last)
                 or not same_web_client(first, last)):
             continue

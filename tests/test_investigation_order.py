@@ -309,6 +309,7 @@ def test_placeholder_session_cannot_support_long_block_hint(monkeypatch, value):
     request["session_id"] = export["session_id"] = value
     seed = rank_export([request, export], monkeypatch)
     assert "导出响应为" not in seed["alert_summary"]
+    assert "block_ip_short_term" in seed["alert_summary"] and "缺少可核对的账号或会话" in seed["alert_summary"]
 
 
 def test_no_signal_keeps_same_request_without_inventing_attack(monkeypatch):

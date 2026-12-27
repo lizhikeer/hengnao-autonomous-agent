@@ -193,7 +193,9 @@ def _linked_impact(verdict, timeline):
                 if stage["kind"] in claimed and stage["observation"] == "response_only"
                 for key in stage["log_ids"] if key in cited}
     follows = timeline["web_followups"]
-    if any(e["request_id"] in requests and e["export_id"] in cited for e in follows.get("exports", [])):
+    # 匿名下载保留在调查时间线中，不能单独把短时申请延长为长效封禁。
+    if any(e.get("same_session") is True and e["request_id"] in requests and e["export_id"] in cited
+           for e in follows.get("exports", [])):
         return True
     return "XSS" in claimed and any(
         s["script_id"] in requests and s["view_id"] in cited and set(s["reuse_ids"]).intersection(cited)

@@ -129,7 +129,8 @@ def _normalized(rows):
 def _version(timeline):
     # 输入、证据核验和排序代码均影响复现，禁止只核对命令入口。
     modules = (stream_watch, stream_watch.stream_evidence, stream_watch.stream_patrol,
-               stream_watch.stream_investigation, web_signals, investigation_order, gate, gate.dns_policy,
+               stream_watch.stream_investigation, stream_watch.stream_response, web_signals, investigation_order,
+               gate, gate.dns_policy,
                stream_watch.stream_evidence.web_evidence, gate.replay, gate.eval_runner)
     return {"manifest": gate.digest(gate.MANIFEST), "source": gate.digest(Path(__file__)),
             "dependencies": {m.__name__: gate.digest(Path(m.__file__)) for m in modules},
@@ -232,6 +233,51 @@ def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tab
             list(workers.map(run, [job for job in jobs if job[-1] == phase]))
 
 
+def block_audit(seed, verdict, truth, stages, *, conflict, permission, reference_conflict):
+    """用已引用的调查证据比较两种封禁期限，不替换原始动作分数，也不模拟时效或实际审批。"""
+    response = stream_watch.stream_response
+    expected = truth["recommended_action"]
+    proposed = verdict["recommended_action"]
+    if not {expected, proposed}.intersection(response.BLOCK_ACTIONS):
+        return None
+
+    def check(choice, issue):
+        action = choice["recommended_action"]
+        if action not in response.BLOCK_ACTIONS:
+            return None, None
+        if issue:
+            return None, issue
+        if seed.get("network_support"):
+            return None, "network_review_only"
+        if seed.get("profile_only"):
+            return None, "profile_only"
+        if (choice["victim_asset"] != seed["asset_id"] or choice["attacker_ip"] != seed["src_ip"]
+                or choice["attacker_ip"] != verdict["attacker_ip"] or choice["victim_asset"] != verdict["victim_asset"]):
+            return None, "scope_mismatch"
+        if conflict:
+            return None, conflict
+        if not verdict["is_malicious"] or verdict["attack_type"] in {"none", "insufficient_evidence"}:
+            return None, "no_attack_basis"
+        if choice.get("requires_human_approval") is not True:
+            return None, "requires_review"
+        # 只替换待比较的动作及其审批要求，参考答案中的证据和攻击阶段不能补入本次调查。
+        trial = {**verdict, "recommended_action": action, "requires_human_approval": True}
+        if reason := response.restriction(trial):
+            return None, reason
+        result = response.block_request(trial, stages)
+        if not result:
+            return None, "blocked_by_policy"
+        return result, "web_request_only" if result != action else None
+
+    reference_duration, reference_reason = check(truth, reference_conflict)
+    proposed_duration, proposed_reason = check(verdict, permission)
+    return {
+        "reference": expected, "suggestion": proposed,
+        "reference_duration": reference_duration, "reference_reason": reference_reason,
+        "suggestion_duration": proposed_duration, "suggestion_reason": proposed_reason,
+    }
+
+
 def score(folder):
     versions = json.loads((folder / "run.json").read_text(encoding="utf-8"))
     timeline = versions.get("timeline") is True
@@ -315,6 +361,9 @@ def score(folder):
             seed, verdict, stages, logs,
         )
         diagnosis = supplement["diagnosis"] if supplement else verdict["attack_type"]
+        detail["block_audit"] = block_audit(
+            seed, proposal, truth, stages, conflict=warning, permission=permission, reference_conflict=reference_conflict,
+        )
         detail.update(reviewed=diagnosis, supplement=supplement,
                       reviewed_exact=not warning and metrics["diagnosis_ok"] and diagnosis == truth["attack_type"])
         detail.update(valid=True, model=verdict["attack_type"], action=proposal["recommended_action"],

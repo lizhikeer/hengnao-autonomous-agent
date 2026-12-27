@@ -431,6 +431,47 @@ def test_partial_login_hint_cannot_override_confirmed_evidence(source, change):
         assert "insufficient_evidence" in hints[0]
 
 
+@pytest.mark.parametrize("change", [
+    "complete", "no_view", "account", "session", "port", "other_page", "anonymous", "small", "denied",
+    "untrusted", "unexpected_source", "ambiguous", "incomplete",
+])
+def test_session_export_note_requires_registered_visits_and_subject(source, change):
+    rows, query = source
+    rows.clear()
+    marker = "浏览器脚本或事件属性"
+    for i, path in enumerate(("/comment", "/comment", "/settings", "/export")):
+        _scanner(rows, i, f"2026-12-22T10:00:{i:02}Z", src_ip="192.0.2.38" if i == 1 else SEED["src_ip"],
+                 action_or_method="POST" if i == 0 else "GET", uri_or_target=path, status_code=200,
+                 user="fixture-owner" if i else None, session_id="fixture-session" if i else None,
+                 bytes_out=65000 if i == 3 else 70)
+    post, view, reuse, export = rows
+    post["payload_summary"] = json.dumps({"web_v1": {"正文": [marker], "结构": [marker]}}, separators=(",", ":"))
+    export.update({"account": {"user": "other"}, "session": {"session_id": "other"}, "port": {"dest_port": 80},
+                   "small": {"bytes_out": 49999}, "denied": {"status_code": 403},
+                   "unexpected_source": {"src_ip": "192.0.2.77"}}.get(change, {}))
+    if change == "other_page":
+        view["uri_or_target"] = "/other"
+    if change == "no_view":
+        rows.remove(view)
+    if change == "untrusted":
+        view["log_id"] = "untrusted"
+    if change == "anonymous":
+        for row in (view, reuse, export):
+            row["user"] = "anonymous"
+    if change == "ambiguous":
+        rows.append(dict(export, log_id="LOG-20261105-0011", timestamp="2026-12-22T10:00:08Z"))
+    if change == "incomplete":
+        query.side_effect = lambda q: datasource.LogQueryResult(items=rows, total=len(rows) + 1, data_source="clickhouse")
+    result = seclog_query_logs(case_id=SEED["case_id"], log_source="nginx_access")
+    hints = [s for s in result["meta"]["notes"] if "随后导出" in s]
+    assert len(hints) == int(change == "complete")
+    if hints:
+        assert all(hints[0].count(r["log_id"]) == 1 for r in rows)
+        assert all(value not in hints[0] for value in ("fixture-", "/comment", "/settings", "192.0.2."))
+        assert view["log_id"] not in _direct_ids(result)
+        assert app.registry.lookup(SEED["case_id"], view["log_id"]).scope_anchor is False
+
+
 def test_citations_only_include_registered_direct_rows_in_this_batch(source, client):
     rows, _ = source
     case = SEED["case_id"]

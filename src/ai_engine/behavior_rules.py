@@ -1143,6 +1143,12 @@ def _web_subject(row):
     return tuple(row.get(k) for k in ("asset_id", "dest_ip", "dest_port", "user", "session_id"))
 
 
+def _known_web_session(row):
+    """账号和会话均有实际标识，缺省值相等不能证明属于同一访客。"""
+    return all(str(row.get(k) or "").strip().lower() not in {"", "-", "unknown", "null", "anonymous", "none", "n/a"}
+               for k in ("user", "session_id"))
+
+
 def detect_session_reuse(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """同一服务、账号和会话在两个来源先后出现。仅在脚本提交与页面访问也匹配时关联到 XSS。"""
     groups = defaultdict(list)
@@ -1153,8 +1159,7 @@ def detect_session_reuse(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if row["action_or_method"] in {"POST", "PUT", "PATCH"}:
             path = (row.get("uri_or_target") or "").partition("?")[0]
             submissions[origin, path][row["log_id"]] = row
-        if all(str(row.get(k) or "").strip().lower() not in {"", "-", "unknown", "null", "anonymous"}
-               for k in ("user", "session_id")):
+        if _known_web_session(row):
             groups[_web_subject(row)].append((stamp, row, origin))
 
     findings = []
@@ -1258,8 +1263,10 @@ def web_followups(logs, kinds, sessions):
                 or not isinstance(size, int) or size < 50_000
                 or not export_path(row.get("uri_or_target"))):
             continue
+        # subject 已核对资产、服务、账号和会话。只有端口和身份均明确的关联可用作时长依据。
+        port = row.get("dest_port")
         exports.append({"request_id": request, "export_id": key, "bytes_out": size,
-                        "same_session": bool(row.get("user") and row.get("session_id"))})
+                        "same_session": type(port) is int and 1 <= port <= 65535 and _known_web_session(row)})
     return {"sessions": changes, "exports": exports}
 
 

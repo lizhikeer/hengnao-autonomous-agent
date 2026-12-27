@@ -159,14 +159,18 @@ def send(client, order):
                        headers={"Authorization": "Bearer " + os.environ["SECLOG_RESPONSE_SUBMIT_TOKEN"]}).json()
 
 
-def test_export_review_keeps_original_approval_and_freshness_window(order, client):
+@pytest.mark.parametrize(("identity", "followup_action"), [
+    ({}, "block_ip_short_term"),
+    ({"user": "fixture-user", "session_id": "fixture-visit"}, "block_ip"),
+])
+def test_export_review_keeps_original_approval_and_freshness_window(order, client, identity, followup_action):
     now = datetime.now(UTC).replace(microsecond=0)
     marker = "SQL 语句结构"
     initial = {"log_id": order["evidence_log_ids"][0], "trace_id": "STREAM-" + "a" * 24,
                "asset_id": order["asset_id"], "src_ip": order["target_ip"], "dest_ip": "10.0.0.15", "dest_port": 443,
                "log_source": "nginx_access", "action_or_method": "GET", "uri_or_target": "/catalog", "status_code": 200,
                "timestamp": (now - timedelta(seconds=40)).isoformat(),
-               "payload_summary": json.dumps({"web_v1": {"结构": [marker], "参数": [marker]}})}
+               "payload_summary": json.dumps({"web_v1": {"结构": [marker], "参数": [marker]}}), **identity}
     later = {**initial, "log_id": order["evidence_log_ids"][1], "trace_id": "STREAM-" + "b" * 24,
              "timestamp": now.isoformat(), "uri_or_target": "/reports/export", "bytes_out": 90000, "payload_summary": None}
 
@@ -188,7 +192,7 @@ def test_export_review_keeps_original_approval_and_freshness_window(order, clien
     followup, verdict, next_body = request([initial, later])
     assert first["case_id"] != followup["case_id"] and followup["export_followup"]
     assert first["evidence_log_ids"] == followup["evidence_log_ids"] == [initial["log_id"]]
-    assert first_body["action"] == "block_ip_short_term" and next_body["action"] == "block_ip"
+    assert first_body["action"] == "block_ip_short_term" and next_body["action"] == followup_action
     pending = send(client, first_body)
     assert pending["status"] == "approval_required"
     assert send(client, next_body)["policy_reason"] == "BLOCKED_BY_POLICY:duplicate_pending_block"
