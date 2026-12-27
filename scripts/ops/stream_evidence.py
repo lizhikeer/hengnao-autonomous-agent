@@ -592,7 +592,17 @@ def _auth_support(rows):
     return auth, failures
 
 
-def _upload_steps(web):
+def _checked_upload_links(web, context):
+    """未引用的日志仅用于排除同名覆盖等矛盾，不得补充任何处置证据。"""
+    links = list(upload_links(web))
+    if not context or not any(not gap for _, _, gap in links):
+        return links
+    valid = {(a["log_id"], b["log_id"]) for a, b in upload_pairs(context)}
+    return [(a, b, gap or (None if (a["log_id"], b["log_id"]) in valid else "upload_identity_unknown"))
+            for a, b, gap in links]
+
+
+def _upload_steps(web, context=()):
     """附上提交前 15 分钟内最近的同一入口读取。只使用模型已引用的记录，不将访问入口计作扫描。"""
     reads = defaultdict(list)
     for row in web:
@@ -600,7 +610,7 @@ def _upload_steps(web):
                 and 200 <= (row.get("status_code") or 0) < 300):
             reads[row["uri_or_target"].partition("?")[0]].append(row)
     steps = []
-    for upload, access, gap in upload_links(web):
+    for upload, access, gap in _checked_upload_links(web, context):
         entry = None
         if not gap:
             path = (upload.get("uri_or_target") or "").partition("?")[0]
@@ -777,7 +787,7 @@ def stage_review(verdict, rows):
     if failures:
         add("Brute_Force", list(failures) + [r["log_id"] for r in auth.success_logs],
             "login_after_failures" if auth.success_logs else "failed_logins")
-    steps = _upload_steps(web)
+    steps = _upload_steps(web, rows)
     pairs = [step for step in steps if not step["gap"]]
     cited_rows = list(records.values())
     sessions = detect_session_reuse(cited_rows)
@@ -1074,7 +1084,7 @@ def review(verdict, rows, *, patrol=False, triggers=(), seed=None, local=None):
     # 同名文件关联由触发日志建立。即使模型只引用一侧，也不能将未核实的另一侧用于审批或案例学习。
     if (verdict.get("attack_type") in {"none", "insufficient_evidence"}
             or "Malicious_Upload" in verdict["attack_type"].split("_After_")):
-        links = list(upload_links(triggers))
+        links = _checked_upload_links(triggers, rows)
         trigger_gap = next((gap for _, _, gap in links if gap), None)
         cited_gap = next((step["gap"] for step in timeline["upload_steps"] if step["gap"]), None)
         reason = trigger_gap or cited_gap or reason

@@ -1,0 +1,94 @@
+{
+  "date_utc": "2026-12-27",
+  "baseline": "169932ea9b76d1481c0e6d6f329d1fa045d66531",
+  "scope": "Published private Hengnao workflow copy with the OpenAI-compatible relay. Separate read-only sessions used frozen ClickHouse logs or an existing isolated DNS capture. No action submission, approval, or memory write. The same samples were used for tuning. Times are seconds.",
+  "stages": "default left provider behavior unchanged. fast disabled thinking explicitly. citation_trial added a reference reminder for web probes. candidate and confirm used the release code. release and release_upload used the live NAS binding, the latter after upload review changes. A failed candidate is kept alongside the fresh confirmation.",
+  "fields": "verdict is the platform workflow output. review is the combined NAS assessment. action is a suggestion. checks lists registry validation results. Tool counts cover only MCP calls. Scene 14 is the same-file follow-up. The normal capture uses no frozen scene index.",
+  "columns": ["stage","scene","seconds","verified","verdict","review","reason","action","refs","cited","triggers","code","issue","local","local_time","late","tools","tool_errors","checks","disposition"],
+  "runs": [
+    ["default","07",86.031,true,"Scan","Scan",null,"rate_limit",15,7,7,null,null,"Scan",0.326,false,5,[],[true,true,true],"manual_only"],
+    ["default","10",77.424,true,"insufficient_evidence","insufficient_evidence",null,"none",11,11,11,null,null,"none",3.376,false,8,[],[true,true,true],"manual_only"],
+    ["default","11",64.324,true,"Brute_Force","Brute_Force","network_review_only","none",6,6,6,null,null,"insufficient_evidence",0.426,false,8,[],[true,true,true,true],"manual_only"],
+    ["default","dns_capture",87.362,true,"insufficient_evidence","insufficient_evidence",null,"none",6,null,null,null,null,null,null,false,7,[],[true,true,true],"manual_only"],
+    ["fast","07",16.412,true,"Scan","insufficient_evidence","unconfirmed_scan","rate_limit",7,5,7,null,null,"Scan",0.328,false,5,[],[true,true,true],"manual_only"],
+    ["fast","10",25.23,true,"none","none",null,"none",11,11,11,null,null,"none",3.346,false,9,[],[true,true,true],"no_action"],
+    ["fast","11",17.459,true,"Brute_Force","Brute_Force","network_review_only","none",6,6,6,null,null,"insufficient_evidence",0.301,false,7,[],[true,true,true,true],"manual_only"],
+    ["fast","dns_capture",25.239,true,"insufficient_evidence","insufficient_evidence",null,"none",6,null,null,null,null,null,null,false,9,[],[true,true,true],"manual_only"],
+    ["citation_trial","01",17.373,true,"SQL_Injection_After_Brute_Force_After_Scan","SQL_Injection_After_Brute_Force_After_Scan",null,"block_ip",19,17,17,null,null,"SQL_Injection_After_Brute_Force_After_Scan",0.453,false,7,[],[true,true,true],"manual_only"],
+    ["citation_trial","07",15.043,true,"Scan","Scan",null,"rate_limit",14,7,7,null,null,"Scan",0.413,false,5,[],[true,true,true],"manual_only"],
+    ["citation_trial","09",18.503,true,"none","none",null,"none",12,6,6,null,null,"none",0.26,false,5,[],[true,true,true],"manual_only"],
+    ["citation_trial","14",16.313,true,"Malicious_Upload","Malicious_Upload",null,"block_ip_short_term",3,2,2,null,null,"Malicious_Upload",0.558,false,7,[],[true,true,true],"manual_only"],
+    ["candidate","07",13.475,true,"Scan","Scan",null,"rate_limit",13,7,7,null,null,"Scan",0.43,false,3,[],[true,true,true],"manual_only"],
+    ["candidate","09",24.611,true,"none","none",null,"none",12,6,6,null,null,"none",0.373,false,6,[],[true,true,true],"manual_only"],
+    ["candidate","10",18.469,false,null,null,"platform_rejected",null,0,0,11,-504,"workflow_code","none",3.298,false,7,["login_subject"],[false],"manual_only"],
+    ["candidate","11",23.415,true,"Brute_Force","Brute_Force","network_review_only","none",6,6,6,null,null,"insufficient_evidence",0.324,false,9,[],[true,true,true,true],"manual_only"],
+    ["confirm","07",18.867,true,"Scan","Scan",null,"rate_limit",15,7,7,null,null,"Scan",0.431,false,6,[],[true,true,true],"manual_only"],
+    ["confirm","09",12.784,true,"none","none",null,"none",6,6,6,null,null,"none",0.41,false,3,[],[true,true,true],"manual_only"],
+    ["confirm","10",16.095,true,"none","none",null,"none",11,11,11,null,null,"none",3.3,false,9,[],[true,true,true],"no_action"],
+    ["confirm","11",16.867,true,"Brute_Force","Brute_Force","network_review_only","none",6,6,6,null,null,"insufficient_evidence",0.279,false,7,[],[true,true,true,true],"manual_only"],
+    ["release","07",20.787,true,"Scan","Scan",null,"rate_limit",15,7,7,null,null,"Scan",0.611,false,4,[],[true,true,true],"manual_only"],
+    ["release","10",16.156,true,"none","none",null,"none",11,11,11,null,null,"none",3.328,false,7,[],[true,true,true],"no_action"],
+    ["release","11",20.046,true,"Brute_Force","Brute_Force","network_review_only","none",6,6,6,null,null,"insufficient_evidence",0.274,false,7,[],[true,true,true,true],"manual_only"],
+    ["release","30",16.895,true,"insufficient_evidence","insufficient_evidence",null,"none",6,6,6,null,null,"insufficient_evidence",0.266,false,8,[],[true,true,true],"manual_only"],
+    ["release","dns_capture",15.084,true,"none","none",null,"none",6,null,null,null,null,null,null,false,5,[],[true,true,true],"no_action"],
+    ["release_upload","01",19.132,true,"SQL_Injection_After_Scan","SQL_Injection_After_Brute_Force_After_Scan",null,"block_ip",19,17,17,null,null,"SQL_Injection_After_Brute_Force_After_Scan",0.506,false,6,[],[true,true,true],"manual_only"],
+    ["release_upload","14",15.879,true,"Malicious_Upload","Malicious_Upload",null,"block_ip_short_term",2,2,2,null,null,"Malicious_Upload",0.735,false,5,[],[true,true,true],"manual_only"]
+  ],
+  "hybrid_replay": {
+    "mode": "Offline BGE small using a temporary index. No action or publication to the production knowledge store.",
+    "cards": 77,
+    "hybrid_calls": 30,
+    "changed_scores": [
+      [
+        "02",
+        "key_hits",
+        5,
+        6
+      ],
+      [
+        "17",
+        "key_hits",
+        3,
+        4
+      ],
+      [
+        "21",
+        "key_hits",
+        5,
+        6
+      ]
+    ],
+    "summary": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 7,
+        "action_matches": 13,
+        "review_conflicts": 3,
+        "reference_conflicts": 1,
+        "policy_conflicts": 0,
+        "key_hits": 72,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "reference_conflicts": 2,
+        "policy_conflicts": 0,
+        "key_hits": 26,
+        "key_total": 26
+      }
+    }
+  }
+}

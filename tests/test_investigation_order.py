@@ -45,13 +45,14 @@ def test_followup_on_same_endpoint_beats_traffic_volume(monkeypatch):
 
 
 def test_shared_subnet_cannot_supply_file_access():
-    sent = log(1, src_ip="8.8.8.8", log_source="nginx_access", action_or_method="POST",
+    sent = log(1, src_ip="8.8.8.8", dest_port=443, log_source="nginx_access", action_or_method="POST",
                status_code=201, payload_summary="filename=example.jsp", uri_or_target="/submit")
-    visit = log(2, src_ip="8.8.8.8", log_source="nginx_access", action_or_method="GET",
+    visit = log(2, src_ip="8.8.8.8", dest_port=443, log_source="nginx_access", action_or_method="GET",
                 status_code=200, uri_or_target="/uploads/example.jsp")
     seed, records = candidate([sent, visit], "file")
     assert seed["src_ip"] == "8.8.8.0"
     assert priority.rank([(seed, records)], {})[0][2] == "same_file_accessed"
+    assert priority.rank([(seed, [sent, {**visit, "dest_port": 8443}])], {})[0][2] == "activity"
     assert priority.rank([(seed, [sent, {**visit, "src_ip": "8.8.8.9"}])], {})[0][2] == "activity"
     assert priority.rank([(seed, [sent])], {})[0][2] != "same_file_accessed"
 
@@ -130,6 +131,22 @@ def test_highest_priority_does_not_remove_other_alerts():
 def test_duplicate_evidence_is_rejected():
     with pytest.raises(ValueError, match="重号"):
         route_review.select([log(1), log(1)])
+
+
+def test_only_confirmed_web_probe_groups_receive_the_citation_note():
+    web = [log(n, src_ip="192.0.2.44", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
+               action_or_method="GET", uri_or_target=f"/fixture/{n}", payload_summary=None, status_code=404)
+           for n in range(5)]
+    first = candidate(web, "web")
+    job, = priority.rank([first], {})
+    assert job[2] == "distinct_probes"
+    assert job[0]["alert_summary"].count("至少5个不同路径") == 1
+    assert "至少5个不同路径" not in first[0]["alert_summary"]
+    assert priority.rank([job[:2]], {})[0][0] == job[0]
+    for control in (web[:4], [dict(r, uri_or_target="/repeat") for r in web],
+                    [*web[:4], dict(web[4], status_code=200)], [log(n) for n in range(5)]):
+        seed, = priority.rank([candidate(control, "control")], {})
+        assert "至少5个不同路径" not in seed[0]["alert_summary"]
 
 
 def test_no_signal_keeps_same_request_without_inventing_attack(monkeypatch):

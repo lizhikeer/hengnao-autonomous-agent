@@ -1,5 +1,27 @@
 # SecLog-Agent 部署手册（W1 基础设施）
 
+## 恒脑私有模型的 IPv4 入口
+
+当恒脑无法直连仅有 IPv6 的中转站时，在 NAS 启动 [模型转发服务](model-relay.compose.yml)。恒脑按 OpenAI 协议配置，地址填写现有 HTTPS 站点下的 `/model/v1`，可见范围选用户私有。
+
+| 独立环境文件 | 值 |
+| --- | --- |
+| `SECLOG_RELAY_ORIGIN` | 上游 HTTPS 地址，路径为 `/v1` |
+| `SECLOG_RELAY_MODEL` | 唯一允许的模型标识，须与恒脑一致 |
+| `SECLOG_RELAY_DIGEST_FILE` | NAS 上的摘要文件绝对路径，仅含令牌的 SHA-256 小写十六进制值，容器用户 10001 可读 |
+| `SECLOG_RELAY_THINKING` | `disabled` 使用普通模式，`inherit` 沿用请求设置 |
+
+在仓库根目录运行 `docker compose --env-file <环境文件> -p seclog-model -f docker/model-relay.compose.yml up -d`。将以下配置加入现有 Caddy 站点，保留原有 API 转发规则。
+
+~~~caddyfile
+log_skip /model/v1/chat/completions
+reverse_proxy /model/v1/chat/completions 127.0.0.1:18187 {
+    flush_interval -1
+}
+~~~
+
+核对副本对攻击和正常样本的判断及证据引用后，更新 `PATROL_HENGNAO_ENV` 中的 `HENGNAO_AGENT_ID`，重建 `investigate` 和 `hengnao` 两个服务。回退时恢复原编号并重建这两个服务。
+
 > 目标机器：`kekeshenla`（Debian 12 x86_64，7.7G 内存，数据盘 `/vol4` 余量 75G）
 > 部署目录：代码 `~/seclog`，数据 `/vol4/seclog`
 > 对外入口：`https://seclog.91666.icu`（natfrp HTTP 隧道 → 本机 `127.0.0.1:18000`）

@@ -336,10 +336,19 @@ def export_path(path):
 
 
 def upload_subject_gap(first, second):
-    """同一地址下优先排除不同账号、会话和目标。脱敏后的公网网段需额外的来源摘要。"""
+    """服务端点、账号或网站会话有冲突时，同名文件不能用来证明关联。"""
     if any(first.get(k) and second.get(k) and first[k] != second[k]
-           for k in ("asset_id", "src_ip", "dest_ip", "user", "session_id")):
+           for k in ("asset_id", "src_ip", "dest_ip", "dest_port", "user")):
         return "upload_identity_conflict"
+    # Zeek 的 session_id 是连接编号。只有两条网站日志的应用会话才可互相比较。
+    if (first.get("log_source") == second.get("log_source") == "nginx_access"
+            and first.get("session_id") and second.get("session_id") and first["session_id"] != second["session_id"]):
+        return "upload_identity_conflict"
+    if any(first.get(k) != second.get(k) for k in ("dest_ip", "dest_port")):
+        return "upload_identity_unknown"
+    port = first.get("dest_port")
+    if port is not None and (type(port) is not int or not 1 <= port <= 65535):
+        return "upload_identity_unknown"
     try:
         source = ip_address(first["src_ip"])
     except (KeyError, ValueError):
@@ -357,6 +366,8 @@ def upload_subject_gap(first, second):
 def upload_links(rows):
     """按事件时刻匹配最近一次同名提交。主体归属有疑问时仍保留线索，供调查端核对。"""
     uploads = {}
+    latest = {}
+    incomplete = {}
     events = []
     for row in rows:
         if (not row.get("timestamp") or not row.get("src_ip") or not row.get("asset_id")
@@ -368,18 +379,36 @@ def upload_links(rows):
         except (TypeError, ValueError):
             continue
         if stamp.tzinfo:
-            events.append((stamp.astimezone(UTC), row))
-    for stamp, row in sorted(events, key=lambda pair: pair[0]):
+            name = upload_key(row)
+            target = access_key(row)
+            if name or target:
+                events.append((stamp.astimezone(UTC), row, name, target))
+    # 同秒先登记提交。这样访问不能绕过同秒的新写入，错误关联到更早的文件。
+    for stamp, row, name, target in sorted(events, key=lambda e: (e[0], not e[2], e[1].get("log_id") or "")):
         actor = row["asset_id"], row["src_ip"]
-        if ((target := access_key(row)) and (earlier := uploads.get((actor, target)))
-                and timedelta(0) < stamp - earlier[0] <= timedelta(days=1)):
+        endpoint = row.get("dest_ip"), row.get("dest_port")
+        if name:
+            previous = uploads.get((actor, name, endpoint))
+            tied = bool(previous and stamp == previous[0])
+            entry = stamp, row, tied
+            uploads[actor, name, endpoint] = latest[actor, name] = entry
+            if not all(endpoint):
+                incomplete[actor, name] = entry
+        if not target:
+            continue
+        # 不同服务可各自保留最近的提交。仅一方缺少端点时不能推定它属于哪个服务。
+        earlier = latest.get((actor, target))
+        if all(endpoint):
+            earlier = uploads.get((actor, target, endpoint), earlier)
+            uncertain = incomplete.get((actor, target))
+            if uncertain and uncertain[0] >= earlier[0]:
+                earlier = uncertain
+        if earlier and timedelta(0) < stamp - earlier[0] <= timedelta(days=1):
+            # 明确属于另一服务的访问不构成本服务的线索，也不应否定本服务已有的有效配对。
+            if any(earlier[1].get(k) and row.get(k) and earlier[1][k] != row[k] for k in ("dest_ip", "dest_port")):
+                continue
             gap = "upload_identity_unknown" if earlier[2] else upload_subject_gap(earlier[1], row)
             yield earlier[1], row, gap
-        if name := upload_key(row):
-            previous = uploads.get((actor, name))
-            # 秒级时间戳下同名并发上传的先后无法确定，不能靠输入顺序选择文件归属。
-            tied = bool(previous and stamp == previous[0])
-            uploads[actor, name] = stamp, row, tied
 
 
 def upload_pairs(rows):

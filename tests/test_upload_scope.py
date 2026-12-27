@@ -124,3 +124,147 @@ def test_upload_links_order_by_instant_not_local_clock(configured):
     assert list(upload_pairs([accessed, upload])) == [(upload, accessed)]
     assert not list(upload_pairs([upload, {**accessed, "timestamp": "2026-12-26T00:00:00Z"}]))
     assert not list(upload_pairs([upload, {**accessed, "timestamp": "2026-12-26T00:00:02"}]))
+
+
+def service_events(monkeypatch):
+    monkeypatch.setenv("SECLOG_WEB_PORT_SINCE", START.isoformat())
+    upload = event(1, "POST", "/submit", server_port=443)
+    other = event(2, "POST", "/submit", server_port=8443)
+    read = event(3, "GET", "/uploads/sample.jsp", server_port=443)
+    assert [r["dest_port"] for r in (upload, other, read)] == [443, 8443, 443]
+    return upload, other, read
+
+
+def claim(*rows):
+    return {"victim_asset": rows[0]["asset_id"], "attacker_ip": rows[0]["src_ip"], "is_malicious": True,
+            "attack_type": "Malicious_Upload", "recommended_action": "none",
+            "evidence_log_ids": [r["log_id"] for r in rows]}
+
+
+def test_other_service_never_proves_same_file_access(configured, monkeypatch):
+    from src.ai_engine.investigation import InvestigationSession
+
+    _, other, read = service_events(monkeypatch)
+    for source in (read["src_ip"], "192.0.2.67"):
+        rows = [{**r, "src_ip": source} for r in (other, read)]
+        assert not list(upload_links(rows))
+        gap, _ = stream_evidence.review(claim(*rows), rows, triggers=rows)
+        assert gap == "unconfirmed_web_signal"
+        session = InvestigationSession(case_id="test", seed_asset_id=read["asset_id"], tools={})
+        session.logs = rows
+        session.evidence_ids = [r["log_id"] for r in rows]
+        result = session.build_results()
+        assert not result.is_malicious and result.recommended_action == "none"
+
+
+def test_nearest_submission_is_selected_within_one_service(configured, monkeypatch):
+    upload, other, read = service_events(monkeypatch)
+    for different in (other, {**other, "dest_port": 443, "dest_ip": "10.0.0.22"},
+                      {**other, "timestamp": upload["timestamp"]}):
+        for rows in ([read, upload, different], [different, read, upload]):
+            assert list(upload_pairs(rows)) == [(upload, read)]
+            steps = stream_evidence.stage_review(claim(*rows), rows)["upload_steps"]
+            assert steps == [{"entry": None, "upload": upload["log_id"], "access": read["log_id"], "gap": None}]
+
+
+def test_unrelated_read_does_not_veto_supported_pair(configured, monkeypatch):
+    upload, _, read = service_events(monkeypatch)
+    unrelated = {**read, "log_id": "LOG-20261226-0034", "dest_port": 80, "log_source": "zeek_http"}
+    rows = [upload, read, unrelated]
+    assert list(upload_links(rows)) == [(upload, read, None)]
+    reason, timeline = stream_evidence.review(claim(*rows), rows, triggers=rows)
+    assert reason is None
+    assert {s["access"] for s in timeline["upload_steps"]} == {read["log_id"]}
+
+
+def test_ambiguous_upload_does_not_revive_an_older_match(configured, monkeypatch):
+    upload, other, read = service_events(monkeypatch)
+    for field in ("dest_port", "dest_ip"):
+        incomplete = {**upload, field: None}
+        assert next(upload_links([incomplete, read]))[2] == "upload_identity_unknown"
+        assert not list(upload_pairs([upload, {**other, field: None}, read]))
+        assert not list(upload_pairs([upload, {**read, field: None}]))
+    # 同秒有新的同名提交，访问与提交的顺序无法确定，不能回退到上一次提交。
+    tied = {**other, "dest_port": 443, "timestamp": read["timestamp"]}
+    assert not list(upload_pairs([upload, read, tied]))
+    assert not list(upload_pairs([tied, read, upload]))
+
+
+def test_zeek_connection_is_not_a_website_session(configured, monkeypatch):
+    upload, _, read = service_events(monkeypatch)
+    upload["session_id"] = "web-session"
+    access = {**read, "session_id": "connection", "log_source": "zeek_http"}
+    assert list(upload_pairs([upload, access])) == [(upload, access)]
+    assert not list(upload_pairs([upload, {**access, "log_source": "nginx_access"}]))
+    assert not list(upload_pairs([{**upload, "user": "one"}, {**access, "user": "two"}]))
+    assert not list(upload_pairs([upload, {**access, "dest_port": 8443}]))
+
+
+def test_omitted_overwrite_cannot_confirm_an_old_upload(configured, monkeypatch):
+    upload, other, read = service_events(monkeypatch)
+    overwrite = {**other, "dest_port": 443}
+    for cited in ([upload, read], [upload], [read]):
+        reason, timeline = stream_evidence.review(
+            claim(*cited), [upload, overwrite, read], triggers=[upload, read],
+        )
+        assert reason == "upload_identity_unknown"
+        assert overwrite["log_id"] not in str(timeline)
+    reason, timeline = stream_evidence.review(claim(overwrite, read), [upload, overwrite, read])
+    assert reason is None and timeline["upload_steps"][0]["upload"] == overwrite["log_id"]
+
+
+def uploaded_session(monkeypatch):
+    from src.ai_engine.investigation import InvestigationSession
+
+    upload, _, read = service_events(monkeypatch)
+    host = read["dest_ip"]
+    session = InvestigationSession(case_id="local", seed_asset_id=read["asset_id"], tools={})
+    session.findings["context"] = {"asset_context": {"asset_id": read["asset_id"], "ip": host}}
+    session.logs = [upload, read]
+    session.evidence_ids = [r["log_id"] for r in session.logs]
+    flow = {"log_id": "LOG-20261226-0040", "log_source": "zeek_conn", "action_or_method": "TCP",
+            "asset_id": read["asset_id"], "src_ip": host, "dest_ip": "192.0.2.71", "dest_port": 5044,
+            "timestamp": (START + timedelta(seconds=16)).isoformat(), "payload_summary": "conn_state=SF;duration=65"}
+    return session, flow
+
+
+def test_single_egress_is_only_context_for_a_verified_upload(configured, monkeypatch):
+    session, flow = uploaded_session(monkeypatch)
+    before = session.build_results()
+    session.logs.append(flow)
+    session.evidence_ids.append(flow["log_id"])
+    after = session.build_results()
+    assert before.attack_type == after.attack_type == "Malicious_Upload"
+    assert (before.risk_level, before.attacker_ip, before.recommended_action, before.requires_human_approval) == (
+        after.risk_level, after.attacker_ip, after.recommended_action, after.requires_human_approval,
+    )
+    assert after.evidence_log_ids == [*before.evidence_log_ids, flow["log_id"]]
+    assert "1 条可疑脚本提交记录" in after.attack_chain_summary and "1 条同名文件访问记录" in after.attack_chain_summary
+    assert "外连记录待核查" in after.attack_chain_summary and "尚未确认外连" in after.unknown_items
+    plan = {r["group"]: r["log_ids"] for r in session.findings["evidence_plan"]}
+    assert plan["upload_network_context"] == [flow["log_id"]] and flow["log_id"] not in plan["attack"]
+    assert flow not in session._behavior_facts()["impact"]
+
+
+@pytest.mark.parametrize("change", [
+    {"dest_port": 53}, {"dest_port": 443}, {"dest_port": 0}, {"dest_ip": "192.0.2.0"},
+    {"src_ip": "10.0.0.17"}, {"asset_id": "other"}, {"payload_summary": "conn_state=S0"},
+    {"timestamp": (START + timedelta(seconds=3)).isoformat()},
+    {"timestamp": (START + timedelta(minutes=16)).isoformat()},
+])
+def test_unrelated_flow_does_not_enter_upload_evidence(configured, monkeypatch, change):
+    session, flow = uploaded_session(monkeypatch)
+    session.logs.append({**flow, **change})
+    session.evidence_ids.append(flow["log_id"])
+    assert flow["log_id"] not in session.build_results().evidence_log_ids
+
+
+def test_unconfirmed_peers_are_not_automatically_associated(configured, monkeypatch):
+    session, flow = uploaded_session(monkeypatch)
+    session.logs.extend([flow, {**flow, "dest_ip": "192.0.2.72", "log_id": "LOG-20261226-0041"}])
+    assert not session._behavior_facts()["upload_network_context"]
+    session.logs.pop()
+    session.findings["context"]["asset_context"]["whitelisted_ips"] = [flow["dest_ip"]]
+    assert not session._behavior_facts()["upload_network_context"]
+    del session.findings["context"]
+    assert not session._behavior_facts()["upload_network_context"]

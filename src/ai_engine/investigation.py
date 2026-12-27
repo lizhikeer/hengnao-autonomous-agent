@@ -661,7 +661,8 @@ class InvestigationSession:
             if item.get("log_id") in probe_ids and self._is_vulnerability_scanner(item):
                 subject = (item.get("asset_id"), probe_subject(item))
                 confirmed_scanners.setdefault(subject, []).append(self._event_time(item))
-        upload_ids = {item.get("log_id") for pair in upload_pairs(self.logs) for item in pair if item.get("log_id")}
+        uploads = list(upload_pairs(self.logs))
+        upload_ids = {item.get("log_id") for pair in uploads for item in pair if item.get("log_id")}
 
         attack: list[dict[str, Any]] = []
         c2_logs: list[dict[str, Any]] = []
@@ -835,6 +836,9 @@ class InvestigationSession:
             if separate:
                 attack = [r for r in attack if r.get("log_id") in log_kinds]
         kinds = list(dict.fromkeys(kind for codes in log_kinds.values() for kind in codes))
+        uploads = [(sent, visit) for sent, visit in uploads if all(
+            "Malicious_Upload" in log_kinds.get(row.get("log_id"), ()) for row in (sent, visit)
+        )]
         # 先完成请求定性，再关联有依据的后续访问。单独换网不应提高同批其他事件的风险。
         followups = behavior_rules.web_followups(self.logs, log_kinds, sessions)
         impact_ids = {entry["export_id"] for entry in followups["exports"]}
@@ -869,6 +873,8 @@ class InvestigationSession:
             "unsupported_failures": sorted(unsupported),
             "outbound": outbound,
             "dns_channels": dns,
+            "upload_pairs": [(sent["log_id"], visit["log_id"]) for sent, visit in uploads],
+            "upload_network_context": self._upload_network_context(uploads, asset, log_kinds, corroborated),
             "sessions": [s for s in sessions if "XSS" in log_kinds.get(s.get("script_id"), ())],
             "web_followups": followups,
             "enumerations": enumerations,
@@ -1578,6 +1584,50 @@ class InvestigationSession:
                 out.append(log)
         return out
 
+    def _upload_network_context(self, pairs, asset, classified, corroborated):
+        """只保留同一台账主机在文件访问后 15 分钟内的外连线索，不增加攻击阶段或影响等级。"""
+        host, target = asset.get("ip"), asset.get("asset_id")
+        if not pairs or not host or not target:
+            return []
+        visits = [(self._event_time(visit), sent["log_id"]) for sent, visit in pairs
+                  if sent.get("src_ip") != host and all(row.get("asset_id") == target and row.get("dest_ip") == host
+                                                        for row in (sent, visit))]
+        if not visits:
+            return []
+        uploaders = {sent["src_ip"] for sent, _ in pairs}
+        # 同一外部地址的其他端口只提供核查方向。连接确实建立后，才能对照该地址的 HTTP 活动。
+        connected = {}
+        for group in corroborated:
+            for flow in group.logs:
+                if (flow.get("asset_id") == target and flow.get("src_ip") == host and flow.get("dest_port") != 53
+                        and flow.get("log_source") == "zeek_conn" and flow.get("log_id") in classified
+                        and "conn_state=SF" in (flow.get("payload_summary") or "").split(";")):
+                    connected.setdefault(group.dest_ip, []).append(self._event_time(flow))
+        leads = []
+        window = _dt.timedelta(minutes=15)
+        for row in self.logs:
+            peer, port = row.get("dest_ip"), row.get("dest_port")
+            if (not row.get("log_id") or row["log_id"] in classified or row.get("asset_id") != target
+                    or row.get("src_ip") != host or peer == host or not behavior_rules.is_external_ip(peer)
+                    or type(port) is not int or not 1 <= port <= 65535 or port == 53 or peer in uploaders
+                    or _ip_matches_scope(peer, asset.get("whitelisted_ips") or [])):
+                continue
+            address = ipaddress.ip_address(peer)
+            if address.is_multicast or address.is_unspecified or address == ipaddress.ip_network(
+                    (address, 24 if address.version == 4 else 64), strict=False).network_address:
+                continue
+            when = self._event_time(row)
+            if len({key for stamp, key in visits if _dt.timedelta() < when - stamp <= window}) != 1:
+                continue
+            unusual = (row.get("log_source") == "zeek_conn" and behavior_rules.is_unusual_egress_port(row)
+                       and "conn_state=SF" in (row.get("payload_summary") or "").split(";"))
+            revisit = (row.get("log_source") == "zeek_http" and 200 <= (row.get("status_code") or 0) < 300
+                       and any(_dt.timedelta() < when - start <= window for start in connected.get(peer, ())))
+            if unusual or revisit:
+                leads.append(row)
+        # 多个不同对端同时活动时无法定位单个核查对象，不把整批背景流量写入报告。
+        return leads if len({r["dest_ip"] for r in leads}) == 1 else []
+
     def _evidence_plan(self, facts: dict[str, Any]) -> list[tuple[str, list[str]]]:
         """证据计划：每一组证据回答结论中的哪一部分。
 
@@ -1607,6 +1657,8 @@ class InvestigationSession:
             post = self._post_compromise_logs(facts)
             if post:
                 plan.append(("post_compromise", self._ordered_ids(post)))
+            if facts.get("upload_network_context"):
+                plan.append(("upload_network_context", self._ordered_ids(facts["upload_network_context"])))
             return plan
 
         scans = [item["log"] for item in facts.get("authorized_scans") or []]
@@ -2022,11 +2074,13 @@ class InvestigationSession:
             if attempts:
                 per_kind["Brute_Force"] = attempts
 
-        seg = [
-            f"{self._KIND_PHRASE.get(code, code)} {per_kind[code]} 次"
-            for code in self._stage_times(facts)[0]
-            if per_kind.get(code)
-        ]
+        seg = []
+        for code in self._stage_times(facts)[0]:
+            if code == "Malicious_Upload" and facts.get("upload_pairs"):
+                sent, visits = (set(keys) for keys in zip(*facts["upload_pairs"], strict=True))
+                seg.append(f"有 {len(sent)} 条可疑脚本提交记录，随后有 {len(visits)} 条同名文件访问记录")
+            elif per_kind.get(code):
+                seg.append(f"{self._KIND_PHRASE.get(code, code)} {per_kind[code]} 次")
         if not seg:
             seg.append("观察到未解释的行为")
 
@@ -2066,9 +2120,11 @@ class InvestigationSession:
         if facts.get("path_revisits") and set(per_kind) == {"Scan", "Path_Traversal_Privilege"}:
             return (f"{asset} 先记录了配置文件探测和两个不同目录外目标的访问失败。"
                     "同一来源随后回访被拒绝的路径，网站返回 200。已观察到目录遍历尝试，文件读取结果待核实。")
-        text = f"攻击源 {attacker or '未确定'} 对 {asset} 实施：" + "，".join(seg)
+        text = f"{asset} 的调查对象为 {attacker or '未确定'}。" + "，".join(seg)
         if facts.get("c2"):
-            text += "；已建立对外连接"
+            text += "。该资产已建立对外连接"
+        if facts.get("upload_network_context"):
+            text += f"。文件访问后另有 {len(facts['upload_network_context'])} 条外连记录待核查"
         followups = facts.get("web_followups") or {}
         if followups.get("sessions"):
             text += "。用户浏览脚本提交页面后，同一账号和会话从脚本提交来源发起请求"
@@ -2080,7 +2136,7 @@ class InvestigationSession:
         if (facts.get("auth") or behavior_rules.AuthAssessment()).compromise:
             text += "。同一来源在多次失败后成功登录，需核对实际登录人和会话操作"
         if not facts.get("c2") and facts.get("responded"):
-            text += "；攻击请求得到响应（未确认利用成功）"
+            text += "。攻击请求得到响应（未确认利用成功）"
         return text + "。"
 
     def _record_conclusion_basis(
@@ -2171,6 +2227,10 @@ class InvestigationSession:
             missing.append("核对导出任务、访问授权和响应内容，确认是否包含敏感数据。")
         if facts.get("authentication_trails"):
             missing.append("网络记录只用于核对端点和时间，登录结果以认证服务记录为准。")
+        if facts.get("upload_pairs"):
+            missing.append("核对文件落盘路径和服务进程记录，确认同名文件是否执行。")
+            if facts.get("upload_network_context") or facts.get("c2"):
+                missing.append("按连接时刻核对发起进程，尚未确认外连由上传文件触发。")
         if facts.get("enumerations"):
             missing.append("需核对会话归属、对象访问授权和应用处理结果。")
         if facts.get("path_revisits"):

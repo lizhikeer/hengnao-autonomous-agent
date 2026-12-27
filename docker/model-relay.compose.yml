@@ -1,0 +1,27 @@
+# 经已有 HTTPS 服务入口接入，仅主机上的反向代理可访问回环监听地址。
+services:
+  relay:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1
+    environment:
+      SECLOG_RELAY_MODEL: ${SECLOG_RELAY_MODEL:?请指定唯一可用的模型}
+      SECLOG_RELAY_ORIGIN: ${SECLOG_RELAY_ORIGIN:?请指定 HTTPS 中转站}
+      SECLOG_RELAY_THINKING: ${SECLOG_RELAY_THINKING:-inherit}
+      SECLOG_RELAY_DIGEST_FILE: /run/seclog/relay.sha256
+    volumes:
+      - ../src/operations/model_relay.py:/app/src/operations/model_relay.py:ro
+      - ${SECLOG_RELAY_DIGEST_FILE:?请指定密钥摘要文件}:/run/seclog/relay.sha256:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx;assert httpx.post('http://127.0.0.1:18187/model/v1/chat/completions',trust_env=False,timeout=3).status_code==401"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    entrypoint: ["python", "-m", "uvicorn", "src.operations.model_relay:app", "--host", "127.0.0.1", "--port", "18187", "--no-access-log", "--no-proxy-headers", "--limit-concurrency", "12"]

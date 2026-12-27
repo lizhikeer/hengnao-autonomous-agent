@@ -32,6 +32,11 @@ CREDIT = {
     "object_followup": 35, "object_operation": 20, "failed_logins": 20, "distinct_probes": 10, "activity": 0,
 }
 
+_SCAN_CITATIONS = (
+    "判定多路径扫描时，请从本案查回的同来源、同服务记录中逐条引用至少5个不同路径的403或404编号。"
+    "核对授权窗口，缺少依据时保留待查。成功请求和其他状态码不计入失败路径数。"
+)
+
 
 def queue_order(job):
     state = json.loads(job["result"] or "{}")
@@ -193,7 +198,8 @@ def rank(jobs, registry):
 
     ranked = []
     for seed, records, related, signals in pending:
-        reason = _reason(related, set(seed["evidence_log_ids"])) if related else "activity"
+        ids = set(seed["evidence_log_ids"])
+        reason = _reason(related, ids) if related else "activity"
         for item in signals:
             if item["kind"] != "login_failure" or item.get("accounts_in_five_minutes", 0) < 3:
                 continue
@@ -202,6 +208,13 @@ def rank(jobs, registry):
                    for asset, end in probes[item["endpoint"]]):
                 reason = "followup_login"
                 break
+        if reason == "distinct_probes":
+            # 网页路径探测和端口探测共用优先级，只有前者需要补充失败路径的引用要求。
+            web = [r for r in related if r["log_id"] in ids
+                   and r.get("log_source") in {"nginx_access", "zeek_http"}]
+            summary = seed.get("alert_summary", "")
+            if _SCAN_CITATIONS not in summary and evidence._scan_refs(web):
+                seed = {**seed, "alert_summary": summary + _SCAN_CITATIONS}
         ranked.append((seed, records, reason))
     # 并列时优先处理先发生的事件，调查编号仅在时间相同时用于稳定排序。
     return sorted(ranked, key=lambda r: (-CREDIT[r[2]], parse_ts(r[0]["time_start"]), r[0]["case_id"]))
