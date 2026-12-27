@@ -89,27 +89,73 @@ def recent(query, *, references=None):
     return [json.loads(line) for line in rows.splitlines()]
 
 
+def _subject_filter(columns, subjects):
+    """列名来自固定模板。只把等长十六进制摘要写入查询，返回后仍逐项核对原值。"""
+    if not subjects:
+        return "0"
+    encoded = {
+        hashlib.sha256("\0".join(fields).encode("utf-8")).hexdigest().upper()
+        for fields in subjects
+    }
+    expression = ",unhex('00'),".join(columns)
+    values = ",".join(f"'{value}'" for value in sorted(encoded))
+    return f"hex(SHA256(concat({expression}))) IN ({values})"
+
+
+# 一组最多生成两份摘要列表，每次查询文本约 135 KB。分批不增加每类补查的总行数上限。
+_HISTORY_BATCH = 1000
+_HISTORY_SELECT = (
+    "SELECT * EXCEPT(ingest_time,source_file,raw_log,user_name,timestamp),user_name AS user,"
+    "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
+    "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
+    "AND ingest_time < now() - INTERVAL 30 MINUTE AND facts.timestamp >= now() - INTERVAL 25 HOUR "
+)
+
+
+def _complete_history(query, subjects, select, partition, group, limit):
+    """按主体分批。小组优先，多读一条判断最后一组是否被截断，禁止从残缺样本推断异常。"""
+    keys = sorted(subjects)
+    result = []
+    for offset in range(0, len(keys), _HISTORY_BATCH):
+        budget = limit - len(result)
+        if budget <= 0:
+            break
+        batch = set(keys[offset:offset + _HISTORY_BATCH])
+        # 单个主体已经超出剩余额度时，在库内整组排除，不把无用的半组日志传回巡检器。
+        size = f"count() OVER (PARTITION BY {partition})"
+        sql = (
+            f"{select(batch)} QUALIFY {size} <= {budget} ORDER BY {size}, {partition}, facts.timestamp DESC, log_id "
+            f"LIMIT {budget + 1} SETTINGS output_format_json_quote_64bit_integers=0 FORMAT JSONEachRow"
+        )
+        rows = [json.loads(line) for line in query(sql).splitlines()]
+        if len(rows) > budget:
+            boundary = group(rows[budget])
+            rows = [r for r in rows[:budget] if group(r) != boundary]
+        result.extend(rows)
+    return result
+
+
 def prior_failures(query, current):
-    """仅为新到达的认证失败补齐前一天的同源证据，旧记录不会自行产生告警。"""
+    """认证按资产和来源匹配，网络证据按目标主机与来源匹配，保留跨采集点的同一连接。"""
     subjects = {(r["asset_id"], r["src_ip"]) for r in current if r.get("log_source") == "auth_log"
                 and r.get("action_or_method") == "login_failure" and r.get("src_ip") and r.get("user")}
     if not subjects:
         return []
-    # 固定条件在 ClickHouse 内筛选，避免把日志字段拼入 SQL。历史过大时放弃跨窗推断。
-    sql = (
-        "SELECT * EXCEPT(ingest_time,source_file,raw_log,user_name,timestamp),user_name AS user,"
-        "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
-        "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
-        "AND src_ip!='' AND ((log_source='auth_log' AND action_or_method='login_failure' AND user_name!='') "
-        "OR (log_source='zeek_conn' AND lower(action_or_method)='tcp' AND dest_port=22)) "
-        "AND ingest_time < now() - INTERVAL 30 MINUTE AND facts.timestamp >= now() - INTERVAL 25 HOUR "
-        "ORDER BY facts.timestamp DESC LIMIT 10001 FORMAT JSONEachRow"
-    )
-    rows = [json.loads(line) for line in query(sql).splitlines()]
-    if len(rows) > 10000:
-        return []
-    known = {r["log_id"] for r in current}
     registry = stream_ingest.asset_registry()
+
+    def select(batch):
+        auth = _subject_filter(("facts.asset_id", "facts.src_ip"), batch)
+        flows = _subject_filter(("facts.dest_ip", "facts.src_ip"),
+                                {(registry[asset], src) for asset, src in batch if asset in registry})
+        return _HISTORY_SELECT + (
+            f"AND src_ip!='' AND ((log_source='auth_log' AND action_or_method='login_failure' AND user_name!='' AND {auth}) "
+            f"OR (log_source='zeek_conn' AND lower(action_or_method)='tcp' AND dest_port=22 AND {flows}))"
+        )
+
+    # 网络连接与认证事件可来自不同采集资产，按实际收发端点一起判断是否完整。
+    rows = _complete_history(query, subjects, select, "facts.dest_ip, facts.src_ip",
+                             lambda r: (r.get("dest_ip"), r["src_ip"]), 10000)
+    known = {r["log_id"] for r in current}
     destinations = {(registry[asset], src) for asset, src in subjects if asset in registry}
     return [
         r for r in rows if r["log_id"] not in known and (
@@ -122,53 +168,70 @@ def prior_failures(query, current):
 
 
 def prior_uploads(query, current):
-    """只在出现上传目录脚本访问时补查同名文件，SQL 不接收外部路径或文件名。"""
+    """只用当前上传目录访问对应的资产、来源和文件摘要补查，保留同名多次提交的歧义。"""
     wanted = {(r["asset_id"], r["src_ip"], key) for r in current
               if r.get("src_ip") and 200 <= (r.get("status_code") or 0) < 300 and (key := access_key(r))}
-    if not wanted:
-        return []
-    sql = (
-        "SELECT * EXCEPT(ingest_time,source_file,raw_log,user_name,timestamp),user_name AS user,"
-        "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
-        "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
-        "AND log_source='nginx_access' AND status_code BETWEEN 200 AND 299 "
-        "AND position(payload_summary,'上传文件摘要')>0 AND ingest_time < now() - INTERVAL 30 MINUTE "
-        "AND facts.timestamp >= now() - INTERVAL 25 HOUR ORDER BY facts.timestamp DESC "
-        "LIMIT 10001 SETTINGS output_format_json_quote_64bit_integers=0 FORMAT JSONEachRow"
-    )
-    rows = [json.loads(line) for line in query(sql).splitlines()]
-    if len(rows) > 10000:
-        return []
+    digest = "JSONExtractString(facts.payload_summary,'web_v1','上传文件摘要')"
+
+    def select(batch):
+        match = _subject_filter(("facts.asset_id", "facts.src_ip", digest), batch)
+        return _HISTORY_SELECT + (
+            "AND log_source='nginx_access' AND status_code BETWEEN 200 AND 299 "
+            f"AND position(payload_summary,'上传文件摘要')>0 AND {match}"
+        )
+
+    def subject(row):
+        return row["asset_id"], row["src_ip"], upload_key(row)
+
+    rows = _complete_history(query, wanted, select, f"facts.asset_id, facts.src_ip, {digest}", subject, 10000)
     known = {r["log_id"] for r in current}
-    return [r for r in rows if r["log_id"] not in known and (r["asset_id"], r["src_ip"], upload_key(r)) in wanted]
+    return [r for r in rows if r["log_id"] not in known and subject(r) in wanted]
 
 
-def login_history(query, current):
-    """只读前 30 个完整 UTC 日的成功认证。当前和回放数据不能污染用户历史。"""
-    if not any(row.get("log_source") == "auth_log" and row.get("user") for row in current):
-        return []
-    end = min(datetime.fromisoformat(row["timestamp"]) for row in current).astimezone(UTC).date()
+def _profile_history(query, users, end, limit):
     start = end - timedelta(days=30)
-    sql = (
-        "SELECT log_id,trace_id,asset_id,src_ip,user_name AS user,action_or_method,log_source,"
-        "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
-        "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
-        "AND log_source='auth_log' AND action_or_method='login_success' AND user_name!='' AND src_ip!='' "
-        # 限定表名，防止 ClickHouse 把条件中的时间列替换成输出的 ISO 字符串别名。
-        f"AND facts.timestamp >= toDateTime('{start}', 'UTC') AND facts.timestamp < toDateTime('{end}', 'UTC') "
-        "AND ingest_time < now() - INTERVAL 30 MINUTE ORDER BY facts.timestamp DESC LIMIT 50001 FORMAT JSONEachRow"
-    )
-    rows = [json.loads(line) for line in query(sql).splitlines()]
-    if len(rows) > 50000:
-        # 截断会把见过的来源误认为新来源，保留常规检测但不生成偏离结论。
-        return []
-    users = {(r["asset_id"], r.get("user")) for r in current}
+
+    def select(batch):
+        match = _subject_filter(("facts.asset_id", "facts.user_name"), batch)
+        return (
+            "SELECT log_id,trace_id,asset_id,src_ip,user_name AS user,action_or_method,log_source,"
+            "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
+            "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
+            "AND log_source='auth_log' AND action_or_method='login_success' AND user_name!='' AND src_ip!='' "
+            f"AND facts.timestamp >= toDateTime('{start}', 'UTC') AND facts.timestamp < toDateTime('{end}', 'UTC') "
+            f"AND ingest_time < now() - INTERVAL 30 MINUTE AND {match}"
+        )
+
+    rows = _complete_history(query, users, select, "facts.asset_id, facts.user_name",
+                             lambda r: (r["asset_id"], r["user"]), limit)
     return [
         r for r in rows if (r.get("asset_id"), r.get("user")) in users and r.get("src_ip")
         and r.get("action_or_method") == "login_success" and r.get("log_source") == "auth_log"
         and r.get("trace_id", "").startswith("STREAM-")
         and start <= datetime.fromisoformat(r["timestamp"]).astimezone(UTC).date() < end
     ]
+
+
+def login_history(query, current):
+    """按资产分开初筛，每台资产只取其当前批次之前 30 个完整 UTC 日的成功认证。"""
+    users = {(r["asset_id"], r["user"]) for r in current if r.get("log_source") == "auth_log" and r.get("user")}
+    if not users:
+        return []
+    # 与 cases 按资产交给检测器的窗口一致，另一资产的迟到日志不能挪动本资产的基线日期。
+    assets = {asset for asset, _ in users}
+    earliest = {}
+    for row in current:
+        asset = row.get("asset_id")
+        if asset in assets:
+            day = datetime.fromisoformat(row["timestamp"]).astimezone(UTC).date()
+            earliest[asset] = min(day, earliest.get(asset, day))
+    by_date = defaultdict(set)
+    for asset, user in users:
+        by_date[earliest[asset]].add((asset, user))
+    history = []
+    for end in sorted(by_date, reverse=True):
+        history.extend(_profile_history(query, by_date[end], end, 50000 - len(history)))
+    return history
 
 
 def _profile_signal(clue):
