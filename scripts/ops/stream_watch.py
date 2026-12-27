@@ -762,6 +762,17 @@ def _resume_guard(directory, case, state):
     _guard_ready(directory, case, state, local, record.get("disposition"))
 
 
+def _save_worker_result(folder, record, can_defer):
+    """优先保存重启所需的回执。短暂的磁盘故障不应把已完成的调查降为工作线程异常。"""
+    try:
+        write(folder / "result.json", record)
+    except OSError as exc:
+        if not can_defer:
+            raise
+        print(record["case_id"], "result_file_deferred", type(exc).__name__, flush=True)
+    return record
+
+
 def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, query=None,
          queued_review=None, previous_review=None, lead=None, queued_guard=None, queue_seconds=None):
     case = seed["case_id"]
@@ -1006,8 +1017,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             )
             write(folder / "late_evidence.json", evidence)
             write(folder / "late_hengnao.json", result)
-            write(folder / "result.json", record)
-            return record
+            return _save_worker_result(folder, record, can_defer)
         if conflict:
             # 保留可追溯的模型原判，争议记录单独复查，不能用于自动执行或正向学习。
             record["error"] = conflict
@@ -1037,8 +1047,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 record["correction_digest"] = digest
             write(folder / "evidence.json", evidence)
             write(folder / "hengnao.json", result)
-            write(folder / "result.json", record)
-            return record
+            return _save_worker_result(folder, record, can_defer)
         # 在处置前算完可选的补充说明，处置模块始终收到已登记的原始回执。
         supplement = None if exercise else stream_evidence.web_chain_supplement(
             seed, result, record["stage_review"], scope,
@@ -1075,8 +1084,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 record["candidate"] = _candidate(folder, result, evidence)
         except (ValueError, OSError) as exc:
             record["error"] = type(exc).__name__
-    write(folder / "result.json", record)
-    return record
+    return _save_worker_result(folder, record, can_defer)
 
 
 def _audit_signal(seed, rows):
@@ -1155,36 +1163,54 @@ def recover(directory):
             folder.mkdir(exist_ok=True)
             _restore_action(folder, record)
             write(result_file, record)
-        queue.complete(directory, case, record)
-        write(directory / (case + ".json"), record)
+        _finish(directory, case, record)
 
 
-def _finish(directory, case, record):
-    # 先行处置可能已在排队或等待模型时解除。迟到的旧执行回执不能把处置重新标为生效。
-    receipt = record.get("early") or record.get("disposition") or {}
-    if receipt.get("local_case_id") and receipt.get("status") in {"executed", "unknown"}:
-        with queue.connect(directory) as db:
-            snapshot = db.execute("SELECT result FROM investigations WHERE case_id=?", (case,)).fetchone()
-        current = (json.loads(snapshot[0] or "{}").get("early") or {}) if snapshot else {}
-        released = (receipt.get("action_id") and current.get("action_id") == receipt["action_id"]
-                    and current.get("status") == "revoked")
-        recovered = (receipt.get("status") == "unknown" and receipt.get("request_ref")
-                     and current.get("request_ref") == receipt["request_ref"] and current.get("recovered"))
-        if (released or recovered) and current.get("local_case_id") == receipt["local_case_id"]:
-            if record.get("phase") == "cooldown":
-                record["early"] = current
-            else:
-                record.update(disposition=current, action=current, post_check=current.get("post_check"))
-                write(directory / case / "result.json", record)
+def _sync_early(record, progress):
+    """回执晚到或进程重启时，保留同一笔已解除或已找回的处置单。"""
+    current = progress.get("early") or {}
+    receipt = record.get("disposition") or record.get("early") or {}
+    if not receipt.get("local_case_id") or current.get("local_case_id") != receipt["local_case_id"]:
+        return False
+    released = (receipt.get("action_id") and current.get("action_id") == receipt["action_id"]
+                and current.get("status") == "revoked")
+    recovered = (receipt.get("status") == "unknown" and receipt.get("request_ref")
+                 and current.get("request_ref") == receipt["request_ref"] and current.get("recovered"))
+    if not (released or recovered):
+        return False
+    if "early" in record:
+        record["early"] = current
+    if record.get("phase") != "cooldown":
+        record.update(disposition=current, action=current, post_check=current.get("post_check"))
+    return True
+
+
+def _finish(directory, case, record, *, timeout=3):
     if record.get("phase") == "cooldown":
-        with queue.connect(directory) as db:
+        with queue.connect(directory, timeout=timeout) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT result FROM investigations WHERE case_id=? AND state='investigating'",
+                             (case,)).fetchone()
+            if not row:
+                return
+            _sync_early(record, json.loads(row[0] or "{}"))
             db.execute(
                 "UPDATE investigations SET result=?,updated=? WHERE case_id=? AND state='investigating'",
                 (json.dumps(record, ensure_ascii=False), time.time(), case),
             )
         return
-    queue.complete(directory, case, record)
-    write(directory / (case + ".json"), record)
+
+    def persist(progress):
+        # 写文件中断时保留原回执，下次仍能按原请求编号核对找回的处置单。
+        saved = dict(record)
+        path = directory / case / "result.json"
+        if _sync_early(saved, progress) or not path.is_file():
+            path.parent.mkdir(exist_ok=True)
+            write(path, saved)
+        write(directory / (case + ".json"), saved)
+        record.update(saved)
+
+    queue.complete(directory, case, record, persist=persist, timeout=timeout)
     print(case, record["status"], record.get("error"), flush=True)
 
 
@@ -1195,6 +1221,7 @@ class Scheduler:
         self.workers = workers
         self.receipts = stream_receipts.ReceiptTracker()
         self.running = {}
+        self.pending_writes = {}
         self.queued_reviews = {}
         self.local_waiting = False
         self.refill_after = 0.0
@@ -1213,6 +1240,9 @@ class Scheduler:
     def collect(self, directory):
         self.receipts.collect(directory)
         self._collect_guards(directory)
+        for case, (record, retry_at, delay) in list(self.pending_writes.items()):
+            if time.monotonic() >= retry_at:
+                self._save_result(directory, case, record, delay)
         for case, future in list(self.running.items()):
             if not future.done():
                 continue
@@ -1228,11 +1258,20 @@ class Scheduler:
                     result.update(_recover_local_alert(stored))
                 folder = directory / case
                 _restore_action(folder, result)
-                if folder.exists():
-                    write(folder / "result.json", result)
                 print(case, "worker_error", type(exc).__name__, flush=True)
-            _finish(directory, case, result)
+            self._save_result(directory, case, result)
             del self.running[case]
+
+    def _save_result(self, directory, case, result, delay=1):
+        # 仅重试结案。已返回的模型结果不占用并发名额，也不重新执行调查、处置或案例提炼。
+        try:
+            # 主线程还要接收其他告警，写锁超过 50 毫秒时留给下轮；离线与重启恢复仍等待 3 秒。
+            _finish(directory, case, result, timeout=0.05)
+        except (OSError, sqlite3.OperationalError) as exc:
+            self.pending_writes[case] = (result, time.monotonic() + delay, min(30, delay * 2))
+            print(case, "result_write_deferred", type(exc).__name__, delay, flush=True)
+        else:
+            self.pending_writes.pop(case, None)
 
     def _collect_guards(self, directory):
         for case, (future, state) in list(self.guards.items()):
@@ -1249,6 +1288,11 @@ class Scheduler:
         if self.followup_due is not None:
             until = min(until, self.followup_due)
         while (remaining := until - time.monotonic()) > 0:
+            if self.pending_writes:
+                until = min(until, min(due for _, due, _ in self.pending_writes.values()))
+                remaining = until - time.monotonic()
+                if remaining <= 0:
+                    return
             tasks = [*self.running.values(), *(future for future, _ in self.guards.values())]
             tasks.extend(self.receipts.running.values())
             if self.local_waiting:
@@ -1284,7 +1328,8 @@ class Scheduler:
             # 重新读取最新窗口再派发。线程释放并不代表之前的触发证据仍在时效内。
             for job in queue.active(directory):
                 state = json.loads(job["result"] or "{}")
-                if (job["case_id"] not in self.running and state.get("phase") in {"ready", "cooldown"}
+                if (job["case_id"] not in self.running and job["case_id"] not in self.pending_writes
+                        and state.get("phase") in {"ready", "cooldown"}
                         and state.get("retry_at", 0) <= time.time()):
                     return
 
@@ -1310,7 +1355,7 @@ class Scheduler:
         for job in jobs:
             case = job["case_id"]
             state = json.loads(job["result"] or "{}")
-            if case in self.running or state.get("phase") not in {"ready", "cooldown"}:
+            if case in self.running or case in self.pending_writes or state.get("phase") not in {"ready", "cooldown"}:
                 continue
             if state.get("retry_at", 0) > time.time():
                 continue
@@ -1341,8 +1386,7 @@ class Scheduler:
                     if state["early"]["status"] in {"executed", "revoked"}:
                         missed["action"] = state["early"]
                         missed["post_check"] = state["early"].get("post_check")
-                    write(directory / case / "result.json", missed)
-                _finish(directory, case, missed)
+                self._save_result(directory, case, missed)
                 continue
             if busy:
                 # 只有符合先行规则的任务可进入专用线程。原子认领后，调度器和模型均不能重复提交。

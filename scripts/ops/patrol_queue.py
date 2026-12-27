@@ -14,8 +14,8 @@ from src.operations import mail_queue
 
 
 @contextmanager
-def connect(root: Path):
-    with closing(sqlite3.connect(root / "investigations.sqlite3", timeout=3)) as db:
+def connect(root: Path, *, timeout=3):
+    with closing(sqlite3.connect(root / "investigations.sqlite3", timeout=timeout)) as db:
         db.row_factory = sqlite3.Row
         with db:
             yield db
@@ -190,16 +190,21 @@ def revoked(root, record):
             _event(db, case, "revoked", time.time(), record)
 
 
-def complete(root, case, result):
+def complete(root, case, result, *, persist=None, timeout=3):
+    """同一调查只结案一次。文件落盘失败时保留调查中状态，供调度器或重启恢复。"""
     if result["case_id"] != case:
         raise ValueError("跨案回执")
     now = time.time()
-    with connect(root) as db:
+    with connect(root, timeout=timeout) as db:
+        # 读取最新处置状态后到结案前，不允许另一名写入者变更同一条回执。
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM investigations WHERE case_id=?", (case,)).fetchone()
         if row is None:
             raise ValueError("调查尚未登记")
         if row["state"] != "investigating":
             return
+        if persist is not None:
+            persist(json.loads(row["result"] or "{}"))
         db.execute(
             """UPDATE investigations SET state=?,updated=?,result=?,diagnosis=coalesce(?,diagnosis),
                action_id=coalesce(?,action_id) WHERE case_id=? AND state='investigating'""",

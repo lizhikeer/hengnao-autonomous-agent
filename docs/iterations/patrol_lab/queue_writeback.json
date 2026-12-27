@@ -1,0 +1,191 @@
+{
+  "date_utc": "2026-12-27",
+  "base": "a0896de464ead1790bd3dc87627bdbfe2eb19b4b",
+  "scope": "NAS. Fault injection only in temporary evaluation queues. Offline cases used a network-isolated container. The live check used two separate Hengnao OpenAPI sessions on frozen ClickHouse data. Early response, approval submission and case generation disabled.",
+  "metrics": "lock_ms measures time spent collecting a single completed result under BEGIN IMMEDIATE contention. errors counts exceptions escaping the scheduler. Independent result is the second case before retrying the first. Consistency requires both JSON files to equal the final database entry. Notification counts reflect local queue rows only.",
+  "baseline": {
+    "lock_ms": [
+      3005.613,
+      3006.08,
+      3006.331
+    ],
+    "median_ms": 3006.08,
+    "errors": 3,
+    "unreleased_slots": [
+      1,
+      1,
+      1
+    ],
+    "after_lock": {
+      "state": "needs_review",
+      "receipt": "manual_only",
+      "notifications": 1,
+      "consistent": true
+    },
+    "after_summary_restart": {
+      "state": "needs_review",
+      "receipt": "manual_only",
+      "notifications": 1,
+      "consistent": false
+    },
+    "after_revocation_restart": {
+      "state": "needs_review",
+      "receipt": "executed",
+      "notifications": 1,
+      "consistent": true
+    },
+    "independent_result": {
+      "state": "investigating",
+      "receipt": null,
+      "notifications": 0,
+      "consistent": false
+    },
+    "final_active": 0
+  },
+  "candidate": {
+    "lock_ms": [
+      51.127,
+      51.558,
+      51.179
+    ],
+    "median_ms": 51.179,
+    "errors": 0,
+    "unreleased_slots": [
+      0,
+      0,
+      0
+    ],
+    "after_lock": {
+      "state": "needs_review",
+      "receipt": "manual_only",
+      "notifications": 1,
+      "consistent": true
+    },
+    "after_summary_restart": {
+      "state": "needs_review",
+      "receipt": "manual_only",
+      "notifications": 1,
+      "consistent": true
+    },
+    "after_revocation_restart": {
+      "state": "needs_review",
+      "receipt": "revoked",
+      "notifications": 1,
+      "consistent": true
+    },
+    "independent_result": {
+      "state": "needs_review",
+      "receipt": "manual_only",
+      "notifications": 1,
+      "consistent": true
+    },
+    "final_active": 0
+  },
+  "deployed_files_offline_test": {
+    "lock_ms": [
+      50.911,
+      50.694,
+      51.249
+    ],
+    "median_ms": 50.911,
+    "errors": 0,
+    "unreleased_slots": [
+      0,
+      0,
+      0
+    ],
+    "after_lock": {
+      "state": "needs_review",
+      "receipt": "manual_only",
+      "notifications": 1,
+      "consistent": true
+    },
+    "after_summary_restart": {
+      "state": "needs_review",
+      "receipt": "manual_only",
+      "notifications": 1,
+      "consistent": true
+    },
+    "after_revocation_restart": {
+      "state": "needs_review",
+      "receipt": "revoked",
+      "notifications": 1,
+      "consistent": true
+    },
+    "independent_result": {
+      "state": "needs_review",
+      "receipt": "manual_only",
+      "notifications": 1,
+      "consistent": true
+    },
+    "final_active": 0
+  },
+  "live_method": "Both read-only model calls returned before fault injection. The first SQLite connection used PRAGMA query_only, so the scan result was deferred while the login case completed. After the first retry, re-ran startup recovery twice and verified the originally saved bytes. No external notification delivery.",
+  "live": {
+    "runs": [
+      {
+        "scene": "07",
+        "status": "needs_review",
+        "model": "Scan",
+        "review": "Scan",
+        "verified": true,
+        "seconds": 78.177,
+        "cited": 15,
+        "action": "rate_limit",
+        "notices": 1,
+        "error": null,
+        "gap": null,
+        "late": false
+      },
+      {
+        "scene": "10",
+        "status": "patrol_clear",
+        "model": "none",
+        "review": "none",
+        "verified": true,
+        "seconds": 59.716,
+        "cited": 11,
+        "action": "none",
+        "notices": 0,
+        "error": null,
+        "gap": null,
+        "late": false
+      }
+    ],
+    "model_calls": 2,
+    "additional_requests": 0,
+    "retry_side_effects": 0,
+    "errors": [
+      "OperationalError"
+    ],
+    "first_collect_ms": 17.802,
+    "both_settled_ms": 1016.071,
+    "recoveries": 2,
+    "unchanged_files": true,
+    "active": 0
+  },
+  "live_timing": [
+    {
+      "scene": "10",
+      "seconds": 59.716,
+      "mcp": 8,
+      "mcp_errors": 0,
+      "mcp_ms": 276.26,
+      "last_tool_s": 20.632,
+      "headers": 59.513,
+      "local_time": 3.361,
+      "alert": false
+    },
+    {
+      "scene": "07",
+      "seconds": 78.177,
+      "mcp": 5,
+      "mcp_errors": 0,
+      "mcp_ms": 225.73,
+      "last_tool_s": 23.788,
+      "headers": 77.983,
+      "local_time": 0.334,
+      "alert": true
+    }
+  ]
+}
