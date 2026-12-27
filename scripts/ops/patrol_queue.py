@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
 import time
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from src.operations import mail_queue
+from src.web_signals import audit_fact
 
 
 @contextmanager
@@ -41,6 +43,15 @@ def initialize(root):
                 PRIMARY KEY(case_id,attempt,kind)
             );
             CREATE INDEX IF NOT EXISTS recent_cases ON investigations(started);
+            CREATE TABLE IF NOT EXISTS object_visits (
+                case_id TEXT NOT NULL REFERENCES investigations(case_id),
+                binding TEXT NOT NULL, visit_id TEXT NOT NULL, PRIMARY KEY(case_id,binding)
+            );
+            CREATE INDEX IF NOT EXISTS visit_binding ON object_visits(binding);
+            CREATE TABLE IF NOT EXISTS object_receipts (
+                binding TEXT PRIMARY KEY, audit_id TEXT, fact TEXT NOT NULL, received REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS receipt_age ON object_receipts(received);
             CREATE TABLE IF NOT EXISTS effect_checks (
                 case_id TEXT PRIMARY KEY REFERENCES investigations(case_id), result TEXT
             );
@@ -148,6 +159,59 @@ def _merge_pending(db, job, ids, now):
                    (earliest, seed["case_id"]))
 
 
+def _object_binding(row, *, audit):
+    """只关联采集器验签后写入的标记，再核对时间、账号、端点和资源。"""
+    payload = row.get("payload_summary") or ""
+    if (row.get("log_source") != "nginx_access" or row.get("status_code") != 200 or not isinstance(payload, str)
+            or '"request_link":' not in payload or not re.fullmatch(r"STREAM-[a-f0-9]{24}", row.get("trace_id") or "")
+            or not re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", row.get("log_id") or "")):
+        return None
+    try:
+        data = json.loads(payload)["object_audit_v1" if audit else "web_v1"]
+        tag = data["request_link"]
+        actor = data["actor"] if audit else row["user"]
+        stamp = datetime.fromisoformat(row["timestamp"])
+        method, path = row["action_or_method"], row["uri_or_target"]
+        if (not stamp.tzinfo or not row.get("src_ip") or not row.get("dest_ip")
+                or not re.fullmatch(r"[a-f0-9]{32}", tag) or not re.fullmatch(r"[a-f0-9]{32}", actor)):
+            return None
+        if audit:
+            if data.get("exercise") is not False or not audit_fact(row):
+                return None
+        else:
+            field = "对象摘要" if method == "GET" else "操作对象摘要"
+            if (not re.fullmatch(r"[a-f0-9]{32}", data[field])
+                    or not re.fullmatch(r"[a-f0-9]{32}", row["session_id"])
+                    or type(row.get("dest_port")) is not int or not 1 <= row["dest_port"] <= 65535):
+                return None
+            if method != "GET":
+                path = path.rpartition("/")[0]
+        if not re.fullmatch(r"/api/[a-z][a-z0-9_]{0,31}", path):
+            return None
+        key = [tag, row["asset_id"], stamp.astimezone(UTC).isoformat(), row["src_ip"], row["dest_ip"], actor, method, path]
+        return hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).hexdigest()
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
+def record_object_receipts(root, rows):
+    """审计可早到或晚到。冲突回执转待核实，不以最后写入的结论覆盖此前事实。"""
+    receipts = [(key, r["log_id"], audit_fact(r)) for r in rows if (key := _object_binding(r, audit=True))]
+    if not receipts:
+        return
+    now = time.time()
+    with connect(root) as db:
+        db.executemany("""
+            INSERT INTO object_receipts(binding,audit_id,fact,received) VALUES(?,?,?,?)
+            ON CONFLICT(binding) DO UPDATE SET audit_id=NULL,fact='audit_conflict'
+            WHERE object_receipts.audit_id IS NOT NULL AND
+                  (object_receipts.audit_id!=excluded.audit_id OR object_receipts.fact!=excluded.fact)
+            """, [(*row, now) for row in receipts])
+        # 未进入任何调查的回执只用于乱序匹配，保留一个采集窗口。
+        db.execute("""DELETE FROM object_receipts WHERE received<? AND NOT EXISTS(
+                   SELECT 1 FROM object_visits v WHERE v.binding=object_receipts.binding)""", (now - 1800,))
+
+
 def register(root, report, rows, *, job=None):
     now = time.time()
     case = report["case_id"]
@@ -162,7 +226,18 @@ def register(root, report, rows, *, job=None):
              json.dumps(job, ensure_ascii=False) if job is not None else None),
         )
         # 工作线程接手已有任务时不重复发告警。定时抽查本身也不是安全事件。
-        if not inserted.rowcount or (job or {}).get("input", {}).get("patrol"):
+        if not inserted.rowcount:
+            return
+        seed = (job or {}).get("input", {})
+        if seed.get("case_id") == case and case.startswith("INV-STREAM-"):
+            # 接续关系仅属于本次触发的访问，不把整个查询窗口追加到原案。
+            triggers = set(seed.get("evidence_log_ids", []))
+            db.executemany("INSERT OR IGNORE INTO object_visits(case_id,binding,visit_id) VALUES(?,?,?)", [
+                (case, link, row["log_id"]) for row in rows if row["log_id"] in triggers
+                and row.get("src_ip") == seed.get("src_ip") and row.get("asset_id") == seed.get("asset_id")
+                and (link := _object_binding(row, audit=False))
+            ])
+        if seed.get("patrol"):
             return
         payload = {
             "case_id": case, "attack_type": report["diagnosis"], "target": report["source"],

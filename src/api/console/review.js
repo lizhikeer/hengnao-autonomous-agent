@@ -67,6 +67,7 @@ const labels = {
   missing_web_evidence:"未引用目标来源的网站请求",unconfirmed_web_signal:"网站日志缺少对应的攻击特征",
   object_permission_unknown:"同一接口访问多个对象，需核实账号权限与对象归属",
   denied_completed:"授权拒绝但已执行",allowed_completed:"授权允许且已执行",
+  audit_pending:"等待授权回执",audit_conflict:"回执冲突，待核实",
   denied_blocked:"授权拒绝并已拦截",audit_uncertain:"授权或执行结果待核实",
   audit_ip_action:"按请求号核查事务，缺少封禁地址的依据",audit_missed:"恒脑漏判或漏引越权操作记录",
   denied_attempts:"针对多个他人对象的写入尝试已拦截",
@@ -214,6 +215,7 @@ function description(r) {
     ].filter(Boolean).join(" · "):""],
     ["授权限制",label(r.policy_restriction)],
     ["越权执行记录",r.audit_violation_ids?.join("、")],
+    ["逐笔授权核对",r.object_checks?.map(c=>[c.visit_id,label(c.fact),c.audit_id].filter(Boolean).join(" · ")).join("；")],
     ["已拦截的越权尝试",r.audit_attempt_ids?.join("、")],
     ["DNS 独立复核",r.dns_review?[
       r.dns_review.distinct+" 个不同 TXT 标签",r.dns_review.connections+" 条连接",
@@ -538,7 +540,11 @@ function render() {
     const pendingObjects=r.local_alert?.observation==="object_followup" &&
       (localAlert || r.diagnosis==="insufficient_evidence");
     if(pendingObjects && !r.feedback) badge.className="attention";
-    const title=pendingObjects ? "批量提交后回查关联对象 · 权限待核实" :
+    const breach=r.object_checks?.some(c=>c.fact==="denied_completed");
+    const conflict=r.object_checks?.some(c=>c.fact==="audit_conflict");
+    if(breach || conflict) badge.className="attention";
+    const title=breach ? "授权拒绝后仍执行 · 查看关联回执" : conflict ? "对象授权回执冲突" :
+      pendingObjects ? "批量提交后回查关联对象 · 权限待核实" :
       localAlert ? "本地告警 · "+label(r.local_alert.diagnosis) : r.event_title || label(r.action || r.diagnosis);
     summary.append(badge,el("code",r.case_id || r.action_id),el("span",title),el("code",r.created ? date(r.created) : r.target || r.source));
     d.append(summary,description(r));

@@ -155,20 +155,27 @@ def _bind_web_visit(row, source, message):
             ((row.get("bytes_out") or 0) >= 50_000 and export_path(row.get("uri_or_target")))):
         return
     if signed:
-        from scripts.ops.object_audit import verified_visit
+        from scripts.ops.object_audit import visit_fields
 
-        identity = verified_visit(Path(filename).read_bytes(), row["asset_id"], message)
+        identity = visit_fields(Path(filename).read_bytes(), row["asset_id"], message)
         if not identity:
             return
-        row["user"], row["session_id"], reference = identity
-        if reference and _object_links_enabled(row["timestamp"]):
-            data.update({"字段": "id", "对象摘要": reference})
+        row["user"], row["session_id"] = identity["actor_ref"], identity["session_ref"]
+        if _object_links_enabled(row["timestamp"]):
+            if "object_ref" in identity:
+                data.update({"字段": "id", "对象摘要": identity["object_ref"]})
+            if "operation_ref" in identity:
+                data["操作对象摘要"] = identity["operation_ref"]
+                if "related_ref" in identity:
+                    data["关联对象摘要"] = identity["related_ref"]
+            if "request_link" in identity and ("operation_ref" in identity or "object_ref" in identity):
+                data["request_link"] = identity["request_link"]
     origin = ipaddress.ip_address(source)
     if origin.is_global:
         day = stamp.astimezone(UTC).date().isoformat()
         subject = json.dumps([row["asset_id"], day, str(origin)]).encode()
         data["访问来源摘要"] = hmac.digest(key, subject, "sha256").hex()[:32]
-    if origin.is_global or (signed and "对象摘要" in data):
+    if origin.is_global or (signed and ("对象摘要" in data or "操作对象摘要" in data)):
         row["payload_summary"] = json.dumps({"web_v1": data}, ensure_ascii=False, separators=(",", ":"))
 
 

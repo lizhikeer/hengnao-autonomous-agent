@@ -1709,6 +1709,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
     else:
         reconcile(directory)
     rows = record_gate_decisions(directory, recent(query))
+    queue.record_object_receipts(directory, rows)
     try:
         uploads = prior_uploads(query, rows)
     except (OSError, RuntimeError, ValueError, KeyError):

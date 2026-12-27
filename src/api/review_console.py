@@ -115,17 +115,40 @@ def investigations(*, stream=False):
         return None
     with closing(sqlite3.connect(_readonly_url(location), uri=True, timeout=2)) as db:
         db.row_factory = sqlite3.Row
-        rows = db.execute(
-            """SELECT case_id,source,diagnosis,state,started,updated,action_id,evidence,result
-               FROM investigations ORDER BY updated DESC LIMIT 60"""
+        has_receipts = stream and db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('object_visits','object_receipts')"
+        ).fetchone()[0] == 2
+        # 晚到回执可以把旧案带回最近列表。原案更新时间参与重试调度，不能为展示而改写。
+        rows = db.execute("""
+            SELECT i.case_id,i.source,i.diagnosis,i.state,i.started,i.updated,i.action_id,i.evidence,i.result
+            FROM investigations i LEFT JOIN (
+                SELECT v.case_id,max(r.received) AS received
+                FROM object_visits v JOIN object_receipts r USING(binding) GROUP BY v.case_id
+            ) a ON i.case_id=a.case_id
+            ORDER BY max(i.updated,coalesce(a.received,0)) DESC,i.updated DESC LIMIT 60"""
+            if has_receipts else """
+            SELECT case_id,source,diagnosis,state,started,updated,action_id,evidence,result
+            FROM investigations ORDER BY updated DESC LIMIT 60"""
         ).fetchall()
+        ids = [row["case_id"] for row in rows]
+        if not ids:
+            return []
+        markers = ",".join("?" for _ in ids)
         checks = {}
         rechecks = {}
         late_checks = {}
+        object_checks = {}
+        if has_receipts:
+            for match in db.execute(f"""
+                SELECT v.case_id,v.visit_id,r.audit_id,coalesce(r.fact,'audit_pending') AS fact
+                FROM object_visits v LEFT JOIN object_receipts r ON r.binding=v.binding
+                WHERE v.case_id IN ({markers}) ORDER BY v.case_id,v.visit_id""", ids):
+                object_checks.setdefault(match["case_id"], []).append({
+                    "visit_id": match["visit_id"], "audit_id": match["audit_id"], "fact": match["fact"],
+                })
         if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='late_checks'").fetchone():
             for r in db.execute(
-                "SELECT case_id,attempt,kind,finished,result FROM late_checks WHERE case_id IN "
-                "(SELECT case_id FROM investigations ORDER BY updated DESC LIMIT 60)"
+                f"SELECT case_id,attempt,kind,finished,result FROM late_checks WHERE case_id IN ({markers})", ids
             ):
                 late_checks.setdefault((r["case_id"], r["attempt"]), {})[r["kind"]] = {
                     **json.loads(r["result"]), "finished": r["finished"],
@@ -134,13 +157,11 @@ def investigations(*, stream=False):
             rechecks = {r["case_id"]: ({"case_id": r["review_id"]} | (
                 json.loads(r["result"]) if r["result"] else {"status": "running"}
             )) for r in db.execute(
-                "SELECT case_id,review_id,result FROM timeout_reviews WHERE case_id IN "
-                "(SELECT case_id FROM investigations ORDER BY updated DESC LIMIT 60)"
+                f"SELECT case_id,review_id,result FROM timeout_reviews WHERE case_id IN ({markers})", ids
             )}
         if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='effect_checks'").fetchone():
             checks = {r["case_id"]: json.loads(r["result"]) if r["result"] else {"status": "running"}
-                      for r in db.execute("SELECT case_id,result FROM effect_checks WHERE case_id IN "
-                                          "(SELECT case_id FROM investigations ORDER BY updated DESC LIMIT 60)")}
+                      for r in db.execute(f"SELECT case_id,result FROM effect_checks WHERE case_id IN ({markers})", ids)}
     recent = []
     signals = {}
     calls = tool_history.recent([r["case_id"] for r in rows]) if stream else {}
@@ -182,6 +203,7 @@ def investigations(*, stream=False):
             network_review=result.get("network_review") if stream else None,
             dns_review=result.get("dns_review") if stream else None,
             audit_violation_ids=result.get("audit_violation_ids") if stream else None,
+            object_checks=object_checks.get(item["case_id"], []),
             audit_attempt_ids=result.get("audit_attempt_ids") if stream else None,
             audit_exercise=result.get("audit_exercise") if stream else None,
             disposition=disposition.get("status"),

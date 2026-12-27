@@ -20,8 +20,20 @@ def _tag(key, purpose, value):
     return hmac.digest(key, _json([purpose, value]).encode(), "sha256").hex()
 
 
-def encode_web_visit(key, *, asset, at, source, port, actor, session, method, path, status, bytes_out, object_id=None):
-    """账号、会话取自业务端。成功读取单个对象时可附上业务主键，签名日志只写摘要。"""
+def _request_link(key, asset, stamp, source, port, actor, session, method, path, object_id, request_id, status):
+    """双方使用业务请求发生时间和服务端请求号。先核对完整来源，公网地址截断后仍可区分不同访客。"""
+    if (not isinstance(request_id, str) or not request_id.strip() or not isinstance(session, str)
+            or not session.strip() or type(port) is not int or not 1 <= port <= 65535):
+        raise ValueError("关联回执需要请求号、会话和服务端口")
+    return _tag(key, "object-request-link-v1", [
+        asset, stamp, str(ipaddress.ip_address(source)), port, actor, session, method, path,
+        str(object_id), request_id, status,
+    ])[:32]
+
+
+def encode_web_visit(key, *, asset, at, source, port, actor, session, method, path, status, bytes_out,
+                     object_id=None, request_id=None, related=None):
+    """签名访问回执。单对象操作可带服务端请求号及关联对象 (资源名, 数字主键)。"""
     if (not at.tzinfo or not all(isinstance(s, str) and s.strip() for s in (actor, session))
             or method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}
             or not re.fullmatch(r"/[^?#\s]*", path) or not re.fullmatch("[a-zA-Z0-9_-]{1,64}", asset)
@@ -35,19 +47,42 @@ def encode_web_visit(key, *, asset, at, source, port, actor, session, method, pa
         "actor_ref": _tag(key, "actor", [asset, actor])[:32],
         "session_ref": _tag(key, "web-session-v1", [asset, stamp[:10], actor, session])[:32],
     }
-    if object_id is not None:
-        from src.web_signals import summarize
+    if object_id is not None or request_id is not None or related is not None:
+        from src.web_signals import OBJECT_FIELDS, summarize
 
-        # 与普通网站日志使用同一套资产、接口和编号归一规则，重复采集同一对象只能计一次。
-        if (method != "GET" or status != 200 or not re.fullmatch(r"/api/[a-zA-Z0-9_/-]+", path)
+        if (status != 200 or not re.fullmatch(r"/api/[a-zA-Z0-9_/-]+", path)
                 or not isinstance(object_id, (str, int)) or not re.fullmatch(r"[0-9]{1,32}", str(object_id))):
-            raise ValueError("对象引用需要读取成功的接口和单一数字主键")
-        summary = summarize(asset, path, f"id={object_id}", "", link_objects=True)
-        data["object_ref"] = json.loads(summary)["web_v1"]["对象摘要"]
+            raise ValueError("对象引用需要成功响应和单一数字主键")
+        if method == "GET" and related is None:
+            summary = summarize(asset, path, f"id={object_id}", "", link_objects=True)
+            data["object_ref"] = json.loads(summary)["web_v1"]["对象摘要"]
+        elif method != "GET" and request_id is not None and re.fullmatch(r"/api/[a-z][a-z0-9_]{0,31}/[a-z_]+", path):
+            # 与普通网站访问共用对象摘要规则，禁止把订单编号当成优惠券编号。
+            resource = path.split("/")[2]
+            if resource + "_id" not in OBJECT_FIELDS:
+                raise ValueError("操作对象类型未登记")
+            body = f"id={object_id}"
+            if related is not None:
+                if (not isinstance(related, tuple) or len(related) != 2 or not isinstance(related[0], str)
+                        or related[0] == resource or related[0] + "_id" not in OBJECT_FIELDS
+                        or not isinstance(related[1], (str, int)) or not re.fullmatch("[0-9]{1,32}", str(related[1]))):
+                    raise ValueError("关联对象需要另一种已登记资源和单一数字主键")
+                body += f"&{related[0]}_id={related[1]}"
+            summary = json.loads(summarize(asset, path, "", body, link_objects=True))["web_v1"]
+            data["operation_ref"] = summary["操作对象摘要"]
+            if related is not None:
+                data["related_ref"] = summary["关联对象摘要"]
+        else:
+            raise ValueError("读取只接受单一对象，写操作还需要请求号和操作路径")
+        if request_id is not None:
+            if method == "GET" and not re.fullmatch(r"/api/[a-z][a-z0-9_]{0,31}", path):
+                raise ValueError("关联读取需要单一资源路径")
+            data["request_link"] = _request_link(key, asset, stamp, source, port, actor, session, method,
+                                                 path, object_id, request_id, status)
     return _json({**data, "web_visit_v1": _tag(key, "web-visit-v1", [asset, data])})
 
 
-def verified_visit(key, asset, message):
+def visit_fields(key, asset, message):
     """只接受服务端生成的完整回执。修改时间、来源、路径或响应后，身份不再有效。"""
     data = json.loads(message)
     if not isinstance(data, dict) or _json(data) != message:
@@ -62,7 +97,22 @@ def verified_visit(key, asset, message):
             or data.get("status") != 200
             or not re.fullmatch(r"GET /api/[a-zA-Z0-9_/-]+ HTTP/1\.1", str(data.get("request") or ""))):
         return None
-    return data["actor_ref"], data["session_ref"], data.get("object_ref")
+    if any(k in data and (not isinstance(data[k], str) or not re.fullmatch("[0-9a-f]{32}", data[k]))
+           for k in ("operation_ref", "related_ref", "request_link")):
+        return None
+    if "operation_ref" in data and (
+            "request_link" not in data or "object_ref" in data or data.get("status") != 200
+            or not re.fullmatch(r"(POST|PUT|PATCH|DELETE) /api/[a-z][a-z0-9_]{0,31}/[a-z_]+ HTTP/1\.1",
+                                str(data.get("request") or ""))):
+        return None
+    if "related_ref" in data and "operation_ref" not in data:
+        return None
+    return data
+
+
+def verified_visit(key, asset, message):
+    data = visit_fields(key, asset, message)
+    return (data["actor_ref"], data["session_ref"], data.get("object_ref")) if data else None
 
 
 def verified_session(key, asset, message):
@@ -72,7 +122,7 @@ def verified_session(key, asset, message):
 
 
 def _validate(data, asset):
-    if (set(data) != {"asset", "at", "source", "resource", "method", "status", "actor", "object", "request",
+    if (set(data) - {"request_link"} != {"asset", "at", "source", "resource", "method", "status", "actor", "object", "request",
                       "permission", "ownership", "outcome", "exercise"}
             or type(data["exercise"]) is not bool
             or data["asset"] != asset or not re.fullmatch("[a-zA-Z0-9_-]{1,64}", asset)
@@ -84,12 +134,15 @@ def _validate(data, asset):
             or type(data["status"]) is not int or not 100 <= data["status"] < 600
             or any(not re.fullmatch("[a-f0-9]{32}", data[k]) for k in ("actor", "object", "request"))):
         raise ValueError("对象审计字段不匹配")
+    if "request_link" in data and (not isinstance(data["request_link"], str)
+                                   or not re.fullmatch("[a-f0-9]{32}", data["request_link"])):
+        raise ValueError("请求关联标记无效")
     datetime.strptime(data["at"], "%Y-%m-%dT%H:%M:%SZ")
     ipaddress.ip_address(data["source"])
 
 
 def encode_access(key, *, asset, at, source, resource, method, status, actor, owner, object_id,
-                  request_id, permission, outcome, exercise=False):
+                  request_id, permission, outcome, exercise=False, port=None, session=None, path=None):
     """只从服务端会话、授权策略及事务结果取值。每次操作使用独立请求号，重投复用原行。"""
     if not at.tzinfo or not all(isinstance(v, str) and v.strip() for v in (actor, object_id, request_id)):
         raise ValueError("缺少带时区的时间或请求身份")
@@ -108,6 +161,12 @@ def encode_access(key, *, asset, at, source, resource, method, status, actor, ow
         "permission": permission, "outcome": outcome, "exercise": exercise,
     }
     _validate(data, asset)
+    if port is not None or session is not None or path is not None:
+        suffix = "" if method == "GET" else "/[a-z_]+"
+        if not isinstance(path, str) or not re.fullmatch(f"/api/{resource}{suffix}", path):
+            raise ValueError("请求路径与审计资源不符")
+        data["request_link"] = _request_link(key, asset, data["at"], source, port, actor, session, method,
+                                             path, object_id, request_id, status)
     return _json({"access": data, "mac": _tag(key, "object-audit-v1", data)})
 
 
@@ -142,6 +201,8 @@ def decode_access(key, message, asset):
     # 文件轮转或重投不能产生新证据。同一请求号出现矛盾内容时沿用写入端冲突检查。
     identity = hashlib.sha256(_json(["object-audit-v1", asset, data["request"]]).encode()).hexdigest()
     summary = {k: data[k] for k in ("request", "actor", "object", "permission", "ownership", "outcome", "exercise")}
+    if "request_link" in data:
+        summary["request_link"] = data["request_link"]
     return identity, {
         "timestamp": data["at"], "src_ip": data["source"], "log_source": "nginx_access",
         "asset_id": asset, "action_or_method": data["method"], "status_code": data["status"],
