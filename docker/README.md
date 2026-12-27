@@ -21,6 +21,10 @@
 
 单次模型调用等待首段内容最多 90 秒，总时长最多 120 秒。一次恒脑调查可能包含多次模型调用。中转日志 `MODEL_CALL` 中的 `headers_ms`、`first_byte_ms` 和 `ms` 分别记录从发出请求到收到响应头、首段内容和调用结束的毫秒数。流式响应中断时，按 `outcome` 核对结果。
 
+NAS 使用 `seclog.91666.icu:18443` 时，在流式巡检的环境文件设置 `SECLOG_STREAM_INGRESS_CHECK=1`。其他部署默认关闭。调查容器每轮检查完成后间隔 20 秒，通过 IPv4 访问公网 `/health`，首次失败后 5 秒复查。审核台“实时调查”显示检查结果，超过 90 秒未更新则标记过期。
+
+公网入口不可用时，新调查保留在队列中，本地取证和已授权的先行限速继续运行。恢复后先放行一案，核验通过再恢复双并发。已在途请求沿用原时限。排队期间触发日志移出采集窗口的案件保留本地结论，转人工复核。
+
 冻结回放可将中转和 API 的 `docker logs --timestamps` 一并送入 `python -m scripts.ops.tool_usage <回执目录>`。按案件摘要关联 `MODEL_OUTPUT` 和工具计时。`first_query_requested` 表示指定了首轮查询，`first_tool_result` 是最先返回的工具，`last_round_guided` 表示最后一轮已追加格式提示。模型返回重复字段时标记 `duplicate_key`。服务端拒绝引用时，查看 `INVESTIGATION_TOOL` 中的 `verification_issue`。
 
 在仓库根目录运行 `docker compose --env-file <环境文件> -p seclog-model -f docker/model-relay.compose.yml up -d`。将以下配置加入现有 Caddy 站点，保留原有 API 转发规则。

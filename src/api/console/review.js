@@ -495,6 +495,19 @@ async function decide(r,decision,title) {
   duration.value="";
   dialog.showModal();
 }
+function ingressText(result) {
+  if (!result) return "最近 60 项流式日志调查。执行记录和业务效果分别核对。";
+  const info = {
+    ok:"恒脑公网回访入口可达",
+    stale:"入口检查记录已过期，请核对巡检服务",
+    timeout:"公网回访超时",
+    connection_error:"公网回访连接失败",
+    http_error:"公网入口返回异常状态码",
+    invalid_response:"公网入口未返回预期服务信息"
+  };
+  const wait = ["ok","stale"].includes(result.status) ? "" : "，暂停新恒脑请求，继续本地核查";
+  return info[result.status]+wait+"。最近检查 "+date(result.checked);
+}
 function render() {
   if(!data) return;
   const nav=document.querySelector("nav"), list=$("records");
@@ -509,7 +522,7 @@ function render() {
   $("title").textContent=tabs[tab];
   $("intro").textContent=tab==="patrol"?"隔离靶机最近 60 项调查。待复核案例暂不参与检索。":"展开记录查看证据编号和处理详情。";
   if(tab==="notifications")$("intro").textContent="最近 100 条通知。已投递表示邮件服务器已接收。";
-  if(tab==="stream")$("intro").textContent="最近 60 项流式日志调查。执行记录和业务效果分别核对。";
+  if(tab==="stream")$("intro").textContent=ingressText(data.stream_ingress);
   if(!data[tab]){$("intro").textContent=tab==="notifications"?"通知记录读取失败":tab==="stream"?"未接入实时调查库":data.patrol_error || "未接入巡检库";return;}
   const query=$("search").value.trim().toLowerCase();
   for(const r of data[tab]){

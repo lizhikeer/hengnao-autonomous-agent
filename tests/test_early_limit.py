@@ -234,6 +234,28 @@ def test_queue_saturation_does_not_delay_local_protection(sample, tmp_path, monk
         assert actual["local_review"]["before_dispatch"]
 
 
+def test_unreachable_public_entry_keeps_early_rate_limit_and_never_resubmits(sample, tmp_path, monkeypatch):
+    seed, rows = sample
+    monkeypatch.setenv("SECLOG_STREAM_INGRESS_CHECK", "1")
+    monkeypatch.setattr(stream.stream_ingress, "check", lambda: "timeout")
+    monkeypatch.setattr(stream.watch, "post_to_hengnao", lambda *_: pytest.fail("入口未恢复时不能发送"))
+    enqueue(tmp_path, seed, rows)
+    calls = wire(monkeypatch, rows)
+    with ThreadPoolExecutor(2) as pool:
+        worker = stream.Scheduler(pool)
+        worker.collect(tmp_path)
+        worker.ingress.future.result(timeout=2)
+        worker.dispatch(tmp_path, rows, {}, None)
+        worker.guards[seed["case_id"]][0].result(timeout=4)
+        worker.collect(tmp_path)
+        stream.recover(tmp_path)
+        worker.dispatch(tmp_path, rows, {}, None)
+        assert not worker.running and not worker.guards
+        state = json.loads(queue.active(tmp_path)[0]["result"])
+        assert state["phase"] == "ready" and state["attempts"] == 0
+        assert len(calls) == 1 and state["early"]["action"] == "rate_limit"
+
+
 def test_guard_recovery_preserves_uncertain_submission(sample, tmp_path, monkeypatch):
     seed, rows = sample
     case = seed["case_id"]

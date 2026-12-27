@@ -17,6 +17,9 @@ from uuid import uuid4
 
 from scripts.ops import stream_watch as stream
 
+# 只在本进程的临时队列注入平台故障。保留生产的迟到接收机制，关闭实际处置和公网探测。
+_ISOLATED = {"SECLOG_EARLY_LOGIN_LIMIT": "0", "SECLOG_EARLY_RATE_LIMIT": "0", "SECLOG_STREAM_INGRESS_CHECK": "0"}
+
 
 def verify(case):
     if not re.fullmatch("INV-STREAM-[0-9a-f]{18}", case):
@@ -29,7 +32,7 @@ def verify(case):
     seed = original["input"]
     calls = []
 
-    def unavailable(request, config):
+    def unavailable(request, config, **_options):
         calls.append(request["case_id"])
         if len(calls) == 1:
             return {"status": "failed", "error": "platform_rejected", "code": -301}
@@ -40,6 +43,7 @@ def verify(case):
 
     with (
         tempfile.TemporaryDirectory() as tmp,
+        patch.dict(os.environ, _ISOLATED),
         patch.object(stream.watch, "post_to_hengnao", unavailable),
         patch.object(stream.stream_response, "submit", deny),
         ThreadPoolExecutor(max_workers=2) as workers,
@@ -98,7 +102,7 @@ def verify_slow(case):
     entered = threading.Event()
     calls = []
 
-    def delayed(request, config):
+    def delayed(request, config, **_options):
         calls.append(request["case_id"])
         entered.set()
         time.sleep(54)
@@ -106,7 +110,7 @@ def verify_slow(case):
 
     with (
         tempfile.TemporaryDirectory() as tmp,
-        patch.dict(os.environ, {"SECLOG_EARLY_RATE_LIMIT": "0"}),
+        patch.dict(os.environ, _ISOLATED),
         patch.object(stream.watch, "post_to_hengnao", delayed),
         patch.object(stream.stream_response, "submit", side_effect=AssertionError("禁止提交处置")),
         ThreadPoolExecutor(max_workers=2) as workers,
@@ -163,7 +167,7 @@ def verify_pressure(case):
     cases = ["INV-STREAM-" + uuid4().hex[:18] for _ in range(3)]
     calls = []
 
-    def stalled(request, config):
+    def stalled(request, config, **_options):
         key = request["case_id"]
         calls.append(key)
         if key != cases[-1]:
@@ -174,7 +178,7 @@ def verify_pressure(case):
 
     with (
         tempfile.TemporaryDirectory() as tmp,
-        patch.dict(os.environ, {"SECLOG_EARLY_RATE_LIMIT": "0"}),
+        patch.dict(os.environ, _ISOLATED),
         patch.object(stream.watch, "post_to_hengnao", stalled),
         patch.object(stream.stream_response, "submit", side_effect=AssertionError("禁止处置")),
         ThreadPoolExecutor(max_workers=2) as workers,

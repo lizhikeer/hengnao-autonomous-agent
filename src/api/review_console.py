@@ -237,6 +237,12 @@ def investigations(*, stream=False):
             feedback=None if feedback is None else feedback.get(item["case_id"]),
             feedback_unavailable=feedback is None,
         )
+        # 仅在排队期间展示本地回读结果。正式调查有独立的网络核验，不能由旧结果代替。
+        if stream and item["state"] == "investigating" and item["phase"] == "ready" and local.get("network_review"):
+            link = local["network_review"]
+            item["network_review"] = link
+            if link.get("rechecked") and link.get("finding"):
+                item.update(diagnosis=link["finding"], diagnosis_source="network_review")
         recent.append(item)
     if signals:
         _link_investigations(recent, signals)
@@ -308,6 +314,27 @@ def asset(filename: str):
     return FileResponse(STATIC / filename, headers=HEADERS)
 
 
+def _ingress_status():
+    """只读取巡检进程写入的状态和检查时刻。过期记录不能表示当前可达性。"""
+    location = os.getenv("SECLOG_STREAM_DATABASE")
+    if not location:
+        return None
+    path = Path(location).with_name("ingress.json")
+    try:
+        with path.open("rb") as f:
+            record = json.loads(f.read(512))
+        status, checked = record["status"], record["checked"]
+        now = datetime.now(UTC).timestamp()
+        if (status not in ("ok", "timeout", "connection_error", "http_error", "invalid_response")
+                or type(checked) not in (float, int) or not 0 < checked <= now + 1):
+            return None
+        if now - checked > 90:
+            status = "stale"
+        return {"status": status, "checked": checked}
+    except (OSError, KeyError, TypeError, ValueError, RecursionError):
+        return None
+
+
 @router.get("/review/state", tags=["处置工作台"])
 def state(name: str = Depends(reviewer)):
     try:
@@ -340,6 +367,7 @@ def state(name: str = Depends(reviewer)):
         "active": [a for a in actions if a["lifecycle"] == executor.EXECUTED],
         "revoked": [a for a in reversed(actions) if a["lifecycle"] == executor.REVOKED][:100],
         "patrol": patrol, "stream": stream, "patrol_error": error, "notifications": tasks,
+        "stream_ingress": _ingress_status() if stream is not None else None,
     }, headers=HEADERS)
 
 

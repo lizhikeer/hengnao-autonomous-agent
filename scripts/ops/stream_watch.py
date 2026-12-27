@@ -22,6 +22,7 @@ from scripts.ops import (
     stream_effect,
     stream_evidence,
     stream_ingest,
+    stream_ingress,
     stream_investigation,
     stream_patrol,
     stream_receipts,
@@ -676,7 +677,7 @@ def _supplement(seed, relevant, result, query):
         return []
 
 
-def _recheck_network(seed, query):
+def _recheck_network(seed, query, *, register=True):
     """按已存编号回读两端记录，原始字段、配对或资产台账变化时停留在未核实状态。"""
     support = seed.get("network_support")
     if not query or not support:
@@ -689,7 +690,7 @@ def _recheck_network(seed, query):
         original = {**seed, "time_start": support["start"], "time_end": support["end"]}
         if stream_evidence.linked_authentication(original, rows, stream_ingest.asset_registry()) != support:
             return False
-        if os.getenv("SECLOG_SCOPE_DATABASE"):
+        if register and os.getenv("SECLOG_SCOPE_DATABASE"):
             from src import investigation_scope
 
             try:
@@ -755,12 +756,18 @@ def _read_only_review(seed, records):
         return {"verified": False, "failures": [type(exc).__name__]}
 
 
-def _review_while_waiting(done, started, directory, seed, records, attempt, *, queued=False, required=False):
+def _review_while_waiting(done, started, directory, seed, records, attempt, *, queued=False, required=False, query=None):
     delay = 0 if queued else LOCAL_REVIEW_DELAY
     if not required and done.wait(max(0, delay - (time.monotonic() - started))):
         return None
     review = _read_only_review(seed, records)
     alert = stream_investigation.current_alert(seed, review, records)
+    # 入口中断时不能等待云端派发才回读两处采集记录。仅展示本地结果，不给云端登记引用或授予处置权限。
+    if queued and query and seed.get("network_support") and not any(
+        stream_evidence.is_audit_exercise(r) for r in records if r["log_id"] in seed["evidence_log_ids"]
+    ):
+        matched = _recheck_network(seed, query, register=False)
+        review["network_review"] = stream_evidence.network_review(seed, records, {}, rechecked=matched)
     review["prepared_seconds"] = round(time.monotonic() - started, 3)
     if queued:
         review["before_dispatch"] = True
@@ -1276,6 +1283,11 @@ def _recover_local_alert(state):
     """只恢复中断前已经登记的独立告警。记录来源，禁止把本地编号补进云端回执。"""
     signal = state.get("local_alert")
     local = state.get("local_review") or {}
+    link = local.get("network_review") or {}
+    if (link.get("rechecked") and link.get("finding") and (state.get("input") or {}).get("network_support")
+            and not state.get("audit_attempt_ids") and not state.get("audit_violation_ids")):
+        return {"network_review": link, "local_review": local, "diagnosis": link["finding"],
+                "diagnosis_source": "network_review", "registry_verified": False, "disposition": {"status": "manual_only"}}
     if (not signal or local.get("verified") is not True or local.get("failures") or local.get("evidence_gap")
             or state.get("audit_attempt_ids") or state.get("audit_violation_ids")
             or signal.get("diagnosis") != local.get("diagnosis") or not signal.get("log_ids")
@@ -1374,6 +1386,7 @@ class Scheduler:
     def __init__(self, workers):
         self.workers = workers
         self.platform = stream_recheck.PlatformBackoff()
+        self.ingress = stream_ingress.IngressMonitor()
         self.receipts = stream_receipts.ReceiptTracker()
         self.running = {}
         self.pending_writes = {}
@@ -1392,7 +1405,15 @@ class Scheduler:
         if self.wakeup:
             self.wakeup.begin()
 
+    def _check_ingress(self, directory):
+        if self.ingress.tick(directory):
+            self.platform.require_trial()
+
+    def cloud_waiting(self):
+        return self.ingress.waiting or self.platform.waiting()
+
     def collect(self, directory):
+        self._check_ingress(directory)
         self.receipts.collect(directory)
         self._collect_guards(directory)
         for case, (record, retry_at, delay) in list(self.pending_writes.items()):
@@ -1456,6 +1477,13 @@ class Scheduler:
                 if remaining <= 0:
                     return
             tasks = [*self.running.values(), *(future for future, _ in self.guards.values())]
+            if self.ingress.future is not None:
+                tasks.append(self.ingress.future)
+            elif self.ingress.enabled:
+                # 首次失败后按检查间隔复测，不阻塞日志唤醒或先行防护。
+                remaining = min(remaining, self.ingress.due - time.monotonic())
+                if remaining <= 0:
+                    return
             tasks.extend(self.receipts.running.values())
             if self.local_waiting:
                 checks = [future for future in self.queued_reviews.values() if not future.done()]
@@ -1496,6 +1524,7 @@ class Scheduler:
                     return
 
     def dispatch(self, directory, rows, config, kb, *, query=None):
+        self._check_ingress(directory)
         self._collect_guards(directory)
         self.guard_waiting = False
         self.awaiting_logs = stream_investigation.awaiting_login_logs(rows)
@@ -1523,7 +1552,7 @@ class Scheduler:
                 continue
             seed = state["input"]
             # 平台暂停期间继续同一套独立取证和先行防护，调查仍保留在原队列。
-            busy = (self.platform.waiting()
+            busy = (self.cloud_waiting()
                     or len(self.running) + int(self.effect is not None and not self.effect.done()) >= 2)
             series = state.get("pending_series")
             if (not busy and state["phase"] == "ready" and not state["attempts"] and series in running_web
@@ -1534,8 +1563,12 @@ class Scheduler:
                     due = time.monotonic() + WEB_FOLLOWUP_SECONDS - elapsed
                     self.followup_due = min(self.followup_due or due, due)
                     busy = True
-            if busy and (seed.get("patrol") or state.get("local_review") or case in self.queued_reviews
-                         or state["phase"] != "ready" or state.get("guard_checked")):
+            # 入口失联时，普通抽查也先在本地只读取证。已处理的任务等待恢复，证据过期则保留本地结果结案。
+            checked = (state.get("local_review") or case in self.queued_reviews
+                       or state["phase"] != "ready" or state.get("guard_checked"))
+            expired = time.time() - job["started"] >= stream_patrol.WINDOW
+            if busy and ((seed.get("patrol") and not self.ingress.waiting)
+                         or (checked and not (self.ingress.waiting and expired))):
                 continue
             records = [row for row in rows if row["asset_id"] == seed["asset_id"]]
             if not set(seed["evidence_log_ids"]) <= {row["log_id"] for row in records}:
@@ -1553,8 +1586,10 @@ class Scheduler:
                 self._save_result(directory, case, missed)
                 continue
             if busy:
+                if checked:
+                    continue
                 # 只有符合先行规则的任务可进入专用线程。原子认领后，调度器和模型均不能重复提交。
-                if (not state["attempts"] and not state.get("early")
+                if (not seed.get("patrol") and not state["attempts"] and not state.get("early")
                         and stream_investigation.early_candidate(seed, records)
                         and not any(stream_evidence.is_audit_exercise(r) for r in records
                                     if r["log_id"] in seed["evidence_log_ids"])):
@@ -1576,6 +1611,7 @@ class Scheduler:
                 started = time.monotonic() - max(0, time.time() - job["started"])
                 task = _local_workers.submit_check(
                     _review_while_waiting, threading.Event(), started, directory, seed, records, 1, queued=True,
+                    query=query if self.ingress.waiting else None,
                 )
                 if task is not None:
                     self.queued_reviews[case] = task
@@ -1718,7 +1754,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         stream_patrol.schedule(directory, rows, alerted)
         scheduler.dispatch(directory, rows + failures + uploads, config, kb, query=query)
         if (not scheduler.running and (scheduler.effect is None or scheduler.effect.done())
-                and not queue.active(directory) and not scheduler.platform.waiting()):
+                and not queue.active(directory) and not scheduler.cloud_waiting()):
             scheduler.effect = stream_effect.schedule(directory, scheduler.workers, config)
             if scheduler.effect is None:
                 scheduler.effect = stream_recheck.schedule(

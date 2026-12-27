@@ -245,6 +245,56 @@ def test_external_connections_only_support_read_only_investigation(mode, tmp_pat
     assert all(key not in json.dumps(summary) for key in outside)
 
 
+@pytest.mark.parametrize("mode", ["complete", "missing", "changed", "unavailable"])
+def test_disconnected_queue_checks_network_before_cloud_without_registering_it(tmp_path, monkeypatch, mode):
+    from api import review_console
+    from src import investigation_scope
+
+    rows = cross_asset_batch()
+    outside = {r["log_id"] for r in rows[::2]}
+    monkeypatch.setenv("SECLOG_STREAM_INGRESS_CHECK", "1")
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "never-fire.db"))
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    monkeypatch.setattr(stream_watch.stream_ingress, "check", lambda: "timeout")
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *a, **kw: [])
+    monkeypatch.setattr(stream_watch, "_read_only_review", lambda *_: {"verified": True})
+    monkeypatch.setattr(investigation_scope, "bind", lambda *a, **kw: pytest.fail("排队回读不能登记给恒脑"))
+    monkeypatch.setattr(stream_watch.stream_response, "submit", lambda *_: pytest.fail("不能处置"))
+    (seed, records), = stream_watch.cases(rows)
+    case = seed["case_id"]
+    queue = stream_watch.queue
+    queue.initialize(tmp_path)
+    queue.register(tmp_path, {"case_id": case, "source": seed["src_ip"], "diagnosis": "unknown"}, records,
+                   job={"phase": "ready", "input": seed, "attempts": 0})
+
+    def query(sql):
+        assert all(r["log_id"] in sql for r in rows)
+        if mode == "unavailable":
+            raise RuntimeError
+        proof = rows.copy()
+        if mode == "changed":
+            proof[-1] = {**proof[-1], "user": "changed"}
+        if mode == "missing":
+            proof.pop()
+        return "\n".join(map(json.dumps, proof))
+
+    scheduler = stream_watch.Scheduler(None)
+    scheduler.dispatch(tmp_path, records, {}, None, query=query)
+    scheduler.queued_reviews[case].result(timeout=4)
+    item, = review_console.investigations(stream=True)
+    link = item["network_review"]
+    assert link["rechecked"] == (mode == "complete") and not link["aligned"]
+    assert item["diagnosis"] == ("Brute_Force" if mode == "complete" else "unknown")
+    assert item["model_attempts"] == 0 and not item["action"] and not item["candidate"]
+    assert all(key not in json.dumps(link) for key in outside)
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET started=0")
+    scheduler.dispatch(tmp_path, [], {}, None)
+    item, = review_console.investigations(stream=True)
+    assert item["state"] == "needs_review" and not item["registry_verified"]
+    assert (item["diagnosis_source"] == "network_review") == (mode == "complete")
+
+
 def test_dns_evidence_reconstructs_window_with_repeated_tail():
     rows = [event(i, i * 60, log_source="zeek_dns", src_ip=DEST, dest_ip="192.0.2.31", dest_port=53,
                   session_id=f"q-{i}", payload_summary=f"qtype=TXT;query=exampledata{i%6:04d}.lab.test")

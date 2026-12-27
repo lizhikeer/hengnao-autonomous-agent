@@ -1,0 +1,190 @@
+"""验证公网回访失联时的本地取证、单案恢复与工作台状态。所有网络响应由测试提供。"""
+
+import json
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import httpx
+import pytest
+from test_stream_jobs import stage
+
+from api import review_console
+from scripts.ops import patrol_queue as queue
+from scripts.ops import stream_ingress as ingress
+from scripts.ops import stream_watch as stream
+
+HEALTH = {"status": "ok", "service": "seclog-tool-service", "mock_mode": False}
+
+
+@pytest.mark.parametrize(("reply", "state"), [
+    (HEALTH, "ok"), ({**HEALTH, "mock_mode": True}, "invalid_response"),
+    ({**HEALTH, "service": "other"}, "invalid_response"), ({"status": "ok"}, "invalid_response"),
+    (httpx.Response(302, headers={"location": "http://example.invalid"}), "http_error"),
+    (httpx.Response(503), "http_error"), (httpx.Response(200, content=b"error"), "invalid_response"),
+    (httpx.Response(200, content=b" " * 4200), "invalid_response"),
+    (httpx.ConnectTimeout("slow"), "timeout"), (httpx.ConnectError("TLS"), "connection_error"),
+])
+def test_probe_sends_only_health_request_and_requires_our_service(monkeypatch, reply, state):
+    sent = []
+
+    def respond(request):
+        sent.append(request)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply if isinstance(reply, httpx.Response) else httpx.Response(200, json=reply)
+
+    transport = Mock(return_value=httpx.MockTransport(respond))
+    monkeypatch.setattr(ingress.httpx, "HTTPTransport", transport)
+    assert ingress.check() == state
+    transport.assert_called_once_with(local_address="0.0.0.0", trust_env=False)
+    request, = sent
+    assert str(request.url) == ingress.URL and request.method == "GET"
+    assert not request.content and "authorization" not in request.headers and "cookie" not in request.headers
+
+
+def test_slow_health_stream_releases_the_probe_thread(monkeypatch):
+    clock = SimpleNamespace(now=1.0)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(ingress, "time", clock)
+
+    def chunks():
+        yield b"{"
+        clock.now += ingress.DEADLINE
+        yield b" "
+        pytest.fail("超过整次时限不能继续等待下一个分片")
+
+    response = httpx.Response(200, stream=httpx.ByteStream(b""))
+    response.iter_bytes = chunks
+    monkeypatch.setattr(ingress.httpx, "HTTPTransport", lambda **_: httpx.MockTransport(lambda _: response))
+    assert ingress.check() == "timeout" and response.is_closed
+
+
+@pytest.fixture
+def controller(tmp_path, monkeypatch):
+    queue.initialize(tmp_path)
+    monkeypatch.setenv("SECLOG_STREAM_INGRESS_CHECK", "1")
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    monkeypatch.delenv("SECLOG_STREAM_WAKE_FILE", raising=False)
+    timer = SimpleNamespace(now=1.0, time=time.time)
+    timer.monotonic = lambda: timer.now
+    monkeypatch.setattr(ingress, "time", timer)
+    submit = Mock(side_effect=lambda check: Future())
+    monkeypatch.setattr(ingress, "_pool", SimpleNamespace(submit=submit))
+    return timer, submit
+
+
+def test_check_is_opt_in(controller, tmp_path, monkeypatch):
+    monkeypatch.delenv("SECLOG_STREAM_INGRESS_CHECK")
+    monitor = ingress.IngressMonitor()
+    assert not monitor.tick(tmp_path) and not monitor.waiting
+    assert not controller[1].called and review_console._ingress_status() is None
+
+
+def test_probe_timeout_never_accumulates_checks_or_accepts_a_stale_success(controller, tmp_path):
+    clock, submit = controller
+    monitor = ingress.IngressMonitor()
+    monitor.tick(tmp_path)
+    assert monitor.waiting
+    clock.now += 12
+    monitor.tick(tmp_path)
+    assert monitor.waiting and submit.call_count == 1
+    assert review_console._ingress_status()["status"] == "timeout"
+    monitor.future.set_result("ok")
+    assert not monitor.tick(tmp_path) and monitor.waiting
+    clock.now += ingress.INTERVAL
+    monitor.tick(tmp_path)
+    monitor.future.set_result("ok")
+    assert monitor.tick(tmp_path) and not monitor.waiting
+    assert submit.call_count == 2 and review_console._ingress_status()["status"] == "ok"
+
+
+def test_no_submission_during_outage_and_one_trial_before_reopening(tmp_path, monkeypatch, controller):
+    clock, submit = controller
+    jobs = [stage(tmp_path, i) for i in range(1, 4)]
+    rows = [row for _, row in jobs]
+    calls = []
+
+    def confirmed(seed, *args, **kwargs):
+        calls.append(seed["case_id"])
+        return {"case_id": seed["case_id"], "input": seed, "registry_verified": True, "status": "needs_review"}
+
+    monkeypatch.setattr(stream, "_run", confirmed)
+    monkeypatch.setattr(stream, "_read_only_review", lambda *_: {"verified": True})
+    monkeypatch.setattr(stream.stream_response, "submit", lambda *_: pytest.fail("不能提交动作"))
+    with ThreadPoolExecutor(2) as pool:
+        scheduler = stream.Scheduler(pool)
+        scheduler.collect(tmp_path)
+        assert scheduler.ingress.future and not scheduler.ingress.future.done()
+        for _ in range(3):
+            scheduler.dispatch(tmp_path, rows, {}, None)
+            for future in scheduler.queued_reviews.values():
+                assert future.result(timeout=3)["before_dispatch"]
+        assert not calls and submit.call_count == 1 and len(scheduler.queued_reviews) == 3
+        scheduler.ingress.future.set_result("connection_error")
+        scheduler.collect(tmp_path)
+        assert review_console._ingress_status()["status"] == "connection_error"
+        assert all(json.loads(j["result"])["attempts"] == 0 for j in queue.active(tmp_path))
+        clock.now += ingress.RETRY
+        scheduler.dispatch(tmp_path, rows, {}, None)
+        assert not calls and submit.call_count == 2
+        scheduler.ingress.future.set_result("ok")
+        scheduler.dispatch(tmp_path, rows, {}, None)
+        assert len(scheduler.running) == 1 and scheduler.platform.probe
+        next(iter(scheduler.running.values())).result(timeout=3)
+        scheduler.collect(tmp_path)
+        scheduler.dispatch(tmp_path, rows, {}, None)
+        assert len(scheduler.running) == 2
+        for task in scheduler.running.values():
+            task.result(timeout=3)
+        scheduler.collect(tmp_path)
+    assert len(set(calls)) == len(calls) == 3 and not queue.active(tmp_path)
+
+
+def test_patrol_stays_read_only_and_old_evidence_expires_while_disconnected(tmp_path, monkeypatch, controller):
+    seed, row = stage(tmp_path, 1)
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET result=json_set(result,'$.input.patrol',1)")
+    monkeypatch.setattr(stream, "_read_only_review", lambda *_: {"verified": True})
+    monkeypatch.setattr(stream.stream_investigation, "early_candidate", lambda *_: pytest.fail("抽查不能处置"))
+    worker = stream.Scheduler(None)
+    worker.dispatch(tmp_path, [row], {}, None)
+    worker.queued_reviews[seed["case_id"]].result(timeout=2)
+    worker.ingress.future.set_result("timeout")
+    worker.collect(tmp_path)
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET started=?", (time.time() - 1850,))
+    worker.dispatch(tmp_path, [], {}, None)
+    assert not queue.active(tmp_path)
+    record = json.loads((tmp_path / (seed["case_id"] + ".json")).read_text(encoding="utf-8"))
+    assert record["error"] == "window_elapsed" and record["local_review"]["verified"]
+
+
+def test_unavailable_entrance_defers_cloud_reviews_without_starting_their_timers(tmp_path, monkeypatch, controller):
+    worker = stream.Scheduler(None)
+    check = Mock(return_value=None)
+    monkeypatch.setattr(stream.stream_effect, "schedule", check)
+    monkeypatch.setattr(stream.stream_recheck, "schedule", check)
+    stream.poll(lambda _: "", {}, tmp_path, scheduler=worker)
+    worker.ingress.future.set_result("timeout")
+    stream.poll(lambda _: "", {}, tmp_path, scheduler=worker)
+    assert not check.called
+    worker.platform.require_trial()
+    worker.platform.until = time.monotonic() + 90
+    before = worker.platform.until
+    controller[0].now += ingress.RETRY
+    worker.collect(tmp_path)
+    worker.ingress.future.set_result("ok")
+    worker.collect(tmp_path)
+    assert not worker.ingress.waiting and worker.platform.until == before and worker.cloud_waiting()
+
+
+@pytest.mark.parametrize("status", ["ok", "private-name", [], None])
+def test_console_exposes_only_fresh_known_status_without_url(controller, tmp_path, status):
+    file = tmp_path / "ingress.json"
+    file.write_text(json.dumps({"status": status, "checked": time.time() - 91, "url": "private"}), encoding="utf-8")
+    value = review_console._ingress_status()
+    assert (value["status"] == "stale" and "url" not in value) if status == "ok" else value is None
+    file.write_text("invalid", encoding="utf-8")
+    assert review_console._ingress_status() is None

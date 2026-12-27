@@ -37,6 +37,11 @@ class PlatformBackoff:
         if self.until is not None:
             self.probe = case
 
+    def require_trial(self):
+        """入口恢复只说明回访可达。先放行一个真实调查，不缩短已有的平台退避。"""
+        if self.until is None:
+            self.until = time.monotonic()
+
     def observe(self, case, record):
         # 同时已有请求在途时，迟到的旧结果不能再次延长等待或抢先宣布恢复。
         if self.until is not None and self.probe != case:
