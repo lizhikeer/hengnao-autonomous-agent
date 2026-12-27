@@ -417,6 +417,54 @@ def outbound_sequence(seed, records):
     return matches[0] if len(matches) == 1 else None
 
 
+def shared_outbound(seed, verdict, signal, rows, registry):
+    """引用不完整时，用独立取证复核同一对端的外连告警，不推断传输内容。"""
+    kind = "C2_Exfiltration"
+    host = registry.get(seed["asset_id"])
+    if (not signal or signal["diagnosis"] != kind or verdict["attack_type"] != kind
+            or verdict["is_malicious"] is not True or verdict["recommended_action"] != "none"
+            or verdict["requires_human_approval"] is not True or verdict["victim_asset"] != seed["asset_id"]
+            or not host or host != seed["src_ip"] or seed.get("network_support") or seed.get("profile_only")
+            or seed.get("related_asset_count")):
+        return []
+    match = outbound_sequence(seed, rows)
+    if not match:
+        return []
+    peer, name, facts = match
+    if peer != verdict["attacker_ip"] or peer in registry.values() or facts != signal.get(name):
+        return []
+    address = ip_address(peer)
+    subnet = ip_network((address, 24 if address.version == 4 else 64), strict=False)
+    excluded = {s.strip() for s in os.getenv("SECLOG_SHARED_SOURCES", "172.17.0.1").split(",")}
+    if address == subnet.network_address or peer in excluded or host in excluded:
+        return []
+    # 两边都要指向先前的通信和最后的提交或传输。独立复核可补齐中间的周期记录。
+    cited = set(verdict["evidence_log_ids"])
+    reads, flows = set(facts.get("reads", [])), set(facts["connections"])
+    last = facts.get("post") or facts.get("transfer")
+    proof = reads | flows | {last}
+    shared = proof & cited
+    if (not proof <= set(signal["log_ids"]) or len(cited) != len(verdict["evidence_log_ids"])
+            or last not in shared or not shared.intersection(seed["evidence_log_ids"])
+            or len(shared & flows) < 2 or (reads and len(shared & reads) < 2)):
+        return []
+    # 同机其他对端的背景流量不参与计证。涉及另一个触发点或独立异常时保留争议。
+    refs = [r for r in rows if r["log_id"] in cited]
+    if (len(refs) != len(cited) or {r["log_id"] for r in refs} != cited
+            or any(r.get("src_ip") != host or r.get("asset_id") != seed["asset_id"]
+                   or r.get("log_source") not in {"zeek_http", "zeek_conn"} for r in refs)):
+        return []
+    others = [r for r in refs if r.get("dest_ip") != peer]
+    if (any(r["log_id"] in seed["evidence_log_ids"] for r in others)
+            or any(g.corroborated for g in assess_outbound(others))):
+        return []
+    group = [r for r in refs if r.get("dest_ip") == peer]
+    if (len({r.get("dest_port") for r in group}) != 1
+            or not {r["log_id"] for r in group} <= set(signal["log_ids"])):
+        return []
+    return sorted(shared)
+
+
 def outbound_note(seed, records, registry):
     """提示恒脑核对同一对端的通信顺序。只传计数，不传路径、标签、原始地址或未查询编号。"""
     host = registry.get(seed["asset_id"])

@@ -131,6 +131,29 @@ def test_reused_evidence_requires_original_scope_and_content(incident, change):
     assert local.current_alert(seed, review, logs) is None
 
 
+@pytest.mark.parametrize(("reason", "category"), [
+    ("未能解析唯一完整的结构化调查结果。", "ambiguous_output"),
+    ("本案未取得可引用的日志证据。", "empty_citations"),
+    ("本案未取得可引用的日志证据。另有未经核验的说明。", None),
+])
+def test_empty_receipt_reports_only_known_node_reasons(incident, tmp_path, monkeypatch, reason, category):
+    seed, logs = incident
+    review = local.examine(seed, logs)
+    verdict = {
+        "case_id": seed["case_id"], "is_malicious": False, "risk_level": "LOW", "recommended_action": "none",
+        "attack_type": "insufficient_evidence", "attacker_ip": "unknown", "victim_asset": "unknown",
+        "requires_human_approval": True, "evidence_log_ids": [], "attack_chain_summary": "待复核。",
+        "unknown_items": reason,
+    }
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    record = stream_watch._run(seed, logs, {}, tmp_path, None, previous_review=review, can_defer=True)
+    assert record["error"] == "invalid_evidence" and record["evidence_gap"] == "empty_platform_result"
+    assert record["platform_category"] == category and reason not in json.dumps(record, ensure_ascii=False)
+    assert record["diagnosis_source"] == "local" and record["diagnosis"] == "Scan"
+    assert not record["registry_verified"] and record["result"] is None
+    assert record["disposition"]["status"] == "manual_only"
+
+
 @pytest.mark.parametrize("kind", ["none", "insufficient_evidence", "contradiction", "invalid"])
 def test_local_evidence_cannot_become_cloud_receipt(incident, tmp_path, monkeypatch, kind):
     seed, logs = incident

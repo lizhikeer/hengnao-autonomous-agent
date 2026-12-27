@@ -4,7 +4,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from scripts.ops import stream_evidence
+from scripts.ops import (
+    patrol_queue,
+    stream_evidence,
+    stream_investigation,
+    stream_watch,
+)
 from src.ai_engine.behavior_rules import assess_outbound
 from src.ai_engine.investigation import InvestigationSession
 
@@ -141,3 +146,110 @@ def test_egress_summary_is_scoped_and_not_transferred_to_other_alerts(change):
     if change == "port":
         rows[-1]["dest_port"] = 80
     assert not stream_evidence.outbound_note(seed, rows, registry)
+
+
+def partial_exchange(mode="combined"):
+    rows = records(mode)
+    seed = seed_for(rows)
+    peer, name, facts = stream_evidence.outbound_sequence(seed, rows)
+    signal = {"diagnosis": "C2_Exfiltration", "log_ids": list(seed["evidence_log_ids"]), name: facts}
+    ids = [*facts.get("reads", [])[:2], *facts["connections"][:2], facts.get("post") or facts.get("transfer")]
+    verdict = {**investigate(rows).model_dump(), "attacker_ip": peer, "recommended_action": "none",
+               "requires_human_approval": True, "evidence_log_ids": ids}
+    return seed, verdict, signal, rows, {ASSET: HOST}
+
+
+@pytest.mark.parametrize("mode", ["combined", "untagged", "surge"])
+def test_local_outbound_notice_survives_incomplete_platform_citations(mode, tmp_path, monkeypatch):
+    seed, verdict, signal, rows, registry = partial_exchange(mode)
+    seed.update(case_id="INV-STREAM-" + "a" * 18, run_mode="evaluation")
+    verdict["case_id"] = seed["case_id"]
+    patrol_queue.initialize(tmp_path)
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scope.sqlite3"))
+    monkeypatch.setattr(stream_watch.stream_ingest, "asset_registry", lambda: registry)
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(stream_watch.stream_response, "submit", lambda *_: pytest.fail("不能创建处置"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("不能写入案例"))
+
+    def api(name, args, **_):
+        if name == "query_logs":
+            return {"meta": {"data_source": "clickhouse", "total": len(rows)}, "items": rows}
+        if name == "get_context":
+            return {"asset_context": {"asset_id": ASSET, "role": "web", "ip": HOST}}
+        if name == "search_knowledge":
+            return {"meta": {"total": 1, "retrieval_mode": "hybrid", "degraded": False},
+                    "items": [{"card_id": "KB-FIXTURE", "version": 1}]}
+        assert name == "verify_results"
+        return {"verified": True}
+
+    monkeypatch.setattr(stream_watch.stream_response, "call_api", api)
+    local = stream_investigation.examine(seed, rows)
+    record = stream_watch._run(seed, rows, {}, tmp_path, None, previous_review=local, queued_guard={})
+    assert record["status"] == "needs_review" and record["error"] == "unverified_chain"
+    assert record["result"] == verdict and record["diagnosis_source"] == "local"
+    assert record["diagnosis"] == signal["diagnosis"]
+    assert record["stage_review"]["shared_outbound_ids"] == sorted(verdict["evidence_log_ids"])
+    assert record["disposition"]["status"] == "manual_only"
+    assert not any(record.get(k) for k in ("action", "approval_id", "candidate", "correction_digest"))
+
+
+@pytest.mark.parametrize("background", ["unrelated", "trigger", "other_transfer", "different_host"])
+def test_unrelated_connection_cannot_contribute_to_a_confirmed_exchange(background):
+    seed, verdict, signal, rows, registry = partial_exchange()
+    expected = sorted(verdict["evidence_log_ids"])
+    extra = records("surge") if background == "other_transfer" else [event(70, 300, "TCP")]
+    for row in extra:
+        row.update(log_id=row["log_id"] + "-extra", dest_ip="192.0.2.108")
+        if background == "different_host":
+            row["src_ip"] = "10.0.0.19"
+        if background == "trigger":
+            seed["evidence_log_ids"].append(row["log_id"])
+        verdict["evidence_log_ids"].append(row["log_id"])
+    shared = stream_evidence.shared_outbound(seed, verdict, signal, rows + extra, registry)
+    assert shared == (expected if background == "unrelated" else [])
+
+
+@pytest.mark.parametrize("change", [
+    "unverified", "wrong_peer", "protected", "different_host", "scope", "partial_local", "partial_remote",
+    "no_post", "no_flow", "duplicate", "mismatch", "another_group", "shared", "other_service", "action", "order",
+])
+def test_joint_outbound_review_requires_one_matching_exchange(change, monkeypatch):
+    seed, verdict, signal, rows, registry = partial_exchange()
+    if change == "unverified":
+        signal = None
+    if change == "wrong_peer":
+        verdict["attacker_ip"] = "192.0.2.86"
+    if change == "protected":
+        registry["other"] = PEER
+    if change == "different_host":
+        registry[ASSET] = "10.0.0.17"
+    if change == "scope":
+        seed["time_end"] = rows[-1]["timestamp"]
+    if change == "partial_local":
+        signal["log_ids"].remove(signal["web_exchange"]["reads"][-1])
+    if change == "partial_remote":
+        verdict["evidence_log_ids"].pop(0)
+    if change == "no_post":
+        verdict["evidence_log_ids"].pop()
+    if change == "no_flow":
+        verdict["evidence_log_ids"].pop(2)
+    if change == "duplicate":
+        verdict["evidence_log_ids"].append(verdict["evidence_log_ids"][0])
+    if change == "mismatch":
+        signal["web_exchange"]["interval"] = 120
+    if change == "another_group":
+        extra = [dict(row, log_id=row["log_id"] + "-2", dest_ip="192.0.2.86") for row in rows]
+        rows.extend(extra)
+        seed["evidence_log_ids"].extend(row["log_id"] for row in extra)
+    if change == "shared":
+        monkeypatch.setenv("SECLOG_SHARED_SOURCES", PEER)
+    if change == "other_service":
+        row = event(90, 230, "TCP", port=80)
+        rows.append(row)
+        signal["log_ids"].append(row["log_id"])
+        verdict["evidence_log_ids"].append(row["log_id"])
+    if change == "action":
+        verdict["recommended_action"] = "block_ip"
+    if change == "order":
+        rows[-1]["timestamp"] = BASE.isoformat()
+    assert not stream_evidence.shared_outbound(seed, verdict, signal, rows, registry)

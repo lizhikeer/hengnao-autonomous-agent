@@ -894,6 +894,13 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         "evidence_gap": gap,
         "out_of_scope_count": len(set(result.get("evidence_log_ids", [])) - set(known)),
     }
+    if gap == "empty_platform_result":
+        # 只识别结构化节点的固定原因。空回执仍走独立补查，不留存未知文本或推测故障来源。
+        reason = result.get("unknown_items")
+        if reason == "未能解析唯一完整的结构化调查结果。":
+            record["platform_category"] = "ambiguous_output"
+        elif reason == "本案未取得可引用的日志证据。":
+            record["platform_category"] = "empty_citations"
     if late:
         # 首查保留原超时，复核结果只单列展示。未登记的返回不落盘，不能用于修订或生成候选。
         record["late_review"] = {
@@ -1053,6 +1060,14 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 )
                 record.update(diagnosis=signal["diagnosis"], diagnosis_source="joint_web_review")
             if host_flows and conflict in {"upload_outbound_review", "unconfirmed_remote_endpoint"}:
+                record.update(diagnosis="C2_Exfiltration", diagnosis_source="local")
+            if (conflict == "unverified_chain" and not exercise and not host_flows
+                    and record["stage_review"]["unsupported"] == ["C2_Exfiltration"]
+                    and not record["stage_review"]["order_conflict"]
+                    and (anchors := stream_evidence.shared_outbound(
+                        seed, result, signal, scope, stream_ingest.asset_registry(),
+                    ))):
+                record["stage_review"]["shared_outbound_ids"] = anchors
                 record.update(diagnosis="C2_Exfiltration", diagnosis_source="local")
             # 单独的上传阶段也可独立成立。后续外连缺证时保留同名提交和访问，不认定已执行或外传。
             upload_only = (conflict == "unconfirmed_remote_endpoint"
