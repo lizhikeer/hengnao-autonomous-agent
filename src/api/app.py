@@ -726,6 +726,8 @@ def query_logs(req: QueryLogsRequest):
     except ValueError as exc:
         return _invalid_query("backend_params", str(exc))
 
+    # 单来源抽查与反向查询没有交集。保留后端可用性检查，区分范围限制和真正查无日志。
+    other_source = bool(scope and scope.subject_only and req.src_ip and req.src_ip != scope.source)
     # 整批校验成功后才登记，失败响应不能留下可引用证据。
     try:
         # 阶段标注仅留给评分端。REST 与 MCP 共用此出口，不能把标注传给被测模型。
@@ -736,6 +738,8 @@ def query_logs(req: QueryLogsRequest):
         ]
         if any(not item.log_id.strip() for item in validated_items):
             raise ValueError("日志编号不能为空白")
+        if other_source and (validated_items or result.total):
+            raise ValueError("查询来源与本案范围无交集，后端却返回了记录")
         if scope and (result.data_source != "clickhouse" or any(
             not scope.contains(item, host) for item in validated_items
         )):
@@ -753,7 +757,12 @@ def query_logs(req: QueryLogsRequest):
     failure_tags = {}
     notes = list(result.notes or [])
     dns_peers = response_http.dns_peers(validated_items)
-    if needs_source:
+    if other_source:
+        notes.append("本次指定的 src_ip 超出单来源抽查范围。返回 0 条仅表示范围无交集，"
+                     "无法据此排除资产外连。请在报告中注明未覆盖的方向。")
+        if (counts := _tool_counts.get()) is not None:
+            counts["outside_source"] = True
+    elif needs_source:
         notes.append("本次按调查编号绑定的唯一来源、资产和时段查询，仅返回该来源的日志。")
     if scope:
         anchors = {item.log_id for item in validated_items if item.src_ip == scope.source}
@@ -841,7 +850,7 @@ def query_logs(req: QueryLogsRequest):
         remaining = max(0, result.total - len(validated_items))
         if (counts := _tool_counts.get()) is not None:
             counts.update(new_log_ids=registered, remaining=remaining)
-        if _progress_enabled(req.case_id):
+        if not other_source and _progress_enabled(req.case_id):
             summary = _source_summary(validated_items)
             if summary:
                 response.meta.notes.append(f"本批返回{summary}，本案新增 {registered} 个日志编号。")

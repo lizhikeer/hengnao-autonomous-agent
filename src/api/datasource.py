@@ -568,14 +568,18 @@ class ClickHouseLogSource:
         if stream:
             columns += f", if({network}, {capture}, '') AS capture_id"
         try:
-            rows = client.query(
+            page = client.query(
                 f"SELECT {columns} FROM log_ai.full_chain_logs WHERE {where_sql} "
                 f"ORDER BY {order} LIMIT {{limit:UInt32}}",
                 parameters=params,
-            ).named_results()
-            total = client.query(
-                f"SELECT count() FROM log_ai.full_chain_logs WHERE {where_sql}", parameters=params
-            ).first_row[0]
+            )
+            # 不满一页时，本次查询已经给出全部命中记录。避免重复扫描，也避免把稍后写入的日志算成本页缺失。
+            rows = list(page.named_results())
+            total = len(rows)
+            if total == params["limit"]:
+                total = client.query(
+                    f"SELECT count() FROM log_ai.full_chain_logs WHERE {where_sql}", parameters=params
+                ).first_row[0]
         except Exception as exc:
             raise BackendUnavailable(
                 self.name,

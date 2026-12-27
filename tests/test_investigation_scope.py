@@ -425,11 +425,49 @@ def test_direct_patrol_filters_destination_queries_and_rechecks_returned_rows(cl
     source[0].clear()
     empty = client.post("/tools/query_logs", json={**args, "src_ip": "192.0.2.81"})
     assert empty.status_code == 200 and empty.json()["items"] == []
+    assert "范围无交集" in "".join(empty.json()["meta"]["notes"])
     query = source[1].call_args.args[0]
     assert query.subject_only and query.scope_source == SEED["src_ip"] and query.src_ip == "192.0.2.81"
     source[0].append({**ROW, "src_ip": "192.0.2.81", "log_id": "LOG-20261222-1109"})
     assert client.post("/tools/query_logs", json=args).status_code == 503
     assert app.registry.known_log_ids(case_id=case) == {ROW["log_id"]}
+
+
+def test_reverse_query_does_not_rule_out_egress(source, monkeypatch, caplog):
+    rows, query = source
+    key = "INV-STREAM-" + "9" * 18
+    scope.bind({**SEED, "case_id": key, "subject_only": True})
+    monkeypatch.setenv("SECLOG_QUERY_PROGRESS", "all")
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    rows.clear()
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        direct = seclog_query_logs(case_id=key, src_ip=SEED["src_ip"])
+        reverse = seclog_query_logs(case_id=key, src_ip=ROW["dest_ip"])
+        general = seclog_query_logs(case_id=SEED["case_id"], src_ip=ROW["dest_ip"])
+    for result in (direct, general):
+        notes = "".join(result["meta"]["notes"])
+        assert "已查所有来源" in notes and "范围无交集" not in notes
+    notes = "".join(reverse["meta"]["notes"])
+    assert reverse["meta"]["total"] == 0 and not reverse["items"]
+    assert "无法据此排除资产外连" in notes and "已查所有来源" not in notes
+    assert ROW["dest_ip"] not in notes and SEED["src_ip"] not in notes
+    events = [json.loads(r.getMessage().partition(" ")[2]) for r in caplog.records
+              if r.getMessage().startswith("INVESTIGATION_TOOL ")]
+    assert [e.get("outside_source") for e in events] == [None, True, None]
+    query.side_effect = datasource.BackendUnavailable("clickhouse", "unavailable")
+    assert seclog_query_logs(case_id=key, src_ip=ROW["dest_ip"])["code"] == "backend_unavailable"
+
+
+@pytest.mark.parametrize("return_rows", [True, False])
+def test_disjoint_source_cannot_register_any_results(source, return_rows):
+    key = "INV-STREAM-" + "2" * 18
+    scope.bind({**SEED, "case_id": key, "subject_only": True})
+    _, query = source
+    query.side_effect = lambda _: datasource.LogQueryResult(
+        items=[ROW] if return_rows else [], total=1, data_source="clickhouse",
+    )
+    assert seclog_query_logs(case_id=key, src_ip=ROW["dest_ip"])["code"] == "backend_unavailable"
+    assert not app.registry.known_log_ids(case_id=key)
 
 
 def test_foreign_audit_in_same_asset_is_rejected(client, source):
@@ -469,10 +507,10 @@ def test_scope_sql_is_bound_before_limit(source, monkeypatch, direct):
     backend = datasource.ClickHouseLogSource()
     db = Mock()
     monkeypatch.setattr(backend, "_connect", lambda: db)
-    db.query.return_value.named_results.return_value = []
-    db.query.return_value.first_row = (0,)
+    db.query.return_value.named_results.return_value = [ROW]
+    db.query.return_value.first_row = (7,)
     s = scope.lookup(SEED["case_id"])
-    backend.query(datasource.LogQuery(case_id=SEED["case_id"], start_time=s.start, end_time=s.end, subject_only=direct,
+    backend.query(datasource.LogQuery(case_id=SEED["case_id"], start_time=s.start, end_time=s.end, subject_only=direct, limit=1,
                                        scope_asset=s.asset, scope_source=s.source, scope_host=ROW["dest_ip"], scope_end=s.end))
     assert db.query.call_count == 2
     for call in db.query.call_args_list:
