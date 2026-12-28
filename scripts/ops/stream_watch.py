@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import tempfile
 import threading
 import time
 from collections import defaultdict
@@ -518,13 +519,39 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             yield seed, records + extra
 
 
+def _store_candidate_input(path, data, *, existing):
+    """首次提交独占写入。已生成候选时只核对原件，拒绝替换或补造缺失记录。"""
+    content = json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    if not existing and not path.exists():
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as tmp:
+                temp = Path(tmp.name)
+                tmp.write(content)
+            # 只发布完整文件，原件被并发写入时改为核对，不能用 replace 覆盖。
+            os.link(temp, path)
+            return
+        except FileExistsError:
+            pass
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("候选案例缺少原调查材料")
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    if json.dumps(saved, ensure_ascii=False, sort_keys=True, allow_nan=False) != content:
+        raise ValueError("候选案例与原调查材料不一致")
+
+
 def _candidate(folder, verdict, evidence):
     card_id = "MEM-REVIEW-" + verdict["case_id"]
-    write(folder / "evidence.json", evidence)
-    write(folder / "hengnao.json", verdict)
+    pending = folder / "pending"
+    existing = (pending / "manifest.json").exists() or (pending / f"{card_id}.json").exists()
+    _store_candidate_input(folder / "evidence.json", evidence, existing=existing)
+    _store_candidate_input(folder / "hengnao.json", verdict, existing=existing)
     receipt = propose_case_memory(
         folder / "hengnao.json", root=ROOT, raw_logs=folder / "evidence.json",
-        card_id=card_id, output_dir=folder / "pending", dataset_split="production",
+        card_id=card_id, output_dir=pending, dataset_split="production",
         stream_bindings={r["log_id"]: r["trace_id"] for r in evidence},
     )
     return receipt["card_id"]

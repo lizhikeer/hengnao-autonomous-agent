@@ -39,6 +39,7 @@ from src.web_signals import (
     object_windows,
     probe_subject,
     probe_windows,
+    upload_key,
 )
 from src.web_signals import read as read_web_signals
 
@@ -307,12 +308,16 @@ def detect_supplementary(
             ))
 
         # ---- 5. 恶意文件上传 / webshell ----
-        upload_hit = False
-        if (PHP_OR_JSP_PAYLOAD.search(payload) or "服务端脚本结构" in signals) and (log.action or "").lower() in {"upload", "api_call", "post"}:
-            upload_hit = True
-        if UPLOAD_EXT.search(uri) and (log.action or "").lower() in {"upload", "post"}:
-            upload_hit = True
-        if upload_hit:
+        # 上传表单本身也可能是 PHP 页面。用原始 HTTP 方法核对写入，再检查提交的文件或正文。
+        method = str(getattr(log, "action_or_method", "") or "").upper()
+        writing = log.log_type in {"nginx_access", "zeek_http"} and method in {"POST", "PUT", "PATCH"}
+        script_file = writing and upload_key({
+            "log_source": log.log_type, "action_or_method": method, "asset_id": log.host,
+            "trace_id": log.trace_id, "payload_summary": getattr(log, "payload_summary", None),
+        })
+        path = unquote((log.resource or "").partition("?")[0])
+        direct_upload = re.search(r"/uploads?/", path, re.IGNORECASE) and UPLOAD_EXT.search(path)
+        if writing and (script_file or direct_upload or PHP_OR_JSP_PAYLOAD.search(payload) or "服务端脚本结构" in signals):
             events.append(builder.build(
                 log=log,
                 rule_hits=["检测到可执行脚本上传特征"],

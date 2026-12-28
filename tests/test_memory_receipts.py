@@ -1,5 +1,6 @@
 """核对签名对象回执变化后旧审核、已排队请求及已发布案例的处理。"""
 
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -70,6 +71,41 @@ def decision(snapshot):
                              outcome="benign", diagnosis="correct", evidence="correct", response="not_applicable",
                              title="业务对象访问授权核验", condition=QUESTION, conclusion="提交来源的本次读取经过授权。",
                              next_step="核对请求号、业务授权决定和操作结果。")
+
+
+@pytest.mark.parametrize("change", ["none", "verdict", "evidence", "file", "manifest", "missing", "status"])
+def test_repeated_stream_candidate_preserves_original_materials(example, change):
+    root, _, _, create = example
+    case = create(1)
+    folder = root / case
+    verdict = json.loads((folder / "hengnao.json").read_bytes())
+    rows = json.loads((folder / "evidence.json").read_bytes())
+    path = folder / "pending" / f"MEM-REVIEW-{case}.json"
+    manifest = folder / "pending" / "manifest.json"
+    if change == "verdict":
+        verdict["unknown_items"] = "另有未确认事项"
+    if change == "evidence":
+        rows[0]["status_code"] = 403
+    if change == "file":
+        path.write_bytes(path.read_bytes() + b" ")
+    if change == "manifest":
+        manifest.unlink()
+    if change == "missing":
+        (folder / "evidence.json").unlink()
+    if change == "status":
+        edited = json.loads(path.read_bytes())
+        edited["review_status"] = "published"
+        path.write_text(json.dumps(edited), encoding="utf-8")
+        meta = json.loads(manifest.read_bytes())
+        next(iter(meta["files"].values()))["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(meta), encoding="utf-8")
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    if change == "none":
+        assert stream._candidate(folder, verdict, rows) == "MEM-REVIEW-" + case
+    else:
+        with pytest.raises(ValueError):
+            stream._candidate(folder, verdict, rows)
+    assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
 
 
 def publish(root, kb, case):

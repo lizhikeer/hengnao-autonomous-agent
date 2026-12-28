@@ -47,6 +47,18 @@ def test_web_attempts_do_not_depend_on_long_or_short_suggestion(incident, status
         assert not stream_response.proposal(seed, {**verdict, **change}, rows, now=NOW)[0]
 
 
+def test_script_image_conflict_with_no_revisit_can_only_request_short_approval(incident):
+    seed, verdict, rows = incident
+    verdict.update(attack_type="Malicious_Upload")
+    rows[0].update(uri_or_target="/upload.php", action_or_method="POST",
+                   payload_summary=json.dumps({"web_v1": {"上传文件摘要": "a" * 32, "脚本文件声明为图片": True}},
+                                              ensure_ascii=False, separators=(",", ":")))
+    body, gap = stream_response.proposal(seed, verdict, rows, now=NOW)
+    assert not gap and body["action"] == "block_ip_short_term"
+    assert verdict["recommended_action"] == "block_ip"
+    assert not stream_response.proposal(seed, {**verdict, "requires_human_approval": False}, rows, now=NOW)[0]
+
+
 @pytest.mark.parametrize(("identity", "action"), [
     ({"user": "owner", "session_id": "visit-1"}, "block_ip"),
     ({}, "block_ip_short_term"),

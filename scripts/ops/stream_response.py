@@ -212,7 +212,7 @@ def block_request(verdict, timeline):
         return proposed
     final = verdict.get("attack_type", "").split("_After_")[0]
     observations = {step["observation"] for step in timeline["stages"]}
-    if (final not in {"SQL_Injection", "XSS", "Path_Traversal_Privilege"}
+    if (final not in {"SQL_Injection", "XSS", "Path_Traversal_Privilege", "Malicious_Upload"}
             or not observations.intersection({"response_only", "attempt_only"})
             or not observations <= {"response_only", "attempt_only", "distinct_probes",
                                     "protected_path_probe", "denied_path_revisited", "failed_logins"}

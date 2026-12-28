@@ -80,8 +80,10 @@ def _web_summary(message, row, file=None):
     # 同一文件偏移重投必须复现原摘要。切换按事件时间判断，不受消费积压和进程重启影响。
     since = os.getenv("SECLOG_WEB_TOKEN_SINCE")
     legacy = bool(since and datetime.fromisoformat(row["timestamp"]) < datetime.fromisoformat(since))
+    structure_since = os.getenv("SECLOG_WEB_STRUCTURE_SINCE")
+    extended = not structure_since or datetime.fromisoformat(row["timestamp"]) >= _visit_start(structure_since)
     summary = summarize(row["asset_id"], row["uri_or_target"] or "", uri.partition("?")[2], body or "",
-                        link_objects=link_objects, legacy_tokens=legacy)
+                        link_objects=link_objects, legacy_tokens=legacy, extended_structures=extended)
     if row["log_source"] == "zeek_http" and re.fullmatch(r"request_body_len=\d{1,20}", row["payload_summary"] or ""):
         if not summary:
             return row["payload_summary"]
@@ -479,6 +481,8 @@ def flink():
     # 启动时先校验配置，避免配置错误被当成单条脏数据而提交消费进度。
     if port_since := os.getenv("SECLOG_WEB_PORT_SINCE"):
         _visit_start(port_since)
+    if structure_since := os.getenv("SECLOG_WEB_STRUCTURE_SINCE"):
+        _visit_start(structure_since)
     if upload_since := os.getenv("SECLOG_UPLOAD_VISIT_SINCE"):
         _visit_start(upload_since)
     if since := os.getenv("SECLOG_OBJECT_LINK_SINCE"):

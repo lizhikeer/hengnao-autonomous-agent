@@ -2039,7 +2039,7 @@ class InvestigationSession:
         "SQL_Injection": "SQL 注入尝试",
         "XSS": "跨站脚本尝试",
         "Path_Traversal_Privilege": "目录遍历/越权访问",
-        "Malicious_Upload": "恶意上传或 webshell 访问",
+        "Malicious_Upload": "可疑脚本上传尝试",
         "C2_Exfiltration": "可疑外连",
     }
 

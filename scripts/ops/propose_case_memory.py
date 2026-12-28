@@ -716,6 +716,7 @@ def write_pending_card(
     *,
     root: Path,
     output_dir: Optional[Path] = None,
+    retry_stream: bool = False,
 ) -> dict[str, Any]:
     target_dir = Path(output_dir) if output_dir is not None else root / "data" / "case_memories_pending"
     target_dir = target_dir.resolve()
@@ -734,12 +735,19 @@ def write_pending_card(
     with lock.open("x", encoding="utf-8"):
         pass
     try:
-        return _persist_candidate(card, root, target_dir)
+        return _persist_candidate(card, root, target_dir, retry_stream=retry_stream)
     finally:
         lock.unlink(missing_ok=True)
 
 
-def _persist_candidate(card: dict[str, Any], root: Path, target_dir: Path) -> dict[str, Any]:
+def _candidate_fingerprint(card):
+    # 重跑时有效期起点和来源访问时间会改变，其他业务字段必须一致。
+    stable = {**card, "valid_from": None}
+    stable["sources"] = [{**source, "accessed_at": None} for source in card["sources"]]
+    return canonical_hash(stable)
+
+
+def _persist_candidate(card: dict[str, Any], root: Path, target_dir: Path, *, retry_stream=False) -> dict[str, Any]:
     path = target_dir / f"{card['card_id']}.json"
     manifest_path = target_dir / "manifest.json"
     if manifest_path.is_symlink():
@@ -755,12 +763,31 @@ def _persist_candidate(card: dict[str, Any], root: Path, target_dir: Path) -> di
     manifest["excluded_scenario_ids"] = excluded_raw
     files = manifest.setdefault("files", {})
     relative = path.relative_to(root.resolve()).as_posix()
+    fingerprint = _candidate_fingerprint(card)
+    report = {
+        "card_id": card["card_id"], "version": card["version"], "review_status": card["review_status"],
+        "card_type": card["card_type"], "card_path": str(path), "manifest_path": str(manifest_path),
+        "relative_card_path": relative,
+    }
+    if path.is_symlink():
+        raise ValueError("候选文件不能是符号链接")
     if path.exists() or relative in files:
+        # 仅处理巡检写完候选、尚未写回调查结果时的重试。编号相同不足以复用，须同时核对
+        # 清单、文件完整性、候选版本和审核状态。人工提案仍遵循原有的同编号拒绝规则。
+        record = files.get(relative)
+        if retry_stream and isinstance(record, dict) and path.is_file():
+            raw = path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            if (record.get("sha256") == digest and record.get("content_hash") == fingerprint
+                    and record.get("card_ids") == [card["card_id"]] and record.get("tenant_id") == card["tenant_id"]
+                    and record.get("dataset_split") == card["dataset_split"] == "production"
+                    and record.get("scenario_ids") == card["origin"]["scenario_ids"]):
+                saved = json.loads(raw)
+                if (isinstance(saved, dict) and saved.get("review_status") == card["review_status"] == "pending"
+                        and all(saved.get(k) == card[k] for k in ("tenant_id", "card_id", "version", "reviewed_at", "reviewed_by"))
+                        and _candidate_fingerprint(saved) == fingerprint):
+                    return {**report, "sha256": digest}
         raise ValueError("待审编号已存在，请另选编号，保留原始记录")
-    # 重跑时有效期起点和自动生成的来源访问时间会改变，去重时只比较实际案例内容。
-    stable = {**card, "valid_from": None}
-    stable["sources"] = [{**source, "accessed_at": None} for source in card["sources"]]
-    fingerprint = canonical_hash(stable)
     for record in files.values():
         if record.get("tenant_id") == card["tenant_id"] and record.get("content_hash") == fingerprint:
             raise ValueError(f"相同内容已在待审清单中：{record['card_ids'][0]}")
@@ -788,16 +815,7 @@ def _persist_candidate(card: dict[str, Any], root: Path, target_dir: Path) -> di
         if temporary is not None:
             temporary.unlink(missing_ok=True)
         raise
-    return {
-        "card_id": card["card_id"],
-        "version": card["version"],
-        "review_status": card["review_status"],
-        "card_type": card["card_type"],
-        "card_path": str(path),
-        "manifest_path": str(manifest_path),
-        "sha256": sha256,
-        "relative_card_path": relative,
-    }
+    return {**report, "sha256": sha256}
 
 
 def propose_case_memory(
@@ -842,7 +860,10 @@ def propose_case_memory(
         review_path=review_path,
         stream_bindings=stream_bindings,
     )
-    report = write_pending_card(card, root=root, output_dir=output_dir)
+    retry_stream = bool(stream_bindings and not review_path and not receipt_path and dataset_split == "production"
+                        and card_id == "MEM-REVIEW-" + str(trace.get("case_id"))
+                        and re.fullmatch(r"INV-STREAM-[a-f0-9]{18}", str(trace.get("case_id"))))
+    report = write_pending_card(card, root=root, output_dir=output_dir, retry_stream=retry_stream)
     # 仅对本次复核的单张卡展示审批命令，禁止顺带发布同目录的其他候选。
     ready = card["case_details"]["verification"]["method"] != "unverified"
     report["ready_for_approval"] = ready

@@ -38,6 +38,12 @@ def _patterns(*, legacy=False):
 FEATURES = _patterns()
 _LEGACY_FEATURES = _patterns(legacy=True)
 SQLI_PATTERN = FEATURES["SQL 语句结构"]
+# 仅凭延时函数名不能确认注入尝试。要求同一个参数内出现引号边界、逻辑连接、
+# 非零延时调用和语句尾部注释，不把搜索词、函数签名或相邻参数拼成一条证据。
+_DELAY_VALUE = re.compile(
+    r"""[0-9]{1,20}['"]\s+(?:and|or)\s+sleep\s*\(\s*[1-9][0-9]{0,4}\s*\)\s*--\s*""",
+    re.IGNORECASE | re.ASCII,
+)
 XSS_PATTERN = FEATURES["浏览器脚本或事件属性"]
 TRAVERSAL_PATTERN = FEATURES["上级目录或系统文件引用"]
 PHP_OR_JSP_PAYLOAD = FEATURES["服务端脚本结构"]
@@ -286,6 +292,18 @@ def _submitted_file(asset, body):
     return _file_key(asset, unquote(match[1])) if match else None
 
 
+def _image_declaration(body):
+    """仅核对同一文件的相邻元数据。多文件请求或正文中提及图片类型时不推断归属。"""
+    if len(body) > 65536 or len(re.findall(r"(?i)\bfilename\s*=", body)) != 1:
+        return False
+    return bool(re.search(
+        r'^(?:multipart/form-data|Content-Disposition:[ \t]*form-data)[ \t]*;[ \t]*'
+        r'(?:name="[^"\r\n]{1,128}";[ \t]*)?filename="[^"\r\n]{1,255}"(?:;[ \t]*|\r?\n)'
+        r'Content-Type:[ \t]*image/(?:png|jpeg|gif|webp)(?=[ \t]*(?:;|\r?$))',
+        body, re.IGNORECASE | re.MULTILINE,
+    ))
+
+
 def upload_key(row):
     """历史日志就地计算同名摘要。流式记录只能采用采集端生成的受控字段。"""
     if row.get("log_source") != "nginx_access" or row.get("action_or_method") not in {"POST", "PUT", "PATCH"}:
@@ -472,11 +490,25 @@ def _resource_field(path, field):
     return "id" if field == path.rsplit("/", 1)[-1].lower() + "_id" else field
 
 
-def summarize(asset: str, path: str, query: str, body: str, *, link_objects=False, legacy_tokens=False) -> str | None:
+def _delay_attempt(raw):
+    """先划分表单字段，再逐个解码一次。编码后的分隔符仍属于原字段。"""
+    if not raw:
+        return False
+    for part in raw.split("&"):
+        name, separator, value = part.partition("=")
+        if name and separator and len(value) <= 512 and _DELAY_VALUE.fullmatch(unquote_plus(value)):
+            return True
+    return False
+
+
+def summarize(asset: str, path: str, query: str, body: str, *, link_objects=False, legacy_tokens=False,
+              extended_structures=True) -> str | None:
     data = {}
     features = _LEGACY_FEATURES if legacy_tokens else FEATURES
     if body and (name := _submitted_file(asset, body)):
         data["上传文件摘要"] = name
+        if extended_structures and not legacy_tokens and _image_declaration(body):
+            data["脚本文件声明为图片"] = True
     structures = set()
     for location, raw in (("参数", query), ("正文", body)):
         if raw:
@@ -486,6 +518,8 @@ def summarize(asset: str, path: str, query: str, body: str, *, link_objects=Fals
                 data[location] = matches
                 structures.update(key for key in matches if STRUCTURES[key].search(decoded)
                                   and (key != "服务端脚本结构" or location == "正文"))
+                if extended_structures and not legacy_tokens and "SQL 语句结构" in matches and _delay_attempt(raw):
+                    structures.add("SQL 语句结构")
     if structures:
         data["结构"] = sorted(structures)
     # 明文对象编号不进入事实库。按资产与接口隔离，摘要只用于窗口内对不同对象计数。
@@ -769,8 +803,22 @@ def confirmed_types(row: dict) -> set[str]:
     structures = json.loads(payload)["web_v1"].get("结构") if signals else None
     confirmed = {key for key in signals if isinstance(structures, list) and key in structures}
     # 采集端剥离查询参数后，路径本身仍可能留下系统文件引用等结构。
-    path = unquote_plus(str(row.get("uri_or_target") or "").partition("?")[0])
+    raw_path, _, query = str(row.get("uri_or_target") or "").partition("?")
+    path = unquote_plus(raw_path)
+    # 冻结库保留原始请求，可在本地做同等复核。实采记录只认入库时生成的参数和正文标记。
+    if (not str(row.get("trace_id") or "").startswith("STREAM-")
+            and (_delay_attempt(query) or _delay_attempt(payload))):
+        confirmed.add("SQL 语句结构")
     confirmed.update(key for key, pattern in STRUCTURES.items() if key != "服务端脚本结构" and pattern.search(path))
     if row.get("action_or_method") not in {"POST", "PUT", "PATCH"}:
         confirmed.discard("服务端脚本结构")
+    elif upload_key(row):
+        # 文件摘要证明扩展名属于服务端脚本。媒体类型来自提交者，只能说明请求伪装，不能证明执行。
+        trace = row.get("trace_id") or ""
+        if str(trace).startswith("STREAM-"):
+            if (re.fullmatch(r"STREAM-[0-9a-f]{24}", trace)
+                    and json.loads(payload)["web_v1"].get("脚本文件声明为图片") is True):
+                confirmed.add("服务端脚本结构")
+        elif _image_declaration(payload):
+            confirmed.add("服务端脚本结构")
     return {SIGNAL_TYPES[key] for key in confirmed}

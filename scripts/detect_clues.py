@@ -437,7 +437,16 @@ def detect_rows(rows, history, *, batch_baseline=False, verbose=False):
     registry = ContextRegistry(baseline_provider=provider)
     legacy = []
     for log in logs:
-        legacy.extend(engine.evaluate_log(log, registry.build(log)))
+        hits = engine.evaluate_log(log, registry.build(log))
+        # 旧规则按路径中的 admin 判断管理资源访问。打开登录页或提交表单本身不能证明使用过后台权限。
+        # 失败仍已进入登录计数，保留爆破、来源变化和请求载荷等独立线索。
+        if (log.log_type in {"nginx_access", "zeek_http"} and log.action_or_method in {"GET", "POST"}
+                and log.status_code in {200, 401} and re.fullmatch(
+                    r"/admin/(?:login|logon|sign[_-]?in)(?:\.\w+)?/?",
+                    (log.resource or "").partition("?")[0], re.IGNORECASE,
+                )):
+            hits = [hit for hit in hits if hit.reason_codes != ["admin_resource_access"]]
+        legacy.extend(hits)
     supplementary = detect_supplementary(logs)
     anomalies = legacy + supplementary
     # 补充规则是批量扫描后统一产出，和老规则混在一起会打乱时间序；
