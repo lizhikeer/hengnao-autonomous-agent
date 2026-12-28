@@ -58,6 +58,7 @@ const labels = {
   duplicate_snapshot:"调查日志编号重复",invalid_verdict:"回执格式或判定无效",
   outside_snapshot:"引用超出本案记录",missing_trigger:"缺少本案触发记录的引用",
   patrol_source_mismatch:"回执来源与抽查来源不一致",
+  recheck_source_mismatch:"补查回执中的地址与本案来源或已限定的通信对端不符",
   patrol_clear:"抽查未见异常",
   baseline:"原版",timeline:"时间线核查版",bounded:"限定补查版",corroborated:"分阶段核验版",policy:"资产授权版",
   unconfirmed_scan:"引用记录不足以确认多路径探测",unconfirmed_auth_pattern:"认证失败模式缺少佐证",
@@ -129,6 +130,23 @@ function recoverySummary(r) {
     return "恒脑只读补查 · "+diagnosisLabel(review.diagnosis);
   return "只读补查待核实";
 }
+function recheckFacts(review) {
+  const facts=review?.observations;
+  if(review?.verified!==true || !facts?.log_ids?.length)return "";
+  if(facts.kind==="dns_pattern"){
+    const paired=facts.paired ? "按会话和时间配对 "+facts.paired+" 条" : "无直接会话配对";
+    return facts.distinct+" 个不同 TXT 长标签，间隔中位数 "+facts.interval+" 秒，同期 "+
+      facts.connections+" 条 DNS 连接，"+paired+"。控制通信和数据外传仍需核实。";
+  }
+  const names={XSS:"跨站脚本",SQL_Injection:"SQL 注入",Path_Traversal_Privilege:"目录遍历",Malicious_Upload:"可疑脚本上传"};
+  if(facts.kind==="web_request" && Object.hasOwn(names,facts.category)){
+    const context=Number.isInteger(facts.in_scan_window)
+      ?"其中 "+facts.in_scan_window+" 条在登记的扫描时段内，需核对操作授权。"
+      :"执行结果仍需核实。";
+    return facts.log_ids.length+" 条网站请求含"+names[facts.category]+"特征并返回 2xx。"+context;
+  }
+  return "";
+}
 const date = x => x ? new Date(typeof x === "number" ? x*1000 : x).toLocaleString("zh-CN",{hour12:false}) : "";
 const check = x => x === true ? "通过" : x === false ? "未通过" : "";
 const checkStatus = {busy:"复核繁忙",deadline:"已停止等待",cancelled:"已取消",query_timeout:"查询超时",failed:"查询异常"};
@@ -169,6 +187,7 @@ async function api(url,body) {
   return json;
 }
 function description(r) {
+  const rechecked=recheckFacts(r.timeout_review);
   const exchange=r.local_alert?.web_exchange;
   const transfer=r.local_alert?.transfer;
   const batch=r.local_alert?.observation==="object_followup" ? r.local_alert : null;
@@ -367,7 +386,11 @@ function description(r) {
     ["本地原建议",label(r.local_original)],["本地复核建议",label(r.local_recommendation)],["待核实依据",label(r.local_evidence_gap)],
     ["只读复核编号",r.timeout_review?.case_id],["只读复核状态",label(r.timeout_review?.status)],
     ["复核开始",date(r.timeout_review?.started)],["复核完成",date(r.timeout_review?.finished)],
-    ["复核诊断",diagnosisLabel(r.timeout_review?.diagnosis)],["复核异常",label(r.timeout_review?.error)],
+    ["未采纳的补查原判",diagnosisLabel(r.timeout_review?.model_diagnosis)],
+    ["复核诊断",diagnosisLabel(r.timeout_review?.diagnosis)],
+    ["复核异常",label(r.timeout_review?.evidence_gap || r.timeout_review?.error)],
+    ["引用可确认的行为",rechecked],
+    ["行为依据",rechecked?r.timeout_review.observations.log_ids.join("、"):""],
     ["复核耗时",r.timeout_review?.seconds!=null?r.timeout_review.seconds+" 秒":""],
     ["复核证据",r.timeout_review?.evidence_log_ids?.join("、")],
     ["先行限速调查编号",r.local_action_case],["恒脑与先行处置一致",check(r.early_agreement)],

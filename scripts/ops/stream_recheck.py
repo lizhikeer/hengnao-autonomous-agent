@@ -11,11 +11,16 @@ from datetime import timedelta
 from ipaddress import ip_address
 from uuid import uuid4
 
+import yaml
+
 from scripts.ops import hengnao_transport, stream_evidence, stream_response
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
+from scripts.ops.stream_ingest import asset_registry
 from src.ai_engine.behavior_rules import parse_ts
 from src.ai_engine.verify import verify_triage
+from src.operations import web_evidence
+from src.web_signals import probe_subject
 
 # 与常驻调查的两个名额一一对应。等待原连接期间仍占用原名额，不额外并发提交。
 _receivers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="patrol-receive")
@@ -239,35 +244,148 @@ def empty_category(result):
     return None
 
 
+def _observations(request, scope, cited):
+    """仅从本次引用与原触发记录的交集重建行为。其他记录只用于排除关联冲突。"""
+    ids = set(request["evidence_log_ids"]).intersection(cited)
+    if not ids:
+        return None
+    asset, source = request["asset_id"], request["src_ip"]
+    try:
+        host = asset_registry().get(asset)
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+        # 台账不可用时保留常规补查，不能根据地址外观猜测主机角色。
+        return None
+    start, end = (parse_ts(request.get(k)) for k in ("time_start", "time_end"))
+    rows = [row for row in scope if row.get("log_id") in ids]
+    live = request["case_id"].startswith("INV-STREAM-")
+    if (not host or not start or not end or len(rows) != len(ids) or {r["log_id"] for r in rows} != ids
+            or any(r.get("src_ip") != source or r.get("asset_id") != asset
+                   or (live and not re.fullmatch(r"STREAM-[0-9a-f]{24}", str(r.get("trace_id") or "")))
+                   or (request.get("dest_ip") and r.get("dest_ip") != request["dest_ip"])
+                   or not (stamp := parse_ts(r.get("timestamp"))) or not start <= stamp < end for r in rows)):
+        return None
+    if source == host:
+        groups = stream_evidence.dns_channels(rows, context=scope)
+        if len(groups) != 1:
+            return None
+        group, = groups
+        return {"kind": "dns_pattern", "distinct": group["distinct"], "interval": group["interval"],
+                "connections": group["connections"], "paired": len(group["session_pairs"]),
+                "log_ids": sorted(set(group["query_ids"] + group["flow_ids"]))}
+
+    # 网站响应能证明请求到达，执行结果和数据影响需由独立证据核实。
+    signals = {}
+    for row in rows:
+        port = row.get("dest_port")
+        code = row.get("status_code")
+        if (row.get("log_source") != "nginx_access" or row.get("dest_ip") != host
+                or type(port) is not int or not 1 <= port <= 65535 or type(code) is not int or not 200 <= code < 300
+                or stream_evidence.audit_fact(row) or not (visitor := probe_subject(row))):
+            continue
+        for kind in stream_evidence.WEB_TYPES:
+            if web_evidence.supports_request(row, kind):
+                signals.setdefault((visitor, kind), []).append(row["log_id"])
+    if len(signals) == 1:
+        ((_, kind), keys), = signals.items()
+        facts = {"kind": "web_request", "category": kind, "log_ids": sorted(keys)}
+        # 以每一条已引用请求的发生时间核对台账。时段重合不等于操作获得授权。
+        if windows := stream_response.scan_windows(request):
+            try:
+                facts["in_scan_window"] = sum(
+                    any(stream_response.window_matches(w, row["timestamp"]) for w in windows)
+                    for row in rows if row["log_id"] in keys
+                )
+            except (ValueError, TypeError, OverflowError):
+                facts["in_scan_window"] = None
+        return facts
+    return None
+
+
+def _review_note(request, scope):
+    facts = _observations(request, scope, request["evidence_log_ids"])
+    if not facts:
+        return ""
+    if facts["kind"] == "dns_pattern":
+        count = len(request["evidence_log_ids"])
+        coverage = (f"逐条核对并按时间引用全部 {count} 条触发记录。" if count <= 20
+                    else "按时间引用足以重建周期的查询和对应连接。")
+        return (
+            "区分发起查询的主机和解析器。核对 zeek_dns 中 TXT 名称变化、查询间隔和 zeek_conn 的会话。"
+            + coverage + "说明周期通信与业务用途，区分可疑行为和已证实的外传。动作填 none。"
+        )
+    if "in_scan_window" in facts:
+        return (
+            "本来源有登记的扫描计划。按触发记录的时间核查来源、资产、窗口和允许的操作，"
+            "将超出授权范围的请求单独判断。仅复核，动作填 none。"
+        )
+    return (
+        f"本次触发中有 {len(facts['log_ids'])} 条网站请求带有明确的异常结构并收到成功响应。"
+        "核对请求内容和授权，逐条引用编号。若确认攻击尝试，按尝试类型填写 attack_type，"
+        "把执行结果及影响中尚待核实的部分写入 unknown_items。仅复核，动作填 none。"
+    )
+
+
+def _verify_review(request, scope, result):
+    """补查只信任本案的触发记录与独立登记。返回固定的拒收原因，不记录未经核验的模型原文。"""
+    case = request["case_id"]
+    if not isinstance(result, dict):
+        return "invalid_verdict"
+    if result.get("case_id") != case:
+        return "case_mismatch"
+    ids = result.get("evidence_log_ids")
+    if (ids == [] and result.get("attack_type") == "insufficient_evidence"
+            and result.get("victim_asset") == result.get("attacker_ip") == "unknown"):
+        return empty_category(result) or "empty_platform_result"
+    if result.get("victim_asset") != request["asset_id"]:
+        return "asset_mismatch"
+    known = [row["log_id"] for row in scope]
+    if len(set(known)) != len(known):
+        return "duplicate_snapshot"
+    if not isinstance(ids, list) or not all(isinstance(key, str) for key in ids):
+        return "invalid_verdict"
+    if not set(ids) <= set(known):
+        return "outside_snapshot"
+    if not set(request["evidence_log_ids"]).intersection(ids):
+        return "missing_trigger"
+    if not verify_triage(result, case_id=case, evidence_log_ids=known).ok:
+        return "invalid_verdict"
+    if result["attacker_ip"] != request["src_ip"] and not (
+        result["attack_type"].split("_After_")[0] == "C2_Exfiltration"
+        and result["attacker_ip"] == request.get("dest_ip")
+    ):
+        return "recheck_source_mismatch"
+    if stream_response.call_api("verify_results", {"case_id": case, "results": result}).get("verified") is not True:
+        return "unregistered"
+    return None
+
+
 def review(request, scope, config):
     started = time.monotonic()
+    if note := _review_note(request, scope):
+        request = {**request, "alert_summary": request.get("alert_summary", "") + note}
     reply = watch.post_to_hengnao(request, config)
     result = reply.get("result") or {}
     case = request["case_id"]
-    known = [r["log_id"] for r in scope]
-    verified = (
-        reply.get("status") == "sent" and verify_triage(result, case_id=case, evidence_log_ids=known).ok
-        and result["victim_asset"] == request["asset_id"]
-        and (result["attacker_ip"] == request["src_ip"] or (
-            result["attack_type"].split("_After_")[0] == "C2_Exfiltration"
-            and result["attacker_ip"] == request.get("dest_ip")
-        ))
-        and bool(set(request["evidence_log_ids"]) & set(result["evidence_log_ids"]))
-        and stream_response.call_api("verify_results", {"case_id": case, "results": result}).get("verified") is True
-    )
+    sent = reply.get("status") == "sent"
+    gap = _verify_review(request, scope, result) if sent else None
+    verified = sent and not gap
     conflict = stream_evidence.review(result, scope, patrol=True, seed=request)[0] if verified else None
-    reason = None
-    if (not verified and result.get("case_id") == case and result.get("evidence_log_ids") == []
-            and result.get("attack_type") == "insufficient_evidence"
-            and result.get("victim_asset") == result.get("attacker_ip") == "unknown"):
-        reason = empty_category(result)
-    return {
+    reason = gap if gap in {"ambiguous_output", "empty_citations"} else None
+    report = {
         "case_id": case, "seconds": round(time.monotonic() - started, 3), "verified": verified,
         "status": "verified" if verified and not conflict else "manual_only",
         "error": conflict or reply.get("error") or reason or (None if verified else "invalid_evidence"),
         "diagnosis": result["attack_type"] if verified and not conflict else None,
         "evidence_log_ids": result["evidence_log_ids"] if verified else [],
     }
+    if gap and not reason:
+        report["evidence_gap"] = gap
+    if verified and (facts := _observations(request, scope, result["evidence_log_ids"])):
+        report["observations"] = facts
+    if verified and conflict:
+        # 保留独立复核不采纳的原判类型，不写入原调查或处置链路。
+        report["model_diagnosis"] = result["attack_type"]
+    return report
 
 
 def _run(directory, parent, request, scope, config):
