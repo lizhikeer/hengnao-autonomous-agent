@@ -1,6 +1,7 @@
 """用独立查询和临时台账复核扫描任务。覆盖撤销授权、引用缺失、状态恢复和通知。"""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -9,6 +10,7 @@ import yaml
 from scripts.ops import (
     patrol_queue,
     stream_investigation,
+    stream_recheck,
     stream_response,
     stream_watch,
 )
@@ -64,6 +66,84 @@ def scan(tmp_path, monkeypatch):
     monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("不能写入记忆"))
     monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
     return seed, rows, verdict, policy
+
+
+@pytest.mark.parametrize("change", [
+    "intact", "revoked", "changed_window", "missing_reference", "changed_event", "extra_event",
+    "wrong_case", "local_id", "missing_key", "authority_changed", "not_registered", "approval", "wrong_source",
+    "attack", "timeout",
+])
+def test_independent_recheck_revalidates_authorization_without_modifying_primary(tmp_path, scan, monkeypatch, change):
+    seed, rows, verdict, policy = scan
+    local = stream_investigation.examine(seed, rows)
+    assert local["scan_key"]
+    if change == "missing_key":
+        local.pop("scan_key")
+    original = {"input": seed, "case_id": seed["case_id"], "status": "needs_review", "attempts": 1,
+                "platform_code": -504, "platform_category": "workflow_code", "registry_verified": False,
+                "disposition": {"status": "manual_only"}, "error": "platform_rejected", "local_review": local}
+    if change == "timeout":
+        original.update(error="TimeoutError", platform_code=None, platform_category=None)
+    patrol_queue.register(tmp_path, {"case_id": seed["case_id"], "source": seed["src_ip"],
+                                     "diagnosis": "unknown"}, rows)
+    patrol_queue.complete(tmp_path, seed["case_id"], original)
+    if change == "timeout":
+        with patrol_queue.connect(tmp_path) as db:
+            db.execute("UPDATE investigations SET updated=updated-120")
+    if change == "changed_event":
+        rows[0]["uri_or_target"] = "/different"
+    if change == "extra_event":
+        rows.append({**rows[0], "log_id": "LOG-20261105-0500"})
+    calls = []
+
+    def answer(request, _):
+        assert request["case_id"] not in (seed["case_id"], local["case_id"])
+        assert "scan_key" not in json.dumps(request) and "local_review" not in request
+        assert "扫描计划" in request["alert_summary"]
+        assert request["subject_only"] is True
+        calls.append(request["case_id"])
+        output = {**verdict, "case_id": request["case_id"]}
+        if change == "revoked":
+            policy.write_text("windows: []", encoding="utf-8")
+        if change == "changed_window":
+            policy.write_text(policy.read_text(encoding="utf-8").replace("14:30", "14:25"), encoding="utf-8")
+        if change == "authority_changed":
+            policy.write_text(policy.read_text(encoding="utf-8").replace("vuln_scan", "maintenance"), encoding="utf-8")
+        if change == "missing_reference":
+            output["evidence_log_ids"] = verdict["evidence_log_ids"][:-1]
+        if change == "wrong_case":
+            output["case_id"] = seed["case_id"]
+        if change == "local_id":
+            output["case_id"] = local["case_id"]
+        if change == "approval":
+            output["requires_human_approval"] = True
+        if change == "wrong_source":
+            output["attacker_ip"] = "192.0.2.80"
+        if change == "attack":
+            output.update(attack_type="Scan", is_malicious=True, risk_level="HIGH", requires_human_approval=True)
+        return {"status": "sent", "result": output}
+
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", answer)
+    if change == "not_registered":
+        monkeypatch.setattr(stream_response, "call_api", lambda *_: {"verified": False})
+    monkeypatch.setenv("SECLOG_TIMEOUT_REVIEW", "1")
+    with ThreadPoolExecutor(1) as workers:
+        job = stream_recheck.schedule(tmp_path, workers, {}, rows)
+        job.result(timeout=5)
+        assert not stream_recheck.schedule(tmp_path, workers, {}, rows)
+    with patrol_queue.connect(tmp_path) as db:
+        record = db.execute("SELECT result,state FROM investigations").fetchone()
+        assert record["state"] == "needs_review" and json.loads(record["result"]) == original
+        saved = db.execute("SELECT review_id,result FROM timeout_reviews").fetchone()
+        assert calls == [saved["review_id"]]
+        report = json.loads(saved["result"])
+        assert not any(report.get(k) for k in ("action", "candidate", "approval_id"))
+        if change in {"intact", "timeout"}:
+            assert report["authorized_scan"] and report["diagnosis"] == "none" and report["status"] == "verified"
+        else:
+            assert not report.get("authorized_scan") and report["status"] == "manual_only"
+            if change == "attack":
+                assert report["error"] == "authorized_scan_conflict" and report["model_diagnosis"] == "Scan"
 
 
 @pytest.mark.parametrize("patrol", [True, False])

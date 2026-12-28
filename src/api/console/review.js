@@ -121,11 +121,16 @@ let credential = "", data, tab = "patrol", current, generation = 0, busy = false
 const label = x => Object.hasOwn(labels,x) ? labels[x] :
   typeof x==="string" && x.includes("_After_") ? x.split("_After_").reverse().map(label).join(" → ") : x;
 const diagnosisLabel = x => x==="none" ? "未发现攻击" : label(x);
+function confirmedScanReview(review) {
+  return review?.status==="verified" && review.verified===true && review.authorized_scan===true
+    && review.diagnosis==="none" && !review.error && !review.evidence_gap;
+}
 function recoverySummary(r) {
   // 原案的本地判断、失败原因和补查结论分别展示。
   if(!r.timeout_review)return "";
   const review=r.timeout_review;
   if(review.status==="running")return "恒脑正在只读补查";
+  if(confirmedScanReview(review))return "只读补查 · 已核实授权扫描";
   if(review.status==="verified" && review.verified===true && review.diagnosis)
     return "恒脑只读补查 · "+diagnosisLabel(review.diagnosis);
   return "只读补查待核实";
@@ -140,7 +145,7 @@ function recheckFacts(review) {
   }
   const names={XSS:"跨站脚本",SQL_Injection:"SQL 注入",Path_Traversal_Privilege:"目录遍历",Malicious_Upload:"可疑脚本上传"};
   if(facts.kind==="web_request" && Object.hasOwn(names,facts.category)){
-    const context=Number.isInteger(facts.in_scan_window)
+    const context=confirmedScanReview(review)?"已按完整引用和当前台账核实扫描授权。":Number.isInteger(facts.in_scan_window)
       ?"其中 "+facts.in_scan_window+" 条在登记的扫描时段内，需核对操作授权。"
       :"执行结果仍需核实。";
     return facts.log_ids.length+" 条网站请求含"+names[facts.category]+"特征并返回 2xx。"+context;
@@ -388,6 +393,7 @@ function description(r) {
     ["复核开始",date(r.timeout_review?.started)],["复核完成",date(r.timeout_review?.finished)],
     ["未采纳的补查原判",diagnosisLabel(r.timeout_review?.model_diagnosis)],
     ["复核诊断",diagnosisLabel(r.timeout_review?.diagnosis)],
+    ["补查授权",confirmedScanReview(r.timeout_review)?"已核实本次扫描授权，原案记录保留。":""],
     ["复核异常",label(r.timeout_review?.evidence_gap || r.timeout_review?.error)],
     ["引用可确认的行为",rechecked],
     ["行为依据",rechecked?r.timeout_review.observations.log_ids.join("、"):""],

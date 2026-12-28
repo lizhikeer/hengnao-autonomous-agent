@@ -13,7 +13,12 @@ from uuid import uuid4
 
 import yaml
 
-from scripts.ops import hengnao_transport, stream_evidence, stream_response
+from scripts.ops import (
+    hengnao_transport,
+    stream_evidence,
+    stream_investigation,
+    stream_response,
+)
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
 from scripts.ops.stream_ingest import asset_registry
@@ -302,6 +307,18 @@ def _observations(request, scope, cited):
 
 
 def _review_note(request, scope):
+    # 授权按实际请求时刻核对。窗口外扫描也要先读台账，不能只按地址白名单判断。
+    if stream_response.scan_windows(request):
+        ids = set(request["evidence_log_ids"])
+        triggers = [r for r in scope if r["log_id"] in ids]
+        if (triggers and len(triggers) == len(ids) == len(request["evidence_log_ids"])
+                and {r["log_id"] for r in triggers} == ids
+                and all(r.get("src_ip") == request["src_ip"] and r.get("asset_id") == request["asset_id"]
+                        and r.get("log_source") in {"nginx_access", "zeek_http", "zeek_conn"} for r in scope)
+                and any(r.get("log_source") in {"nginx_access", "zeek_http"} for r in triggers)):
+            note = stream_response._window_note(request, triggers, scope)
+            if note:
+                return "本来源有登记的扫描计划。" + note + "仅复核，动作填 none。"
     facts = _observations(request, scope, request["evidence_log_ids"])
     if not facts:
         return ""
@@ -359,7 +376,7 @@ def _verify_review(request, scope, result):
     return None
 
 
-def review(request, scope, config):
+def review(request, scope, config, *, scan_context=None):
     started = time.monotonic()
     if note := _review_note(request, scope):
         request = {**request, "alert_summary": request.get("alert_summary", "") + note}
@@ -369,7 +386,22 @@ def review(request, scope, config):
     sent = reply.get("status") == "sent"
     gap = _verify_review(request, scope, result) if sent else None
     verified = sent and not gap
-    conflict = stream_evidence.review(result, scope, patrol=True, seed=request)[0] if verified else None
+    conflict = None
+    authorized = False
+    if verified:
+        conflict = stream_evidence.review(result, scope, patrol=True, seed=request)[0]
+        if scan_context and conflict in {None, "unexplained_activity"}:
+            original, local = scan_context
+            issue, timeline = stream_evidence.review(result, scope, patrol=True, seed=request, local=local)
+            if result["attack_type"] == "none":
+                authorized = not issue and stream_investigation.confirmed_scan(
+                    request, result, local, scope, timeline, original_seed=original,
+                )
+                conflict = None if authorized else issue or "incomplete_scan_authorization"
+            elif (issue == "authorized_scan_conflict"
+                  and stream_investigation.verified_scan_scope(request, local, scope, timeline, original_seed=original)):
+                # 已核实的扫描授权与模型告警相冲突时保留双方依据，不能直接判为正常。
+                conflict = issue
     reason = gap if gap in {"ambiguous_output", "empty_citations"} else None
     report = {
         "case_id": case, "seconds": round(time.monotonic() - started, 3), "verified": verified,
@@ -380,6 +412,8 @@ def review(request, scope, config):
     }
     if gap and not reason:
         report["evidence_gap"] = gap
+    if authorized:
+        report["authorized_scan"] = True
     if verified and (facts := _observations(request, scope, result["evidence_log_ids"])):
         report["observations"] = facts
     if verified and conflict:
@@ -388,9 +422,10 @@ def review(request, scope, config):
     return report
 
 
-def _run(directory, parent, request, scope, config):
+def _run(directory, parent, request, scope, config, *, scan_context=None):
     try:
-        result = review(request, scope, config)
+        options = {"scan_context": scan_context} if scan_context else {}
+        result = review(request, scope, config, **options)
     except Exception as exc:  # noqa: BLE001 - 记录异常类型，避免故障触发下一轮重复提交
         result = {"case_id": request["case_id"], "status": "manual_only", "error": type(exc).__name__}
     result["finished"] = time.time()
@@ -582,6 +617,11 @@ def schedule(directory, workers, config, rows, *, lookup=None, recovered=False, 
     if not prepared:
         return None
     job, request, scope = prepared
+    original = json.loads(job["result"])
+    local = original.get("local_review")
+    context = (original["input"], local) if isinstance(local, dict) and local.get("scan_key") else None
+    if context:
+        request["subject_only"] = True
     with queue.connect(directory) as db:
         db.execute("BEGIN IMMEDIATE")
         now = time.time()
@@ -589,4 +629,4 @@ def schedule(directory, workers, config, rows, *, lookup=None, recovered=False, 
             return None
         db.execute("INSERT INTO timeout_reviews(case_id,started,review_id) VALUES(?,?,?)",
                    (job["case_id"], now, request["case_id"]))
-    return workers.submit(_run, directory, job["case_id"], request, scope, config)
+    return workers.submit(_run, directory, job["case_id"], request, scope, config, scan_context=context)

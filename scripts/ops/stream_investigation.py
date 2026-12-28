@@ -65,17 +65,30 @@ def _scan_key(seed, local_id, rows, window):
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def confirmed_scan(seed, verdict, local, rows, timeline):
-    """双方均确认授权、同源日志完整且台账仍有效时，免除重复人工复核。"""
+def verified_scan_scope(seed, local, rows, timeline, *, original_seed=None):
+    """核验本地扫描依据和现有台账。补查还需核对原始查询与新窗口的归属。"""
     source = seed["src_ip"]
+    # 补查使用独立编号和更窄的时间窗。只用原案输入复算本地快照，模型引用始终按补查编号验证。
+    if original_seed is not None:
+        start, end = (stream_evidence.parse_ts(original_seed.get(k)) for k in ("time_start", "time_end"))
+        begin, stop = (stream_evidence.parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+        if (not original_seed.get("case_id") or original_seed["case_id"] in {seed["case_id"], (local or {}).get("case_id")}
+                or original_seed.get("network_support") or original_seed.get("profile_deviations")
+                or original_seed.get("profile_only") or original_seed.get("related_asset_count")
+                or not all((start, end, begin, stop)) or not start <= begin < stop <= end
+                or seed.get("subject_only") is not True or original_seed.get("src_ip") != source
+                or original_seed.get("asset_id") != seed["asset_id"]
+                or (original_seed.get("dest_ip") and original_seed["dest_ip"] != seed.get("dest_ip"))
+                or len(original_seed.get("evidence_log_ids") or []) != len(set(seed["evidence_log_ids"]))
+                or set(original_seed.get("evidence_log_ids") or []) != set(seed["evidence_log_ids"])
+                or any(not (stamp := stream_evidence.parse_ts(r.get("timestamp"))) or not begin <= stamp < stop
+                       or r.get("asset_id") != seed["asset_id"] or r.get("src_ip") != source
+                       or (seed.get("dest_ip") and r.get("dest_ip") != seed["dest_ip"]) for r in rows)):
+            return False
     if (not local or not local.get("scan_key") or not local.get("case_id") or local["case_id"] == seed["case_id"]
             or local.get("verified") is not True or local.get("failures") or local.get("evidence_gap")
             or local.get("retrieval") != "ok" or local.get("alert") or local.get("diagnosis") != "none"
             or local.get("risk_level") != "LOW" or local.get("recommendation") != "none"
-            or verdict.get("is_malicious") is not False or verdict.get("attack_type") != "none"
-            or verdict.get("risk_level") != "LOW" or verdict.get("recommended_action") != "none"
-            or verdict.get("requires_human_approval") is not False or verdict.get("attacker_ip") != source
-            or verdict.get("victim_asset") != seed["asset_id"] or verdict.get("case_id") != seed["case_id"]
             or rate_evidence.protected_source(source) or seed.get("network_support") or seed.get("profile_deviations")
             or timeline.get("object_access") or timeline.get("object_audits") or timeline.get("upload_steps")
             or timeline.get("unresolved_signals") or any(timeline.get("web_followups", {}).values())):
@@ -85,7 +98,7 @@ def confirmed_scan(seed, verdict, local, rows, timeline):
     web = {r["log_id"] for r in group if r["log_source"] in {"nginx_access", "zeek_http"}}
     if (not web or len(ids) != len(group) or not set(seed["evidence_log_ids"]) <= web
             or ids != set(local.get("authorized_scan_ids") or []) or ids != set(local.get("evidence_log_ids") or [])
-            or ids != set(verdict.get("evidence_log_ids") or []) or web != set(timeline.get("authorized_scan_ids") or [])
+            or web != set(timeline.get("authorized_scan_ids") or [])
             or len({(r.get("dest_ip"), r.get("dest_port")) for r in group}) != 1
             or any(r.get("user") or not r.get("dest_ip") or not r.get("dest_port")
                    or r["log_source"] not in {"nginx_access", "zeek_http", "zeek_conn"} for r in group)):
@@ -93,12 +106,23 @@ def confirmed_scan(seed, verdict, local, rows, timeline):
     # 本地调查可能提前完成。结案前重新读取当前窗口，已撤销或内容变化时保留人工复核。
     try:
         return any(
-            local["scan_key"] == _scan_key(seed, local["case_id"], group, window)
+            local["scan_key"] == _scan_key(original_seed or seed, local["case_id"], group, window)
             and all(stream_response.window_matches(window, row["timestamp"]) for row in group)
             for window in stream_response.scan_windows(seed)
         )
     except (TypeError, ValueError, KeyError, OverflowError):
         return False
+
+
+def confirmed_scan(seed, verdict, local, rows, timeline, *, original_seed=None):
+    """授权、模型结论和完整引用全部一致时，才确认授权扫描。"""
+    if (verdict.get("is_malicious") is not False or verdict.get("attack_type") != "none"
+            or verdict.get("risk_level") != "LOW" or verdict.get("recommended_action") != "none"
+            or verdict.get("requires_human_approval") is not False or verdict.get("attacker_ip") != seed["src_ip"]
+            or verdict.get("victim_asset") != seed["asset_id"] or verdict.get("case_id") != seed["case_id"]
+            or set(verdict.get("evidence_log_ids") or []) != set((local or {}).get("evidence_log_ids") or [])):
+        return False
+    return verified_scan_scope(seed, local, rows, timeline, original_seed=original_seed)
 
 
 def _local_alert(seed, verdict, observed, known, context):

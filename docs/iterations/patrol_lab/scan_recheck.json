@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-28",
+  "workflow": "恒脑私有工作流 / deepseek-v4.1-flash-1214",
+  "scope": "NAS 隔离评测编号，使用两案冻结记录和初查留存的本地证据。直接调用只读补查，未制造平台故障，未更改原案。",
+  "cases": {"29":"登记时段外，5 条触发、9 条可见，初查未核实授权。","09":"登记时段内，6 条触发、12 条可见，初查已有完整本地授权依据。"},
+  "baseline": "97df1469bec6e6b77f5327924f0806cd3d85c509",
+  "trial_sha256": {
+    "scripts/ops/stream_recheck.py": "0c674bea092a6d633bc0e9a041de247224d0e8a2d473a11d1551148a18f18621",
+    "scripts/ops/stream_investigation.py": "54d819183e3f275b4452e93fa7ce5006b9cecd7ba7f42ba7d9588c16b3f7a857"
+  },
+  "release_sha256": {
+    "scripts/ops/stream_recheck.py": "5ed01e0f49c300adc978cd6605ada52ad9faca7d509239d3c42e8c9fb9f1e252",
+    "scripts/ops/stream_investigation.py": "7882017455f7a8c125116996804685bd800b0fc292f563ba9c52ddd980e492e2",
+    "src/api/console/review.js": "a2caf4a89624f89ba77846878c30a900f0ad2560be67a73c73b76d3f2d7e7f17"
+  },
+  "columns": ["case","mode","round","evidence_verified","status","model_claim","diagnosis","error","seconds","cited","visible","authorized_scan","evidence_gap"],
+  "excluded": "首次对照因验证脚本缺少导入中断，已完成的 29 号原版识别为 Scan，引用 9/9，耗时 17.827 秒。此轮未计入配对结果。",
+  "paired_method": "空回执补查，3 轮交替顺序。before 为原版，after 为增加授权核对及引用提示的候选版。",
+  "paired": [
+    ["09","after",1,true,"verified","none","none",null,16.84,12,12,true,null],
+    ["29","before",1,true,"verified","Scan","Scan",null,18.247,7,9,false,null],
+    ["09","before",1,true,"manual_only","none",null,"unexplained_activity",22.483,12,12,false,null],
+    ["29","after",1,true,"verified","Scan","Scan",null,18.343,9,9,false,null],
+    ["09","before",2,true,"manual_only","none",null,"unexplained_activity",19.135,12,12,false,null],
+    ["29","after",2,true,"verified","Scan","Scan",null,15.063,5,9,false,null],
+    ["09","after",2,true,"verified","none","none",null,16.284,12,12,true,null],
+    ["29","before",2,true,"verified","Scan","Scan",null,23.376,7,9,false,null],
+    ["09","after",3,true,"verified","none","none",null,17.81,12,12,true,null],
+    ["29","before",3,true,"verified","Scan","Scan",null,19.087,9,9,false,null],
+    ["09","before",3,false,"manual_only",null,null,"ambiguous_output",17.303,0,12,false,null],
+    ["29","after",3,true,"verified","Scan","Scan",null,14.654,6,9,false,null]
+  ],
+  "isolated_scope_test": {
+    "intact": true,
+    "rejected": ["foreign_case","wrong_source","changed_origin","wider","duplicate_id","non_subject","late","missing","more","mixed_asset","failed","same_id","revoked"]
+  },
+  "release_method": "发布版增设模型与授权冲突复核，分别使用空回执（empty）和超时（timeout）对应的请求格式。",
+  "release": [
+    ["09","empty",1,true,"verified","none","none",null,16.949,12,12,true,null],
+    ["29","empty",1,true,"verified","Scan","Scan",null,18.141,6,9,false,null],
+    ["09","timeout",2,true,"verified","none","none",null,14.527,12,12,true,null],
+    ["29","timeout",2,true,"verified","Scan","Scan",null,16.348,7,9,false,null],
+    ["09","timeout",3,true,"verified","none","none",null,20.053,12,12,true,null],
+    ["29","timeout",3,true,"verified","Scan","Scan",null,17.352,6,9,false,null],
+    ["09","empty",4,true,"verified","none","none",null,19.845,12,12,true,null],
+    ["29","empty",4,true,"verified","Scan","Scan",null,16.492,5,9,false,null]
+  ]
+}
