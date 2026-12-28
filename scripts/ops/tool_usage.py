@@ -29,7 +29,8 @@ def _output_event(data):
     item = {"case": data.get("case"), "channel": "model", "shape": data["shape"]}
     item["guided"] = data.get("guidance") == "applied"
     item["first_query"] = data.get("guidance") == "first_query"
-    if data.get("guidance") in ("round_limit", "time_limit"):
+    item["tool_retry"] = data.get("guidance") == "tool_retry"
+    if data.get("guidance") in ("round_limit", "time_limit", "unknown_tool_limit"):
         item["limit"] = data["guidance"]
     if item["shape"] in ("over_limit", "unreadable"):
         return item
@@ -113,6 +114,7 @@ def _measure(receipt, events, *, view=None):
         metrics["first_query_requested"] = outputs[0].get("first_query") is True
         metrics["first_tool_result"] = calls[0][1]["tool"] if calls else None
         metrics["guided_rounds"] = sum(e.get("guided") is True for e in outputs)
+        metrics["tool_retry_rounds"] = sum(e.get("tool_retry") is True for e in outputs)
         metrics["last_round_guided"] = last.get("guided") is True
         if "limit" in last:
             metrics["finalization_reason"] = last["limit"]

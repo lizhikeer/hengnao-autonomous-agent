@@ -92,6 +92,53 @@ def test_management_writes_require_authorization_for_normal_patrol(path, method,
     assert timeline.get("pending_config_ids", []) == ([rows[1]["log_id"]] if pending else [])
 
 
+def _retry_rows():
+    login = {"log_source": "auth_log", "user": "staff", "status_code": None, "dest_port": 22, "uri_or_target": "sshd"}
+    web = {"user": "staff", "session_id": "new"}
+    return [
+        row(1, 125, action_or_method="login_failure", **login),
+        row(2, 65, action_or_method="login_success", **login),
+        row(3, 65, action_or_method="POST", uri_or_target="/admin/login.php", **web),
+        row(4, 60, uri_or_target="/dashboard", **web),
+        row(5, 20, uri_or_target="/orders/%65xport.csv", **web),
+    ]
+
+
+@pytest.mark.parametrize("fields", [
+    {"user": "other"}, {"session_id": "prior"}, {"src_ip": "192.0.2.55"}, {"asset_id": "other"},
+    {"dest_port": 8080}, {"status_code": 403}, {"timestamp": NOW.isoformat()},
+    {"uri_or_target": "/list?next=/export"}, {"timestamp": (NOW + timedelta(seconds=1)).isoformat()},
+])
+def test_only_successful_exports_in_scoped_retry_session_need_review(fields):
+    rows = _retry_rows()
+    rows[-1].update(fields)
+    seed, verdict = investigation(rows)
+    reason, detail = stream_evidence.review(verdict, rows, patrol=True, seed=seed)
+    pending = fields == {"timestamp": NOW.isoformat()}
+    assert reason == ("export_permission_unknown" if pending else None)
+    assert detail.get("pending_export_ids", []) == ([rows[-1]["log_id"]] if pending else [])
+
+
+@pytest.mark.parametrize("session", ["new", None, "unknown"])
+def test_retry_with_uncited_export_cannot_clear_or_create_memory(tmp_path, monkeypatch, session):
+    rows = _retry_rows()
+    for r in rows[2:]:
+        r["session_id"] = session
+    seed, verdict = investigation(rows)
+    stream_watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": verdict})
+    monkeypatch.setattr(stream_response, "call_api", lambda *a, **k: {"verified": True})
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("不处置"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("不写记忆"))
+    result = stream_watch._run(seed, rows, {}, tmp_path, None, queued_guard={})
+    assert result["status"] == "needs_review" and result["diagnosis"] == "insufficient_evidence"
+    issue = "export_permission_unknown" if session == "new" else "export_session_unknown"
+    field = "pending_export_ids" if session == "new" else "unbound_export_ids"
+    assert result["error"] == issue and result["disposition"]["status"] == "manual_only"
+    assert result["stage_review"][field] == [rows[-1]["log_id"]]
+    assert result["result"]["evidence_log_ids"] == [rows[0]["log_id"]]
+
+
 def test_normal_verdict_for_config_write_stays_manual(tmp_path, monkeypatch):
     rows = [row(1), row(2, action_or_method="POST", uri_or_target="/admin/config_save.php")]
     seed, verdict = investigation(rows)

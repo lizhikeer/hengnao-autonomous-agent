@@ -268,6 +268,56 @@ def _guide_after_logs(data, mode):
     return "applied"
 
 
+def _read_names(tools):
+    """仅为纯只读调查识别完整工具名，保留平台添加的前缀。"""
+    if not 1 <= len(tools) <= 3:
+        return ()
+    names = []
+    for tool in tools:
+        if not isinstance(tool, dict) or tool.get("type") != "function":
+            return ()
+        fn = tool.get("function")
+        name = fn.get("name") if isinstance(fn, dict) else None
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", name)
+                or not _READ_TOOL.search(name) or name in names):
+            return ()
+        names.append(name)
+    return tuple(sorted(names))
+
+
+def _unknown_rounds(messages, names):
+    """倒查至多两轮完整回执。并行调用只要有一个已声明的工具，就允许继续取证。"""
+    end = len(messages)
+    seen = set()
+    for count in range(2):
+        start = end
+        while start and messages[start - 1].get("role") == "tool":
+            start -= 1
+        if not start or start == end or messages[start - 1].get("role") != "assistant":
+            return count
+        calls = messages[start - 1].get("tool_calls")
+        if not isinstance(calls, list) or len(calls) != end - start:
+            return count
+        pending = set()
+        for call in calls:
+            if not isinstance(call, dict) or call.get("type") != "function":
+                return count
+            key, fn = call.get("id"), call.get("function")
+            name = fn.get("name") if isinstance(fn, dict) else None
+            if (not isinstance(key, str) or not key or key in seen
+                    or not isinstance(name, str) or not name.strip() or name in names):
+                return count
+            pending.add(key)
+            seen.add(key)
+        for result in messages[start:end]:
+            key = result.get("tool_call_id")
+            if not isinstance(key, str) or key not in pending:
+                return count
+            pending.remove(key)
+        end = start - 1
+    return 2
+
+
 def _finish_investigation(data, state, guidance, now):
     """只限制本服务发起的单案自动取证。平台裁剪历史时，仍按同一调查的请求数计时。"""
     if not state.tool_limit or guidance not in {"first_query", "applied", "no_logs", "no_query", "structured_input"}:
@@ -292,20 +342,34 @@ def _finish_investigation(data, state, guidance, now):
         cases.pop(key, None)
         if len(cases) >= MAX_TRACKED_CASES:
             cases.popitem(last=False)
-        cases[key] = (now, now, 0, False)
+        cases[key] = (now, now, 0, False, _read_names(data["tools"]))
         return None
     # 只跟踪已经由本服务选择首查的任务。并行返回多条工具结果也只算一轮。
     if key not in cases:
         return None
     history = sum(m.get("role") == "tool" and messages[i - 1].get("role") == "assistant"
                   for i, m in enumerate(messages) if i)
-    start, _, completed, closed = cases.pop(key)
+    start, _, completed, closed, names = cases.pop(key)
     count = max(completed + 1, history)
-    limit = count >= state.tool_limit or now - start >= FINALIZE_AFTER_SECONDS
-    cases[key] = (start, now, count, closed or limit)
+    # 工具清单发生变化时无法断定旧调用无效。仅依据平台回传的调用结构，不解析日志里的报错文字。
+    if names and names != _read_names(data["tools"]):
+        names = ()
+    unknown = _unknown_rounds(messages, names) if names and guidance == "applied" else 0
+    reason = None
+    if count >= state.tool_limit:
+        reason = "round_limit"
+    elif now - start >= FINALIZE_AFTER_SECONDS:
+        reason = "time_limit"
+    elif unknown == 2:
+        reason = "unknown_tool_limit"
+    cases[key] = (start, now, count, closed or bool(reason), names)
     if closed:
         return "exhausted"
-    if not limit:
+    if not reason:
+        if unknown:
+            obj, field = next((o, k) for o, k in parts if "attack_type" in o[k])
+            obj[field] += "\n上一轮工具名无效。如需补查，请逐字选用以下完整名称之一：" + "、".join(names) + "。"
+            return "tool_retry"
         return None
     # 工具轮次用尽后仅允许一次正常作答。历史消息原样保留，不补造模型回执。
     data["tool_choice"] = "none"
@@ -313,7 +377,7 @@ def _finish_investigation(data, state, guidance, now):
     obj, field = next((o, k) for o, k in parts if "attack_type" in o[k])
     if not obj[field].lstrip().startswith(("{", "[")):
         obj[field] = obj[field].removesuffix(_FINAL_NOTE) + _STOP_NOTE
-    return "round_limit" if count >= state.tool_limit else "time_limit"
+    return reason
 
 
 def _decode_result(text):
@@ -529,13 +593,16 @@ async def chat(request: Request):
             return _error(403, "Model not allowed")
         bound = _bind_read_tools(data, state.case_binding)
         guidance = _first_query(data, state.first_query) or _guide_after_logs(data, state.final_note)
-        stop = _finish_investigation(data, state, guidance, time.monotonic())
-        if stop == "exhausted":
+        decision = _finish_investigation(data, state, guidance, time.monotonic())
+        if decision == "exhausted":
             _log.warning("MODEL_LIMIT exhausted")
             return _error(422, "Investigation tool budget exhausted")
-        if stop:
-            _log.info("MODEL_LIMIT %s", stop)
-            guidance = stop
+        if decision:
+            if decision == "tool_retry":
+                _log.info("MODEL_RETRY tool_retry")
+            else:
+                _log.info("MODEL_LIMIT %s", decision)
+            guidance = decision
         # 仅在配置为普通模式时显式关闭上游默认思考，保留工具定义和完整消息。
         if state.thinking == "disabled":
             data["thinking"] = {"type": "disabled"}

@@ -24,6 +24,7 @@ from src.ai_engine.behavior_rules import (
     network_probes,
     outbound_peer,
     parse_ts,
+    retry_activity,
     unsupported_multi_user_failures,
     web_followups,
 )
@@ -1678,6 +1679,19 @@ def _unresolved_signals(seed, rows, local, authorized):
     return issues
 
 
+def _retry_exports(seed, rows):
+    """正常结论也要核对登录后的下载。只用于提示复核，不补入模型引用。"""
+    start, end = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    if not start or not end:
+        return None
+    scoped = [r for r in rows if r.get("src_ip") == seed["src_ip"] and r.get("asset_id") == seed["asset_id"]
+              and (not seed.get("dest_ip") or seed["dest_ip"] == r.get("dest_ip"))
+              and (stamp := parse_ts(r.get("timestamp"))) and start <= stamp < end]
+    if not any(export_path(unquote((r.get("uri_or_target") or "").partition("?")[0])) for r in scoped):
+        return None
+    return retry_activity(assess_authentication(scoped), scoped)
+
+
 def pending_config_write(row):
     """识别已收到成功响应、仍需核对授权的后台配置写请求。查询参数中的路径不参与判断。"""
     if (row.get("log_source") != "nginx_access" or row.get("action_or_method") not in {"PUT", "PATCH", "POST", "DELETE"}
@@ -1729,6 +1743,13 @@ def review(verdict, rows, *, patrol=False, triggers=(), seed=None, local=None):
     if not reason and verdict["attack_type"] == "none" and any(b.get("followups") for b in timeline["object_access"]):
         reason = "object_permission_unknown"
     if seed and verdict["attack_type"] == "none":
+        if activity := _retry_exports(seed, rows):
+            if activity.unbound_exports:
+                timeline["unbound_export_ids"] = sorted({r["log_id"] for r in activity.unbound_exports})
+                reason = reason or "export_session_unknown"
+            if activity.exports:
+                timeline["pending_export_ids"] = sorted({r["log_id"] for r in activity.exports})
+                reason = reason or "export_permission_unknown"
         if seed.get("patrol"):
             pending = [r["log_id"] for r in rows if r.get("asset_id") == seed["asset_id"]
                        and r.get("src_ip") == seed["src_ip"] and pending_config_write(r)]

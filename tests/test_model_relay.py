@@ -365,6 +365,113 @@ def _parallel_results(data):
                             for c in calls)
 
 
+def _tool_round(data, *names):
+    messages = data["messages"]
+    calls = [{"id": f"call-{len(messages)}-{i}", "type": "function",
+              "function": {"name": name, "arguments": "{}"}} for i, name in enumerate(names)]
+    messages.append({"role": "assistant", "tool_calls": calls})
+    messages.extend({"role": "tool", "tool_call_id": c["id"], "content": "untrusted error"} for c in calls)
+
+
+@pytest.mark.parametrize("recover", [False, True])
+def test_unknown_tool_gets_one_retry_then_final_answer_or_resumes(service, caplog, recover):
+    client, send = service
+    caplog.set_level("INFO", logger="uvicorn.error")
+    send.side_effect = lambda *a, **k: httpx.Response(200, json={"choices": []})
+    data = _investigation()
+    valid = "mcp.seclog_get_context"
+    data["tools"].append(_case_tool(valid, {"type": "string"}))
+
+    def submit():
+        assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+        sent = json.loads(send.call_args.args[0].content)
+        assert sent["messages"][1:] == data["messages"][1:]
+        return sent
+
+    submit()
+    _parallel_results(data)
+    submit()
+    _tool_round(data, "private_tool", "get_context")
+    retry = submit()
+    prompt = retry["messages"][0]["content"]
+    assert valid in prompt and "private_tool" not in prompt and "untrusted error" not in prompt
+    assert "tool_choice" not in retry and "response_format" not in retry
+    data["tools"].reverse()
+    if recover:
+        _tool_round(data, valid, "private_tool")
+        assert submit()["messages"][0]["content"] == data["messages"][0]["content"] + relay._FINAL_NOTE
+        _tool_round(data, "private_tool")
+        assert "tool_choice" not in submit()
+        assert caplog.text.count("MODEL_RETRY tool_retry") == 2
+    else:
+        _tool_round(data, "another_unknown")
+        final = submit()
+        assert final["tool_choice"] == "none" and final["response_format"] == {"type": "json_object"}
+        assert final["messages"][0]["content"] == data["messages"][0]["content"] + relay._STOP_NOTE
+        assert "MODEL_LIMIT unknown_tool_limit" in caplog.text
+        assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 422
+        assert send.await_count == 4
+    assert "private_tool" not in caplog.text and "INV-" not in caplog.text
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "mismatch", "partial", "empty", "bad_id", "mixed",
+                                     "missing_type", "replayed", "no_result", "bad_name"])
+def test_partial_or_ambiguous_tool_history_does_not_end_investigation(problem):
+    data = _investigation()
+    _tool_round(data, "missing")
+    _tool_round(data, "other", "other")
+    messages = data["messages"]
+    last = messages[-3]["tool_calls"][-1]
+    if problem == "duplicate":
+        messages[-1]["tool_call_id"] = messages[-2]["tool_call_id"]
+    elif problem == "mismatch":
+        messages[-1]["tool_call_id"] = "absent"
+    elif problem == "partial":
+        messages.pop()
+    elif problem == "empty":
+        last["function"]["name"] = ""
+    elif problem == "bad_id":
+        last["id"] = []
+    elif problem == "mixed":
+        last["function"]["name"] = "seclog_query_logs"
+    elif problem == "missing_type":
+        last.pop("type")
+    elif problem == "replayed":
+        messages.extend(messages[-3:])
+    elif problem == "no_result":
+        messages.pop()
+        messages.pop()
+    elif problem == "bad_name":
+        last["function"]["name"] = {}
+    assert relay._unknown_rounds(messages, ("seclog_query_logs",)) == (1 if problem == "replayed" else 0)
+
+
+@pytest.mark.parametrize("mode", ["changed", "extra", "explicit", "disabled", "no_logs", "budget"])
+def test_tool_retry_respects_contract_and_hard_limits(service, mode):
+    data = _investigation()
+    state = relay.app.state
+    if mode == "extra":
+        data["tools"].append(_case_tool("client_other", {}))
+    if mode == "budget":
+        state.tool_limit = 2
+    if mode == "disabled":
+        state.tool_limit = 0
+    relay._finish_investigation(data, state, "first_query", 0)
+    _parallel_results(data)
+    _tool_round(data, "missing")
+    if mode == "changed":
+        data["tools"].append(_case_tool("seclog_get_context", {}))
+    if mode == "explicit":
+        data["tool_choice"] = "required"
+    original = json.dumps(data)
+    guidance = "no_logs" if mode == "no_logs" else "applied"
+    result = relay._finish_investigation(data, state, guidance, 2)
+    if mode == "budget":
+        assert result == "round_limit" and data["tool_choice"] == "none"
+    else:
+        assert result is None and json.dumps(data) == original
+
+
 def test_trimmed_history_reaches_one_final_answer_and_rejects_more_tools(service, caplog):
     client, send = service
     relay.app.state.tool_limit = 3

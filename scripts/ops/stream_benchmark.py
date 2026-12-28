@@ -8,7 +8,8 @@ import os
 import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from itertools import groupby
 from pathlib import Path
 from uuid import uuid4
 
@@ -84,6 +85,51 @@ def select(rows):
     return next(selections(rows))
 
 
+def first_alert(rows):
+    """按 10 秒轮询首次触发的告警。假定事件发生时即入库，未触发时不以定时抽查代替。"""
+    events = (row for batch in batches(rows) for row in batch)
+    registry = stream_watch.stream_ingest.asset_registry()
+    arrived = []
+
+    def slot(row):
+        stamp = datetime.fromisoformat(row["timestamp"])
+        if stamp.tzinfo is None:
+            raise ValueError("回放时间缺少时区")
+        return int(stamp.timestamp()) // 10
+
+    for tick, group in groupby(events, slot):
+        cutoff = datetime.fromtimestamp((tick + 1) * 10, UTC)
+        start = cutoff - timedelta(minutes=30)
+        arrived.extend(group)
+        arrived = [r for r in arrived if datetime.fromisoformat(r["timestamp"]) >= cutoff - timedelta(hours=25)]
+        current, prior = [], []
+        for row in arrived:
+            (current if datetime.fromisoformat(row["timestamp"]) >= start else prior).append(row)
+        # 仅查本轮之前已到达的历史。复用现场登录失败和上传关联逻辑，禁止读取未来批次。
+        def archived(_query, records=prior):
+            return "\n".join(json.dumps(r) for r in records)
+
+        jobs = stream_watch.cases(current, failures=stream_watch.prior_failures(archived, current),
+                                  uploads=stream_watch.prior_uploads(archived, current))
+        ranked = investigation_order.rank(jobs, registry)
+        if ranked:
+            seed, _, reason = ranked[0]
+            end = min(datetime.fromisoformat(seed["time_end"]), cutoff)
+            return {**seed, "time_end": end.isoformat()}, reason
+    return None, "no_alert"
+
+
+def _first_alerts(entries):
+    for entry in entries:
+        rows = gate.read_frozen(entry, "log")
+        seed, reason = first_alert(rows)
+        if seed:
+            seed = _sources(entry, seed, rows)
+            if not set(seed["evidence_log_ids"]) <= {r["log_id"] for r in _scoped(seed, rows)}:
+                raise ValueError("首次告警超出取证窗口")
+        yield entry, rows, seed, reason, "first"
+
+
 def _sources(entry, seed, rows):
     if len({r["log_id"] for r in rows}) != len(rows) or any(r["trace_id"] != entry["case_id"] for r in rows):
         raise ValueError("场景日志编号重复或归属不一致")
@@ -145,13 +191,16 @@ def _paired_jobs(jobs, formats=("full", "compact")):
             yield view, ({**seed, "case_id": "INV-" + uuid4().hex[:16]}, *rest)
 
 
-def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tables=False, paired_lookups=False):
+def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tables=False, paired_lookups=False,
+            first_alert_only=False):
     if sum((paired_formats, paired_tables, paired_lookups)) > 1:
         raise ValueError("一次只比较两种格式")
     formats = ("compact", "table") if paired_tables else ("full", "compact")
     if paired_lookups:
         formats = ("compact_no_refs", "compact")
     paired = paired_formats or paired_tables or paired_lookups
+    if first_alert_only and (timeline or paired):
+        raise ValueError("首次告警单独评测")
     if timeline and paired:
         raise ValueError("格式对照只比较首查")
     cfg = gate.replay.watch.openapi_config()
@@ -190,7 +239,9 @@ def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tab
         print(case, phase, reason, len(seed["evidence_log_ids"]), flush=True)
         return seed, _scoped(seed, rows), case, verified, reason, phase
 
-    jobs = [item for job in prepare(gate.manifest(), timeline=timeline) if (item := check(job))]
+    entries = gate.manifest()
+    plans = _first_alerts(entries) if first_alert_only else prepare(entries, timeline=timeline)
+    jobs = [item for job in plans if (item := check(job))]
     if preflight:
         return
     folder = gate.ROOT / "work" / ("stream-check-" + uuid4().hex[:12])
@@ -200,7 +251,10 @@ def collect(*, preflight=False, timeline=False, paired_formats=False, paired_tab
             (folder / view).mkdir(mode=0o700)
             gate.replay.write(folder / view / "run.json", {**_version(False), "format": view})
     else:
-        gate.replay.write(folder / "run.json", _version(timeline))
+        version = _version(timeline)
+        if first_alert_only:
+            version["first_alert_seconds"] = 10
+        gate.replay.write(folder / "run.json", version)
     print(folder, flush=True)
     submit = gate.replay.batch_investigator()
 
@@ -282,13 +336,18 @@ def score(folder):
     versions = json.loads((folder / "run.json").read_text(encoding="utf-8"))
     timeline = versions.get("timeline") is True
     expected = _version(timeline)
+    first_alert_only = "first_alert_seconds" in versions
+    if first_alert_only and not timeline and "format" not in versions:
+        expected["first_alert_seconds"] = 10
     if folder.name in {"full", "compact", "table", "compact_no_refs"}:
         expected["format"] = folder.name
     if versions != expected:
         raise ValueError("巡检评测配置不一致")
     roles = {r["asset_id"]: r["type"] for r in gate.response_executor.load_policy()["assets_by_ip"].values()}
     seen, results = set(), []
-    for entry, rows, seed, reason, phase in list(prepare(gate.manifest(), timeline=timeline)):
+    entries = gate.manifest()
+    plans = _first_alerts(entries) if first_alert_only else prepare(entries, timeline=timeline)
+    for entry, rows, seed, reason, phase in plans:
         scene = entry["case_id"]
         case = scene if phase == "first" else scene + ".followup"
         detail = {"scene": scene, "phase": phase, "lead": reason, "valid": False}
@@ -316,9 +375,6 @@ def score(folder):
         if gap:
             detail["error"] = gap
             continue
-        truth = gate.read_frozen(entry, "truth")
-        if truth["case_id"] != scene:
-            raise ValueError("评分记录不属于该场景")
         try:
             proposal = gate.proposed_result(item)
         except ValueError:
@@ -327,12 +383,21 @@ def score(folder):
         policy = item.get("dns_policy") or item.get("address_policy") or {}
         permission = (policy.get("reason") or gate.action_conflict(proposal, roles, logs)
                       or stream_watch.stream_response.restriction(proposal))
-        reference_conflict = gate.action_conflict(truth, roles, rows)
-        metrics = gate.eval_runner.score_case(truth, proposal, set(known))
         triggers = [row for row in logs if row["log_id"] in seed["evidence_log_ids"]]
         warning, stages = stream_watch.stream_evidence.review(
-            verdict, logs, patrol=bool(seed.get("patrol")), triggers=triggers,
+            verdict, logs, patrol=bool(seed.get("patrol")), triggers=triggers, seed=seed if first_alert_only else None,
         )
+        if first_alert_only:
+            # 后续阶段在首轮尚未发生。单独报告当前证据和建议，不用完整攻击链答案给首轮打分。
+            detail.update(valid=True, cutoff=seed["time_end"], available=len(known), triggers=len(triggers),
+                          model=verdict["attack_type"], action=proposal["recommended_action"],
+                          conflict=warning, permission=permission or stream_watch.stream_response.action_issue(proposal))
+            continue
+        truth = gate.read_frozen(entry, "truth")
+        if truth["case_id"] != scene:
+            raise ValueError("评分记录不属于该场景")
+        reference_conflict = gate.action_conflict(truth, roles, rows)
+        metrics = gate.eval_runner.score_case(truth, proposal, set(known))
         if stages["upload_steps"]:
             detail["upload_steps"] = stages["upload_steps"]
         if item.get("dns_policy"):
@@ -384,6 +449,7 @@ if __name__ == "__main__":
     mode.add_argument("--score", type=Path)
     mode.add_argument("--preflight", action="store_true")
     cli.add_argument("--timeline", action="store_true", help="新证据能与首查串联时单列一次后续调查")
+    cli.add_argument("--first-alert", action="store_true", help="每 10 秒核对一次，只调查最早触发的告警")
     layouts = cli.add_mutually_exclusive_group()
     layouts.add_argument("--paired-formats", action="store_true", help="在同一批首查中轮换完整和精简的 MCP 响应")
     layouts.add_argument("--paired-tables", action="store_true", help="对比精简记录与共享字段名的日志表格")
@@ -392,5 +458,5 @@ if __name__ == "__main__":
     if args.score:
         print(json.dumps(score(args.score)))
     else:
-        collect(preflight=args.preflight, timeline=args.timeline, paired_formats=args.paired_formats,
-                paired_tables=args.paired_tables, paired_lookups=args.paired_lookups)
+        collect(preflight=args.preflight, timeline=args.timeline, first_alert_only=args.first_alert,
+                paired_formats=args.paired_formats, paired_tables=args.paired_tables, paired_lookups=args.paired_lookups)

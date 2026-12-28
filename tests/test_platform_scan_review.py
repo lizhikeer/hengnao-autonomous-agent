@@ -32,6 +32,33 @@ def scanner(tmp_path_factory):
     return module["_scanner"]
 
 
+@pytest.mark.parametrize(("kind", "action", "expected"), [
+    ("insufficient_evidence", "none", True), ("Scan", "rate_limit", False), ("none", "none", False),
+    ("SQL_Injection", "block_ip_short_term", True), ("XSS", "block_ip", True),
+])
+def test_review_window_applies_approval_to_final_verdict(scanner, monkeypatch, kind, action, expected):
+    module = scanner.__globals__
+    seed = {"case_id": "test", "asset_id": "web", "src_ip": SOURCE}
+    _, rows, _ = batch()
+    result = {"case_id": "test", "victim_asset": "web", "attack_type": "none", "recommended_action": "none",
+              "evidence_log_ids": [rows[0]["log_id"]], "requires_human_approval": False}
+    final = {**result, "attack_type": kind, "recommended_action": action}
+
+    def post(path, body):
+        if path == "/tools/get_context":
+            return {"asset_context": {"asset_id": "web"}, "meta": {
+                "data_source": "asset_context", "mock": False, "backend_available": True}}
+        assert path == "/tools/verify_results"
+        assert body["results"] == {**final, "requires_human_approval": expected}
+        return {"verified": True, "triage": body["results"]}
+
+    monkeypatch.setitem(module, "_review", lambda *a: final)
+    monkeypatch.setitem(module, "_post_json", post)
+    response = module["_review_window"](seed, result, rows)
+    assert response["result_key"] == {**final, "requires_human_approval": expected}
+    assert final["requires_human_approval"] is False
+
+
 def batch(*, weekday=7, times=(0, 4, 9, 15, 19), protected=True):
     start = datetime(2026, 11, weekday, 6, tzinfo=UTC)
     rows = [{

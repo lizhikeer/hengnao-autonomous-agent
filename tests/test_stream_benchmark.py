@@ -27,6 +27,64 @@ def test_batches_preserve_time_order_and_remove_answer_fields():
     assert "private" not in json.dumps(groups) and "label" not in json.dumps(groups)
 
 
+def test_first_alert_never_includes_next_poll_or_answer_labels(monkeypatch):
+    rows = [sample(3, 20), sample(1, 9), sample(2, 10)]
+    observed = []
+
+    def jobs(current, **kwargs):
+        assert all(r["trace_id"] == "REPLAY" and r["attack_stage_hint"] is None for r in current)
+        observed.append([r["log_id"] for r in current])
+        if len(current) < 2:
+            return []
+        seed = bench.stream_watch.watch.investigation_input({
+            "case_id": "test", "attacker_ip": current[0]["src_ip"], "victim_asset": "web-prod-01",
+            "evidence_log_ids": [current[1]["log_id"]],
+        }, current)
+        return [(seed, current, "activity")]
+
+    monkeypatch.setattr(bench.stream_watch, "cases", jobs)
+    monkeypatch.setattr(bench.investigation_order, "rank", lambda plans, registry: plans)
+    seed, why = bench.first_alert(rows)
+    assert observed == [[rows[1]["log_id"]], [rows[1]["log_id"], rows[2]["log_id"]]]
+    assert why == "activity" and seed["time_end"] == rows[0]["timestamp"]
+    assert rows[0] not in bench._scoped(seed, rows)
+
+
+def test_first_alert_never_falls_back_to_patrol_and_rejects_ambiguous_timestamps(monkeypatch):
+    monkeypatch.setattr(bench.stream_watch, "cases", lambda *a, **kw: [])
+    assert bench.first_alert([sample(1)]) == (None, "no_alert")
+    with pytest.raises(ValueError, match="时区"):
+        bench.first_alert([sample(1, timestamp="2026-11-22T00:00:10")])
+    with pytest.raises(ValueError, match="单独"):
+        bench.collect(first_alert_only=True, timeline=True)
+
+
+def test_first_alert_score_does_not_read_future_truth(monkeypatch, tmp_path):
+    rows = [sample(1), sample(2, 12)]
+    entry = {"case_id": "private"}
+    seed = {"case_id": "INV-" + "1" * 16, "asset_id": "web-prod-01", "src_ip": rows[0]["src_ip"],
+            "time_start": rows[0]["timestamp"], "time_end": sample(3, 10)["timestamp"],
+            "evidence_log_ids": [rows[0]["log_id"]]}
+    verdict = {"case_id": seed["case_id"], "is_malicious": False, "attack_type": "insufficient_evidence",
+               "risk_level": "LOW", "attacker_ip": seed["src_ip"], "victim_asset": seed["asset_id"],
+               "evidence_log_ids": seed["evidence_log_ids"], "attack_chain_summary": "仅观察到一次访问。",
+               "recommended_action": "none", "requires_human_approval": True, "unknown_items": "核实访问意图。"}
+    monkeypatch.setattr(gate, "manifest", lambda: [entry])
+    monkeypatch.setattr(gate, "read_frozen", lambda _, kind: rows if kind == "log" else pytest.fail("提前读取答案"))
+    monkeypatch.setattr(bench, "first_alert", lambda items: (seed.copy(), "activity"))
+    gate.replay.write(tmp_path / "run.json", {**bench._version(False), "first_alert_seconds": 10})
+    path = tmp_path / "private.json"
+    item = {"seed": seed, "verified_by_registry": True, "seconds": 1.23,
+            "receipt": {"status": "sent", "result": verdict}}
+    gate.replay.write(path, item)
+    report, = bench.score(tmp_path)
+    assert report["valid"] and report["available"] == report["triggers"] == 1 and "exact" not in report
+    verdict["evidence_log_ids"] = [r["log_id"] for r in rows]
+    gate.replay.write(path, item)
+    rejected, = bench.score(tmp_path)
+    assert rejected["error"] == "outside_snapshot" and not rejected["valid"]
+
+
 def test_patrol_fallback_and_later_alert_are_not_combined(monkeypatch):
     monkeypatch.setenv("SECLOG_STREAM_PATROL_ASSET", "web-prod-01")
     monkeypatch.setattr(bench.stream_watch.watch, "run_detection", lambda *a, **kw: [])

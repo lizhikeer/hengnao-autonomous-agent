@@ -1,7 +1,12 @@
 diff --git a/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py b/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py
 --- a/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py
 +++ b/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py
-@@ -121,7 +121,7 @@ def _review_window(seed, result, rows):
+@@ -121,7 +121,12 @@ def _review_window(seed, result, rows):
++    # 复核可能改变定性。提交前按最终结论补上强制人工审核，保留原有证据和处置建议。
++    if (result.get("requires_human_approval") is False
++            and (result["attack_type"] == "insufficient_evidence"
++                 or result["recommended_action"] in {"block_ip", "block_ip_short_term"})):
++        result = {**result, "requires_human_approval": True}
      verified = _post_json("/tools/verify_results", {"case_id": seed["case_id"], "results": result})
      if verified.get("verified") is not True or verified.get("triage") != result:
          raise ValueError("服务端证据核验未通过")
@@ -10,7 +15,7 @@ diff --git a/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py 
 
 
  def _status(row):
-@@ -205,16 +205,40 @@ def _scanner(result, rows, asset):
+@@ -205,16 +210,40 @@ def _scanner(result, rows, asset):
      if all(any(_inside(r, w) for w in scopes) for r in rows):
          _verdict(result, "none", "LOW", "none",
                   "探测来自资产配置中的授权来源，逐条时间均在扫描窗口内。未发现独立的会话接管或上传执行证据。",

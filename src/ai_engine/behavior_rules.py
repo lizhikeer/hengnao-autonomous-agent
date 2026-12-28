@@ -31,6 +31,7 @@ from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
+from urllib.parse import unquote
 
 if __package__ == "src.ai_engine":
     from src.web_signals import export_path, script_before_view, web_origin
@@ -1147,6 +1148,83 @@ def _known_web_session(row):
     """账号和会话均有实际标识，缺省值相等不能证明属于同一访客。"""
     return all(str(row.get(k) or "").strip().lower() not in {"", "-", "unknown", "null", "anonymous", "none", "n/a"}
                for k in ("user", "session_id"))
+
+
+@dataclass
+class RetryActivity:
+    """登录重试后，同一网站会话内的登录回执、浏览和待核实的下载。"""
+
+    requests: list[dict] = field(default_factory=list)
+    reads: list[dict] = field(default_factory=list)
+    exports: list[dict] = field(default_factory=list)
+    unbound_exports: list[dict] = field(default_factory=list)
+
+
+def retry_activity(auth: AuthAssessment, logs: list[dict]) -> RetryActivity:
+    """认证服务证明登录成功。认证日志缺少会话时，只用同秒唯一的网站登录回执定位会话。"""
+    result = RetryActivity()
+    if not auth.benign_retry or len(auth.success_logs) != 1:
+        return result
+    login = auth.success_logs[0]
+    start = parse_ts(login.get("timestamp"))
+    origin = web_origin(login)
+    if (not start or not origin or not login.get("log_id") or not login.get("dest_ip") or not login.get("user")
+            or login.get("asset_id") in (None, "", "unknown")):
+        return result
+    events = []
+    for row in logs:
+        if (row.get("log_source") != "nginx_access"
+                or any(row.get(k) != login.get(k) for k in ("asset_id", "dest_ip", "user"))
+                or type(row.get("dest_port")) is not int or not 1 <= row["dest_port"] <= 65535
+                or _response_origin(row) != origin):
+            continue
+        stamp = parse_ts(row.get("timestamp"))
+        if not stamp or not start <= stamp <= start + _FOLLOWUP_WINDOW:
+            continue
+        path = unquote((row.get("uri_or_target") or "").split("?", 1)[0].split("#", 1)[0]).lower()
+        if not path:
+            continue
+        if re.search(r"/(?:login|logon|sign[_-]?in|auth)(?:\.\w+)?/?$", path):
+            if stamp == start and row["action_or_method"] == "POST":
+                result.requests.append(row)
+        elif stamp > start:
+            events.append((stamp, path, row))
+
+    # 认证端口和网站端口可能不同，网站内的会话和服务端口必须一致。
+    sessions = {(r["session_id"], r["dest_port"]) for r in result.requests if _known_web_session(r)}
+    services = {r["dest_port"] for r in result.requests}
+    # 同账号在登录服务上有下载响应，但会话无法核对时，只保留待查编号，不推定下载者。
+    for stamp, path, row in events:
+        if not export_path(path) or (services and row["dest_port"] not in services):
+            continue
+        if not _known_web_session(row) or (not sessions and not _known_web_session(login)):
+            result.unbound_exports.append(row)
+    if sessions:
+        if len(sessions) != 1 or len(services) != 1:
+            return result
+        session, port = sessions.pop()
+        if _known_web_session(login) and login["session_id"] != session:
+            return result
+    elif _known_web_session(login):
+        session = login["session_id"]
+        ports = {r["dest_port"] for _, _, r in events if r.get("session_id") == session}
+        if len(ports) != 1 or (services and services != ports):
+            return result
+        port = ports.pop()
+    else:
+        return result
+    related = [(stamp, path, r) for stamp, path, r in events
+               if (r.get("session_id"), r["dest_port"]) == (session, port)]
+    logout = min((stamp for stamp, path, _ in related
+                  if re.search(r"/(?:logout|sign[_-]?out)(?:\.\w+)?/?$", path)), default=None)
+    for stamp, path, row in related:
+        if logout and stamp >= logout:
+            continue
+        if export_path(path):
+            result.exports.append(row)
+        elif row["action_or_method"] == "GET":
+            result.reads.append(row)
+    return result
 
 
 def detect_session_reuse(logs: list[dict[str, Any]]) -> list[dict[str, Any]]:

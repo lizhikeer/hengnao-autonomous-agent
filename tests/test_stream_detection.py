@@ -82,6 +82,52 @@ def test_login_matches_only_the_failed_account_service_and_time(fields):
     assert not assess_authentication([*rows, {**login, **fields}]).compromise
 
 
+@pytest.mark.parametrize("difference", [
+    "matched", "no_login_cookie", "missing", "placeholder", "other_service", "other_session",
+    "duplicate_login", "auth_conflict", "after_logout", "export", "read_then_export", "unrelated_export",
+    "query_only", "logout_only", "invalid_port", "expired",
+])
+def test_retry_needs_routine_activity_in_one_web_session(difference):
+    success = event(60, action_or_method="login_success")
+    login = web(61, timestamp=success["timestamp"], action_or_method="POST", session_id="web")
+    page = web(70, session_id="web", uri_or_target="/orders")
+    logs = [event(1), success, login, page]
+    if difference == "no_login_cookie":
+        login["session_id"] = None
+    elif difference == "missing":
+        logs.remove(login)
+    elif difference == "placeholder":
+        login["session_id"] = page["session_id"] = "unknown"
+    elif difference == "other_service":
+        page["dest_port"] = 8443
+    elif difference == "other_session":
+        page["session_id"] = "other"
+    elif difference == "duplicate_login":
+        logs.append({**login, "log_id": "other", "session_id": "other"})
+    elif difference == "auth_conflict":
+        success["session_id"] = "other"
+    elif difference == "after_logout":
+        logs.append(web(65, session_id="web", uri_or_target="/logout"))
+    elif difference == "export":
+        page["uri_or_target"] = "/api/%65xport.csv"
+    elif difference in ("read_then_export", "unrelated_export"):
+        logs.append(web(90, session_id="web" if difference == "read_then_export" else "other",
+                        uri_or_target="/admin/download"))
+    elif difference == "query_only":
+        page["uri_or_target"] = "/search?path=/export"
+    elif difference == "logout_only":
+        page["uri_or_target"] = "/logout"
+    elif difference == "invalid_port":
+        page["dest_port"] = login["dest_port"] = 65536
+    elif difference == "expired":
+        page["timestamp"] = event(961)["timestamp"]
+    session = InvestigationSession(case_id="test")
+    session.logs = logs
+    result = session._benign_retry_pattern(assess_authentication(logs), False, False, [])
+    assert result["established"] == (difference in {"matched", "unrelated_export", "query_only"})
+    assert bool(result.get("pending_exports")) == (difference in {"read_then_export", "export"})
+
+
 def test_retry_does_not_explain_another_session_or_asset():
     login = event(60, action_or_method="login_success", session_id="new")
     page = web(90, uri_or_target="/orders", session_id="new")

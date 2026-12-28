@@ -851,6 +851,9 @@ class InvestigationSession:
         impact.extend(log for log in self.logs if log.get("log_id") in impact_ids)
 
         benign_pattern = self._benign_retry_pattern(auth, bool(attack), bool(corroborated), sessions)
+        for export in benign_pattern.get("pending_exports", []):
+            if export not in unexplained:
+                unexplained.append(export)
 
         return {
             "attack": attack,
@@ -901,47 +904,23 @@ class InvestigationSession:
         """
         if has_attack or has_corroborated_outbound or sessions or not auth.benign_retry:
             return {"established": False}
-        successes = [log for log in auth.success_logs if log.get("log_id")]
-        if not successes:
+        activity = behavior_rules.retry_activity(auth, self.logs)
+        if activity.exports or activity.unbound_exports:
+            return {"established": False, "pending_exports": activity.exports + activity.unbound_exports,
+                    "unbound_exports": bool(activity.unbound_exports)}
+        if not activity.reads:
             return {"established": False}
-        login = max(successes, key=self._event_time)
-        subject_src = str(login.get("src_ip") or "")
-        subject_user = str(login.get("user") or "")
-        if not subject_user or not login.get("asset_id") or login["asset_id"] == "unknown":
-            return {"established": False}
-        last_success = self._event_time(login)
-        # 登录页响应可以辅助定位会话。成功依据来自认证服务，正常业务须在它之后另有记录。
-        requests = []
-        activity: list[dict[str, Any]] = []
-        for log in self.logs:
-            if (log.get("log_source") != "nginx_access" or not log.get("log_id")
-                    or any(log.get(k) != login.get(k) for k in ("src_ip", "asset_id", "user"))
-                    or not 200 <= int(log.get("status_code") or 0) < 300):
-                continue
-            if any(login.get(k) and login[k] != log.get(k) for k in ("session_id", "dest_ip")):
-                continue
-            seconds = (self._event_time(log) - last_success).total_seconds()
-            path = (log.get("uri_or_target") or "").partition("?")[0].lower()
-            if any(marker in path for marker in ("login", "signin", "logout", "signout")):
-                if seconds == 0 and log.get("action_or_method") == "POST":
-                    requests.append(log)
-            elif 0 < seconds <= 900 and log.get("action_or_method") == "GET" and path:
-                activity.append(log)
-        login_sessions = {r["session_id"] for r in requests if r.get("session_id")}
-        if login_sessions:
-            activity = [r for r in activity if len(login_sessions) == 1 and r.get("session_id") in login_sessions]
-        if not activity:
-            return {"established": False}
-        anchors = [log for log in auth.failure_logs + successes + requests if log.get("log_id")]
+        login = auth.success_logs[0]
+        anchors = [log for log in [*auth.failure_logs, login, *activity.requests] if log.get("log_id")]
         return {
             "established": True,
-            "subject_src": subject_src,
-            "subject_user": subject_user,
+            "subject_src": login["src_ip"],
+            "subject_user": login["user"],
             "attempts": auth.attempts,
             "median_interval": auth.median_interval,
             "reasons": auth.benign_reasons,
             "anchors": anchors,
-            "activity": activity,
+            "activity": activity.reads,
         }
 
     # ------------------------------------------------------------------
@@ -1434,6 +1413,10 @@ class InvestigationSession:
             )
 
         missing: list[str] = []
+        if pattern.get("unbound_exports"):
+            missing.append("登录重试后同账号有下载响应，需核实会话归属、访问权限和数据范围")
+        elif pattern.get("pending_exports"):
+            missing.append("登录重试成功后同一会话有导出或下载响应，需核实访问权限和数据范围")
         if facts.get("error_attempts"):
             missing.append("可疑请求返回服务端错误，需补查对应应用异常与执行审计")
         if facts.get("unsupported_failures"):

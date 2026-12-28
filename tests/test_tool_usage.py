@@ -63,16 +63,17 @@ def test_relay_and_api_events_do_not_inflate_each_others_counts(tmp_path):
     assert "generated_queries" not in partial and "query_count_delta" not in partial
 
 
-@pytest.mark.parametrize("reason", ["round_limit", "time_limit"])
+@pytest.mark.parametrize("reason", ["round_limit", "time_limit", "unknown_tool_limit"])
 def test_budget_stop_and_parallel_tools_do_not_inflate_received_calls(tmp_path, reason):
     (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
-    call = line(1, shape="empty", finish="tool_calls", tool=True,
+    call = line(1, shape="empty", finish="tool_calls", tool=True, guidance="tool_retry",
                 tool_kinds=["query_logs", "get_context", "query_logs"]).replace(
         tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
     end = line(5, shape="object", finish="stop", tool=False, guidance=reason).replace(
         tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
     item, = tool_usage.report(tmp_path, [call, line(2), end])
     assert item["model_tool_rounds"] == 1 and item["calls"] == 1
+    assert item["tool_retry_rounds"] == 1
     assert item["generated_tools"] == {"query_logs": 2, "get_context": 1}
     assert item["finalization_reason"] == reason and item["last_finish"] == "stop"
     unknown, = tool_usage.report(tmp_path, [call.replace("get_context", "private"), end.replace(reason, "private")])
