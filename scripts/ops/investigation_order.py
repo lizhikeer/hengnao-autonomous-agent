@@ -145,6 +145,24 @@ def _response_note(seed, rows, reason, host, *, records=()):
             "如需人工决定则填 none 并说明依据。"
         )
     if reason == "same_file_accessed":
+        # 上传后的访问可能同时出现在网站和抓包日志中。先按实际服务和提交核实，再给出审批条件。
+        if response_executor.recommendation_restriction(
+            "block_ip", seed["asset_id"], actor, seed["evidence_log_ids"], requires_approval=True,
+        ):
+            return "核对提交和同名脚本回访。当前资产或来源未通过长效封禁预检，保留告警并核查授权。"
+        start, end = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+        window = [r for r in records if start and end and (stamp := parse_ts(r.get("timestamp")))
+                  and start <= stamp < end]
+        links = evidence.repeated_upload_visits(window, {r["log_id"] for r in direct}) if window else []
+        if len(links) == 1:
+            link, = links
+            return (
+                f"提交后 {link['seconds']} 秒内，网站记录了同一来源对同名脚本路径的"
+                f" {len(link['visits'])} 次成功访问。请从 nginx_access 核对提交和各次回访，逐条引用编号，"
+                "抓包副本不重复计数。若核实为未授权的恶意上传且重复回访成立，"
+                "建议 block_ip，requires_human_approval=true。核对授权和共享来源。"
+                "访问成功不能证明脚本执行，主机外连另查。"
+            )
         return (
             "分别核对提交、同名脚本回访和后续请求。若为 Web 资产，确认恶意上传后同一来源仍反复操作该文件，"
             "且无处置豁免，可申请 block_ip 并要求人工审批。单次响应不证明脚本执行。"

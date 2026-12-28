@@ -36,6 +36,7 @@ from src.web_signals import (
     probe_subject,
     probe_windows,
     same_web_client,
+    upload_key,
     upload_links,
     upload_pairs,
     upload_subject_gap,
@@ -970,6 +971,52 @@ def _upload_steps(web, context=()):
     return steps
 
 
+def repeated_upload_visits(rows, eligible):
+    """按提交编号和完整路径核对同一访客的重复访问，只计网站日志中的独立请求。"""
+    # 在完整窗口上配对，未引用的覆盖写入能切断关联，但不能充当正面证据。
+    web = [r for r in rows if r.get("log_source") == "nginx_access"]
+    if any(not r.get("log_id") for r in web) or len({r["log_id"] for r in web}) != len(web):
+        return []
+    groups = defaultdict(list)
+    for sent, visit in upload_pairs(web):
+        # upload_pairs 已核对文件专用来源摘要。普通回访未必带有通用访客摘要，不能因此丢失已核实的记录。
+        # 脱敏来源只用于说明行为，处置端仍禁止对整个网段申请封禁。
+        if (sent["log_id"] not in eligible or visit["log_id"] not in eligible
+                or not sent.get("dest_ip") or not sent.get("dest_port")
+                or not sent.get("asset_id") or sent["asset_id"] != visit.get("asset_id")
+                or visit.get("action_or_method") not in {"GET", "POST", "PUT", "PATCH"}
+                or web_evidence.protected_source(sent.get("src_ip")) not in {None, "masked_source"}):
+            continue
+        path = (visit.get("uri_or_target") or "").partition("?")[0]
+        groups[sent["log_id"], path].append((sent, visit))
+    confirmed = []
+    for pairs in groups.values():
+        if len(pairs) < 2:
+            continue
+        sent = pairs[0][0]
+        visits = [r for _, r in pairs]
+        # 提交记录可能缺少身份字段，仍要核对后续访问之间是否属于同一账号和会话。
+        if any(len({r[k] for r in visits if r.get(k)}) > 1 for k in ("user", "session_id")):
+            continue
+        seconds = {}
+        for r in visits:
+            seconds.setdefault(parse_ts(r["timestamp"]).replace(microsecond=0), r["log_id"])
+        if len(seconds) < 2:
+            continue
+        first = parse_ts(sent["timestamp"])
+        last = parse_ts(visits[-1]["timestamp"])
+        # 上传入口未提供文件存储目录。期间其他访客提交同名文件时无法证明后续访问的归属。
+        filename = upload_key(sent)
+        if any(r["log_id"] != sent["log_id"] and r.get("asset_id") == sent["asset_id"]
+               and r.get("dest_ip") == sent["dest_ip"] and r.get("dest_port") in (None, sent["dest_port"])
+               and 200 <= (r.get("status_code") or 0) < 300 and upload_key(r) == filename
+               and (at := parse_ts(r.get("timestamp"))) and first <= at <= last for r in web):
+            continue
+        confirmed.append({"upload": sent["log_id"], "visits": list(seconds.values()),
+                          "seconds": int((last - first).total_seconds())})
+    return confirmed
+
+
 def _independent_flows(rows, host, registry, excluded=()):
     """仅考虑台账主机主动建立的外连，排除 DNS、其他资产和重复会话。"""
     candidates = [
@@ -1226,6 +1273,7 @@ def stage_review(verdict, rows):
         "independent_probes": detached,
         "web_client_conflict": client_conflict,
         "upload_steps": steps,
+        "repeated_uploads": repeated_upload_visits(rows, {r["log_id"] for r in direct}) if pairs else [],
         "probe_context": sequences,
         "upload_outbound": links,
         # 关联只用于说明调查依据，不作为自动处置或追加攻击阶段的授权。
@@ -1458,7 +1506,25 @@ def shared_web_chain(seed, verdict, timeline, signal, rows):
     return ids
 
 
-def shared_upload(seed, verdict, timeline, signal, *, flows=()):
+def _extra_upload_visits(seed, timeline, local_ids, common_ids, rows):
+    """只有多出的本地记录全是同一提交的后续回访时，才允许保留双方共同核实的部分。"""
+    shared = timeline.get("repeated_uploads") or []
+    if (len(shared) != 1 or not common_ids < local_ids <= set(seed["evidence_log_ids"])
+            or {shared[0]["upload"], *shared[0]["visits"]} != common_ids):
+        return False
+    start, end = (parse_ts(seed.get(k)) for k in ("time_start", "time_end"))
+    selected = [r for r in rows if r.get("log_id") in local_ids]
+    if (not start or not end or len(selected) != len(local_ids)
+            or any(r.get("src_ip") != seed["src_ip"] or r.get("asset_id") != seed["asset_id"]
+                   or (seed.get("dest_ip") and r.get("dest_ip") != seed["dest_ip"])
+                   or not (at := parse_ts(r.get("timestamp"))) or not start <= at < end for r in selected)):
+        return False
+    checked = repeated_upload_visits(rows, local_ids)
+    return (len(checked) == 1 and checked[0]["upload"] == shared[0]["upload"]
+            and {checked[0]["upload"], *checked[0]["visits"]} == local_ids)
+
+
+def shared_upload(seed, verdict, timeline, signal, *, flows=(), rows=()):
     """仅保留双方核实的同名上传和访问，不把业务主机后续的外连归因于上传者。"""
     if (signal["diagnosis"].split("_After_")[0] != "Malicious_Upload"
             or seed["asset_id"] != verdict["victim_asset"] or seed["src_ip"] != verdict["attacker_ip"]
@@ -1478,10 +1544,12 @@ def shared_upload(seed, verdict, timeline, signal, *, flows=()):
                 or seed.get("related_asset_count") or seed.get("network_support") or seed.get("profile_only")):
             return []
         observations = [step["observation"] for step in timeline["stages"]]
+        local_ids = set(signal["log_ids"])
         if (observations != ["same_file_accessed", "outbound_after_access"]
                 or verdict["attack_type"] != "Malicious_Upload_After_C2_Exfiltration"
                 or not verdict["is_malicious"] or verdict["requires_human_approval"] is not True
-                or signal["diagnosis"] != "Malicious_Upload" or set(signal["log_ids"]) != ids):
+                or signal["diagnosis"] != "Malicious_Upload"
+                or (local_ids != ids and not _extra_upload_visits(seed, timeline, local_ids, ids, rows))):
             return []
     return sorted(ids) if ids <= common else []
 

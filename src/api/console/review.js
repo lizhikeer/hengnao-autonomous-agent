@@ -263,6 +263,10 @@ function description(r) {
       v.entry?"读取上传入口 "+v.entry:"","提交 "+v.upload,"访问同名文件 "+v.access,
       v.gap?label(v.gap):"执行结果待查"
     ].filter(Boolean).join(" · ")).join("；")],
+    ["重复访问",r.stage_review?.repeated_uploads?.map(v=>
+      `提交 ${v.upload} 后 ${v.seconds} 秒内，同一来源访问同一路径 ${v.visits.length} 次。网站日志 ${v.visits.join("、")}`
+    ).join("；")],
+    ["仅本地核实的同文件回访",r.stage_review?.local_upload_ids?.join("、")],
     ["访问后外连",r.stage_review?.upload_outbound?.map(v=>[
       "提交 "+v.upload,"访问 "+v.access,"目的端口 "+v.port,v.flow_ids.join("、"),
       v.masked?"仅能定位网段，外连归属待查":"需核实发起连接的进程"

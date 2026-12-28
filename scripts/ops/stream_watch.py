@@ -1273,8 +1273,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                 if not upload_only and (shared := stream_evidence.shared_web_request(seed, result, timeline, signal, scope)):
                     timeline["shared_request_ids"] = shared
                     record.update(diagnosis=signal["diagnosis"], diagnosis_source="local")
-                elif upload := stream_evidence.shared_upload(seed, result, timeline, signal, flows=flows):
+                elif upload := stream_evidence.shared_upload(seed, result, timeline, signal, flows=flows, rows=scope):
                     timeline.update(supported_primary="Malicious_Upload", shared_chain_ids=upload)
+                    if timeline["order_conflict"] and (extra := set(signal["log_ids"]) - set(upload)):
+                        timeline["local_upload_ids"] = sorted(extra)
                     record.update(diagnosis="Malicious_Upload", diagnosis_source="joint_web_review")
             # 平台可能同时返回恶意标记和证据不足。保留矛盾原判，只显示独立核验的本地告警。
             if (signal and result["attack_type"] in {"none", "insufficient_evidence"}

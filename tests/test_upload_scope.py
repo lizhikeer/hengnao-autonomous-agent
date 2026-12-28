@@ -58,6 +58,26 @@ def test_masked_source_requires_independent_matching_tags(configured):
     assert not list(upload_pairs([other_upload, upload, read]))
 
 
+def test_masked_revisits_use_file_origin_without_authorizing_the_subnet(configured, monkeypatch):
+    from scripts.ops import investigation_order
+
+    monkeypatch.setenv("SECLOG_WEB_PORT_SINCE", START.isoformat())
+    upload = event(1, "POST", "/submit", server_port=443)
+    first = event(2, "GET", "/uploads/sample.jsp", server_port=443)
+    second = event(5, "GET", "/uploads/sample.jsp", server_port=443)
+    other = event(7, "GET", "/uploads/sample.jsp", server_port=443, address="8.8.8.28")
+    records = [upload, first, second, other]
+    ids = [row["log_id"] for row in records]
+    assert upload["src_ip"] == other["src_ip"] == "8.8.8.0"
+    assert not stream_evidence.repeated_upload_visits([upload, first, other], set(ids))
+    assert stream_evidence.repeated_upload_visits(records, set(ids)) == [
+        {"upload": ids[0], "visits": ids[1:3], "seconds": 4},
+    ]
+    seed = {"asset_id": "web-prod-01", "src_ip": upload["src_ip"], "evidence_log_ids": ids}
+    note = investigation_order._response_note(seed, records, "same_file_accessed", "10.0.0.15", records=records)
+    assert "none" in note and "block_ip" not in note
+
+
 def test_cutover_preserves_historical_messages(configured, monkeypatch):
     monkeypatch.setenv("SECLOG_UPLOAD_SINCE", (START + timedelta(seconds=2)).isoformat())
     before = event(1, "POST", "/submit")

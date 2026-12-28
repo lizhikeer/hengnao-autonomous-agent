@@ -97,6 +97,86 @@ def test_same_file_requires_both_refs():
     assert not stream_evidence.stage_review(result, [upload])["stages"]
 
 
+def repeated_visits():
+    upload = event(1, status_code=200, dest_port=443, trace_id="historical", action_or_method="POST",
+                   payload_summary="filename=sample.jsp")
+    visits = [event(i, status_code=200, dest_port=443, uri_or_target=f"/uploads/sample.jsp?page={i}")
+              for i in (6, 20)]
+    return [upload, *visits]
+
+
+def test_repeated_file_visits_count_distinct_website_seconds_and_keep_only_citations():
+    upload, first, second = repeated_visits()
+    copy = dict(first, log_id=event(7)["log_id"])
+    network = dict(second, log_source="zeek_http", log_id=event(21)["log_id"])
+    rows = [network, second, copy, first, upload]
+    result = verdict(rows, "Malicious_Upload")
+    evidence = stream_evidence.stage_review(result, rows)["repeated_uploads"]
+    assert evidence == [{"upload": upload["log_id"], "visits": [first["log_id"], second["log_id"]], "seconds": 19}]
+    assert "sample.jsp" not in json.dumps(evidence)
+    result["evidence_log_ids"].remove(second["log_id"])
+    assert not stream_evidence.stage_review(result, rows)["repeated_uploads"]
+    result = verdict([first, second], "Malicious_Upload")
+    assert not stream_evidence.stage_review(result, rows)["repeated_uploads"]
+
+
+@pytest.mark.parametrize("change", [
+    "source", "asset", "host", "port", "missing_port", "user", "session", "folder", "file", "same_second",
+    "replayed", "earlier", "rejected", "network", "overwrite", "foreign_overwrite", "ambiguous_write",
+])
+def test_independent_visits_require_same_submission_client_and_service(change):
+    upload, first, other = repeated_visits()
+    rows = [upload, first, other]
+    if change in {"source", "asset", "host", "port", "folder", "file", "same_second", "earlier", "rejected", "network"}:
+        other.update({
+            "source": {"src_ip": "192.0.2.56"}, "asset": {"asset_id": "other"}, "host": {"dest_ip": "10.0.0.16"},
+            "port": {"dest_port": 8443}, "folder": {"uri_or_target": "/uploads/archive/sample.jsp"},
+            "file": {"uri_or_target": "/uploads/other.jsp"}, "same_second": {"timestamp": first["timestamp"]},
+            "earlier": {"timestamp": event(0)["timestamp"]}, "rejected": {"status_code": 403},
+            "network": {"log_source": "zeek_http"},
+        }[change])
+    if change == "missing_port":
+        for row in rows:
+            row.pop("dest_port")
+    if change in {"user", "session"}:
+        key = "user" if change == "user" else "session_id"
+        first[key], other[key] = "one", "two"
+    if change == "replayed":
+        other["log_id"] = first["log_id"]
+    eligible = {row["log_id"] for row in rows}
+    if change in {"overwrite", "foreign_overwrite", "ambiguous_write"}:
+        later = dict(upload, log_id=event(11)["log_id"], timestamp=event(11)["timestamp"])
+        if change == "foreign_overwrite":
+            later["src_ip"] = "192.0.2.56"
+        if change == "ambiguous_write":
+            later["timestamp"] = upload["timestamp"]
+        rows.append(later)
+    assert not stream_evidence.repeated_upload_visits(rows, eligible)
+
+
+def test_upload_prompt_uses_current_window_and_policy_without_copying_log_content(monkeypatch):
+    from scripts.ops import investigation_order
+
+    rows = repeated_visits()
+    seed = {"asset_id": rows[0]["asset_id"], "src_ip": rows[0]["src_ip"],
+            "time_start": event(0)["timestamp"], "time_end": event(25)["timestamp"],
+            "evidence_log_ids": [r["log_id"] for r in rows]}
+
+    def note(**kwargs):
+        return investigation_order._response_note(
+            {**seed, **kwargs}, rows, "same_file_accessed", rows[0]["dest_ip"], records=rows,
+        )
+
+    text = note()
+    assert "2 次成功访问" in text and "requires_human_approval=true" in text
+    assert all(field not in text for field in ("LOG-", "sample.jsp", "192.0.2.", "page="))
+    assert "2 次成功访问" not in note(time_end=rows[-1]["timestamp"])
+    assert "2 次成功访问" not in note(evidence_log_ids=seed["evidence_log_ids"][:2])
+    assert not note(network_support=True)
+    monkeypatch.setattr(investigation_order.response_executor, "recommendation_restriction", lambda *a, **kw: "protected")
+    assert "未通过长效封禁预检" in note() and "block_ip" not in note()
+
+
 def upload_then_outbound():
     submit = event(1, status_code=200, trace_id="historical", action_or_method="POST",
                    payload_summary="filename=sample.jsp")
@@ -194,6 +274,48 @@ def test_reversed_egress_preserves_only_shared_upload(tmp_path, monkeypatch, cha
         assert result["stage_review"]["order_conflict"] and result["stage_review"]["shared_chain_ids"] == upload
     else:
         assert "shared_chain_ids" not in result["stage_review"]
+
+
+@pytest.mark.parametrize("change", [
+    "valid", "different_file", "source", "same_second", "outside", "not_triggered", "unrelated", "model_only", "port",
+])
+def test_reversed_chain_can_keep_confirmed_visits_but_never_accepts_an_extra_unrelated_log(
+    tmp_path, monkeypatch, change,
+):
+    upload, first, second = repeated_visits()
+    local = dict(first, log_id=event(26)["log_id"], timestamp=event(26)["timestamp"])
+    local.update({
+        "different_file": {"uri_or_target": "/uploads/unrelated.jsp"},
+        "source": {"src_ip": "192.0.2.199"}, "port": {"dest_port": 8080},
+        "same_second": {"timestamp": second["timestamp"]},
+        "unrelated": {"uri_or_target": "/"}, "outside": {"timestamp": event(7200)["timestamp"]},
+    }.get(change, {}))
+    proof = [upload, first, second, *upload_then_outbound()[2:]]
+    answer = verdict(proof, "Malicious_Upload_After_C2_Exfiltration")
+    answer.update(recommended_action="block_ip", requires_human_approval=True)
+    seed = stream_watch.watch.investigation_input(answer, proof)
+    agreed = [r["log_id"] for r in (upload, first, second)]
+    all_ids = [*agreed, local["log_id"]]
+    seed["evidence_log_ids"] = agreed if change == "not_triggered" else all_ids
+    signal = {"diagnosis": "Malicious_Upload", "log_ids": all_ids[1:] if change == "model_only" else all_ids}
+    stream_watch.queue.initialize(tmp_path)
+    monkeypatch.setattr(stream_watch.stream_investigation, "current_alert", lambda *_: signal)
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": answer})
+    monkeypatch.setattr(stream_response, "call_api", lambda name, *_: {"verified": name == "verify_results"})
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("争议阶段禁止处置"))
+    monkeypatch.setattr(stream_watch, "_candidate", lambda *_: pytest.fail("争议阶段禁止入库"))
+    result = stream_watch._run(seed, [*proof, local], {}, tmp_path, None, previous_review={"verified": True}, queued_guard={})
+    timeline = result["stage_review"]
+    # 触发记录已滑出原窗口时，先由原有的上传身份检查拦下。
+    assert timeline["order_conflict"]
+    assert result["error"] == ("upload_identity_unknown" if change == "outside" else "unverified_chain")
+    assert result["disposition"]["status"] == "manual_only" and result["result"] == answer
+    assert local["log_id"] not in result["result"]["evidence_log_ids"]
+    if change == "valid":
+        assert result["diagnosis"] == "Malicious_Upload" and timeline["shared_chain_ids"] == agreed
+        assert timeline["local_upload_ids"] == [local["log_id"]]
+    else:
+        assert "shared_chain_ids" not in timeline and "local_upload_ids" not in timeline
 
 
 @pytest.mark.parametrize("mode", ["missing", "prior", "late", "same_session", "dns", "other_asset", "host", "failed"])
