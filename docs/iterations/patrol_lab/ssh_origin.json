@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-28",
+  "base": "f0f56ca54e7960676387bbbe82f01a3f30ce62c8",
+  "deployed_sha256": {
+    "scripts/ops/stream_watch.py": "1eb9960b4a3839ed70b035bd646095956e44d0107c68de701dc8d7df41644e3b",
+    "scripts/ops/stream_evidence.py": "6ed0d84ae51c7231da583e3834066ea80095909943106c3a5cb3ffe874a2a1a8",
+    "scripts/ops/stream_ingest.py": "2b9fe1aff37c293cc144aa74cea64f4e05f3cdcba907f67d50964ef8441726dd",
+    "scripts/ops/ssh_source.py": "d631bf051198575f178bcb0a897e45a6e30907b7142cefb0c229668453ce9e31",
+    "src/ai_engine/behavior_rules.py": "741352862b02c18acbeb79e2d3bf2cb588beb0ab2a9baa72a70897062a21ab90",
+    "docker/stream.host.yml": "618f51a38ed098bad5f5ed4007e6dc1389fc1d90e315e498e6b90ec19d4c5504",
+    "docker/stream.ssh.yml": "dd9cde0935e4381f8a952f8e0089c9a7a6faf5227042c59f68d4cc6bc207c2b1",
+    "docker/stream/ssh-filebeat.yml": "d20a04747b38b50701c156321df8c5193e632fc1d83ca4a4e0ed537b968322ad",
+    "docker/stream/ssh-host.sh": "fc2ac5605d659c381603fb917692e097d7dcf5012caea1151e785d6493734051",
+    "docker/stream/ssh-metadata.zeek": "f8e4ce1e2cb075254c00250cf868a724e1c09c485776b3b8b5ea109fd2832c99",
+    "scripts/ops/stream_recheck.py": "c25b5517e8128ab0d2d1bdec9cef672a9ea7f5e65cc57953b9caf0e7b98721fa",
+    "src/api/console/review.js": "eda32af69478ba28289ea2a85ef15be57fe83660a479fb50ad5829948feed1b5"
+  },
+  "scope": "采集端按资产、UTC 日期和脱敏前来源生成代号，仅用于 SSH 认证与连接关联。真实地址不写入文件。脱敏网段不作为处置目标。",
+  "lab": {
+    "method": "8 组模拟记录，每组 5 次失败及相应连接，使用独立 Filebeat、解析器和本地调查器。每组限于同一网段。分组结果由隔离调查队列及 ClickHouse 会话临时表复核。未请求真实主机认证。",
+    "columns": ["ip_version","origins","accounts","cases","diagnosis","action","conflict"],
+    "rows": [
+      [4,1,1,1,"Brute_Force","none",null],
+      [4,1,5,1,"Brute_Force","none",null],
+      [4,5,1,0,"insufficient_evidence","none",null],
+      [4,5,5,0,"insufficient_evidence","none",null],
+      [6,1,1,1,"Brute_Force","none",null],
+      [6,1,5,1,"Brute_Force","none",null],
+      [6,5,1,0,"insufficient_evidence","none",null],
+      [6,5,5,0,"insufficient_evidence","none",null]
+    ],
+    "redelivery": {"records":80,"redelivered":80,"distinct_subnets":8,"same_origin":4,"queued":4,"polls":2},
+    "regression": {"cases":30,"inputs":349,"changed":0,"scope":"按 10 秒窗口比对原先的调查输入和证据阶段，不计为恒脑全量重测。"}
+  },
+  "live": {
+    "method": "部署 NAS 的两次授权正常登录。核对脱敏来源、客户端端口、时间与代号。两次均未自动触发调查或处置。另用独立编号调用恒脑私有工作流只读核对。",
+    "observed": {"total":4,"auth":2,"links":2,"matches":2,"origins":1,"accounts_masked":2,"masked":true,"investigations":0,"actions":0},
+    "model": "deepseek-v4.1-flash-1214",
+    "columns": ["login","step","verified","status","diagnosis","error","evidence_gap","model_diagnosis","reference_count","seconds","api_rejection","observed_login"],
+    "calls": [
+      [1,"original",false,"manual_only",null,"platform_rejected",null,null,0,28.92,"unregistered_citations",null],
+      [1,"explicit_citations",true,"verified","insufficient_evidence",null,null,null,2,16.059,null,null],
+      [2,"explicit_citations",true,"verified","insufficient_evidence",null,null,null,2,15.032,null,null],
+      [1,"deployed",false,"manual_only",null,"platform_rejected",null,null,0,15.475,"approval_required",null],
+      [2,"deployed",true,"verified","none",null,null,null,2,13.74,null,"login_success"]
+    ],
+    "limits": "私有画布的审核标记补丁尚未发布。引用核验失败时保留人工复核，补查结果不进入处置或记忆库。"
+  }
+}

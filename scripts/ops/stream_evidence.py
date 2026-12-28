@@ -25,6 +25,7 @@ from src.ai_engine.behavior_rules import (
     outbound_peer,
     parse_ts,
     retry_activity,
+    ssh_origin,
     unsupported_multi_user_failures,
     web_followups,
 )
@@ -356,8 +357,10 @@ def authentication_leads(rows, prior=()):
     for row in (*prior, *rows):
         if (row.get("log_source") == "auth_log" and row.get("action_or_method") == "login_failure"
                 and row.get("user") and row.get("src_ip") and parse_ts(row.get("timestamp"))):
-            groups[row["asset_id"], row["src_ip"]][row["log_id"]] = row
-    for (_, source), group in groups.items():
+            origin = ssh_origin(row)
+            if origin is not None:
+                groups[row["asset_id"], row["src_ip"], origin][row["log_id"]] = row
+    for (_, source, origin), group in groups.items():
         ordered = sorted(group.values(), key=lambda r: parse_ts(r["timestamp"]))
         if ordered[-1]["log_id"] not in current:
             continue
@@ -368,6 +371,15 @@ def authentication_leads(rows, prior=()):
             if end - parse_ts(item["timestamp"]) <= timedelta(hours=24):
                 recent[item["user"]] = item
         burst = [item for item in recent.values() if end - parse_ts(item["timestamp"]) <= timedelta(minutes=5)]
+        if origin and len(burst) < 3:
+            # 公网 SSH 的通用 IP 计数不可用于调查。单账号阈值按同一代号独立计算。
+            active = [r for r in ordered if end - parse_ts(r["timestamp"]) <= timedelta(minutes=5)]
+            if len(active) < 5 or len({r["user"] for r in active}) != 1:
+                continue
+            yield {"src_ip": source, "attack_type": "Multiple_Account_Failures",
+                   "related_event_ids": [r["log_id"] for r in active[-32:]],
+                   "rule_hits": ["同一来源代号出现单账号连续认证失败"], "risk_level": "medium"}
+            continue
         if len(burst) < 3 and len(recent) < 6:
             continue
         selected = burst if len(burst) >= 3 else list(recent.values())

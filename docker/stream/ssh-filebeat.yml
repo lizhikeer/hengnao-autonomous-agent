@@ -6,6 +6,7 @@ filebeat.inputs:
     fields: &asset
       asset_id: "${SSH_ASSET_ID}"
       asset_ip: "${SSH_ASSET_IP}"
+      ssh_local: ${SSH_LOCAL_METADATA:false}
     prospector.scanner.check_interval: 2s
     backoff.max: 2s
     processors:
@@ -21,6 +22,9 @@ filebeat.inputs:
               event.Put("login", m[4].toLowerCase());
               event.Put("prefix", m[1]+" host sshd[0]: "+m[2]+" "+m[3]+" for ");
               event.Put("peer", " from "+m[5]+" port "+m[6]+" ssh2");
+              var tag = / ssh2 ssh_origin_v1=([a-f0-9]{32})$/.exec(raw);
+              if (event.Get("fields.ssh_local") === true && tag && /^ssh-[a-f0-9]{24}$/.test(m[4]))
+                event.Put("peer",event.Get("peer")+" ssh_origin_v1="+tag[1]);
             }
       - fingerprint:
           fields: ["fields.asset_id", "login"]
@@ -36,7 +40,7 @@ filebeat.inputs:
               event.Put("message",event.Get("prefix")+"acct-"+id.slice(0,24)+event.Get("peer"));
             }
       - include_fields:
-          fields: ["fields.asset_id", "fields.asset_ip", "log.file.path", "log.offset", "message"]
+          fields: ["fields.asset_id", "fields.asset_ip", "fields.ssh_local", "log.file.path", "log.offset", "message"]
 
   - type: filestream
     id: ssh-tcp-${SSH_ASSET_ID}
@@ -61,13 +65,15 @@ filebeat.inputs:
               var out = {ts:row.ts, proto:"tcp", "id.orig_h":row["id.orig_h"], "id.orig_p":Number(row["id.orig_p"]),
                          "id.resp_h":row["id.resp_h"], "id.resp_p":22, conn_state:row.conn_state};
               if (typeof row.uid === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(row.uid)) out.uid = row.uid;
+              if (event.Get("fields.ssh_local") === true && /^[a-f0-9]{32}$/.test(row.ssh_origin_v1))
+                out.ssh_origin_v1 = row.ssh_origin_v1;
               ["duration","orig_bytes","resp_bytes"].forEach(function(k) {
                 if (typeof row[k] === "number" && row[k] >= 0) out[k] = row[k];
               });
               event.Put("message",JSON.stringify(out));
             }
       - include_fields:
-          fields: ["fields.asset_id", "fields.asset_ip", "log.file.path", "log.offset", "message"]
+          fields: ["fields.asset_id", "fields.asset_ip", "fields.ssh_local", "log.file.path", "log.offset", "message"]
 queue.mem.flush.timeout: 1s
 output.kafka:
   hosts: ["kafka:9092"]

@@ -317,6 +317,30 @@ def _bind_outbound_peer(row, destination, host):
     row["payload_summary"] = json.dumps({"web_v1": fields}, ensure_ascii=False, separators=(",", ":"))
 
 
+def _ssh_metadata(row, event, file, message):
+    """只接收专用主机采集器产生的公网来源代号，普通站点日志及导入抓包无权提供该字段。"""
+    if (event["fields"].get("ssh_local") is not True or file not in ("/ssh/auth.log", "/ssh/conn.log")
+            or row["asset_id"] == "unknown" or not row.get("src_ip")):
+        return
+    ip = ipaddress.ip_address(row["src_ip"])
+    if not ip.is_global:
+        return
+    if file == "/ssh/auth.log":
+        match = re.search(r" ssh2 ssh_origin_v1=([a-f0-9]{32})$", message)
+        if not match or message.count("ssh_origin_v1=") != 1 or row.get("uri_or_target") != "sshd":
+            return
+        tag = match[1]
+    else:
+        if row.get("dest_port") != 22 or not message.startswith("{"):
+            return
+        tags = [v for k, v in json.loads(message, object_pairs_hook=list) if k == "ssh_origin_v1"]
+        if len(tags) != 1 or not isinstance(tags[0], str) or not re.fullmatch("[a-f0-9]{32}", tags[0]):
+            return
+        tag = tags[0]
+    payload = row.get("payload_summary") or ""
+    row["payload_summary"] = (payload + ";" if payload else "") + "ssh_origin_v1=" + tag
+
+
 def parse_event(event):
     file = event["log"]["file"]["path"]
     offset = int(event["log"]["offset"])
@@ -377,6 +401,7 @@ def parse_event(event):
     elif source == "auth_log":
         row["payload_summary"] = None
         row["uri_or_target"] = (row["uri_or_target"] or "").split("?", 1)[0]
+    _ssh_metadata(row, event, file, message)
     _bind_outbound_peer(row, original_destination, host)
     row["attack_stage_hint"] = row["attack_stage_hint"] or "unknown"
     if logs.validate_record(row):

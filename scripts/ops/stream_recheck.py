@@ -278,6 +278,22 @@ def _observations(request, scope, cited):
                 "connections": group["connections"], "paired": len(group["session_pairs"]),
                 "log_ids": sorted(set(group["query_ids"] + group["flow_ids"]))}
 
+    # 两条独立引用都能对应同一来源和端口时，只展示登录结果，不推断是否获准。
+    if live and len(scope) == len(rows) == len(request["evidence_log_ids"]) == 2:
+        pair = {r["log_source"]: r for r in rows}
+        login, flow = pair.get("auth_log"), pair.get("zeek_conn")
+        if (login and flow and login.get("action_or_method") in {"login_success", "login_failure"}
+                and login.get("uri_or_target") == "sshd" and login.get("user")
+                and login.get("dest_ip") == flow.get("dest_ip") == host
+                and login.get("dest_port") in (None, 22) and flow.get("dest_port") == 22
+                and str(flow.get("action_or_method")).lower() == "tcp"
+                and type(login.get("src_port")) is int and 0 < login["src_port"] <= 65535
+                and login["src_port"] == flow.get("src_port")
+                and (origin := stream_evidence.ssh_origin(login)) and origin == stream_evidence.ssh_origin(flow)
+                and 0 <= (parse_ts(login["timestamp"]) - parse_ts(flow["timestamp"])).total_seconds() <= 10):
+            return {"kind": "ssh_pair", "result": login["action_or_method"],
+                    "log_ids": [flow["log_id"], login["log_id"]]}
+
     # 网站响应能证明请求到达，执行结果和数据影响需由独立证据核实。
     signals = {}
     for row in rows:
@@ -322,6 +338,13 @@ def _review_note(request, scope):
     facts = _observations(request, scope, request["evidence_log_ids"])
     if not facts:
         return ""
+    if facts["kind"] == "ssh_pair":
+        return (
+            "本次只读核对 SSH 连接和登录结果。来源已按网段脱敏，核对资产、来源代号、客户端端口和时间。"
+            "本次触发编号对应一条 SSH 服务端认证和一条网络记录。请先按本案时间窗查询 all，"
+            "查回后从结果逐字复制两个 log_id。若两条均已核实，引用集合应与输入的 evidence_log_ids 完全相同。"
+            "引用不包含用户代号、来源代号、历史或知识卡编号。动作填 none。"
+        )
     if facts["kind"] == "dns_pattern":
         count = len(request["evidence_log_ids"])
         coverage = (f"逐条核对并按时间引用全部 {count} 条触发记录。" if count <= 20
@@ -364,6 +387,10 @@ def _verify_review(request, scope, result):
         return "outside_snapshot"
     if not set(request["evidence_log_ids"]).intersection(ids):
         return "missing_trigger"
+    if len(scope) == 2 and len(set(ids)) == 1:
+        required = _observations(request, scope, request["evidence_log_ids"])
+        if required and required["kind"] == "ssh_pair":
+            return "incomplete_ssh_pair"
     if not verify_triage(result, case_id=case, evidence_log_ids=known).ok:
         return "invalid_verdict"
     if result["attacker_ip"] != request["src_ip"] and not (

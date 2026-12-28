@@ -29,7 +29,7 @@ import statistics
 from bisect import bisect_left, bisect_right
 from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 from urllib.parse import unquote
 
@@ -268,9 +268,32 @@ def network_probes(rows):
             }
 
 
-def _ssh_failure_burst(paired, by_id, asset, source, registry):
+def ssh_origin(row):
+    """普通来源返回空串。脱敏 SSH 必须具有采集端代号；缺少或冲突时不允许按网段合并。"""
+    if row.get("log_source") == "auth_log":
+        if row.get("uri_or_target") != "sshd":
+            return ""
+    elif row.get("log_source") != "zeek_conn" or row.get("dest_port") != 22:
+        return ""
+    try:
+        ip = ipaddress.ip_address(row.get("src_ip"))
+    except ValueError:
+        return None
+    if not ip.is_global or ip != ipaddress.ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address:
+        return ""
+    stamp = parse_ts(row.get("timestamp"))
+    if (not stamp or protected_source(str(ip)) != "masked_source"
+            or not re.fullmatch(r"STREAM-[a-f0-9]{24}", row.get("trace_id") or "")):
+        return None
+    tags = [v for v in (row.get("payload_summary") or "").split(";") if v.startswith("ssh_origin_v1=")]
+    if len(tags) != 1 or not re.fullmatch(r"ssh_origin_v1=[a-f0-9]{32}", tags[0]):
+        return None
+    return (row.get("asset_id"), stamp.astimezone(UTC).date(), tags[0])
+
+
+def _ssh_failure_burst(paired, by_id, asset, source, registry, origin):
     """核对同一 SSH 服务的短时连续失败。每次尝试都要有认证记录和独立连接。"""
-    if (len(paired) < _MULTI_ACCOUNT_MIN_ATTEMPTS or protected_source(source)
+    if (len(paired) < _MULTI_ACCOUNT_MIN_ATTEMPTS or (protected_source(source) and not origin)
             or source in registry.values() or list(registry.values()).count(registry[asset]) != 1):
         return []
     single = len({p[2] for p in paired}) == 1
@@ -325,23 +348,25 @@ def authentication_trails(logs, registry, *, context=()):
             continue
         if ip.is_unspecified or ip.is_multicast or ip.is_loopback or ip.is_link_local:
             continue
-        if ip.is_global and ip == ipaddress.ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address:
+        origin = ssh_origin(row)
+        if origin is None or (not origin and ip.is_global
+                              and ip == ipaddress.ip_network((ip, 24 if ip.version == 4 else 64), strict=False).network_address):
             continue
         if kind == "zeek_conn":
             if (str(row.get("action_or_method") or "").lower() == "tcp"
                     and row.get("asset_id") not in (None, "", "unknown")
                     and _conn_state(row) in {"S0", "SF", "S1", "S2", "S3", "RSTO", "RSTR"}):
-                flows[source, dest, local, remote].append((stamp, row["log_id"]))
+                flows[source, dest, local, remote, origin].append((stamp, row["log_id"]))
         elif row.get("action_or_method") == "login_failure" and row.get("user"):
             asset = row.get("asset_id")
             host = registry.get(asset)
             if host and asset and asset != "unknown" and host != source and dest in (host, asset):
-                failures[asset, source, host, remote].append((stamp, row["log_id"], local, row["user"]))
+                failures[asset, source, host, remote, origin].append((stamp, row["log_id"], local, row["user"]))
     # 引用之外的另一条同端点连接可以否定唯一性，但不能补足模型没有引用的连接。
     for row in context:
         if row.get("log_source") != "zeek_conn" or row.get("log_id") in by_id:
             continue
-        endpoint = (row.get("src_ip"), row.get("dest_ip"), row.get("src_port"), row.get("dest_port"))
+        endpoint = (row.get("src_ip"), row.get("dest_ip"), row.get("src_port"), row.get("dest_port"), ssh_origin(row))
         if (endpoint in flows and str(row.get("action_or_method") or "").lower() == "tcp"
                 and (stamp := parse_ts(row.get("timestamp")))):
             flows[endpoint].append((stamp, ""))
@@ -356,11 +381,11 @@ def authentication_trails(logs, registry, *, context=()):
     for sequence in flows.values():
         sequence.sort()
     trails = []
-    for (asset, source, host, service), entries in failures.items():
+    for (asset, source, host, service, origin), entries in failures.items():
         paired, used = [], set()
         for stamp, key, port, user in sorted(entries):
             # 一条连接不能同时为多个账号背书。多个候选连接无法区分时保留待查。
-            candidates = flows.get((source, host, port, service), ())
+            candidates = flows.get((source, host, port, service, origin), ())
             left = bisect_left(candidates, stamp - timedelta(seconds=10), key=lambda row: row[0])
             right = bisect_right(candidates, stamp, key=lambda row: row[0])
             if right - left != 1 or not candidates[left][1] or candidates[left][1] in used:
@@ -372,7 +397,9 @@ def authentication_trails(logs, registry, *, context=()):
             continue
         # 先找探测后紧接着出现的多账号失败，再看一天内分散出现的多账号尝试。
         burst = None
-        for end, ids in sorted(probes.get((source, host, service), ()), reverse=True):
+        # 公网代号只在本机 SSH 登录中有效，不借用同网段的其他端口扫描。
+        prior = () if origin else probes.get((source, host, service), ())
+        for end, ids in sorted(prior, reverse=True):
             lo = bisect_right(paired, end, key=lambda row: row[0])
             hi = bisect_right(paired, end + timedelta(minutes=5), key=lambda row: row[0])
             after = [p for p in paired[lo:hi] if end < p[3]]
@@ -383,9 +410,9 @@ def authentication_trails(logs, registry, *, context=()):
             selected, probe_ids = burst
         else:
             selected = [p for p in paired if paired[-1][0] - p[0] <= timedelta(hours=24)]
-            if len({p[2] for p in selected}) < 6:
+            if origin or len({p[2] for p in selected}) < 6:
                 # 跨采集点、分散失败仍沿用全天门槛。短时 SSH 告警不依赖随后是否登录成功。
-                selected = _ssh_failure_burst(selected, by_id, asset, source, registry)
+                selected = _ssh_failure_burst(selected, by_id, asset, source, registry, origin)
                 if not selected:
                     continue
             probe_ids = []
@@ -394,7 +421,7 @@ def authentication_trails(logs, registry, *, context=()):
         ports = {service, *(by_id[k]["dest_port"] for k in probe_ids)}
         later = []
         for key, row in by_id.items():
-            if row.get("src_ip") != source or row.get("dest_port") not in ports:
+            if row.get("src_ip") != source or row.get("dest_port") not in ports or ssh_origin(row) != origin:
                 continue
             stamp = parse_ts(row.get("timestamp"))
             if not stamp or not last < stamp <= last + timedelta(minutes=15):
@@ -420,13 +447,17 @@ def unsupported_multi_user_failures(auth, trails):
     groups = defaultdict(list)
     for row in auth.failure_logs:
         if row.get("log_id") in matched:
-            groups[row.get("asset_id"), row.get("src_ip")].append(row)
+            groups[row.get("asset_id"), row.get("src_ip"), ssh_origin(row)].append(row)
     insufficient = set()
     for subject, rows in groups.items():
+        if subject[2] != "":
+            # 单账号也不能仅凭同一网段累计失败数，必须有连接佐证。
+            insufficient.update(r["log_id"] for r in rows if r["log_id"] not in linked)
+            continue
         users = Counter(r.get("user") for r in rows if r.get("user"))
         if (len(users) >= 3 and max(users.values()) < 5
                 and all(r.get("log_source") == "auth_log" and r["log_id"] not in linked for r in rows)
-                and not any((r.get("asset_id"), r.get("src_ip")) == subject for r in auth.success_logs)):
+                and not any((r.get("asset_id"), r.get("src_ip"), ssh_origin(r)) == subject for r in auth.success_logs)):
             insufficient.update(r["log_id"] for r in rows)
     return insufficient
 
@@ -467,7 +498,9 @@ def assess_authentication(logs: list[dict[str, Any]]) -> AuthAssessment:
         asset = row.get("asset_id")
         # 一台资产可有多个登录服务。端点缺失时保留单独分组，不能给已有服务补足次数。
         target = asset if asset and asset != "unknown" else None
-        groups[target, row.get("dest_ip") or None, row.get("dest_port") or None].append(row)
+        origin = ssh_origin(row) if row.get("log_source") == "auth_log" else ""
+        if origin is not None:
+            groups[target, row.get("dest_ip") or None, row.get("dest_port") or None, origin].append(row)
     active = [a for items in groups.values() if (a := _assess_auth_asset(items)).attempts]
     if not active:
         return AuthAssessment()

@@ -13,6 +13,7 @@ services:
     environment:
       SSH_ASSET_ID: ${SSH_ASSET_ID:?请指定 SSH 资产编号}
       SSH_ASSET_IP: ${SSH_ASSET_IP:?请指定台账中的服务地址}
+      SSH_LOCAL_METADATA: ${SSH_LOCAL_METADATA:-false}
     volumes:
       - ./stream/ssh-filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
       - cursor:/usr/share/filebeat/data

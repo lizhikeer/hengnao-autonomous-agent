@@ -64,6 +64,7 @@ const labels = {
   config_permission_unknown:"管理配置写请求缺少操作授权依据",
   duplicate_snapshot:"调查日志编号重复",invalid_verdict:"回执格式或判定无效",
   outside_snapshot:"引用超出本案记录",missing_trigger:"缺少本案触发记录的引用",
+  incomplete_ssh_pair:"SSH 补查缺少认证或连接记录的引用",
   patrol_source_mismatch:"回执来源与抽查来源不一致",
   recheck_source_mismatch:"补查回执中的地址与本案来源或已限定的通信对端不符",
   patrol_clear:"抽查未见异常",
@@ -145,6 +146,10 @@ function recoverySummary(r) {
 function recheckFacts(review) {
   const facts=review?.observations;
   if(review?.verified!==true || !facts?.log_ids?.length)return "";
+  if(facts.kind==="ssh_pair" && facts.log_ids.length===2){
+    if(facts.result==="login_success")return "SSH 连接与成功登录记录匹配，登录授权仍需核实。";
+    if(facts.result==="login_failure")return "SSH 连接与一次登录失败记录匹配。";
+  }
   if(facts.kind==="dns_pattern"){
     const paired=facts.paired ? "按会话和时间配对 "+facts.paired+" 条" : "无直接会话配对";
     return facts.distinct+" 个不同 TXT 长标签，间隔中位数 "+facts.interval+" 秒，同期 "+

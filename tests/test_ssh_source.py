@@ -2,11 +2,20 @@
 
 import json
 import os
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from scripts.log_cleaners.normalize_logs import parse_auth_line
-from scripts.ops import ssh_source
+from scripts.ops import (
+    ssh_source,
+    stream_evidence,
+    stream_ingest,
+    stream_recheck,
+    stream_watch,
+)
+from src.ai_engine.behavior_rules import authentication_trails, ssh_origin
+from src.ai_engine.investigation import InvestigationSession
 
 
 def login(*, decision="Failed password", user="test-account", host="192.0.2.51", port="51000"):
@@ -108,3 +117,150 @@ def test_auth_feed_restart_and_rotation(tmp_path, monkeypatch):
     lines = target.read_text().splitlines()
     assert len(lines) == 3 and all(f"port {40001+i}" in line for i, line in enumerate(lines))
     assert set(json.loads(cursor.read_text())) == {"file", "offset"}
+
+
+def public_rows(*, mixed=False, single=False, v6=False):
+    """认证与连接走各自过滤函数，模拟专用 Filebeat 输出，再调用正式入库解析器。"""
+    asset = "nas-host-01"
+    scope = asset, os.urandom(32)
+    key = os.urandom(32)
+    rows = []
+    for i in range(5):
+        stamp = datetime(2026, 12, 28, 10, 30, tzinfo=UTC) + timedelta(seconds=i * 40)
+        peer = ("2606:4700:4700::" if v6 else "8.8.8.") + str(i + 1 if mixed else 1)
+        port = 50000 + i
+        user = "member" if single else f"member-{i}"
+        raw = (f"{(stamp + timedelta(seconds=1)).isoformat()} site sshd[1]: "
+               f"Failed password for {user} from {peer} port {port} ssh2")
+        conn = {"ts": stamp.timestamp(), "id.orig_h": peer, "id.orig_p": port, "id.resp_h": "10.0.0.20",
+                "id.resp_p": 22, "uid": f"sample-{i}", "conn_state": "S1", "proto": "tcp", "private": user}
+        for name, data in (("conn", ssh_source.connection(json.dumps(conn), scope)),
+                           ("auth", ssh_source.redact(raw, key, scope=scope))):
+            assert peer not in data and user not in data and "private" not in data
+            event = {"fields": {"asset_id": asset, "asset_ip": "10.0.0.20", "ssh_local": True},
+                     "@timestamp": stamp.isoformat(), "message": data.strip(),
+                     "log": {"file": {"path": f"/ssh/{name}.log"}, "offset": i}}
+            row = stream_ingest.parse_event(event)["row"]
+            rows.append({**row, "log_id": f"LOG-20261228-{len(rows)+1:04d}"})
+    return rows
+
+
+@pytest.mark.parametrize("mixed", [True, False])
+@pytest.mark.parametrize("single", [True, False])
+@pytest.mark.parametrize("v6", [True, False])
+def test_masked_ssh_keeps_only_one_origin_per_failure_group(mixed, single, v6):
+    rows = public_rows(mixed=mixed, single=single, v6=v6)
+    assert len({row["src_ip"] for row in rows}) == 1
+    assert len({ssh_origin(r) for r in rows}) == (5 if mixed else 1)
+    assert all(ssh_origin(r) for r in rows)
+    session = InvestigationSession(case_id="demo", tools={}, seed_asset_id="nas-host-01")
+    session.logs = rows
+    session.seed_src_ip = rows[0]["src_ip"]
+    session.evidence_ids = [r["log_id"] for r in rows]
+    session.findings["context"] = {"asset_context": {"asset_id": "nas-host-01", "ip": "10.0.0.20", "role": "host"}}
+    verdict = session.build_results().model_dump()
+    assert verdict["recommended_action"] == "none"
+    jobs = list(stream_watch.cases(rows))
+    if mixed:
+        assert not jobs and not verdict["is_malicious"]
+        claim = {**verdict, "is_malicious": True, "attack_type": "Brute_Force",
+                 "attacker_ip": rows[0]["src_ip"], "victim_asset": "nas-host-01",
+                 "evidence_log_ids": session.evidence_ids}
+        assert stream_evidence.review(claim, rows)[0] == "unconfirmed_auth_pattern"
+    else:
+        (seed, _), = jobs
+        assert "ssh_origin_v1" in seed["alert_summary"]
+        assert verdict["attack_type"] == "Brute_Force" and verdict["is_malicious"]
+        assert set(verdict["evidence_log_ids"]) == set(session.evidence_ids)
+        assert stream_evidence.review(verdict, rows)[0] is None
+        verdict["evidence_log_ids"].remove(rows[0]["log_id"])
+        assert stream_evidence.review(verdict, rows)[0] == "unconfirmed_auth_pattern"
+
+
+@pytest.mark.parametrize("change", ["duplicate", "missing", "foreign", "damaged", "other_day", "old", "mixed"])
+def test_masked_ssh_requires_valid_provenance_and_matching_connections(change):
+    rows = public_rows()
+    if change == "duplicate":
+        rows[0]["payload_summary"] += ";" + rows[1]["payload_summary"]
+    if change == "missing":
+        rows[1]["payload_summary"] = None
+    if change == "foreign":
+        rows[1]["payload_summary"] = public_rows()[1]["payload_summary"]
+    if change == "damaged":
+        rows[1]["payload_summary"] += "x"
+    if change == "other_day":
+        for row in rows[:2]:
+            row["timestamp"] = row["timestamp"].replace("2026-12-28", "2026-12-27")
+    if change == "old":
+        for row in rows:
+            row["payload_summary"] = (row.get("payload_summary") or "").split("ssh_origin_v1=")[0]
+    if change == "mixed":
+        rows[0]["trace_id"] = "REPLAY"
+    assert not authentication_trails(rows, stream_ingest.asset_registry())
+
+
+def test_source_token_rotates_by_utc_day_and_asset():
+    address = "2606:4700:4700::1"
+    key = os.urandom(32)
+    def token(stamp, asset="a"):
+        return ssh_source._origin(address, datetime.fromisoformat(stamp), (asset, key))[1]
+
+    assert token("2026-12-28T23:59:59Z") == token("2026-12-29T07:59:59+08:00")
+    assert token("2026-12-28T23:59:59Z") != token("2026-12-29T00:00:00Z")
+    assert token("2026-12-28T23:59:59Z", "b") != token("2026-12-28T23:59:59Z")
+
+
+@pytest.mark.parametrize("change", [
+    "failure", "success", "port", "host", "wrong_tag", "missing", "other_day", "later", "ambiguous",
+])
+def test_ssh_recheck_requires_both_citations_and_an_unambiguous_connection(change):
+    flow, login = public_rows()[:2]
+    scope = [login, flow]
+    request = {"asset_id": flow["asset_id"], "src_ip": flow["src_ip"], "case_id": "INV-STREAM-" + "b" * 18,
+               "time_start": flow["timestamp"], "time_end": "2026-12-29T12:00:00Z",
+               "evidence_log_ids": [login["log_id"], flow["log_id"]]}
+    if change == "success":
+        login["action_or_method"] = "login_success"
+    if change == "port":
+        login["src_port"] += 1
+    if change == "host":
+        login["dest_ip"] = "10.0.0.100"
+    if change == "wrong_tag":
+        login["payload_summary"] = public_rows()[1]["payload_summary"]
+    if change == "missing":
+        login["payload_summary"] = None
+    if change == "other_day":
+        login["timestamp"] = "2026-12-29T10:30:02Z"
+    if change == "later":
+        login["timestamp"] = "2026-12-28T10:30:11Z"
+    if change == "ambiguous":
+        scope.append({**flow, "log_id": "LOG-20261228-1001"})
+    facts = stream_recheck._observations(request, scope, request["evidence_log_ids"])
+    note = stream_recheck._review_note(request, scope)
+    if change not in {"success", "failure"}:
+        assert not facts and not note
+        return
+    assert facts == {"kind": "ssh_pair", "result": "login_" + change, "log_ids": [flow["log_id"], login["log_id"]]}
+    assert "逐字复制两个 log_id" in note and "LOG-" not in note
+    assert not stream_recheck._observations(request, scope, [flow["log_id"]])
+    partial = {"case_id": request["case_id"], "victim_asset": request["asset_id"],
+               "evidence_log_ids": [flow["log_id"]]}
+    assert stream_recheck._verify_review(request, scope, partial) == "incomplete_ssh_pair"
+
+
+@pytest.mark.parametrize("change", ["site", "untrusted", "false", "tag_twice"])
+def test_generic_log_cannot_claim_an_ssh_origin(change):
+    line = ssh_source.redact(login(host="8.8.8.8"), os.urandom(32), scope=("nas-host-01", os.urandom(32)))
+    assert "ssh_origin_v1=" in line
+    fields = {"asset_id": "nas-host-01", "asset_ip": "10.0.0.20", "ssh_local": True}
+    if change == "untrusted":
+        fields.pop("ssh_local")
+    if change == "false":
+        fields["ssh_local"] = "false"
+    if change == "tag_twice":
+        line = line.rstrip() + " ssh_origin_v1=" + "b" * 32
+    path = "/logs/auth.log" if change == "site" else "/ssh/auth.log"
+    event = {"fields": fields, "@timestamp": "2026-12-28T10:31:23Z", "message": line.strip(),
+             "log": {"file": {"path": path}, "offset": 0}}
+    row = stream_ingest.parse_event(event)["row"]
+    assert not row["payload_summary"] and ssh_origin(row) is None

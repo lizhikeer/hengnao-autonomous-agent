@@ -336,8 +336,17 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                     "reason_codes": ["idor_enumeration"], "risk_level": "medium",
                     "rule_hits": ["账号会话切换来源后访问多个对象"],
                 })
+        # 通用检测器按 IP 计数。脱敏 SSH 失败只走按来源代号分组的入口，避免同网段不同人相互补足次数。
+        scoped_ssh = {r["log_id"] for r in records if r.get("log_source") == "auth_log"
+                      and r.get("action_or_method") == "login_failure" and stream_evidence.ssh_origin(r)}
         for clue in watch.run_detection(records, watch.ROOT, history=prior):
             source = clue.get("src_ip") or (clue.get("evidence") or {}).get("src_ip")
+            if scoped_ssh and str(clue.get("attack_type", "")).lower() in {"credential_stuffing", "brute_force"}:
+                refs = set(clue.get("related_event_ids") or ())
+                if clue.get("event_id") in scoped_ssh:
+                    refs.add(clue["event_id"])
+                if refs and refs <= scoped_ssh:
+                    continue
             if source and (watch.is_high_suspicion(clue) or _profile_signal(clue)):
                 groups[source].append(clue)
         for source, clues in groups.items():
@@ -361,8 +370,13 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             # 让模型自行核对路径数量、授权与影响，不把历史结论或预设答案放进调查。
             profile = any(_profile_signal(clue) for clue in clues)
             context = ""
-            if profile:
+            if scoped_ssh.intersection(ids):
                 context = (
+                    "SSH 来源地址已脱敏。只按同一资产、同一天、相同 ssh_origin_v1 的认证及连接逐对核实。"
+                    "不同代号不能合计，缺少代号时保留待查，禁止对网段执行处置，动作填 none。"
+                )
+            if profile:
+                context += (
                     "相对于本资产此前30个完整自然日的成功认证记录，账号从新来源在非常用时段活动。"
                     "请核查账号授权、维护安排和关联操作，不能仅据画像偏离认定恶意。"
                 )

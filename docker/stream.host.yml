@@ -11,9 +11,12 @@ services:
     read_only: true
     security_opt: ["no-new-privileges:true"]
     mem_limit: 80m
+    environment:
+      SSH_ASSET_ID: ${SSH_ASSET_ID:?}
     entrypoint: ["python", "-I", "-B", "/filter.py"]
     volumes:
       - ../scripts/ops/ssh_source.py:/filter.py:ro
+      - ${SSH_STATE_DIR:?}/origin.key:/origin.key:ro
       - type: bind
         source: ${SSH_AUTH_FILE:?}
         target: /source/auth.log
@@ -38,8 +41,13 @@ services:
       - /run/zeek:rw,nosuid,nodev,noexec,size=8m
     environment:
       SSH_ASSET_IP: ${SSH_ASSET_IP:?}
-    entrypoint: ["zeek", "-b", "-C", "-i", "${SSH_INTERFACE:?}", "-f", "${SSH_HEADER_FILTER:?}", "/meta.zeek"]
+      SSH_ASSET_ID: ${SSH_ASSET_ID:?}
+      SSH_INTERFACE: ${SSH_INTERFACE:?}
+      SSH_HEADER_FILTER: ${SSH_HEADER_FILTER:?}
+    entrypoint: ["python3", "-I", "-B", "/filter.py", "--connections"]
     volumes:
+      - ../scripts/ops/ssh_source.py:/filter.py:ro
+      - ${SSH_STATE_DIR:?}/origin.key:/origin.key:ro
       - ./stream/ssh-metadata.zeek:/meta.zeek:ro
       - type: bind
         source: ${SSH_LOG_DIR:?}/conn.log

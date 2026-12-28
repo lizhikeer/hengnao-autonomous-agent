@@ -43,6 +43,14 @@ compose() {
 case "${1:-}" in
     --check) compose config --quiet ;;
     --start)
+        # 共享的来源密钥仅供两个本机过滤进程读取，账号密钥仍仅在认证侧。
+        [[ ! -L "$SSH_STATE_DIR/origin.key" ]]
+        if [[ ! -e "$SSH_STATE_DIR/origin.key" ]]; then
+            (umask 077; set -C; head -c 32 /dev/urandom > "$SSH_STATE_DIR/origin.key")
+        fi
+        [[ -f "$SSH_STATE_DIR/origin.key" && "$(stat -c %s "$SSH_STATE_DIR/origin.key")" = 32 ]]
+        chmod 440 "$SSH_STATE_DIR/origin.key"
+        export SSH_LOCAL_METADATA=true
         bash "$root/docker/stream/ssh.sh" --start
         umask 077
         touch "$SSH_LOG_DIR/conn.log"
