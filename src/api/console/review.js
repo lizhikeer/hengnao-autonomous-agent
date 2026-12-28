@@ -119,6 +119,16 @@ const labels = {
 let credential = "", data, tab = "patrol", current, generation = 0, busy = false;
 const label = x => Object.hasOwn(labels,x) ? labels[x] :
   typeof x==="string" && x.includes("_After_") ? x.split("_After_").reverse().map(label).join(" → ") : x;
+const diagnosisLabel = x => x==="none" ? "未发现攻击" : label(x);
+function recoverySummary(r) {
+  // 原案仍保留过期原因和本地判断，补查结果只说明当时的活动。
+  if(r.stream_error!=="window_elapsed" || !r.timeout_review)return "";
+  const review=r.timeout_review;
+  if(review.status==="running")return "恒脑正在补查历史日志";
+  if(review.status==="verified" && review.verified===true && review.diagnosis)
+    return "恒脑历史补查 · "+diagnosisLabel(review.diagnosis);
+  return "历史补查待核实";
+}
 const date = x => x ? new Date(typeof x === "number" ? x*1000 : x).toLocaleString("zh-CN",{hour12:false}) : "";
 const check = x => x === true ? "通过" : x === false ? "未通过" : "";
 const checkStatus = {busy:"复核繁忙",deadline:"已停止等待",cancelled:"已取消",query_timeout:"查询超时",failed:"查询异常"};
@@ -347,7 +357,7 @@ function description(r) {
     ["登录初筛",r.local_login_pairs ? r.local_login_pairs+" 次认证失败，"+2*r.local_login_pairs+" 条配对日志" : ""],
     ["本地原建议",label(r.local_original)],["本地复核建议",label(r.local_recommendation)],["待核实依据",label(r.local_evidence_gap)],
     ["只读复核编号",r.timeout_review?.case_id],["只读复核状态",label(r.timeout_review?.status)],
-    ["复核诊断",label(r.timeout_review?.diagnosis)],["复核异常",label(r.timeout_review?.error)],
+    ["复核诊断",diagnosisLabel(r.timeout_review?.diagnosis)],["复核异常",label(r.timeout_review?.error)],
     ["复核耗时",r.timeout_review?.seconds!=null?r.timeout_review.seconds+" 秒":""],
     ["复核证据",r.timeout_review?.evidence_log_ids?.join("、")],
     ["先行限速调查编号",r.local_action_case],["恒脑与先行处置一致",check(r.early_agreement)],
@@ -559,7 +569,8 @@ function render() {
     const title=breach ? "授权拒绝后仍执行 · 查看关联回执" : conflict ? "对象授权回执冲突" :
       pendingObjects ? "批量提交后回查关联对象 · 权限待核实" :
       localAlert && r.local_alert.session_access_ids ? "跨站脚本后会话换源 · 权限待核实" :
-      localAlert ? "本地告警 · "+label(r.local_alert.diagnosis) : r.event_title || label(r.action || r.diagnosis);
+      localAlert ? "本地告警 · "+label(r.local_alert.diagnosis) :
+      r.event_title || (r.diagnosis==="unknown" && recoverySummary(r)) || label(r.action || r.diagnosis);
     summary.append(badge,el("code",r.case_id || r.action_id),el("span",title),el("code",r.created ? date(r.created) : r.target || r.source));
     d.append(summary,description(r));
     const actions=el("div");actions.className="actions";

@@ -19,6 +19,8 @@ from src.ai_engine.verify import verify_triage
 
 # 与常驻调查的两个名额一一对应。等待原连接期间仍占用原名额，不额外并发提交。
 _receivers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="patrol-receive")
+# 入口长期失联后只回读最近一天尚未派发的调查，沿用原有单案一次、全局五分钟一次的额度。
+RECOVERY_WINDOW = 24 * 3600
 
 
 class PlatformBackoff:
@@ -155,7 +157,11 @@ def prepare(original, rows):
     # 已被校验或代码节点拒收的结果没有可用引用。补查与空回执一样从原始来源重新取证。
     rejected = (original.get("platform_code") == -504 and original.get("error") == "platform_rejected"
                 and original.get("platform_category") in {"evidence_scope", "workflow_code"})
-    return _focused_request(seed, rows, empty=rejected or original.get("evidence_gap") == "empty_platform_result")
+    expired = original.get("error") == "window_elapsed"
+    prepared = _focused_request(seed, rows, empty=expired or rejected or original.get("evidence_gap") == "empty_platform_result")
+    if expired and prepared:
+        prepared[0]["alert_summary"] += "本次仅复核断网期间的历史记录。区分当时的异常与当前状态，动作填 none。"
+    return prepared
 
 
 def _focused_request(seed, rows, *, empty):
@@ -258,12 +264,12 @@ def _run(directory, parent, request, scope, config):
     print(parent, "timeout_review", result["status"], flush=True)
 
 
-def _pending(db, now):
+def _pending(db, now, *, recovered=False):
     if db.execute("SELECT 1 FROM timeout_reviews WHERE started>=? LIMIT 1", (now - 300,)).fetchone():
         return []
     # 明确的工作流拒收和空回执已结束，无须等迟到结果。平台的 -504 也可表示超时，不能只看错误码。
     # 超时、网络错误和其他证据缺口仍等一分钟，所有补查共用五分钟预算和单案唯一登记。
-    return db.execute(
+    recent = db.execute(
         """SELECT case_id,result FROM investigations AS i
            WHERE state='needs_review' AND updated BETWEEN ? AND ? AND action_id IS NULL
            AND (updated<=? OR (
@@ -293,9 +299,29 @@ def _pending(db, now):
            AND NOT EXISTS (SELECT 1 FROM timeout_reviews t WHERE t.case_id=i.case_id)
            ORDER BY updated DESC LIMIT 20""", (now - 1800, now, now - 60),
     ).fetchall()
+    if not recovered or len(recent) >= 20:
+        return recent
+    # 先处理新近的超时和拒收，再按告警、普通抽查顺序补查未发出的历史任务。
+    return recent + db.execute(
+        """SELECT case_id,result,source,evidence FROM investigations AS i
+           WHERE state='needs_review' AND started BETWEEN ? AND ? AND action_id IS NULL
+           AND json_extract(result,'$.error')='window_elapsed'
+           AND coalesce(json_extract(result,'$.attempts'),0)=0
+           AND json_extract(result,'$.local_review.before_dispatch')=1
+           AND json_extract(result,'$.local_review.verified')=1
+           AND json_extract(result,'$.local_review.retrieval')='ok'
+           AND coalesce(json_extract(result,'$.registry_verified'),0)=0
+           AND json_extract(result,'$.result') IS NULL AND json_extract(result,'$.late_review') IS NULL
+           AND json_extract(result,'$.candidate') IS NULL AND json_extract(result,'$.approval_id') IS NULL
+           AND json_extract(result,'$.action') IS NULL AND json_extract(result,'$.early') IS NULL
+           AND coalesce(json_extract(result,'$.disposition.status'),'manual_only')='manual_only'
+           AND NOT EXISTS (SELECT 1 FROM timeout_reviews t WHERE t.case_id=i.case_id)
+           ORDER BY coalesce(json_extract(result,'$.input.patrol'),0),started DESC LIMIT ?""",
+        (now - RECOVERY_WINDOW, now, 20 - len(recent)),
+    ).fetchall()
 
 
-def _prepare_pending(jobs, rows, lookup):
+def _prepare_pending(jobs, rows, lookup, directory):
     # 等待期间触发日志可能移出了采集窗口。只补原始触发编号，不追查被模型越界引用的日志。
     visible = {r["log_id"] for r in rows}
     pending, missing = [], set()
@@ -307,7 +333,18 @@ def _prepare_pending(jobs, rows, lookup):
             ids = set(original["input"]["evidence_log_ids"])
             if not 1 <= len(ids) <= 100:
                 continue
-            required = ids - visible
+            expired = original.get("error") == "window_elapsed"
+            # 旧台账没有尝试次数字段。已落盘过发送输入的案件不能按断网未发处理。
+            if expired and (
+                not re.fullmatch(r"INV-STREAM-[a-f0-9]{18}", job["case_id"])
+                or (directory / job["case_id"] / "seed.json").exists()
+                or original["local_review"].get("failures") or original.get("audit_exercise")
+                or original["input"]["src_ip"] != job["source"]
+                or ids != set(json.loads(job["evidence"]))
+                or not ids.intersection(original["local_review"]["evidence_log_ids"])
+            ):
+                continue
+            required = ids if expired else ids - visible
             if required and (not lookup or len(required | missing) > 200):
                 continue
             missing.update(required)
@@ -323,7 +360,13 @@ def _prepare_pending(jobs, rows, lookup):
             pass
     for job, original, required in pending:
         try:
-            facts = rows + [r for r in extra if r["log_id"] in required] if required else rows
+            facts = [r for r in extra if r["log_id"] in required]
+            if original.get("error") == "window_elapsed":
+                # 历史补查只认实库按原编号回读的记录。禁止借用当前同源活动填补旧案。
+                if len(facts) != len(required) or any(not str(r.get("trace_id", "")).startswith("STREAM-") for r in facts):
+                    continue
+            else:
+                facts = rows + facts
             prepared = prepare(original, facts)
         except (ValueError, TypeError, KeyError):
             continue
@@ -332,24 +375,23 @@ def _prepare_pending(jobs, rows, lookup):
     return None
 
 
-def schedule(directory, workers, config, rows, *, lookup=None):
+def schedule(directory, workers, config, rows, *, lookup=None, recovered=False):
     """告警和效果复查优先。每五分钟最多复核一件，先登记再调用，进程中断也不重复提交。"""
     if os.getenv("SECLOG_TIMEOUT_REVIEW") != "1":
         return None
     # 历史查询期间不占 SQLite 写锁。登记前复查频率、案情与处置状态。
     with queue.connect(directory) as db:
-        jobs = _pending(db, time.time())
+        jobs = _pending(db, time.time(), recovered=recovered)
     if not jobs:
         return None
-    prepared = _prepare_pending(jobs, rows, lookup)
+    prepared = _prepare_pending(jobs, rows, lookup, directory)
     if not prepared:
         return None
     job, request, scope = prepared
     with queue.connect(directory) as db:
         db.execute("BEGIN IMMEDIATE")
         now = time.time()
-        if not any(row["case_id"] == job["case_id"] and row["result"] == job["result"]
-                   for row in _pending(db, now)):
+        if not any(dict(row) == dict(job) for row in _pending(db, now, recovered=recovered)):
             return None
         db.execute("INSERT INTO timeout_reviews(case_id,started,review_id) VALUES(?,?,?)",
                    (job["case_id"], now, request["case_id"]))

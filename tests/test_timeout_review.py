@@ -38,6 +38,85 @@ def incident(tmp_path, monkeypatch):
     return event, log
 
 
+@pytest.mark.parametrize("mode", [
+    "legacy", "unsent", "expired", "prior_attempt", "seed_file", "unverified", "wrong_source",
+    "stale_ids", "wrong_log", "partial", "failed", "seen_result", "acted", "queued_action",
+    "mutated", "other_trace", "already_sent",
+])
+def test_recover_only_unsubmitted_outage_cases(incident, tmp_path, monkeypatch, mode):
+    event, log = incident
+    log.update(trace_id="STREAM-" + "a" * 24)
+    case = event["case_id"]
+    seed = dict(event["input"], subject_only=True, patrol=True)
+    local = {"before_dispatch": True, "verified": True, "retrieval": "ok", "failures": [],
+             "evidence_log_ids": [log["log_id"]]}
+    original = {"input": seed, "case_id": case, "error": "window_elapsed", "status": "needs_review",
+                "local_review": local}
+    if mode == "unsent":
+        original["attempts"] = 0
+    if mode == "prior_attempt":
+        original["attempts"] = 1
+    if mode == "seed_file":
+        (tmp_path / case).mkdir()
+        (tmp_path / case / "seed.json").write_text("{}", encoding="utf-8")
+    if mode == "unverified":
+        local["verified"] = False
+    if mode == "already_sent":
+        local["before_dispatch"] = False
+    if mode == "failed":
+        local["failures"].append("query_logs")
+    if mode == "stale_ids":
+        seed["evidence_log_ids"] = ["LOG-20261222-0088"]
+    if mode == "seen_result":
+        original["result"] = {}
+    if mode == "queued_action":
+        original["disposition"] = {"status": "unknown"}
+    now = time.time()
+    age = recheck.RECOVERY_WINDOW + 10 if mode == "expired" else 8 * 3600
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET result=?,started=?,updated=?,action_id=?,source=?",
+                   (json.dumps(original), now - age, now - age + 1800, "action" if mode == "acted" else None,
+                    "other" if mode == "wrong_source" else log["src_ip"]))
+        assert not recheck._pending(db, now)
+    calls = []
+
+    def lookup(ids):
+        assert ids == {log["log_id"]}
+        if mode == "mutated":
+            with queue.connect(tmp_path) as db:
+                db.execute("UPDATE investigations SET evidence='[]'")
+        if mode == "partial":
+            return []
+        if mode == "wrong_log":
+            return [dict(log, src_ip="192.0.2.2")]
+        if mode == "other_trace":
+            return [dict(log, trace_id="REPLAY")]
+        return [log]
+
+    def capture(request, scope, config):
+        calls.append(request)
+        assert scope == [log]
+        return {"status": "manual_only", "verified": False, "case_id": request["case_id"]}
+
+    monkeypatch.setattr(recheck, "review", capture)
+    other = dict(log, log_id="LOG-20261222-9999")
+    with ThreadPoolExecutor(1) as pool:
+        assert recheck.schedule(tmp_path, pool, {}, [log], recovered=True) is None
+        job = recheck.schedule(tmp_path, pool, {}, [other, log], recovered=True, lookup=lookup)
+        if mode in {"legacy", "unsent"}:
+            job.result(timeout=5)
+            request, = calls
+            assert request["patrol"] and request["subject_only"] and request["case_id"] != case
+            assert request["evidence_log_ids"] == [log["log_id"]] and "private" not in request["alert_summary"]
+        else:
+            assert job is None and not calls
+    with queue.connect(tmp_path) as db:
+        assert json.loads(db.execute("SELECT result FROM investigations").fetchone()[0]) == original
+        assert db.execute("SELECT count(*) FROM timeout_reviews").fetchone()[0] == len(calls)
+        if calls:
+            assert not recheck._pending(db, now + 400, recovered=True)
+
+
 def test_recheck_scope(incident):
     event, log = incident
     missing = {**log, "log_id": "LOG-20261222-0099"}

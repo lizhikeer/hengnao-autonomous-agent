@@ -530,6 +530,24 @@ def _candidate(folder, verdict, evidence):
     return receipt["card_id"]
 
 
+def memory_instruction(notes):
+    """单卡直接给出可核对的版本标记。多卡仍由模型按适用条件自主选择。"""
+    if len(notes) != 1:
+        return MEMORY_INSTRUCTION
+    card = notes[0]
+    version = card.get("version")
+    if (type(version) is not int or version < 1
+            or not re.fullmatch(r"MEM-[a-zA-Z0-9_-]{1,100}", card.get("card_id") or "")):
+        return MEMORY_INSTRUCTION
+    reference = f"{card['card_id']}@v{version}"
+    return (
+        " 随案 memory 是审核过的历史经验。先核对本案日志是否满足卡片的适用条件。"
+        "缺少条件、情况不同或只是参考时，省略卡号和采用标记。"
+        f"仅在条件吻合且实际使用该步骤时，才在 unknown_items 开头写“已采用[{reference}]”，并列出本案的匹配事实。"
+        "历史卡号不能充当证据。"
+    )
+
+
 def _attach_memory(seed, cards):
     """以完整条目分配上下文。纠错经验要同时给出错误原因和修订步骤。"""
     notes = []
@@ -568,7 +586,7 @@ def _attach_memory(seed, cards):
             break
     if notes:
         seed["memory"] = notes
-        seed["alert_summary"] += MEMORY_INSTRUCTION
+        seed["alert_summary"] += memory_instruction(notes)
         if any("prior_response" in note for note in notes):
             seed["alert_summary"] += RESPONSE_HISTORY_NOTE
 
@@ -577,6 +595,7 @@ def _check_memory(directory, seed):
     """排队期间可能收到新回执。发送前重查授权，审核库不可用时仍继续无记忆调查。"""
     if not seed.get("memory") or not seed["case_id"].startswith("INV-STREAM-"):
         return
+    previous = memory_instruction(seed["memory"])
     try:
         current = case_feedback.current_memory(directory, seed["memory"])
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError):
@@ -585,11 +604,37 @@ def _check_memory(directory, seed):
     # 版本化提示可能排在记忆说明之后，移除失效卡片时保留其余调查说明。
     if not any("prior_response" in note for note in current):
         seed["alert_summary"] = seed["alert_summary"].replace(RESPONSE_HISTORY_NOTE, "")
+    # 旧版队列只保存通用说明。重试和下架时同步更新提示，不能遗留此前提供的卡号。
+    instruction = memory_instruction(current) if current else ""
+    seed["alert_summary"] = seed["alert_summary"].replace(previous, instruction).replace(MEMORY_INSTRUCTION, instruction)
     if current:
         seed["memory"] = current
     else:
         seed.pop("memory")
-        seed["alert_summary"] = seed["alert_summary"].replace(MEMORY_INSTRUCTION, "")
+
+
+def _scan_revisit(seed, probes, rows):
+    """将限速后的重访与最初的探测按网站访客、服务和发生时间配对。"""
+    start, end = (stream_evidence.parse_ts(seed.get(key)) for key in ("time_start", "time_end"))
+    if not start or not end:
+        return False
+    latest = {}
+    for row in probes:
+        if row.get("log_source") != "nginx_access" or row.get("status_code") != 404:
+            continue
+        subject = probe_subject(row)
+        stamp = stream_evidence.parse_ts(row.get("timestamp"))
+        if subject and stamp and start <= stamp < end:
+            key = (row["asset_id"], subject)
+            latest[key] = max(latest.get(key, stamp), stamp)
+    for row in rows:
+        if row.get("log_source") != "nginx_access" or row.get("status_code") != 429:
+            continue
+        prior = latest.get((row.get("asset_id"), probe_subject(row)))
+        stamp = stream_evidence.parse_ts(row.get("timestamp"))
+        if prior and stamp and prior < stamp < end:
+            return True
+    return False
 
 
 def _context(kb, seed, rows):
@@ -614,10 +659,35 @@ def _context(kb, seed, rows):
         cards = kb.search(question, top_k=8, filters={
             "exclude_investigation_id": seed["case_id"], "exclude_scenario_ids": sorted(refs), "log_sources": sources,
         })
-        _attach_memory(seed, (
-            card for card in cards if card["dataset_split"] == "production"
-            and (card.get("case_details") or {}).get("verification", {}).get("method") == "human_evidence_review"
-        ))
+        applicable = []
+        probes = None
+        revisit = None
+        for card in cards:
+            detail = card.get("case_details") or {}
+            if (card["dataset_split"] != "production"
+                    or detail.get("verification", {}).get("method") != "human_evidence_review"):
+                continue
+            # 登录重试和目录探测都可能包含网站失败记录。仅凭相似文本不能带入已确认的单类扫描案例。
+            if (card.get("attack_category") == "Scan" and not card.get("related_attack_categories")
+                    and detail.get("outcome") == "confirmed_attack"):
+                if probes is None:
+                    direct = [
+                        r for r in selected if (not seed.get("src_ip") or r.get("src_ip") == seed["src_ip"])
+                        and (not seed.get("asset_id") or r.get("asset_id") == seed["asset_id"])
+                        and (not seed.get("dest_ip") or r.get("dest_ip") == seed["dest_ip"])
+                    ]
+                    scan_ids = stream_evidence._scan_refs(direct)
+                    probes = [r for r in direct if r["log_id"] in scan_ids]
+                if not probes:
+                    continue
+                # 只核对适用条件明确列出 429 的案例。处置步骤里提及 429 不构成前置条件。
+                if any(re.search(r"(?<![0-9])429(?![0-9])", text) for text in card.get("trigger_conditions", [])):
+                    if revisit is None:
+                        revisit = _scan_revisit(seed, probes, rows)
+                    if not revisit:
+                        continue
+            applicable.append(card)
+        _attach_memory(seed, applicable)
     except Exception as exc:  # noqa: BLE001 - 案例为可选旁证，失败时保留原始告警继续取证
         print(seed["case_id"], "memory_search_error", type(exc).__name__, flush=True)
         seed["memory_unavailable"] = True
@@ -1648,6 +1718,7 @@ class Scheduler:
             if not set(seed["evidence_log_ids"]) <= {row["log_id"] for row in records}:
                 missed = {
                     "case_id": case, "input": seed, "status": "needs_review", "error": "window_elapsed",
+                    "attempts": state["attempts"],
                     "lead": state.get("lead"), "local_review": state.get("local_review"),
                     **_prior_audit(state),
                     **_recover_local_alert(state),
@@ -1836,6 +1907,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
             if scheduler.effect is None:
                 scheduler.effect = stream_recheck.schedule(
                     directory, scheduler.workers, config, rows, lookup=lambda ids: recent(query, references=ids),
+                    recovered=scheduler.ingress.status == "ok",
                 )
 
 

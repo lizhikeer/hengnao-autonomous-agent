@@ -89,7 +89,7 @@ def replay(report):
     seed = lab.read(stream.STATE / SECOND / "seed.json")
     seed["case_id"] = "INV-STREAM-" + uuid4().hex[:18]
     seed["memory"] = report["memory"]
-    seed["alert_summary"] += stream.MEMORY_INSTRUCTION
+    seed["alert_summary"] += stream.memory_instruction(seed["memory"])
     reply = stream.watch.post_to_hengnao(seed, config)
     result = reply.get("result") or {}
     ids = result.get("evidence_log_ids", [])
