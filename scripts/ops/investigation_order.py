@@ -111,9 +111,40 @@ def _export_note(seed, actor, records, host):
     )
 
 
+def _denied_web_note(seed, actor, direct):
+    """只为同一服务上有明确请求特征的拒绝响应补充动作条件，普通 403/404 不推断攻击。"""
+    ids = seed["evidence_log_ids"]
+    if (seed.get("patrol") or seed.get("export_followup") or len(ids) != len(set(ids))
+            or len(direct) != len(ids) or {r["log_id"] for r in direct} != set(ids)):
+        return ""
+    visitors = set()
+    for row in direct:
+        port = row.get("dest_port")
+        if (row.get("log_source") != "nginx_access" or row.get("status_code") not in {403, 404}
+                or type(port) is not int or not 1 <= port <= 65535 or not (visitor := probe_subject(row))):
+            return ""
+        visitors.add(visitor)
+    if len(visitors) != 1 or not any(
+        web_evidence.supports_request(r, kind) for r in direct for kind in evidence.WEB_TYPES
+    ):
+        return ""
+    if (protected_source(actor) or _address_limits(actor) != () or response_executor.recommendation_restriction(
+            "block_ip_short_term", seed["asset_id"], actor, ids, requires_approval=True)):
+        return ""
+    paths = {(r.get("uri_or_target") or "").partition("?")[0].partition("#")[0] for r in direct}
+    if any(not path.startswith("/") for path in paths):
+        return ""
+    return (
+        f"触发调查的请求涉及 {len(paths)} 条路径，均返回 403 或 404。"
+        "根据请求特征判断攻击尝试，响应状态写入摘要。另列多路径扫描阶段须引用同一服务 5 分钟内至少 5 条不同失败路径。"
+        "仅证实未授权的攻击尝试且无豁免时，建议 block_ip_short_term，requires_human_approval=true。"
+        "来源不明或依据不足填 none。以上情况均不适用 rate_limit。"
+    )
+
+
 def _response_note(seed, rows, reason, host, *, records=()):
     """只描述触发记录对应的处置条件。不同服务独立核查，台账或证据不全时不引导扩大动作。"""
-    if (reason not in {"response_only", "same_file_accessed", "failed_logins"} or not host
+    if (reason not in {"activity", "response_only", "same_file_accessed", "failed_logins"} or not host
             or seed.get("network_support") or seed.get("profile_only") or seed.get("related_asset_count")):
         return ""
     ids = set(seed["evidence_log_ids"])
@@ -124,6 +155,8 @@ def _response_note(seed, rows, reason, host, *, records=()):
     actor = direct[0].get("src_ip")
     if not actor or any(r.get("src_ip") != actor or r.get("asset_id") != seed["asset_id"] for r in rows):
         return ""
+    if reason == "activity":
+        return _denied_web_note(seed, actor, direct)
     if protected_source(actor):
         return "受保护或无法唯一定位的来源保留行为告警，地址动作填 none。"
     if _address_limits(actor) != ():

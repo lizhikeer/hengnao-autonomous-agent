@@ -188,6 +188,74 @@ def test_action_hints_keep_service_and_source_constraints(reason, note):
     assert not priority._response_note(seed, rows, "activity", host)
 
 
+@pytest.mark.parametrize("code", [403, 404])
+@pytest.mark.parametrize("signal", ["上级目录或系统文件引用", "SQL 语句结构", "浏览器脚本或事件属性", "服务端脚本结构"])
+def test_denied_web_request_note_requires_confirmed_structure_and_eligible_asset(signal, code, monkeypatch):
+    host = "10.0.0.15"
+    event = log(1, src_ip="192.0.2.46", dest_ip=host, dest_port=443, log_source="nginx_access",
+                action_or_method="POST", status_code=code, uri_or_target="/catalog", trace_id="STREAM-" + "b"*24,
+                payload_summary=json.dumps({"web_v1": {"正文": [signal], "结构": [signal]}}, separators=(",", ":")))
+    seed, rows = candidate([event], "test")
+    note = priority._response_note(seed, rows, "activity", host)
+    assert "block_ip_short_term" in note and "requires_human_approval=true" in note
+    assert "不适用 rate_limit" in note and "填 none" in note
+    assert event["log_id"] not in note and event["src_ip"] not in note
+    for change in ({"status_code": 500}, {"status_code": 200}, {"dest_port": None}, {"dest_port": 70000},
+                   {"src_ip": "10.0.0.77"}, {"src_ip": "172.17.0.1"}, {"log_source": "zeek_http"},
+                   {"payload_summary": None}, {"payload_summary": json.dumps({"web_v1": {"正文": [signal]}})}):
+        assert not priority._response_note(seed, [{**event, **change}], "activity", host)
+    for key in ("patrol", "network_support", "profile_only", "related_asset_count", "export_followup"):
+        assert not priority._response_note({**seed, key: True}, rows, "activity", host)
+    monkeypatch.setattr(priority, "_address_limits", lambda *_: None)
+    assert not priority._response_note(seed, rows, "activity", host)
+
+
+@pytest.mark.parametrize("change", [{"dest_port": 80}, {"user": "other"}, {"session_id": "other"},
+                                     {"dest_ip": "10.0.0.30"}, {"log_id": "unknown"}])
+def test_denied_web_request_does_not_join_different_visitors_or_incomplete_queries(change):
+    event = log(1, src_ip="192.0.2.46", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
+                action_or_method="GET", status_code=403, uri_or_target="/catalog", trace_id="STREAM-" + "b"*24,
+                payload_summary=json.dumps({"web_v1": {"参数": ["SQL 语句结构"], "结构": ["SQL 语句结构"]}},
+                                           separators=(",", ":")))
+    other = {**event, "log_id": log(2)["log_id"]}
+    seed, rows = candidate([event, other], "test")
+    assert priority._response_note(seed, rows, "activity", event["dest_ip"])
+    assert not priority._response_note(seed, [event, {**other, **change}], "activity", event["dest_ip"])
+
+
+def test_denied_request_guidance_preserves_queue_order_and_payload(monkeypatch):
+    marker = "上级目录或系统文件引用"
+    visit = log(0, src_ip="192.0.2.46", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
+                action_or_method="GET", status_code=403, uri_or_target="/reports", trace_id="STREAM-" + "1" * 24,
+                payload_summary=json.dumps({"web_v1": {"参数": [marker], "结构": [marker]}}, separators=(",", ":")))
+    seed, rows = candidate([visit], "fixture")
+    original = json.dumps([seed, rows])
+    registry = {visit["asset_id"]: visit["dest_ip"]}
+    (updated, _, reason), = priority.rank([(seed, rows)], registry)
+    assert reason == "activity" and "block_ip_short_term" in updated["alert_summary"]
+    assert {**updated, "alert_summary": seed["alert_summary"]} == seed
+    assert json.dumps([seed, rows]) == original
+    assert priority.rank([(updated, rows)], registry)[0][0] == updated
+    monkeypatch.setattr(priority.response_executor, "recommendation_restriction", lambda *a, **kw: "policy_unavailable")
+    assert priority.rank([(seed, rows)], registry)[0][0] == seed
+
+
+def test_denied_request_note_counts_paths_without_query_values():
+    marker = "上级目录或系统文件引用"
+    summary = json.dumps({"web_v1": {"参数": [marker], "结构": [marker]}}, separators=(",", ":"))
+    web = [log(i, src_ip="192.0.2.46", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
+               action_or_method="GET", status_code=code, uri_or_target=uri, payload_summary=summary,
+               trace_id=f"STREAM-{i:024x}") for i, (code, uri) in enumerate([
+                   (403, "/reports?token=private"), (404, "/reports#private"), (404, "/download"),
+               ])]
+    seed, rows = candidate(web, "test")
+    note = priority._response_note(seed, rows, "activity", "10.0.0.15")
+    assert "涉及 2 条路径" in note and "5 分钟内至少 5 条" in note
+    assert not any(value in note for value in ("private", "/reports", "/download"))
+    seed["evidence_log_ids"].append(web[0]["log_id"])
+    assert not priority._response_note(seed, rows, "activity", "10.0.0.15")
+
+
 def test_protected_probe_does_not_receive_a_competing_action_instruction(monkeypatch):
     web = [log(i, src_ip="10.0.0.77", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
                action_or_method="GET", status_code=404, uri_or_target=f"/fictional/{i}") for i in range(5)]
