@@ -10,13 +10,14 @@
     * ``business_impact``：非目标正常访客是否出现 5xx（是否误伤）；
     * ``blocked_retries``：观测窗口内目标被靶机防线直接 403/429 拒绝的重试次数。
 
-通过条件为动作有效期内命中预期拒绝码、对照访客收到 200 且未观察到业务误伤。
+绑定资产的处置要求目标命中本单拒绝码，同一接口的对照访客收到 200，且未观察到业务异常。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -64,8 +65,26 @@ def load_target_logs(
                     continue
                 record["action_id"] = metadata.get("action_id") or ""
                 record["guard_id"] = metadata.get("guard_id") or ""
+                # 缺少监听端口的历史日志只能和同样缺少端口的记录配对。
+                port = metadata.get("server_port")
+                if port is not None:
+                    valid = re.fullmatch(r"[1-9][0-9]{0,4}", str(port)) and int(port) <= 65535
+                    record["server_port"] = int(port) if valid else 0
             records.append(record)
     return records
+
+
+def _interface(row):
+    method, path = row.get("action_or_method"), row.get("uri_or_target")
+    if not method or not path or row.get("server_port") == 0:
+        return None
+    return row.get("server_port"), method, path
+
+
+def _guard_rejection(row):
+    # 请求级规则独立于本次地址处置。仅排除有靶机回执的拒绝，保留无归属的 403 和业务错误。
+    return (row.get("status_code") == 403 and not row.get("action_id")
+            and re.fullmatch(r"GUARD-[a-f0-9]{18}", str(row.get("guard_id"))) is not None)
 
 
 def _recovery(records, blocked, controls, target, end, now, controlled):
@@ -76,7 +95,7 @@ def _recovery(records, blocked, controls, target, end, now, controlled):
         return {**result, "state": "active"}
 
     def key(row):
-        return row["src_ip"], row.get("action_or_method"), row.get("uri_or_target")
+        return row["src_ip"], _interface(row)
 
     # 限制期间和解除后的四次访问必须指向同一个接口。其他页面正常不能证明该接口恢复。
     probes = {key(r) for r in blocked}
@@ -87,7 +106,7 @@ def _recovery(records, blocked, controls, target, end, now, controlled):
         stamp = _parse_ts(row["timestamp"])
         if not stamp or not end < stamp <= min(now, deadline) or key(row) not in probes:
             continue
-        if controlled(row["src_ip"], stamp):
+        if controlled(row["src_ip"], stamp) or _guard_rejection(row):
             continue
         revisits.append((stamp, row))
     pairs = {}
@@ -100,10 +119,10 @@ def _recovery(records, blocked, controls, target, end, now, controlled):
             return {**result, "state": "denied" if role == "target" and status in (403, 429) else "impact"}
         if status != 200 or row.get("action_id") or row.get("guard_id"):
             continue
-        _, method, path = key(row)
-        if not method or not path:
+        interface = _interface(row)
+        if not interface:
             continue
-        pair = pairs.setdefault((method, path), {})
+        pair = pairs.setdefault(interface, {})
         pair.setdefault(role, {"status": status, "at": stamp.isoformat()})
         if "control" in pair and "target" in pair:
             return {**result, **pair, "state": "restored", "paired": True}
@@ -175,15 +194,17 @@ def run_target_post_check(
         if str(row.get("src_ip") or "") == target
         and confirmed(row)
     ]
-    unmatched = [
-        row for row in recent if row.get("src_ip") == target
-        and row.get("status_code") in (403, 429) and not confirmed(row)
-    ]
+    # 状态缺失或损坏时无法判断请求是否通过，保留为证据缺口。
+    def unblocked(row):
+        status = row.get("status_code")
+        return isinstance(status, int) and 200 <= status <= 599 and status not in (403, 429)
+
+    unmatched = [row for row in recent if row.get("src_ip") == target and not confirmed(row) and not unblocked(row)]
     bypassed = [
         row
         for row in recent
         if str(row.get("src_ip") or "") == target
-        and row.get("status_code") not in (403, 429)
+        and unblocked(row)
     ]
     observation = [
         row
@@ -196,6 +217,7 @@ def run_target_post_check(
     check = response_executor.run_post_check(action_id, observation, now=moment)
 
     effect = dict(check["effect_verification"])
+    effect["target_requests"] = len(blocked_retries) + len(unmatched) + len(bypassed)
     if bypassed:
         effect.update(
             passed=False,
@@ -206,7 +228,7 @@ def run_target_post_check(
             ),
         )
     elif unmatched:
-        effect.update(passed=False, unconfirmed=len(unmatched), detail="拒绝响应与本次处置单或预期状态不符")
+        effect.update(passed=False, unconfirmed=len(unmatched), detail="目标响应与本次处置单或预期状态不符")
     elif not blocked_retries:
         effect.update(passed=False, detail=f"未观察到目标请求返回 {expected}，阻断效果待核实")
     else:
@@ -235,17 +257,39 @@ def run_target_post_check(
         row for row in recent if row.get("src_ip") and row["src_ip"] != target
         and not controlled(row["src_ip"], _parse_ts(row["timestamp"]))
     ]
-    controls = [row.get("status_code") for row in normal]
-    business["normal_successes"] = controls.count(200)
-    if 403 in controls or 429 in controls:
+    routes = {route for row in blocked_retries if (route := _interface(row))}
+    successes = [row for row in normal if row.get("status_code") == 200
+                 and not row.get("action_id") and not row.get("guard_id")]
+    # 旧版未绑定资产的演练只统计站点可用性。新单据按实际命中的方法、路径和监听端口核验。
+    if record.get("asset_id"):
+        successes = [row for row in successes if _interface(row) in routes]
+    business["normal_successes"] = len(successes)
+    denied = sum(row.get("status_code") in (403, 429) and not _guard_rejection(row) for row in normal)
+    if denied:
         business.update(passed=False, detail="未受控来源出现 403 或 429，需排查误拦")
-    elif 200 not in controls and business["passed"]:
-        business.update(passed=False, detail="缺少正常访客的 200 对照记录")
+    elif not successes and business["passed"]:
+        business.update(passed=False, detail="缺少正常访客的对应接口 200 对照记录")
+    # 缺少成功样本时仍须报告已经观察到的异常，避免把漏拦或误拦归为等待回访。
+    reason = None
+    if bypassed:
+        reason = "target_unblocked"
+    elif denied:
+        reason = "control_denied"
+    elif business["server_errors"]:
+        reason = "control_server_error"
+    elif unmatched:
+        reason = "unmatched_rejection"
+    elif not blocked_retries:
+        reason = "missing_target_receipt"
+    elif not successes:
+        reason = "missing_control_receipt"
     passed = bool(effect.get("passed") and business.get("passed"))
     return {
         **check,
         "effect_verification": effect,
         "business_impact": business,
+        "reason": reason,
+        "observed_failure": bool(bypassed or denied or business["server_errors"]),
         "blocked_retries": len(blocked_retries),
         "recovery": _recovery(records, blocked_retries, normal, target, end, moment, controlled),
         "observed_logs": len(recent),

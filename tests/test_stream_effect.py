@@ -95,6 +95,16 @@ def test_incomplete_controls_do_not_call_model(monkeypatch):
     assert not calls
 
 
+@pytest.mark.parametrize("port", [None, 8443])
+def test_control_must_revisit_the_same_service(monkeypatch, port):
+    logs = [{**row, "dest_port": 8080} for row in rows()]
+    logs[-1]["dest_port"] = port
+    calls = wire(monkeypatch, logs)
+    with pytest.raises(effect.EffectGap, match="缺少同一接口"):
+        effect.review(record(), CONTROL, {})
+    assert not calls
+
+
 def test_other_paths_use_the_same_action_and_visitor_pair(monkeypatch):
     logs = rows()
     for row in logs[5:]:

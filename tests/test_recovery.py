@@ -57,6 +57,20 @@ def test_success_on_a_different_route_or_guard_does_not_prove_recovery(change):
     assert result["state"] == "insufficient" and not result.get("paired")
 
 
+def test_recovery_does_not_mix_ports_or_count_independent_request_guard():
+    before = [{**row(TARGET, -3, 429), "server_port": 8080}]
+    control = [{**row(CONTROL, -3), "server_port": 8080}]
+    visits = [{**row(CONTROL, 1, 403), "guard_id": "GUARD-" + "b" * 18, "server_port": 8080},
+              {**row(TARGET, 2), "server_port": 8080}, {**row(CONTROL, 3), "server_port": 9090}]
+
+    def observe():
+        return check._recovery(visits, before, control, TARGET, END, END + timedelta(seconds=30), lambda *_: False)
+
+    assert observe()["state"] == "waiting"
+    visits.append({**row(CONTROL, 4), "server_port": 8080})
+    assert observe()["state"] == "restored"
+
+
 def test_pair_cannot_mix_interfaces_and_same_second_failure_has_priority():
     initial = [row(TARGET, -1, 429), row(TARGET, -1, 429, "/other")]
     controls = [row(CONTROL, -1), row(CONTROL, -1, uri="/other")]
@@ -123,7 +137,7 @@ def test_review_needs_both_effect_and_recovery_to_confirm_action():
     )
     case_feedback.validate(snapshot, form)
     for changes in [{"recovery": state} for state in (None, "active", "waiting", "insufficient", "impact", "denied")] + [
-        {"effect": False}, {"disposition": "executed"},
+        {"effect": False}, {"effect": None}, {"disposition": "executed"},
     ]:
         with pytest.raises(ValueError):
             case_feedback.validate({**snapshot, **changes}, form)

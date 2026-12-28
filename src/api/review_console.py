@@ -186,6 +186,7 @@ def investigations(*, stream=False):
             candidate=result.get("candidate"),
             correction_only=stream and bool(result.get("correction_digest")),
             effect=(result.get("post_check") or {}).get("passed"),
+            effect_reason=(result.get("post_check") or {}).get("reason"),
             recovery=(result.get("post_check") or {}).get("recovery"),
             model_effect=effect.get("verified"), effect_status=effect.get("status") if stream else None,
             effect_error=effect.get("error") if stream else None,
@@ -471,7 +472,6 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
             "expires_at": action["expires_at"], "post_check": {"passed": None, "reason": "other_asset"},
         }
     check = run_target_post_check(action_id, asset_id=target_asset)
-    observed = bool(check["blocked_retries"] and check["business_impact"].get("normal_successes"))
     return {
         **recovered,
         "status": "revoked" if action["lifecycle"] == executor.REVOKED else "executed",
@@ -479,7 +479,8 @@ def response_receipt(req: ReceiptQuery, auth: Annotated[HTTPAuthorizationCredent
         "asset_id": action.get("asset_id"),
         "executed_at": action["executed_at"], "expires_at": action["expires_at"],
         "post_check": {
-            "passed": check["passed"] if observed else None, "blocked": check["blocked_retries"],
+            "passed": check["passed"] if check["passed"] or check["observed_failure"] else None,
+            "reason": check["reason"], "blocked": check["blocked_retries"],
             "control_ok": check["business_impact"].get("normal_successes", 0),
             "recovery": check["recovery"],
         },

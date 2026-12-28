@@ -44,6 +44,13 @@ const labels = {
   late_source_mismatch:"迟到回执的来源与本案不符",
   prechecking:"排队期间核验先行限速条件",
   effect_missing_pair:"同一接口缺少限速期间或解除后的目标与对照重访",
+  target_unblocked:"目标在限制期间仍收到未拦截的响应",
+  control_denied:"未受控访客收到 403 或 429，需排查误拦",
+  control_server_error:"其他访客收到服务器错误，需排查业务影响",
+  unmatched_rejection:"目标响应与处置单或预期状态不符",
+  other_asset:"该资产未接入当前靶机的处置核验",
+  missing_target_receipt:"缺少本单对目标的拦截记录",
+  missing_control_receipt:"缺少同一接口正常访客的 200 对照记录",
   effect_order_mismatch:"拒绝响应缺少本次处置单号或属于其他处置",
   effect_scope_mismatch:"处置单与目标、资产或时间不一致",effect_query_incomplete:"回读记录不完整或有重复",
   effect_missing_original:"未找全原始触发记录",
@@ -162,7 +169,7 @@ function reviewStatus(r,kind){
     extra.evidence_log_ids?.join("、"),"仅供查阅"].filter(Boolean).join(" · ");
 }
 const recoveryStates = {
-  active:"处置生效中",waiting:"等待目标与对照访客重访",restored:"目标与对照访客均访问成功",
+  active:"处置有效期内",waiting:"等待目标与对照访客重访",restored:"目标与对照访客均访问成功",
   denied:"目标仍被拒绝，需复核",impact:"访问异常，需复核",insufficient:"五分钟内缺少对照证据"
 };
 const observation = item => item ? "HTTP "+item.status+" · "+date(item.at) : "";
@@ -323,7 +330,8 @@ function description(r) {
     ["地址保护",r.address_policy?label(r.address_policy.reason)+"，不执行地址处置，保留原诊断。":""],
     ["封禁复核",r.shortened==="web_request_only"?"现有证据仅支持网站攻击尝试，按短时封禁申请":""],
     ["处置复核",r.dns_policy?"不执行地址处置，转人工核查。"+label(r.dns_policy.reason):""],
-    ["本地核验",check(r.effect)],
+    ["本地核验",check(r.effect) || (r.effect_reason?"待核实":"")],
+    ["核验依据",label(r.effect_reason)],
     ["资产",r.asset_id],["查询证据",check(r.registry_verified)],["处置状态",label(r.disposition)],
     ["处置回执",r.receipt_conflict?"回执与原申请不符，需核对原单":r.receipt_recovered?"已按原请求找回":
       r.receipt_lookup?"正在查回原单，未重复提交":""],

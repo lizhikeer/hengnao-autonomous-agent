@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-28",
+  "baseline": "caaec3ec4ea871050e59000fc48f1addaba8c118",
+  "deployed_sha256": {
+    "scripts/ops/lab_target_post_check.py": "f1f759e75217c79f3ecaae414ee28f6ec891cf1c1769ac569dea49fa8be724cf",
+    "scripts/ops/stream_effect.py": "f0a6f5101bff048404dbfaeb28e7c58c5a2721ff3b5f744294ce41179df9af77",
+    "src/api/review_console.py": "9caa0049faab06afae88499dc2618c74eff9bfbcf4fef74b6886f932e3422957",
+    "src/api/console/review.js": "7c9de232606e32be8a88e489bef20db4253b4e474aa8b5accccd6d2a2b3ba20e",
+    "docker/holdout.compose.yml": "f359a68410f6179621e26466afa7603716428811a4a3579accd96672cead8db1",
+    "scripts/ops/verify_asset_scope.py": "4df29d36ec1d52d65267dcc0886be3896de18dd3f1171225d8689c5382c8a7b9"
+  },
+  "lab": {
+    "method": "NAS 断网容器，使用独立台账和回环 HTTP。短时封禁由测试身份审批。先访问其他路径，再访问同路径其他端口，随后访问同一接口，加入独立请求规则的 403，最后解除限制并重访。",
+    "columns": ["action","target_status","independent_guard_status","different_route","different_port","same_interface","after_guard","after_revoke"],
+    "observation": ["before","release","reason","recovery"],
+    "staged": [
+      ["rate_limit",429,403,[true,null,"missing_control_receipt","active"],[true,null,"missing_control_receipt","active"],[true,true,null,"active"],[false,true,null,"active"],[false,true,null,"restored"]],
+      ["block_ip_short_term",403,403,[true,null,"missing_control_receipt","active"],[true,null,"missing_control_receipt","active"],[true,true,null,"active"],[false,true,null,"active"],[false,true,null,"restored"]]
+    ],
+    "deployed": [
+      ["rate_limit",429,403,[true,null,"missing_control_receipt","active"],[true,null,"missing_control_receipt","active"],[true,true,null,"active"],[false,true,null,"active"],[false,true,null,"restored"]],
+      ["block_ip_short_term",403,403,[true,null,"missing_control_receipt","active"],[true,null,"missing_control_receipt","active"],[true,true,null,"active"],[false,true,null,"active"],[false,true,null,"restored"]]
+    ]
+  },
+  "history": {
+    "method": "只读复算 NAS 9 份巡检回执，不更新台账。旧版未绑定资产的单据仅按站点核对，不用于本次恒脑效果复查。",
+    "columns": ["saved_passed","saved_recovery","before","release","reason","recovery","blocked","controls"],
+    "rows": [
+      [true,"restored",true,true,null,"restored",2,2],
+      [true,"restored",true,true,null,"restored",3,5],
+      [true,"restored",true,true,null,"restored",2,18],
+      [true,"restored",true,true,null,"restored",2,2],
+      [true,"restored",true,true,null,"restored",2,2],
+      [true,"restored",true,true,null,"restored",2,2],
+      [null,"insufficient",null,null,"missing_control_receipt","insufficient",1,0],
+      [true,"restored",true,true,null,"restored",3,3],
+      [true,"restored",true,true,null,"restored",1,1]
+    ]
+  },
+  "hengnao": {
+    "model": "deepseek-v4.1-flash-1214",
+    "method": "8 份初查登记核验通过的限速记录中，5 份处置单缺资产编号，1 份缺同接口配对。另 2 份在新编号下调用恒脑私有工作流，原始请求、限速期间与解除后访问均由 ClickHouse 回读。",
+    "columns": ["index","consistent","registry_verified","judgement","status","cited","missing","outside","seconds","platform_code","error"],
+    "rows": [
+      [0,true,true,"EFFECT_OK","effective",9,0,0,26.941,null,null],
+      [1,true,true,"EFFECT_OK","effective",12,0,0,27.305,null,null]
+    ]
+  }
+}

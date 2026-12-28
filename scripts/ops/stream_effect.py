@@ -59,7 +59,7 @@ def _paired_visits(evidence, source, control, receipt, start, end):
         valid = row.get("status_code") == expected[slot]
         # 同一路径有相反响应时必须保留异常，不能只选恰好成功的一次。
         distance = abs((end - stamp).total_seconds())
-        group = groups.setdefault((row["dest_ip"], path), {})
+        group = groups.setdefault((row["dest_ip"], row.get("dest_port"), path), {})
         group[slot] = min(group.get(slot, (True, float("inf"), "")), (valid, distance, key))
     complete = [g for g in groups.values() if g.keys() == expected.keys()]
     if not complete:

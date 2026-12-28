@@ -79,6 +79,7 @@ def exercise():
         }))
         log = root / "main.log"
         main = stack.enter_context(site(SITE, log))
+        sibling = stack.enter_context(site(SITE, log))
         other = stack.enter_context(site(OTHER, root / "other.log"))
         for i in range(5):
             assert visit(main, VISITOR, f"/fictional/page-{i}")[0] == 404
@@ -105,10 +106,14 @@ def exercise():
             key = submitted["action_id"]
             time.sleep(1.1)  # 采集时间为秒级，跳过执行当秒
             status, observed, _ = visit(main, VISITOR)
+            # 同资产下其他接口、其他端口的成功访问不能证明本接口未误拦。
+            assert visit(main, CONTROL, "/reports")[0] == visit(sibling, CONTROL)[0] == 200
+            incomplete = lab_target_post_check.run_target_post_check(key, log_path=log, asset_id=SITE)
+            assert not incomplete["passed"] and incomplete["reason"] == "missing_control_receipt"
             control, neighbor = visit(main, CONTROL)[0], visit(other, VISITOR)[0]
             assert (status, observed, control, neighbor) == (code, key, 200, 200)
             check = lab_target_post_check.run_target_post_check(key, log_path=log, asset_id=SITE)
-            assert check["passed"] and check["blocked_retries"] == 1
+            assert check["passed"] and check["blocked_retries"] == check["business_impact"]["normal_successes"] == 1
             executor.revoke_action(key, case_id=params["case_id"], reviewer="fixture", reason="隔离验证结束")
             restored = [visit(port, VISITOR)[0] for port in (main, other)]
             assert restored == [200, 200]
