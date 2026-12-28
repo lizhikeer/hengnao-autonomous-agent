@@ -242,6 +242,7 @@ def test_ssh_recheck_requires_both_citations_and_an_unambiguous_connection(chang
         return
     assert facts == {"kind": "ssh_pair", "result": "login_" + change, "log_ids": [flow["log_id"], login["log_id"]]}
     assert "逐字复制两个 log_id" in note and "LOG-" not in note
+    assert "两条记录已同批返回" in note and "缺项再补查" in note
     assert not stream_recheck._observations(request, scope, [flow["log_id"]])
     partial = {"case_id": request["case_id"], "victim_asset": request["asset_id"],
                "evidence_log_ids": [flow["log_id"]]}

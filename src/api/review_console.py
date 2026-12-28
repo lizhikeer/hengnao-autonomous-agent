@@ -161,7 +161,25 @@ def investigations(*, stream=False):
                       for r in db.execute(f"SELECT case_id,result FROM effect_checks WHERE case_id IN ({markers})", ids)}
     recent = []
     signals = {}
-    calls = tool_history.recent([r["case_id"] for r in rows]) if stream else {}
+    # 补查使用独立编号。只读本次补查时段内的实际调用，避免把原案拒收或后续诊断算入补查。
+    calls = tool_history.recent([*ids, *(r["case_id"] for r in rechecks.values())]) if stream else {}
+    for review in rechecks.values():
+        review.pop("tool_timing", None)
+        started, finished = review["started"], review.get("finished")
+        if review["case_id"] in ids or type(started) not in (float, int):
+            continue
+        # 旧记录只有调度开始和实测耗时。限定在可确认的时间内，避免把之后的补充查询混入统计。
+        if finished is None and review.get("status") != "running":
+            duration = review.get("seconds")
+            if type(duration) not in (float, int) or not 0 < duration <= datetime.now(UTC).timestamp() - started + 1:
+                continue
+            finished = started + duration
+        if finished is not None and (type(finished) not in (float, int) or finished < started):
+            continue
+        interval = {"started": started, "ended": finished}
+        timing = tool_history.summarize(calls.get(review["case_id"], ()), interval)
+        if timing:
+            review["tool_timing"] = timing
     try:
         feedback = case_feedback.statuses()
     except (OSError, sqlite3.Error):

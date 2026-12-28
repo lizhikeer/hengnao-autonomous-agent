@@ -158,6 +158,46 @@ def test_rejected_api_result_is_visible_without_changing_tool_counts(history, cl
     assert all(term not in db for term in (CASE.encode(), b"private", b"LOG-20261227-0123"))
 
 
+@pytest.mark.parametrize("status", [
+    "running", "manual_only", "legacy", "missing_end", "reversed", "wrong_case", "negative", "invalid", "future",
+])
+def test_recheck_uses_independent_case_and_interval(history, monkeypatch, status):
+    root = history.parent
+    queue.initialize(root)
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(root / "investigations.sqlite3"))
+    start = time.time() - 60
+    with queue.connect(root) as db:
+        parent = {"model_timing": {"started": start, "ended": start + 5}}
+        db.execute("INSERT INTO investigations VALUES (?,?,?,?,?,NULL,?,?,?)",
+                   (CASE, start, start + 5, "source", "unknown", "needs_review", "[]", json.dumps(parent)))
+        child = {"status": "manual_only", "error": "platform_rejected", "tool_timing": {"calls": 999}}
+        if status in {"legacy", "negative", "invalid", "future"}:
+            child["seconds"] = {"legacy": 5, "negative": -5, "invalid": True, "future": 180}[status]
+        elif status != "missing_end":
+            child["finished"] = start + (9 if status == "reversed" else 15)
+        db.execute("INSERT INTO timeout_reviews VALUES (?,?,?,?)", (
+            CASE, start + 10, CASE if status == "wrong_case" else OTHER,
+            None if status == "running" else json.dumps(child),
+        ))
+    fields = {"channel": "api", "tool": "verify_results", "verified": False}
+    insert(start + 1, **fields, verification_issue="unregistered_citations")
+    insert(start + 8, OTHER, **fields, verification_issue="wrong_case")
+    insert(start + 11, OTHER)
+    insert(start + 14, OTHER, **fields, verification_issue="approval_required")
+    insert(start + 15, OTHER, **fields, verification_issue="wrong_asset")
+    report, = review_console.investigations(stream=True)
+    assert report["tool_timing"] == {"rejections": {"unregistered_citations": 1}}
+    review = report["timeout_review"]
+    if status in {"missing_end", "reversed", "wrong_case", "negative", "invalid", "future"}:
+        assert "tool_timing" not in review
+        return
+    assert review["tool_timing"]["calls"] == 1 and review["tool_timing"]["repeated"] == 1
+    expected = {"approval_required": 1}
+    if status == "running":
+        expected["wrong_asset"] = 1
+    assert review["tool_timing"]["rejections"] == expected
+
+
 def test_history_retention_and_size_limit(history, monkeypatch):
     monkeypatch.setattr(tool_history, "MAX_EVENTS", 4)
     insert(time.time() - 8 * 86400)

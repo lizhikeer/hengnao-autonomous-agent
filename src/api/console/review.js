@@ -14,6 +14,18 @@ function rejectionLabel(code) {
   const match = /^(missing|type|enum|invalid)_(.+)$/.exec(code);
   return match ? messages[match[1]]+" "+match[2] : "结果未通过校验";
 }
+function rejectedResults(timing) {
+  return Object.entries(timing?.rejections || {}).map(
+    ([reason,count])=>rejectionLabel(reason)+" "+count+" 次").join(" · ");
+}
+function reviewTiming(timing) {
+  if(!timing?.calls)return "";
+  const details=[timing.calls+" 次，工具耗时 "+timing.active_seconds+" 秒"];
+  if(timing.failed)details.push("失败 "+timing.failed+" 次");
+  if(timing.measured)details.push("未新增编号的非空查询 "+timing.repeated+" 次");
+  if(timing.empty)details.push("空结果 "+timing.empty+" 次");
+  return details.join(" · ");
+}
 const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查"};
 const labels = {
   invalid_source:"日志类型无效",invalid_limit:"返回条数或格式错误",invalid_capture:"抓包编号格式错误",
@@ -367,8 +379,7 @@ function description(r) {
     ["平台失败原因",label(r.platform_category)],["平台 HTTP 状态",r.http_status],
     ["首次排队",r.queue_seconds!=null?r.queue_seconds+" 秒":""],
     ["本次恒脑等待",r.model_wait_seconds!=null?r.model_wait_seconds+" 秒":""],
-    ["结果校验拒收",Object.entries(r.tool_timing?.rejections || {}).map(
-      ([reason,count])=>rejectionLabel(reason)+" "+count+" 次").join(" · ")],
+    ["结果校验拒收",rejectedResults(r.tool_timing)],
     ["已记录的 MCP 调用",r.tool_timing?.calls ? [
       r.tool_timing.calls+" 次，耗时合计 "+r.tool_timing.active_seconds+" 秒",
       "成功查日志 "+r.tool_timing.log_queries+" 次，空结果 "+r.tool_timing.empty+" 次，未新增编号 "+r.tool_timing.repeated+" 次",
@@ -404,6 +415,10 @@ function description(r) {
     ["本地原建议",label(r.local_original)],["本地复核建议",label(r.local_recommendation)],["待核实依据",label(r.local_evidence_gap)],
     ["只读复核编号",r.timeout_review?.case_id],["只读复核状态",label(r.timeout_review?.status)],
     ["复核开始",date(r.timeout_review?.started)],["复核完成",date(r.timeout_review?.finished)],
+    ["补查校验拒收",rejectedResults(r.timeout_review?.tool_timing)],
+    ["补查工具调用",reviewTiming(r.timeout_review?.tool_timing)],
+    ["补查参数错误",Object.entries(r.timeout_review?.tool_timing?.parameter_issues || {}).map(
+      ([reason,count])=>label(reason)+" "+count+" 次").join(" · ")],
     ["未采纳的补查原判",diagnosisLabel(r.timeout_review?.model_diagnosis)],
     ["复核诊断",diagnosisLabel(r.timeout_review?.diagnosis)],
     ["补查授权",confirmedScanReview(r.timeout_review)?"已核实本次扫描授权，原案记录保留。":""],
