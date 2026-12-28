@@ -157,6 +157,23 @@ def test_receipt_resurfaces_old_case_without_resetting_its_retry_clock(key, tmp_
     assert record["object_checks"][0]["fact"] == "denied_completed"
 
 
+@pytest.mark.parametrize("finished", [False, True])
+def test_recent_recheck_surfaces_original_without_changing_its_update_time(key, tmp_path, finished):
+    case = enroll(tmp_path, [visit(key, 1)])
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET started=1,updated=2")
+        db.executemany("""INSERT INTO investigations(case_id,source,started,updated,diagnosis,state,evidence)
+                          VALUES(?,?,10,20,'none','patrol_clear','[]')""",
+                       [(f"INV-STREAM-{n+150:018x}", "example") for n in range(60)])
+        result = json.dumps({"status": "verified", "finished": 41, "case_id": "unexpected"}) if finished else None
+        db.execute("INSERT INTO timeout_reviews VALUES(?,?,?,?)", (case, 5 if finished else 40, "review", result))
+    record = review_console.investigations(stream=True)[0]
+    assert record["case_id"] == case and record["updated"] == 2
+    assert record["timeout_review"]["case_id"] == "review"
+    assert record["timeout_review"]["started"] == (5 if finished else 40)
+    assert record["timeout_review"]["status"] == ("verified" if finished else "running")
+
+
 def test_verified_records_required_for_both_sides(key, tmp_path):
     valid = visit(key, 1)
     receipt = audit_row(key, 1)

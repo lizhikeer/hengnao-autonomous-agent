@@ -130,6 +130,173 @@ def test_recheck_scope(incident):
     assert (end - start).total_seconds() == 2
 
 
+def _backlog(tmp_path, incident, *, age=2100, error="invalid_evidence"):
+    event, log = incident
+    log["trace_id"] = "STREAM-" + "a" * 24
+    event.update(error=error, platform_code=None, result=None, attempts=1,
+                 local_review={"verified": True, "retrieval": "ok", "failures": [],
+                               "evidence_log_ids": [log["log_id"]]})
+    if error == "invalid_evidence":
+        event.update(evidence_gap="empty_platform_result", platform_category="ambiguous_output")
+    elif error == "platform_rejected":
+        event.update(platform_code=-504, platform_category="evidence_scope")
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET started=?,updated=?,result=?",
+                   (time.time()-age-20, time.time()-age, json.dumps(event)))
+    return event, log
+
+
+@pytest.mark.parametrize("error", ["invalid_evidence", "platform_rejected", "TimeoutError"])
+def test_backlog_recovers_registered_context_without_overwriting_failure(tmp_path, incident, monkeypatch, error):
+    event, log = _backlog(tmp_path, incident, error=error)
+    related = {**log, "log_id": "LOG-20261222-0012", "trace_id": "STREAM-" + "c" * 24}
+    sent = []
+
+    def send(seed, _):
+        sent.append(seed)
+        assert seed["case_id"] != event["case_id"] and seed["subject_only"]
+        assert seed["evidence_log_ids"] == [log["log_id"]] and "历史" in seed["alert_summary"]
+        return {"status": "sent", "result": {
+            "case_id": seed["case_id"], "attacker_ip": log["src_ip"], "victim_asset": log["asset_id"],
+            "is_malicious": False, "attack_type": "insufficient_evidence", "risk_level": "LOW",
+            "recommended_action": "none", "requires_human_approval": True,
+            "evidence_log_ids": [log["log_id"], related["log_id"]],
+            "attack_chain_summary": "同一时段另有一次访问。", "unknown_items": "缺少授权记录。",
+        }}
+
+    def verify(name, body):
+        assert name == "verify_results" and body["case_id"] == sent[0]["case_id"]
+        return {"verified": True}
+
+    def lookup(ids):
+        assert ids == {log["log_id"]}
+        return [log]
+
+    monkeypatch.setattr(recheck.watch, "post_to_hengnao", send)
+    monkeypatch.setattr(recheck.stream_response, "call_api", verify)
+    with ThreadPoolExecutor(1) as pool:
+        options = {"lookup": lookup, "recovered": True, "read_window": lambda req: [log, related]}
+        job = recheck.schedule(tmp_path, pool, {}, [dict(log, src_ip="other")], **options)
+        job.result(timeout=5)
+        with queue.connect(tmp_path) as db:
+            db.execute("UPDATE timeout_reviews SET started=started-301")
+            check = json.loads(db.execute("SELECT result FROM timeout_reviews").fetchone()[0])
+            assert check["verified"] and check["finished"] and check["status"] == "verified"
+            assert check["evidence_log_ids"] == [log["log_id"], related["log_id"]]
+            assert json.loads(db.execute("SELECT result FROM investigations").fetchone()[0]) == event
+        assert recheck.schedule(tmp_path, pool, {}, [], **options) is None
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("mode", [
+    "disconnected", "no_lookup", "no_window", "no_local", "retrieval_error", "unrelated", "trace",
+    "mismatch", "action", "approval", "candidate", "late", "balance", "verified", "expired", "exercise",
+    "bad_time", "other_source", "other_asset", "duplicate", "missing", "mutated", "too_many", "read_error",
+    "other_trace", "already_acted", "missing_anchor",
+])
+def test_backlog_requires_complete_consistent_evidence_before_claim(incident, tmp_path, monkeypatch, mode):
+    event, log = _backlog(tmp_path, incident, age=86500 if mode == "expired" else 2100)
+    if mode == "no_local":
+        event.pop("local_review")
+    if mode == "retrieval_error":
+        event["local_review"]["failures"] = ["unavailable"]
+    if mode == "unrelated":
+        event["local_review"]["evidence_log_ids"] = ["LOG-20261222-0100"]
+    if mode == "trace":
+        event["input"]["trace_id"] = "REPLAY"
+    if mode == "mismatch":
+        event["input"]["src_ip"] = "192.0.2.81"
+    if mode in {"action", "candidate"}:
+        event[mode] = "recorded"
+    if mode == "approval":
+        event["approval_id"] = "PENDING"
+    if mode == "late":
+        event["late_review"] = {"verified": True}
+    if mode == "balance":
+        event["platform_category"] = "provider_balance"
+    if mode == "verified":
+        event["registry_verified"] = True
+    if mode == "exercise":
+        event["audit_exercise"] = True
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET result=?", (json.dumps(event),))
+
+    def window(req):
+        other = {**log, "log_id": "LOG-20261222-0012", "trace_id": "STREAM-" + "b" * 24}
+        if mode == "read_error":
+            raise OSError
+        if mode == "bad_time":
+            other["timestamp"] = req["time_end"]
+        if mode == "other_source":
+            other["src_ip"] = "192.0.2.81"
+        if mode == "other_asset":
+            other["asset_id"] = "db-prod-01"
+        if mode == "duplicate":
+            return [log, log]
+        if mode == "missing":
+            return [other]
+        if mode == "mutated":
+            return [dict(log, status_code=200)]
+        if mode == "too_many":
+            return [log] + [dict(other, log_id=f"LOG-20261222-{i:04d}") for i in range(100, 200)]
+        if mode == "other_trace":
+            other["trace_id"] = "REPLAY"
+        if mode == "already_acted":
+            with queue.connect(tmp_path) as db:
+                db.execute("UPDATE investigations SET action_id='recorded'")
+        return [log, other]
+
+    monkeypatch.setattr(recheck, "review", lambda *_: pytest.fail("不应发送补查"))
+    with ThreadPoolExecutor(1) as pool:
+        assert not recheck.schedule(tmp_path, pool, {}, [log], recovered=mode != "disconnected",
+                                    lookup=None if mode == "no_lookup" else lambda _: [] if mode == "missing_anchor" else [log],
+                                    read_window=None if mode == "no_window" else window)
+    with queue.connect(tmp_path) as db:
+        assert not db.execute("SELECT 1 FROM timeout_reviews").fetchone()
+
+
+def test_review_prefers_old_alerts_and_frees_slot_exactly_after_interval(incident, tmp_path):
+    event, log = incident
+    now = time.time()
+    with queue.connect(tmp_path) as db:
+        db.execute("UPDATE investigations SET updated=?", (now-180,))
+        for i, age in enumerate((120, 250)):
+            current = {**event, "input": {**event["input"], "patrol": i == 1}}
+            db.execute("INSERT INTO investigations VALUES(?,?,?,?,?,?,?,?,?)", (
+                str(i), now-age, now-age, log["src_ip"], "unknown", None, "needs_review", "[]", json.dumps(current)))
+        db.execute("INSERT INTO timeout_reviews VALUES('old',?,'other','{}')", (now-300,))
+        assert not recheck._pending(db, now-.001)
+        assert [j["case_id"] for j in recheck._pending(db, now)] == [event["case_id"], "0", "1"]
+
+
+def test_recheck_query_limits_scope_and_detects_truncation(incident):
+    event, log = incident
+    seen = []
+    request = {**event["input"], "dest_ip": log["dest_ip"]}
+    assert stream_watch._recheck_window(lambda sql: seen.append(sql) or json.dumps(log), request) == [log]
+    sql, = seen
+    assert "LIMIT 101" in sql and "facts.timestamp >=" in sql and "facts.timestamp < " in sql
+    assert "startsWith(trace_id,'STREAM-')" in sql and "ingest_time >=" not in sql
+    assert log["src_ip"] not in sql and log["dest_ip"] not in sql and "dest_ip" in sql
+
+
+@pytest.mark.parametrize(("detail", "expected"), [
+    ("未能解析唯一完整的结构化调查结果。", "ambiguous_output"),
+    ("本案未取得可引用的日志证据。", "empty_citations"),
+    ("private", "invalid_evidence"),
+])
+def test_recheck_retains_only_known_empty_reasons(incident, monkeypatch, detail, expected):
+    event, log = incident
+    req, scope = recheck.prepare(event, [log])
+    data = {"case_id": req["case_id"], "victim_asset": "unknown", "attacker_ip": "unknown",
+            "attack_type": "insufficient_evidence", "is_malicious": False, "evidence_log_ids": [],
+            "unknown_items": detail}
+    monkeypatch.setattr(recheck.watch, "post_to_hengnao", lambda *_: {"status": "sent", "result": data})
+    report = recheck.review(req, scope, {})
+    assert report["error"] == expected and report["status"] == "manual_only"
+    assert not report["verified"] and not report["evidence_log_ids"] and detail not in json.dumps(report, ensure_ascii=False)
+
+
 @pytest.mark.parametrize("outcome", ["verified", "timeout", "foreign", "unregistered"])
 def test_recheck_once_without_touching_primary(incident, tmp_path, monkeypatch, outcome):
     event, log = incident

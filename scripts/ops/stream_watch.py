@@ -82,12 +82,17 @@ def recent(query, *, references=None):
         ):
             return []
         condition = "log_id IN (" + ",".join(f"'{key}'" for key in sorted(references)) + ")"
+    return _stream_rows(query, condition)
+
+
+def _stream_rows(query, condition, *, limit=None):
+    bound = f"LIMIT {limit} " if limit is not None else ""
     rows = query(
         "SELECT * EXCEPT(ingest_time,source_file,raw_log,user_name,timestamp),user_name AS user,"
         "extract(source_file,'/pcap/([a-f0-9]{64})$') AS capture_id,"
         "formatDateTime(timestamp,'%Y-%m-%dT%H:%i:%SZ','UTC') AS timestamp "
-        "FROM log_ai.full_chain_logs WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
-        f"AND {condition} ORDER BY timestamp,log_id "
+        "FROM log_ai.full_chain_logs AS facts WHERE startsWith(trace_id,'STREAM-') AND startsWith(source_file,'stream/') "
+        f"AND {condition} ORDER BY timestamp,log_id {bound}"
         "SETTINGS output_format_json_quote_64bit_integers=0 FORMAT JSONEachRow"
     )
     return [json.loads(line) for line in rows.splitlines()]
@@ -104,6 +109,25 @@ def _subject_filter(columns, subjects):
     expression = ",unhex('00'),".join(columns)
     values = ",".join(f"'{value}'" for value in sorted(encoded))
     return f"hex(SHA256(concat({expression}))) IN ({values})"
+
+
+def _recheck_window(query, request):
+    """按原触发日志确定补查窗口，独立取齐模型可见的记录。多读一行用于识别截断。"""
+    start, end = (stream_evidence.parse_ts(request[k]) for k in ("time_start", "time_end"))
+    if not start or not end or start >= end:
+        return []
+    fields = ("asset_id", "src_ip") + (("dest_ip",) if request.get("dest_ip") else ())
+    match = _subject_filter(fields, [tuple(request[k] for k in fields)])
+    # 流式事实表按秒保存时间。起点向上取整，右端保持半开区间。
+    def cutoff(stamp):
+        if stamp.microsecond:
+            stamp += timedelta(seconds=1)
+        return stamp.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+
+    return _stream_rows(
+        query, f"{match} AND facts.timestamp >= toDateTime('{cutoff(start)}', 'UTC') "
+        f"AND facts.timestamp < toDateTime('{cutoff(end)}', 'UTC')", limit=101,
+    )
 
 
 # 一组最多生成两份摘要列表，每次查询文本约 135 KB。分批不增加每类补查的总行数上限。
@@ -1091,12 +1115,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         "out_of_scope_count": len(set(result.get("evidence_log_ids", [])) - set(known)),
     }
     if gap == "empty_platform_result":
-        # 只识别结构化节点的固定原因。空回执仍走独立补查，不留存未知文本或推测故障来源。
-        reason = result.get("unknown_items")
-        if reason == "未能解析唯一完整的结构化调查结果。":
-            record["platform_category"] = "ambiguous_output"
-        elif reason == "本案未取得可引用的日志证据。":
-            record["platform_category"] = "empty_citations"
+        record["platform_category"] = stream_recheck.empty_category(result) or record["platform_category"]
     if late:
         # 首查保留原超时，复核结果只单列展示。未登记的返回不落盘，不能用于修订或生成候选。
         record["late_review"] = {
@@ -1940,6 +1959,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
             if scheduler.effect is None:
                 scheduler.effect = stream_recheck.schedule(
                     directory, scheduler.workers, config, rows, lookup=lambda ids: recent(query, references=ids),
+                    read_window=lambda request: _recheck_window(query, request),
                     recovered=scheduler.ingress.status == "ok",
                 )
 

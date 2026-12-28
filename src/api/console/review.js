@@ -121,13 +121,13 @@ const label = x => Object.hasOwn(labels,x) ? labels[x] :
   typeof x==="string" && x.includes("_After_") ? x.split("_After_").reverse().map(label).join(" → ") : x;
 const diagnosisLabel = x => x==="none" ? "未发现攻击" : label(x);
 function recoverySummary(r) {
-  // 原案仍保留过期原因和本地判断，补查结果只说明当时的活动。
-  if(r.stream_error!=="window_elapsed" || !r.timeout_review)return "";
+  // 原案的本地判断、失败原因和补查结论分别展示。
+  if(!r.timeout_review)return "";
   const review=r.timeout_review;
-  if(review.status==="running")return "恒脑正在补查历史日志";
+  if(review.status==="running")return "恒脑正在只读补查";
   if(review.status==="verified" && review.verified===true && review.diagnosis)
-    return "恒脑历史补查 · "+diagnosisLabel(review.diagnosis);
-  return "历史补查待核实";
+    return "恒脑只读补查 · "+diagnosisLabel(review.diagnosis);
+  return "只读补查待核实";
 }
 const date = x => x ? new Date(typeof x === "number" ? x*1000 : x).toLocaleString("zh-CN",{hour12:false}) : "";
 const check = x => x === true ? "通过" : x === false ? "未通过" : "";
@@ -366,6 +366,7 @@ function description(r) {
     ["登录初筛",r.local_login_pairs ? r.local_login_pairs+" 次认证失败，"+2*r.local_login_pairs+" 条配对日志" : ""],
     ["本地原建议",label(r.local_original)],["本地复核建议",label(r.local_recommendation)],["待核实依据",label(r.local_evidence_gap)],
     ["只读复核编号",r.timeout_review?.case_id],["只读复核状态",label(r.timeout_review?.status)],
+    ["复核开始",date(r.timeout_review?.started)],["复核完成",date(r.timeout_review?.finished)],
     ["复核诊断",diagnosisLabel(r.timeout_review?.diagnosis)],["复核异常",label(r.timeout_review?.error)],
     ["复核耗时",r.timeout_review?.seconds!=null?r.timeout_review.seconds+" 秒":""],
     ["复核证据",r.timeout_review?.evidence_log_ids?.join("、")],

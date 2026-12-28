@@ -115,20 +115,24 @@ def investigations(*, stream=False):
         return None
     with closing(sqlite3.connect(_readonly_url(location), uri=True, timeout=2)) as db:
         db.row_factory = sqlite3.Row
-        has_receipts = stream and db.execute(
-            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('object_visits','object_receipts')"
-        ).fetchone()[0] == 2
-        # 晚到回执可以把旧案带回最近列表。原案更新时间参与重试调度，不能为展示而改写。
-        rows = db.execute("""
-            SELECT i.case_id,i.source,i.diagnosis,i.state,i.started,i.updated,i.action_id,i.evidence,i.result
-            FROM investigations i LEFT JOIN (
+        tables = {r["name"] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")} if stream else set()
+        has_receipts = {"object_visits", "object_receipts"} <= tables
+        # 晚到的授权和独立补查都能让旧案回到最近列表。只在排序时合并时间，原案更新时间参与重试调度。
+        joins, stamps = [], ["i.updated"]
+        if has_receipts:
+            joins.append("""LEFT JOIN (
                 SELECT v.case_id,max(r.received) AS received
                 FROM object_visits v JOIN object_receipts r USING(binding) GROUP BY v.case_id
-            ) a ON i.case_id=a.case_id
-            ORDER BY max(i.updated,coalesce(a.received,0)) DESC,i.updated DESC LIMIT 60"""
-            if has_receipts else """
-            SELECT case_id,source,diagnosis,state,started,updated,action_id,evidence,result
-            FROM investigations ORDER BY updated DESC LIMIT 60"""
+            ) a ON i.case_id=a.case_id""")
+            stamps.append("coalesce(a.received,0)")
+        if "timeout_reviews" in tables:
+            joins.append("LEFT JOIN timeout_reviews t ON t.case_id=i.case_id")
+            stamps.append("coalesce(json_extract(t.result,'$.finished'),t.started,0)")
+        latest = "max(" + ",".join(stamps) + ")" if joins else "i.updated"
+        rows = db.execute(f"""
+            SELECT i.case_id,i.source,i.diagnosis,i.state,i.started,i.updated,i.action_id,i.evidence,i.result
+            FROM investigations i {" ".join(joins)}
+            ORDER BY {latest} DESC,i.updated DESC,i.case_id LIMIT 60"""
         ).fetchall()
         ids = [row["case_id"] for row in rows]
         if not ids:
@@ -138,20 +142,21 @@ def investigations(*, stream=False):
         rechecks = {}
         late_checks = {}
         object_checks = case_feedback.object_checks(db, ids) if has_receipts else {}
-        if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='late_checks'").fetchone():
+        if "late_checks" in tables:
             for r in db.execute(
                 f"SELECT case_id,attempt,kind,finished,result FROM late_checks WHERE case_id IN ({markers})", ids
             ):
                 late_checks.setdefault((r["case_id"], r["attempt"]), {})[r["kind"]] = {
                     **json.loads(r["result"]), "finished": r["finished"],
                 }
-        if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='timeout_reviews'").fetchone():
-            rechecks = {r["case_id"]: ({"case_id": r["review_id"]} | (
-                json.loads(r["result"]) if r["result"] else {"status": "running"}
-            )) for r in db.execute(
-                f"SELECT case_id,review_id,result FROM timeout_reviews WHERE case_id IN ({markers})", ids
+        if "timeout_reviews" in tables:
+            rechecks = {r["case_id"]: (
+                (json.loads(r["result"]) if r["result"] else {"status": "running"})
+                | {"case_id": r["review_id"], "started": r["started"]}
+            ) for r in db.execute(
+                f"SELECT case_id,review_id,started,result FROM timeout_reviews WHERE case_id IN ({markers})", ids
             )}
-        if stream and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='effect_checks'").fetchone():
+        if "effect_checks" in tables:
             checks = {r["case_id"]: json.loads(r["result"]) if r["result"] else {"status": "running"}
                       for r in db.execute(f"SELECT case_id,result FROM effect_checks WHERE case_id IN ({markers})", ids)}
     recent = []
