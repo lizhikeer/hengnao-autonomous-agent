@@ -137,6 +137,149 @@ def test_retries_duplicates_and_shared_network_are_not_distinct_visitors():
     assert not authentication_trails(series(interval=18000), REGISTRY)
 
 
+@pytest.mark.parametrize("change", [
+    "intact", "three", "other_service", "different_host", "missing_port", "non_ssh",
+    "web", "success", "different_port", "shared", "slow", "protected", "network",
+])
+def test_ssh_citation_note_is_limited_to_local_failed_logins(monkeypatch, change):
+    priority = stream_watch.investigation_order
+    rows = series(interval=80 if change == "slow" else 40, count=3 if change == "three" else 5)
+    if change == "different_port":
+        rows[1]["dest_port"] = 2222
+    if change == "other_service":
+        rows[0]["dest_port"] = 443
+    if change == "different_host":
+        rows[1]["dest_ip"] = "10.0.0.99"
+    if change == "missing_port":
+        rows[0]["src_port"] = None
+    if change == "non_ssh":
+        rows[1]["uri_or_target"] = "portal"
+    if change == "web":
+        rows.append(event(100, 120, log_source="nginx_access", action_or_method="GET"))
+    if change == "success":
+        rows[-1]["action_or_method"] = "login_success"
+    if change == "shared":
+        monkeypatch.setenv("SECLOG_SHARED_SOURCES", rows[0]["src_ip"])
+    if change == "protected":
+        monkeypatch.setattr(priority.response_executor, "recommendation_restriction", lambda *a, **kw: "restricted")
+    seed = {"asset_id": ASSET, "src_ip": rows[0]["src_ip"], "network_support": change == "network",
+            "evidence_log_ids": [r["log_id"] for r in rows]}
+    note = priority._response_note(seed, rows, "failed_logins", DEST)
+    if change in {"intact", "three"}:
+        assert "逐对" in note and "insufficient_evidence" in note and "requires_human_approval=true" in note
+        assert not any(word in note for word in ("member-", "LOG-", "rate_limit"))
+    else:
+        assert "逐对" not in note
+
+
+@pytest.mark.parametrize("change", ["intact", "short", "slow", "shared", "unpaired", "two_users"])
+def test_single_account_ssh_burst_binds_internal_source(monkeypatch, change):
+    rows = series(interval=76 if change == "slow" else 40, count=4 if change == "short" else 5)
+    source = "10.75.0.80"
+    for row in rows:
+        row["src_ip"] = source
+        if row["log_source"] == "auth_log":
+            row["user"] = "member"
+    if change == "shared":
+        monkeypatch.setenv("SECLOG_SHARED_SOURCES", source)
+    if change == "unpaired":
+        rows.pop(0)
+    if change == "two_users":
+        rows[-1]["user"] = "other"
+    if change != "intact":
+        assert not authentication_trails(rows, REGISTRY)
+        return
+    verdict = investigate(rows)
+    assert verdict["attack_type"] == "Brute_Force" and verdict["attacker_ip"] == source
+    assert set(verdict["evidence_log_ids"]) == {r["log_id"] for r in rows}
+    assert stream_evidence.review(verdict, rows)[0] is None
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *a, **kw: [])
+    (seed, _), = stream_watch.cases(rows)
+    assert set(seed["evidence_log_ids"]) == set(verdict["evidence_log_ids"])
+    assert "涉及1个账号" in seed["alert_summary"] and "member" not in seed["alert_summary"]
+
+
+def test_ssh_burst_before_success_requires_five_accounts_and_their_connections(monkeypatch):
+    rows = series(interval=75, count=5)
+    assert not authentication_trails(rows[:-2], REGISTRY)
+    trail, = authentication_trails(rows[::-1], REGISTRY)
+    assert trail["users"] == 5 and not trail["followup_ids"]
+    assert trail["flow_ids"] == [r["log_id"] for r in rows[::2]]
+    assert trail["failure_ids"] == [r["log_id"] for r in rows[1::2]]
+    verdict = investigate(rows)
+    assert verdict["attack_type"] == "Brute_Force" and verdict["risk_level"] == "MEDIUM"
+    assert verdict["requires_human_approval"] and verdict["recommended_action"] == "block_ip_short_term"
+    assert set(verdict["evidence_log_ids"]) == {r["log_id"] for r in rows}
+    issue, timeline = stream_evidence.review(verdict, rows)
+    assert not issue and timeline["stages"][0]["observation"] == "failed_logins"
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *a, **kw: [])
+    (seed, _), = stream_watch.cases(rows)
+    assert set(seed["evidence_log_ids"]) == set(verdict["evidence_log_ids"])
+    assert not seed.get("network_support") and "5条认证失败" in seed["alert_summary"]
+    assert "member-" not in seed["alert_summary"]
+
+
+@pytest.mark.parametrize("change", [
+    "slow", "repeated_user", "unknown_user", "no_ssh", "wrong_port", "duplicate_flow",
+    "wrong_asset", "reused_port", "reused_session", "split_capture", "same_second",
+    "wrong_source", "shared", "control", "multiple_assets", "same_host",
+])
+def test_ssh_burst_rejects_ambiguous_or_unrelated_events(monkeypatch, change):
+    rows = series(interval=76 if change == "slow" else 40, count=5)
+    registry = REGISTRY.copy()
+    if change == "repeated_user":
+        rows[-1]["user"] = rows[1]["user"].upper()
+    if change == "unknown_user":
+        rows[-1]["user"] = "unknown"
+    if change == "no_ssh":
+        rows[-1]["uri_or_target"] = "portal"
+    if change == "wrong_port":
+        rows[0]["dest_port"] = 2222
+    if change == "duplicate_flow":
+        rows.append({**rows[0], "log_id": "LOG-20261224-1234"})
+    if change == "wrong_asset":
+        rows[0]["asset_id"] = "web-prod-01"
+    if change == "reused_port":
+        rows[-1]["src_port"] = rows[-2]["src_port"] = rows[0]["src_port"]
+    if change == "reused_session":
+        rows[0]["session_id"] = rows[2]["session_id"] = "same"
+    if change == "split_capture":
+        rows[0]["capture_id"] = "other"
+    if change == "same_second":
+        rows[-1]["timestamp"] = rows[-3]["timestamp"]
+        rows[-2]["timestamp"] = rows[-4]["timestamp"]
+    if change == "wrong_source":
+        rows[0]["src_ip"] = "192.0.2.189"
+    if change == "shared":
+        monkeypatch.setenv("SECLOG_SHARED_SOURCES", rows[0]["src_ip"])
+    if change == "control":
+        monkeypatch.setenv("SECLOG_STREAM_CONTROL_IP", rows[0]["src_ip"])
+    if change == "multiple_assets":
+        registry["other"] = DEST
+    if change == "same_host":
+        for row in rows:
+            row["src_ip"] = DEST
+    assert not authentication_trails(rows, registry)
+
+
+@pytest.mark.parametrize("change", ["missing_flow", "other_candidate", "unrelated_candidate"])
+def test_omitted_connection_can_only_disprove_the_cited_pair(change):
+    rows = series(interval=35, count=5)
+    verdict = investigate(rows)
+    if change == "missing_flow":
+        verdict["evidence_log_ids"].remove(rows[0]["log_id"])
+    else:
+        extra = {**rows[0], "log_id": "LOG-20261224-1234"}
+        if change == "unrelated_candidate":
+            extra["src_port"] = 24000
+        rows.append(extra)
+    issue, timeline = stream_evidence.review(verdict, rows)
+    if change == "unrelated_candidate":
+        assert not issue
+    else:
+        assert issue == "unconfirmed_auth_pattern" and not timeline["stages"]
+
+
 def test_unpaired_multi_user_failures_remain_a_lead():
     rows = series(interval=15)[1::2]
     result = investigate(rows)

@@ -974,11 +974,11 @@ def network_review(seed, evidence, verdict, *, rechecked=False):
     }
 
 
-def _auth_support(rows):
+def _auth_support(rows, *, context=()):
     from scripts.ops.stream_ingest import asset_registry
 
     auth = assess_authentication(rows)
-    trails = authentication_trails(rows, asset_registry()) if auth.attempts >= 3 else []
+    trails = authentication_trails(rows, asset_registry(), context=context) if auth.attempts >= 3 else []
     unsupported = unsupported_multi_user_failures(auth, trails)
     failures = set(auth.evidence_ids) - unsupported
     for trail in trails:
@@ -1224,7 +1224,7 @@ def stage_review(verdict, rows):
     add("Path_Traversal_Privilege", [k for k, v in audits.items() if v == "denied_completed"], "denied_completed")
     for batch in blocked_object_attempts(direct):
         add("Path_Traversal_Privilege", batch["log_ids"], "denied_attempts")
-    auth, failures = _auth_support(direct)
+    auth, failures = _auth_support(direct, context=rows)
     if failures:
         add("Brute_Force", list(failures) + [r["log_id"] for r in auth.success_logs],
             "login_after_failures" if auth.success_logs else "failed_logins")
@@ -1866,7 +1866,7 @@ def conflict(verdict, rows):
                         return None
                     return "object_permission_unknown"
             return "unconfirmed_web_signal"
-    if final == "Brute_Force" and not _auth_support(direct)[1]:
+    if final == "Brute_Force" and not _auth_support(direct, context=rows)[1]:
         return "unconfirmed_auth_pattern"
     if final == "C2_Exfiltration":
         endpoints = [r for r in cited if r.get("dest_ip") == source

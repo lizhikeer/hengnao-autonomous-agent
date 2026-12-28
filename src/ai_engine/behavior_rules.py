@@ -34,8 +34,10 @@ from typing import Any, Iterable, Optional
 from urllib.parse import unquote
 
 if __package__ == "src.ai_engine":
+    from src.operations.rate_evidence import protected_source
     from src.web_signals import export_path, script_before_view, web_origin
 else:
+    from operations.rate_evidence import protected_source
     from web_signals import export_path, script_before_view, web_origin
 
 #: 内网/保留地址段：命中即视为"本方资产侧"
@@ -266,7 +268,40 @@ def network_probes(rows):
             }
 
 
-def authentication_trails(logs, registry):
+def _ssh_failure_burst(paired, by_id, asset, source, registry):
+    """核对同一 SSH 服务的短时连续失败。每次尝试都要有认证记录和独立连接。"""
+    if (len(paired) < _MULTI_ACCOUNT_MIN_ATTEMPTS or protected_source(source)
+            or source in registry.values() or list(registry.values()).count(registry[asset]) != 1):
+        return []
+    single = len({p[2] for p in paired}) == 1
+    recent = OrderedDict()
+    for pair in paired:
+        stamp, key, user, _, flow = pair
+        login, connection = by_id[key], by_id[flow]
+        if (connection.get("asset_id") != asset or login.get("uri_or_target") != "sshd"
+                or not isinstance(user, str) or user.strip().casefold() in {"", "-", "unknown"}):
+            continue
+        # 单账号按独立尝试计数，多账号按账号去重。保留首个达标窗口，后续普通访问不刷新告警。
+        identity = key if single else user.strip().casefold()
+        recent[identity] = pair
+        recent.move_to_end(identity)
+        if len(recent) < _MULTI_ACCOUNT_MIN_ATTEMPTS:
+            continue
+        window = list(recent.values())
+        recent.popitem(last=False)
+        if (stamp - window[0][0]).total_seconds() > _MAX_FAILURE_SPAN_SECONDS:
+            continue
+        flows = [by_id[p[4]] for p in window]
+        sessions = [row["session_id"] for row in flows if row.get("session_id")]
+        if (len({p[0].replace(microsecond=0) for p in window}) == len(window)
+                and len({row["src_port"] for row in flows}) == len(window)
+                and len({row.get("capture_id") or "" for row in flows}) == 1
+                and len(set(sessions)) == len(sessions)):
+            return window
+    return []
+
+
+def authentication_trails(logs, registry, *, context=()):
     """按网络端点、时间和台账匹配认证失败。连接只作旁证，认证结果以服务端记录为准。"""
     by_id = {r["log_id"]: r for r in logs if r.get("log_id")}
     if len(by_id) != len(logs) or not registry:
@@ -302,6 +337,14 @@ def authentication_trails(logs, registry):
             host = registry.get(asset)
             if host and asset and asset != "unknown" and host != source and dest in (host, asset):
                 failures[asset, source, host, remote].append((stamp, row["log_id"], local, row["user"]))
+    # 引用之外的另一条同端点连接可以否定唯一性，但不能补足模型没有引用的连接。
+    for row in context:
+        if row.get("log_source") != "zeek_conn" or row.get("log_id") in by_id:
+            continue
+        endpoint = (row.get("src_ip"), row.get("dest_ip"), row.get("src_port"), row.get("dest_port"))
+        if (endpoint in flows and str(row.get("action_or_method") or "").lower() == "tcp"
+                and (stamp := parse_ts(row.get("timestamp")))):
+            flows[endpoint].append((stamp, ""))
     for group in network_probes(by_id.values()):
         ids = group["related_event_ids"]
         observations = [by_id[k] for k in ids]
@@ -320,7 +363,7 @@ def authentication_trails(logs, registry):
             candidates = flows.get((source, host, port, service), ())
             left = bisect_left(candidates, stamp - timedelta(seconds=10), key=lambda row: row[0])
             right = bisect_right(candidates, stamp, key=lambda row: row[0])
-            if right - left != 1 or candidates[left][1] in used:
+            if right - left != 1 or not candidates[left][1] or candidates[left][1] in used:
                 continue
             start, flow = candidates[left]
             used.add(flow)
@@ -341,7 +384,10 @@ def authentication_trails(logs, registry):
         else:
             selected = [p for p in paired if paired[-1][0] - p[0] <= timedelta(hours=24)]
             if len({p[2] for p in selected}) < 6:
-                continue
+                # 跨采集点、分散失败仍沿用全天门槛。短时 SSH 告警不依赖随后是否登录成功。
+                selected = _ssh_failure_burst(selected, by_id, asset, source, registry)
+                if not selected:
+                    continue
             probe_ids = []
         # 后续成功记录只说明同源活动。账号可能不同，不能由此声称口令猜中。
         last = selected[-1][0]

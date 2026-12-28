@@ -142,6 +142,33 @@ def _denied_web_note(seed, actor, direct):
     )
 
 
+def _ssh_note(seed, rows, host, actor):
+    """只为同一 SSH 服务的短时失败说明引用要求。其他服务、登录成功或跨资产的调查保留原提示。"""
+    failures = [r for r in rows if r["log_source"] == "auth_log"]
+    flows = [r for r in rows if r["log_source"] == "zeek_conn"]
+    if (len(failures) < 3 or not flows or len(failures) + len(flows) != len(rows)
+            or any(r.get("action_or_method") != "login_failure" or r.get("uri_or_target") != "sshd"
+                   or not r.get("user") or r.get("dest_ip") not in (host, seed["asset_id"]) for r in failures)
+            or any(r.get("dest_ip") != host or str(r.get("action_or_method")).lower() != "tcp" for r in flows)
+            or any(not r.get("src_port") for r in rows)
+            or not set(seed["evidence_log_ids"]) <= {r["log_id"] for r in rows}):
+        return ""
+    ports = {r.get("dest_port") or 22 for r in failures}
+    if len(ports) != 1 or any(r.get("dest_port") not in ports for r in flows):
+        return ""
+    times = [parse_ts(r["timestamp"]) for r in failures]
+    if (max(times) - min(times) > timedelta(minutes=5) or response_executor.recommendation_restriction(
+            "block_ip_short_term", seed["asset_id"], actor, seed["evidence_log_ids"], requires_approval=True)):
+        return ""
+    return (
+        "SSH 失败按同一资产、来源及服务分组。请核对 auth_log 和 zeek_conn，在 evidence_log_ids "
+        "逐对列出每次失败及对应 TCP 连接编号，核对源端口与先后顺序。"
+        "5 分钟内同一账号连续失败或不同账号各失败一次，均需至少 5 对独立记录。"
+        "只有零星失败且无其他依据时填 insufficient_evidence，动作 none，人工核查。"
+        "确认未授权且无处置豁免时可建议 block_ip_short_term，requires_human_approval=true。"
+    )
+
+
 def _response_note(seed, rows, reason, host, *, records=()):
     """只描述触发记录对应的处置条件。不同服务独立核查，台账或证据不全时不引导扩大动作。"""
     if (reason not in {"activity", "response_only", "same_file_accessed", "failed_logins"} or not host
@@ -167,6 +194,8 @@ def _response_note(seed, rows, reason, host, *, records=()):
                 and r.get("action_or_method") == "login_failure"]
         if not auth:
             return ""
+        if note := _ssh_note(seed, rows, host, actor):
+            return note
         if web and any(r.get("dest_ip") != host for r in auth):
             return (
                 "网站与认证记录的目标地址不同。分服务引用失败编号，分别计数，其他主机的失败不能授权本站限速。"

@@ -305,7 +305,9 @@ def cases(rows, *, history=(), failures=(), uploads=()):
         auth_clues = list(stream_evidence.authentication_leads(records, previous))
         for clue in auth_clues:
             groups[clue["src_ip"]].append(clue)
-        if auth_clues:
+        # 多账号线索按账号去重，单账号连续失败需另行查找相同服务的连接。
+        if auth_clues or sum(r.get("action_or_method") == "login_failure" and r.get("uri_or_target") == "sshd"
+                              for r in records) >= 5:
             # 仅合并本资产的证据，不能把另一台主机上看到的连接当作本案的处置授权。
             current = {r["log_id"] for r in records}
             for trail in stream_evidence.authentication_trails(records + previous, stream_ingest.asset_registry()):
@@ -315,7 +317,7 @@ def cases(rows, *, history=(), failures=(), uploads=()):
                     "src_ip": trail["source"], "attack_type": "Paired_Authentication",
                     "related_event_ids": trail["failure_ids"] + trail["flow_ids"] + trail["probe_ids"],
                     "users": trail["users"], "pairs": len(trail["failure_ids"]),
-                    "rule_hits": ["多个账号失败可与同一服务连接逐条匹配"], "risk_level": "high",
+                    "rule_hits": ["连续认证失败可与同一服务连接逐条匹配"], "risk_level": "high",
                 })
         for clue in stream_evidence.dns_leads(records):
             groups[clue["src_ip"]].append(clue)
