@@ -107,6 +107,71 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("本地复核不得触发处置"))
 
 
+@pytest.mark.parametrize("change", [
+    "local_only", "running", "retry", "input", "action", "replaced", "check", "session", "not_queued",
+])
+def test_dispatch_while_local_review_is_saved(tmp_path, monkeypatch, change):
+    seed, row = stage(tmp_path, 1)
+    case = seed["case_id"]
+    starts = []
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        scheduler = stream.Scheduler(workers)
+        signal = threading.Event()
+
+        def local():
+            assert signal.wait(3)
+            return stream._review_while_waiting(
+                threading.Event(), time.monotonic(), tmp_path, seed, [row], 1, queued=True,
+            )
+
+        monkeypatch.setattr(stream, "_read_only_review", lambda *_: {"verified": False, "failures": ["unavailable"]})
+        task = workers.submit(local)
+        scheduler.queued_reviews[case] = task
+
+        def before_claim(*_):
+            # 队列快照已经读完，在线程提交恒脑请求前精确插入本地写回。
+            signal.set()
+            task.result(timeout=3)
+            with queue.connect(tmp_path) as db:
+                state = json.loads(db.execute("SELECT result FROM investigations").fetchone()[0])
+                assert state["local_review"]["before_dispatch"]
+                if change == "running":
+                    state.update(phase="running", attempts=1)
+                if change == "retry":
+                    state["retry_at"] = time.time() + 60
+                if change == "input":
+                    state["input"]["src_ip"] = "192.0.2.80"
+                if change == "action":
+                    db.execute("UPDATE investigations SET action_id='other'")
+                if change == "replaced":
+                    db.execute("UPDATE investigations SET state='superseded'")
+                if change == "check":
+                    state["guard_checked"] = True
+                if change == "not_queued":
+                    state["local_review"]["before_dispatch"] = False
+                if change == "session":
+                    state["local_review"]["verified"] = True
+                    state["local_alert"] = {"diagnosis": "XSS"}
+                    monkeypatch.setattr(stream_investigation, "session_changed", lambda *_: True)
+                db.execute("UPDATE investigations SET result=?", (json.dumps(state),))
+
+        def run(seed, *args, **kwargs):
+            starts.append((seed["case_id"], kwargs["previous_review"]))
+            return {"case_id": case, "status": "needs_review"}
+
+        monkeypatch.setattr(stream, "_context", before_claim)
+        monkeypatch.setattr(stream, "_run", run)
+        scheduler.dispatch(tmp_path, [row], {}, object())
+        wait(list(scheduler.running.values()))
+        if change == "local_only":
+            assert starts == [(case, task.result())]
+            assert case not in scheduler.queued_reviews
+            scheduler.dispatch(tmp_path, [row], {}, None)
+            assert len(starts) == 1
+        else:
+            assert not starts
+
+
 def test_slow_job_does_not_block_another_or_duplicate(tmp_path, monkeypatch):
     entered = threading.Event()
     release = threading.Event()

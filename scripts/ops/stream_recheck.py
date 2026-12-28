@@ -450,16 +450,60 @@ def review(request, scope, config, *, scan_context=None):
     return report
 
 
-def _run(directory, parent, request, scope, config, *, scan_context=None):
+def _local_facts(request, scope):
+    """从原触发日志提取可复核的行为，不采用模型返回的编号、分类或处置建议。"""
+    ids = set(request["evidence_log_ids"])
+    selected = [r for r in scope if r["log_id"] in ids]
+    if (not ids or len(ids) != len(request["evidence_log_ids"]) or len(selected) != len(ids)
+            or {r["log_id"] for r in selected} != ids or any(stream_evidence.is_audit_exercise(r) for r in scope)):
+        return None
+    if facts := _observations(request, scope, ids):
+        return facts
+    # 以认证服务记录为准，连接只证明同一端点在对应时间尝试建立会话。
+    if all(r["log_source"] in {"auth_log", "zeek_conn"} for r in selected):
+        trails = stream_evidence.authentication_trails(selected, asset_registry(), context=scope)
+        if len(trails) == 1:
+            trail, = trails
+            keys = trail["failure_ids"] + trail["flow_ids"]
+            if (trail["source"] == request["src_ip"] and trail["asset"] == request["asset_id"]
+                    and set(keys) == ids and len(keys) == len(ids)):
+                return {"kind": "login_failures", "log_ids": keys, "accounts": trail["users"],
+                        "pairs": len(trail["failure_ids"])}
+    return None
+
+
+def _readback_facts(request, scope, read_window):
+    """仅补查未通过时按原范围回读一次。多出、缺少或变更记录都要重新核实。"""
+    if (not read_window or not re.fullmatch(r"INV-STREAM-[a-f0-9]{18}", request["case_id"])
+            or not 1 <= len(scope) <= 100 or len({r["log_id"] for r in scope}) != len(scope)):
+        return None
+    facts = _local_facts(request, scope)
+    if not facts:
+        return None
+    reread = _checked_history(request, scope, read_window)
+    if reread and len(reread) == len(scope) and _local_facts(request, reread) == facts:
+        return facts
+    return None
+
+
+def _run(directory, parent, request, scope, config, *, scan_context=None, read_window=None):
     try:
         options = {"scan_context": scan_context} if scan_context else {}
         result = review(request, scope, config, **options)
     except Exception as exc:  # noqa: BLE001 - 记录异常类型，避免故障触发下一轮重复提交
-        result = {"case_id": request["case_id"], "status": "manual_only", "error": type(exc).__name__}
+        result = {"case_id": request["case_id"], "status": "manual_only", "error": type(exc).__name__,
+                  "verified": False, "diagnosis": None, "evidence_log_ids": []}
+    if (result.get("status") == "manual_only" and result.get("verified") is False
+            and result.get("case_id") == request["case_id"] != parent):
+        try:
+            if facts := _readback_facts(request, scope, read_window):
+                result["local_observations"] = facts
+        except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, OverflowError, yaml.YAMLError):
+            result["readback_error"] = True
     result["finished"] = time.time()
     with queue.connect(directory) as db:
-        db.execute("UPDATE timeout_reviews SET result=? WHERE case_id=? AND result IS NULL",
-                   (json.dumps(result), parent))
+        db.execute("UPDATE timeout_reviews SET result=? WHERE case_id=? AND review_id=? AND result IS NULL",
+                   (json.dumps(result), parent, request["case_id"]))
     print(parent, "timeout_review", result["status"], flush=True)
 
 
@@ -657,4 +701,5 @@ def schedule(directory, workers, config, rows, *, lookup=None, recovered=False, 
             return None
         db.execute("INSERT INTO timeout_reviews(case_id,started,review_id) VALUES(?,?,?)",
                    (job["case_id"], now, request["case_id"]))
-    return workers.submit(_run, directory, job["case_id"], request, scope, config, scan_context=context)
+    return workers.submit(_run, directory, job["case_id"], request, scope, config,
+                          scan_context=context, read_window=read_window)

@@ -1568,6 +1568,45 @@ def _finish(directory, case, record, *, timeout=3):
     print(case, record["status"], record.get("error"), flush=True)
 
 
+def _claim_investigation(directory, job, progress, records, queued_review):
+    """独占本次派发。排队时的本地核验恰好写回时，沿用新证据再尝试一次。"""
+    case = job["case_id"]
+    with queue.connect(directory) as db:
+        def claim(snapshot):
+            return db.execute(
+                """UPDATE investigations SET result=?,updated=?
+                   WHERE case_id=? AND state='investigating' AND result=? AND action_id IS ?""",
+                (json.dumps(progress, ensure_ascii=False), time.time(), case, snapshot, job["action_id"]),
+            ).rowcount
+
+        if claim(job["result"]):
+            return True
+        if queued_review is None or job["action_id"] or progress["attempts"] != 1:
+            return False
+        # 首次条件更新已取得写锁。只读取同一原案，不等待后台线程，也不在锁内访问模型或知识库。
+        latest = db.execute(
+            """SELECT result FROM investigations WHERE case_id=? AND state='investigating'
+               AND action_id IS NULL AND started=? AND source=? AND evidence=?""",
+            (case, job["started"], job["source"], job["evidence"]),
+        ).fetchone()
+        if not latest:
+            return False
+        original = json.loads(job["result"])
+        current = json.loads(latest["result"] or "{}")
+        review = current.get("local_review")
+        if (original.get("phase") != "ready" or original.get("attempts") != 0
+                or original.get("local_review") or original.get("local_alert")
+                or original.get("guard_checked") or original.get("early")
+                or not isinstance(review, dict) or review.get("before_dispatch") is not True):
+            return False
+        expected = {**original, "local_review": review, "local_alert": current.get("local_alert")}
+        if current != expected or stream_investigation.session_changed(progress["input"], current, records):
+            return False
+        progress["local_review"] = review
+        progress["local_alert"] = stream_investigation.current_alert(progress["input"], review, records)
+        return bool(claim(latest["result"]))
+
+
 class Scheduler:
     """恒脑并发上限为二。模型、本地核查与查单使用独立线程池，主循环负责调度与写回。"""
 
@@ -1845,18 +1884,12 @@ class Scheduler:
                         "pending_series": series,
                         "local_alert": stream_investigation.current_alert(seed, state.get("local_review"), records),
                         "early": state.get("early"), "local_review": state.get("local_review"), **_prior_audit(state)}
-            with queue.connect(directory) as db:
-                claimed = db.execute(
-                    """UPDATE investigations SET result=?,updated=?
-                       WHERE case_id=? AND state='investigating' AND result=?""",
-                    (json.dumps(progress, ensure_ascii=False), time.time(), case, job["result"]),
-                ).rowcount
-            if claimed:
+            if _claim_investigation(directory, job, progress, records, self.queued_reviews.get(case)):
                 if series and series.startswith("web:"):
                     running_web[series].append(set(seed["evidence_log_ids"]))
                 self.running[case] = self.workers.submit(
                     _run, seed, records, config, directory, None, attempt=attempt, can_defer=True, query=query,
-                    queued_review=self.queued_reviews.pop(case, None), previous_review=state.get("local_review"),
+                    queued_review=self.queued_reviews.pop(case, None), previous_review=progress["local_review"],
                     queue_seconds=queued,
                     lead=state.get("lead"),
                     queued_guard=state if state.get("guard_checked") or state.get("early") else None,

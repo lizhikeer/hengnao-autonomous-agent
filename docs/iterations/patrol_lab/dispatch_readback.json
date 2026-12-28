@@ -1,0 +1,53 @@
+{
+  "date": "2026-12-28",
+  "base": "2119d70e00f0d88ffff207ced4d56526086499e5",
+  "deployed_sha256": {
+    "scripts/ops/stream_recheck.py": "4b298eb391d0e0151e31a94415d2aed512ca017623fcd1bfee72018da645d93d",
+    "src/api/console/review.js": "3069f9adbe3d8d88d8858ad268269c33de52380d9b9f911499b37832e37feb79",
+    "scripts/ops/stream_watch.py": "7b084aa46f9082e68c1ad44649791b3bd6ad0e7d38ea5c1f769bbfbd1e8cd216"
+  },
+  "test_failure": "首次全量测试有 1 项失败。在线程读取队列后、正式派发前写入本地复核，稳定复现第三个调查没有补位。保留原断言，修复后另在本地连续重跑 30 次，均通过。",
+  "queue": {
+    "method": "NAS 断网容器，实际 SQLite 和线程池。对照时强制在队列快照读取后和认领前完成本地核验，用模拟提交器计数。local 允许再调度一次以检查重复提交，其他 4 组核对首次派发。",
+    "columns": ["version","case","trials","dispatched_first_poll","total_dispatches"],
+    "rows": [
+      ["before","local",50,0,50],
+      ["before","claimed",10,0,0],
+      ["before","changed",10,0,0],
+      ["before","action",10,0,0],
+      ["before","replaced",10,0,0],
+      ["after","local",50,50,50],
+      ["after","claimed",10,0,0],
+      ["after","changed",10,0,0],
+      ["after","action",10,0,0],
+      ["after","replaced",10,0,0]
+    ]
+  },
+  "readback": {
+    "method": "NAS 隔离调查队列使用三次授权 SSH 登录的真实记录，模拟恒脑超时或拒收后只读查询 ClickHouse。changed、missing、error 分别修改回读副本、删除返回行、模拟读取失败。第三组相隔 16 秒，超出 10 秒上限，无需额外回读。各组保留人工复核，原案未改动。",
+    "columns": ["sample","mode","simulated_calls","readbacks","database_ms","primary_error","readback_error","display_local_facts","local_ids"],
+    "rows": [
+      [0,"timeout",1,1,5.14,"TimeoutError",false,true,2],
+      [0,"rejected",1,1,5.07,"platform_rejected",false,true,2],
+      [0,"changed",1,1,4.8,"platform_rejected",false,false,0],
+      [0,"missing",1,1,4.87,"platform_rejected",false,false,0],
+      [0,"error",1,1,4.97,"platform_rejected",true,false,0],
+      [1,"timeout",1,1,4.75,"TimeoutError",false,true,2],
+      [1,"rejected",1,1,5.03,"platform_rejected",false,true,2],
+      [1,"changed",1,1,4.94,"platform_rejected",false,false,0],
+      [1,"missing",1,1,4.76,"platform_rejected",false,false,0],
+      [1,"error",1,1,4.77,"platform_rejected",true,false,0],
+      [2,"timeout",1,0,0,"TimeoutError",false,false,0],
+      [2,"rejected",1,0,0,"platform_rejected",false,false,0]
+    ]
+  },
+  "live": {
+    "method": "两份临时原案模拟工作流拒收，随后调度器通过恒脑私有工作流独立只读复核两次实际登录。未申请动作或写入案例。模型引用通过时不再回读。",
+    "model": "deepseek-v4.1-flash-1214",
+    "columns": ["sample","status","verified","diagnosis","error","gap","seconds","model_references","local_references","database_ms","platform_calls","log_queries","fresh_ids","rejections"],
+    "rows": [
+      [0,"verified",true,"insufficient_evidence",null,null,18.38,2,0,0,1,1,2,[]],
+      [1,"verified",true,"insufficient_evidence",null,null,15.745,2,0,0,1,1,2,[]]
+    ]
+  }
+}

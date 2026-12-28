@@ -1,10 +1,12 @@
-"""补查只展示触发记录与已登记引用共同支持的行为，保留模型对影响的判断。"""
+"""区分恒脑通过核验的引用和拒收后独立回读的本地记录。"""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from scripts.ops import patrol_queue as queue
 from scripts.ops import stream_recheck as recheck
 
 NOW = datetime(2026, 12, 28, 8, tzinfo=UTC)
@@ -28,6 +30,70 @@ def seed(rows):
             "alert_summary": "只读补查。", "evidence_log_ids": [r["log_id"] for r in rows]}
 
 
+@pytest.mark.parametrize("outcome", ["rejected", "timeout", "foreign", "verified", "changed", "unavailable"])
+def test_local_readback_is_independent_of_rejected_output(tmp_path, monkeypatch, outcome):
+    row = web(1)
+    initial = seed([row])
+    initial["run_mode"] = "evaluation"
+    parent = initial["case_id"]
+    original = {"case_id": parent, "input": initial, "status": "needs_review", "platform_code": -504,
+                "error": "platform_rejected", "platform_category": "workflow_code", "registry_verified": False,
+                "disposition": {"status": "manual_only"}}
+    queue.initialize(tmp_path)
+    queue.register(tmp_path, {"case_id": parent, "source": CLIENT, "diagnosis": "unknown"}, [row])
+    queue.complete(tmp_path, parent, original)
+    reads, sent = [], []
+
+    def send(request, _):
+        sent.append(request["case_id"])
+        if outcome == "timeout":
+            raise TimeoutError("private")
+        if outcome not in {"foreign", "verified"}:
+            return {"status": "error", "error": "platform_rejected", "result": {"text": "private"}}
+        return {"status": "sent", "result": {
+            "case_id": request["case_id"], "victim_asset": initial["asset_id"], "attacker_ip": CLIENT,
+            "is_malicious": False, "attack_type": "insufficient_evidence", "risk_level": "LOW",
+            "recommended_action": "none", "requires_human_approval": True,
+            "evidence_log_ids": ["LOG-20261228-9999" if outcome == "foreign" else row["log_id"]],
+            "attack_chain_summary": "private", "unknown_items": "private",
+        }}
+
+    def read(request):
+        assert request["evidence_log_ids"] == [row["log_id"]]
+        reads.append(request["case_id"])
+        if outcome == "unavailable":
+            raise RuntimeError("private error")
+        return [dict(row, status_code=403) if outcome == "changed" else dict(row)]
+
+    monkeypatch.setenv("SECLOG_TIMEOUT_REVIEW", "1")
+    monkeypatch.setattr(recheck.watch, "post_to_hengnao", send)
+    monkeypatch.setattr(recheck.stream_response, "call_api", lambda *_: {"verified": outcome == "verified"})
+    monkeypatch.setattr(recheck.stream_response, "submit", lambda *_: pytest.fail("禁止提交处置"))
+    with ThreadPoolExecutor(1) as pool:
+        recheck.schedule(tmp_path, pool, {}, [row], read_window=read).result(timeout=5)
+        with queue.connect(tmp_path) as db:
+            db.execute("UPDATE timeout_reviews SET started=started-301")
+        assert not recheck.schedule(tmp_path, pool, {}, [row], read_window=read)
+    with queue.connect(tmp_path) as db:
+        assert json.loads(db.execute("SELECT result FROM investigations").fetchone()[0]) == original
+        saved = db.execute("SELECT review_id,result FROM timeout_reviews").fetchone()
+    report = json.loads(saved["result"])
+    assert sent == [saved["review_id"]] and parent not in sent
+    assert "private" not in saved["result"] and "9999" not in saved["result"]
+    assert not any(report.get(k) for k in ("approval_id", "action", "candidate"))
+    if outcome == "verified":
+        assert report["verified"] and not reads and "local_observations" not in report
+        return
+    assert reads == sent and report["status"] == "manual_only" and report["verified"] is False
+    assert report["diagnosis"] is None and report["evidence_log_ids"] == [] and not report.get("observations")
+    assert report["error"] == {"timeout": "TimeoutError", "foreign": "invalid_evidence"}.get(outcome, "platform_rejected")
+    assert bool(report.get("readback_error")) == (outcome == "unavailable")
+    if outcome in {"unavailable", "changed"}:
+        assert "local_observations" not in report
+    else:
+        assert report["local_observations"] == {"kind": "web_request", "category": "XSS", "log_ids": [row["log_id"]]}
+
+
 def dns_rows(*, paired=True):
     def row(i, query):
         uid = "private-" + str(i if query or paired else i+100)
@@ -48,10 +114,41 @@ def test_recheck_dns_needs_both_sources_and_distinguishes_time_from_sessions(pai
     assert observed == {"kind": "dns_pattern", "distinct": 8, "interval": 60, "connections": 3,
                         "paired": 3 if paired else 0, "log_ids": sorted(ids)}
     assert recheck._observations(request, rows, ids[:-1]) is None
+    assert recheck._readback_facts(request, rows, lambda _: list(reversed(rows))) == observed
     assert recheck._observations(seed(rows[:8]), rows, ids) is None
     text = json.dumps(observed) + recheck._review_note(request, rows)
     assert "全部 11 条触发记录" in text
     assert all(v not in text for v in ("private", "lab.test", RESOLVER, HOST))
+
+
+@pytest.mark.parametrize("change", [
+    "source", "asset", "trace", "time", "unrelated", "changed", "duplicate", "removed", "truncated", "foreign_case",
+])
+def test_independent_facts_require_exact_live_snapshot(change):
+    rows = [web(1), web(2)]
+    request = seed(rows)
+    readback = [dict(row) for row in rows]
+    if change == "source":
+        readback[1]["src_ip"] = RESOLVER
+    if change == "asset":
+        readback[1]["asset_id"] = "other"
+    if change == "trace":
+        readback[1]["trace_id"] = "REPLAY"
+    if change == "time":
+        readback[1]["timestamp"] = request["time_end"]
+    if change == "unrelated":
+        readback.append(web(3))
+    if change == "changed":
+        readback[0]["uri_or_target"] = "/different"
+    if change == "duplicate":
+        readback[1] = readback[0]
+    if change == "removed":
+        readback.pop()
+    if change == "truncated":
+        readback = [web(i) for i in range(1, 102)]
+    if change == "foreign_case":
+        request["case_id"] = "INV-" + "b" * 16
+    assert recheck._readback_facts(request, rows, lambda _: readback) is None
 
 
 def test_scan_plan_requires_authorization_check_before_conclusion(monkeypatch):

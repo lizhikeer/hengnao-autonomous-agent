@@ -153,11 +153,22 @@ function recoverySummary(r) {
   if(confirmedScanReview(review))return "只读补查 · 已核实授权扫描";
   if(review.status==="verified" && review.verified===true && review.diagnosis)
     return "恒脑只读补查 · "+diagnosisLabel(review.diagnosis);
+  if(localReviewFacts(review))return "补查待复核 · 已回读本地记录";
   return "只读补查待核实";
 }
 function recheckFacts(review) {
-  const facts=review?.observations;
-  if(review?.verified!==true || !facts?.log_ids?.length)return "";
+  return review?.verified===true ? observationText(review.observations,confirmedScanReview(review)) : "";
+}
+function localReviewFacts(review) {
+  if(review?.verified!==false || review.status!=="manual_only" || review.diagnosis ||
+     review.evidence_log_ids?.length || review.readback_error)return "";
+  return observationText(review.local_observations,false);
+}
+function observationText(facts, authorized) {
+  if(!Array.isArray(facts?.log_ids) || !facts.log_ids.length)return "";
+  if(facts.kind==="login_failures" && Number.isInteger(facts.pairs) && facts.pairs*2===facts.log_ids.length &&
+     Number.isInteger(facts.accounts) && facts.accounts>0 && facts.accounts<=facts.pairs)
+    return facts.pairs+" 次登录失败与连接记录逐条匹配，涉及 "+facts.accounts+" 个账号。";
   if(facts.kind==="ssh_pair" && facts.log_ids.length===2){
     if(facts.result==="login_success")return "SSH 连接与成功登录记录匹配，登录授权仍需核实。";
     if(facts.result==="login_failure")return "SSH 连接与一次登录失败记录匹配。";
@@ -169,7 +180,7 @@ function recheckFacts(review) {
   }
   const names={XSS:"跨站脚本",SQL_Injection:"SQL 注入",Path_Traversal_Privilege:"目录遍历",Malicious_Upload:"可疑脚本上传"};
   if(facts.kind==="web_request" && Object.hasOwn(names,facts.category)){
-    const context=confirmedScanReview(review)?"已按完整引用和当前台账核实扫描授权。":Number.isInteger(facts.in_scan_window)
+    const context=authorized?"已按完整引用和当前台账核实扫描授权。":Number.isInteger(facts.in_scan_window)
       ?"其中 "+facts.in_scan_window+" 条在登记的扫描时段内，需核对操作授权。"
       :"执行结果仍需核实。";
     return facts.log_ids.length+" 条网站请求含"+names[facts.category]+"特征并返回 2xx。"+context;
@@ -217,6 +228,7 @@ async function api(url,body) {
 }
 function description(r) {
   const rechecked=recheckFacts(r.timeout_review);
+  const localFacts=localReviewFacts(r.timeout_review);
   const exchange=r.local_alert?.web_exchange;
   const transfer=r.local_alert?.transfer;
   const batch=r.local_alert?.observation==="object_followup" ? r.local_alert : null;
@@ -425,6 +437,9 @@ function description(r) {
     ["复核异常",label(r.timeout_review?.evidence_gap || r.timeout_review?.error)],
     ["引用可确认的行为",rechecked],
     ["行为依据",rechecked?r.timeout_review.observations.log_ids.join("、"):""],
+    ["本地回读事实",localFacts],
+    ["本地记录编号",localFacts?r.timeout_review.local_observations.log_ids.join("、"):""],
+    ["回读状态",r.timeout_review?.readback_error?"日志回读失败，保留原补查结果":""],
     ["复核耗时",r.timeout_review?.seconds!=null?r.timeout_review.seconds+" 秒":""],
     ["复核证据",r.timeout_review?.evidence_log_ids?.join("、")],
     ["先行限速调查编号",r.local_action_case],["恒脑与先行处置一致",check(r.early_agreement)],

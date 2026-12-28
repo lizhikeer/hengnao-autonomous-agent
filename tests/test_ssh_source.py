@@ -241,12 +241,26 @@ def test_ssh_recheck_requires_both_citations_and_an_unambiguous_connection(chang
         assert not facts and not note
         return
     assert facts == {"kind": "ssh_pair", "result": "login_" + change, "log_ids": [flow["log_id"], login["log_id"]]}
+    assert stream_recheck._readback_facts(request, scope, lambda _: scope[::-1]) == facts
     assert "逐字复制两个 log_id" in note and "LOG-" not in note
     assert "两条记录已同批返回" in note and "缺项再补查" in note
     assert not stream_recheck._observations(request, scope, [flow["log_id"]])
     partial = {"case_id": request["case_id"], "victim_asset": request["asset_id"],
                "evidence_log_ids": [flow["log_id"]]}
     assert stream_recheck._verify_review(request, scope, partial) == "incomplete_ssh_pair"
+
+
+def test_local_ssh_readback_does_not_mix_sources_or_infer_compromise():
+    rows = public_rows()
+    request = {"asset_id": rows[0]["asset_id"], "src_ip": rows[0]["src_ip"], "case_id": "INV-STREAM-" + "d" * 18,
+               "time_start": rows[0]["timestamp"], "time_end": "2026-12-28T10:35:00Z",
+               "evidence_log_ids": [r["log_id"] for r in rows]}
+    facts = stream_recheck._readback_facts(request, rows, lambda _: rows[::-1])
+    assert facts == {"kind": "login_failures", "accounts": 5, "pairs": 5,
+                     "log_ids": [r["log_id"] for r in rows[1::2] + rows[::2]]}
+    mixed = public_rows(mixed=True)
+    assert not stream_recheck._readback_facts(request, mixed, lambda _: mixed)
+    assert not stream_recheck._readback_facts(request, rows, lambda _: mixed)
 
 
 @pytest.mark.parametrize("change", ["site", "untrusted", "false", "tag_twice"])
