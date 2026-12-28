@@ -1370,6 +1370,10 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             disposition = {"status": "manual_only", "action": "none"}
         else:
             disposition = stream_response.submit(folder, seed, result, evidence)
+            if disposition.get("status") == "stale" and "expires_at_epoch" in disposition:
+                disposition["expired_at_stage"] = stream_response.expiry_stage(
+                    disposition["expires_at_epoch"], timing, attempt,
+                )
         record.update(diagnosis=result["attack_type"], disposition=disposition)
         if supplement:
             record["stage_review"]["supplement"] = supplement
@@ -1379,7 +1383,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         if disposition["status"] == "approval_required":
             record["approval_id"] = disposition["approval_id"]
         try:
-            ungrounded = (result["recommended_action"] in stream_response.BLOCK_ACTIONS
+            ungrounded = (result["recommended_action"] in {*stream_response.BLOCK_ACTIONS, "rate_limit"}
                           and disposition["status"] in {"stale", "no_direct_evidence", "no_block_trigger"})
             if (authorized_scan or record.get("error") == "incomplete_scan_authorization"
                     or exercise or attempts or ungrounded or disposition["status"] in stream_response.BLOCK_DUPLICATES):

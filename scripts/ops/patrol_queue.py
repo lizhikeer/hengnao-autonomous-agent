@@ -43,6 +43,7 @@ def initialize(root):
                 PRIMARY KEY(case_id,attempt,kind)
             );
             CREATE INDEX IF NOT EXISTS recent_cases ON investigations(started);
+            CREATE INDEX IF NOT EXISTS recent_actions ON investigations(updated) WHERE action_id IS NOT NULL;
             CREATE TABLE IF NOT EXISTS object_visits (
                 case_id TEXT NOT NULL REFERENCES investigations(case_id),
                 binding TEXT NOT NULL, visit_id TEXT NOT NULL, PRIMARY KEY(case_id,binding)

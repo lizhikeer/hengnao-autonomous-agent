@@ -175,6 +175,7 @@ def investigations(*, stream=False):
         disposition = result.get("disposition") or result.get("early") or {}
         local = result.get("local_review") or {}
         effect = checks.get(item["case_id"]) or result.get("effect_review") or {}
+        unavailable = stream and disposition.get("status") in {"stale", "no_direct_evidence", "no_block_trigger"}
         item.update(
             evidence_log_ids=json.loads(item.pop("evidence")),
             candidate=result.get("candidate"),
@@ -185,8 +186,10 @@ def investigations(*, stream=False):
             effect_error=effect.get("error") if stream else None,
             effect_judgement=effect.get("judgement"), effect_evidence=effect.get("evidence_log_ids", []),
             original_recommendation=model.get("recommended_action"),
-            recommendation="none" if (result.get("dns_policy") or result.get("address_policy")
+            recommendation="none" if (result.get("dns_policy") or result.get("address_policy") or unavailable
                                       or (stream and result.get("policy_restriction"))) else model.get("recommended_action"),
+            expired_at_stage=disposition.get("expired_at_stage") if unavailable else None,
+            evidence_age_seconds=disposition.get("evidence_age_seconds") if unavailable else None,
             address_policy=result.get("address_policy") if stream else None,
             dns_policy=result.get("dns_policy") if stream else None,
             model_diagnosis=model.get("attack_type") if stream else None,

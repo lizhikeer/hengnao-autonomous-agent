@@ -246,6 +246,53 @@ def test_manual_review_flag_survives_rate_suggestion_without_an_automatic_action
     assert snapshot["blocked_proposal"] and not snapshot["executed"] and snapshot["recommended"] == "rate_limit"
 
 
+@pytest.mark.parametrize(("deadline", "attempt", "stage"), [
+    (80, 1, "before_queue"), (90, 1, "queue"), (99, 2, "before_model"),
+    (100, 1, "model"), (119, 1, "model"), (120, 1, "verification"),
+])
+def test_expiry_uses_the_actual_dispatch_and_completion_times(deadline, attempt, stage):
+    timing = {"started": 100, "ended": 120, "queue_seconds": 10}
+    assert response.expiry_stage(deadline, timing, attempt) == stage
+
+
+def test_fresh_recovery_visit_cannot_renew_expired_scan(fixture):
+    _, seed, rows, verdict, _ = fixture
+    now = datetime.fromisoformat(rows[0]["timestamp"]) + timedelta(seconds=301)
+    newer = {**rows[0], "status_code": 200, "log_id": "LOG-20261221-3010", "timestamp": now.isoformat()}
+    ids = [*seed["evidence_log_ids"], newer["log_id"]]
+    evidence = [*rows, newer]
+    timing = {}
+    request = {**verdict, "evidence_log_ids": ids}
+    assert response.proposal({**seed, "evidence_log_ids": ids}, request, evidence,
+                             now=now, freshness=timing) == (None, "stale")
+    assert timing["evidence_age_seconds"] == 301
+    assert response.proposal({**seed, "evidence_log_ids": [newer["log_id"]]}, request, evidence,
+                             now=now) == (None, "no_direct_evidence")
+
+
+def test_expired_rate_suggestion_is_not_an_action_or_pending_memory(fixture, client, monkeypatch):
+    root, seed, rows, verdict, reviewer = fixture
+    for item in rows:
+        item["timestamp"] = (datetime.fromisoformat(item["timestamp"]) - timedelta(minutes=8)).isoformat()
+    queue.initialize(root)
+
+    def verify(name, *args, **kwargs):
+        assert name == "verify_results"
+        return {"verified": True}
+
+    monkeypatch.setattr(response, "call_api", verify)
+    monkeypatch.setattr(stream, "_candidate", lambda *_: pytest.fail("过期建议不能形成待审卡"))
+    record = stream._run(seed, rows, {}, root, None, queued_guard={}, queue_seconds=1)
+    assert record["disposition"]["status"] == "stale"
+    assert record["disposition"]["expired_at_stage"] == "before_queue"
+    assert not record.get("candidate") and not record.get("action")
+    assert record["result"] == verdict and record["diagnosis"] == "Scan"
+    stream._finish(root, seed["case_id"], record)
+    visible, = client.get("/review/state", headers=reviewer).json()["stream"]
+    assert visible["recommendation"] == "none" and visible["original_recommendation"] == "rate_limit"
+    assert visible["expired_at_stage"] == "before_queue" and visible["evidence_age_seconds"] >= 480
+
+
 def test_response_gates_and_repeat_suppression(fixture, monkeypatch):
     root, seed, rows, verdict, _ = fixture
     now = datetime.now(UTC)

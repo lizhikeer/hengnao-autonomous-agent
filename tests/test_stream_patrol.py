@@ -31,6 +31,79 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("普通抽查不得提交动作"))
 
 
+def _reviewed_visit(root, now, change=None):
+    visit = row(8, timestamp=(now - timedelta(seconds=10)).isoformat())
+    prior = "INV-STREAM-" + "a" * 18
+    original = [row(i)["log_id"] for i in range(1, 6)]
+    check = {"passed": True, "recovery": {
+        "state": "restored", "ended_at": (now - timedelta(seconds=40)).isoformat(),
+        "target": {"at": visit["timestamp"], "status": 200}, "control": {"status": 200, "at": visit["timestamp"]},
+    }}
+    action = {"action_id": "ACT-1", "asset_id": ASSET, "target": visit["src_ip"],
+              "action": "rate_limit", "status": "revoked", "post_check": check}
+    record = {"case_id": prior, "registry_verified": True, "action": action, "post_check": check,
+              "disposition": action, "input": {"case_id": prior, "asset_id": ASSET, "src_ip": visit["src_ip"],
+                                               "evidence_log_ids": original}}
+    proof = {"case_id": "INV-STREAM-" + "b" * 18, "verified": True, "registry_verified": True,
+             "status": "effective", "judgement": "EFFECT_OK", "outside_count": 0, "missing_count": 0,
+             "evidence_log_ids": [row(i)["log_id"] for i in range(1, 10)]}
+    if change == "unverified":
+        proof["verified"] = False
+    elif change == "same_case":
+        proof["case_id"] = prior
+    elif change == "extra":
+        proof["evidence_log_ids"].append(row(10)["log_id"])
+    elif change == "wrong_order":
+        action["action_id"] = "ACT-2"
+    elif change == "not_restored":
+        check["recovery"]["control"]["status"] = 429
+    elif change == "time":
+        visit["timestamp"] = (now - timedelta(seconds=1)).isoformat()
+    elif change == "other_source":
+        visit["src_ip"] = "127.0.0.9"
+    elif change == "missing_original":
+        proof["evidence_log_ids"][0] = row(10)["log_id"]
+    with queue.connect(root) as db:
+        db.execute("INSERT INTO investigations VALUES(?,?,?,?,?,?,?,?,?)",
+                   (prior, now.timestamp() - 1830, now.timestamp() - 5, action["target"], "Scan", "ACT-1",
+                    "needs_review", json.dumps(original), json.dumps(record)))
+        if change != "missing":
+            db.execute("INSERT INTO effect_checks VALUES(?,?)", (prior, json.dumps(proof)))
+    return visit
+
+
+def test_verified_recovery_does_not_reopen_a_patrol_or_hide_new_evidence(tmp_path):
+    now = datetime.now(UTC)
+    visit = _reviewed_visit(tmp_path, now)
+    patrol.schedule(tmp_path, [visit], set(), now=now)
+    assert not queue.active(tmp_path)
+    later = {**visit, "log_id": row(10)["log_id"], "trace_id": row(10)["trace_id"]}
+    patrol.schedule(tmp_path, [visit, later], set(), now=now)
+    job, = queue.active(tmp_path)
+    assert json.loads(job["evidence"]) == [later["log_id"]]
+
+
+@pytest.mark.parametrize("change", ["unverified", "same_case", "extra", "wrong_order", "not_restored",
+                                     "time", "other_source", "missing_original", "missing"])
+def test_ambiguous_recovery_keeps_patrol(tmp_path, change):
+    now = datetime.now(UTC)
+    visit = _reviewed_visit(tmp_path, now, change)
+    patrol.schedule(tmp_path, [visit], set(), now=now)
+    job, = queue.active(tmp_path)
+    assert json.loads(job["evidence"]) == [visit["log_id"]]
+
+
+@pytest.mark.parametrize("extra", [
+    {"status_code": 404}, {"user": "staff"}, {"payload_summary": "unresolved"}, {"session_id": "new"},
+    {"action_or_method": "POST"}, {"user_agent": "scanner"}, {"capture_id": "other"},
+])
+def test_recovery_with_other_signals_is_still_sampled(tmp_path, extra):
+    now = datetime.now(UTC)
+    visit = {**_reviewed_visit(tmp_path, now), **extra}
+    patrol.schedule(tmp_path, [visit], set(), now=now)
+    assert len(queue.active(tmp_path)) == 1
+
+
 def test_outage_keeps_sampling_without_replaying_a_source_or_flooding_recovery(tmp_path, monkeypatch):
     rows = [row(i, source=f"192.0.2.{i}") for i in range(1, 5)]
     monkeypatch.setattr(stream_watch, "cases", lambda *args, **kw: [])

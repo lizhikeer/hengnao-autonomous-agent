@@ -290,7 +290,12 @@ function description(r) {
     ["额外观察",r.stage_review?.omitted?.filter(v=>v!==r.stage_review.supplement?.added).map(label).join("、")],
     ["时间顺序",r.stage_review?.order_conflict?"证据时间与阶段顺序不符或重叠":""],
     ["恒脑原建议",label(r.dns_policy?.original_action || r.address_policy?.original_action || r.original_recommendation || r.recommendation)],
-    ["策略核对后建议",r.policy_restriction?label(r.recommendation):""],
+    ["策略核对后建议",["stale","no_direct_evidence","no_block_trigger"].includes(r.disposition)
+      ?"原建议未提交，需核对新的触发证据":r.policy_restriction?label(r.recommendation):""],
+    ["时效核对",({before_queue:"入队前已过期",queue:"排队期间过期",before_model:"本次调用前已过期",
+      model:"等待恒脑期间过期",verification:"核验期间过期",invalid_time:"证据时间无效",
+      future_time:"证据时间晚于核验时间",clock_change:"系统时间发生变化，无法确定过期环节"})[r.expired_at_stage]||""],
+    ["证据发生至处置核验",Number.isFinite(r.evidence_age_seconds)?r.evidence_age_seconds+" 秒":""],
     ["地址保护",r.address_policy?label(r.address_policy.reason)+"，不执行地址处置，保留原诊断。":""],
     ["封禁复核",r.shortened==="web_request_only"?"现有证据仅支持网站攻击尝试，按短时封禁申请":""],
     ["处置复核",r.dns_policy?"不执行地址处置，转人工核查。"+label(r.dns_policy.reason):""],

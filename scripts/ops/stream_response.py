@@ -21,6 +21,7 @@ from src.web_signals import audit_fact
 SERVICE = "api:8000"
 BLOCK_DUPLICATES = {"duplicate_pending_block", "duplicate_active_block"}
 BLOCK_ACTIONS = {"block_ip", "block_ip_short_term"}
+RESPONSE_WINDOW_SECONDS = 300
 
 
 def scan_windows(seed):
@@ -246,7 +247,7 @@ def _block_triggers(verdict, rows, direct, *, timeline=None):
     return matches
 
 
-def proposal(seed, verdict, rows, *, now):
+def proposal(seed, verdict, rows, *, now, freshness=None):
     """有授权的单一目标才可提交。高危动作只能申请审批，自动限速需核实探测或认证失败。"""
     target = verdict["attacker_ip"]
     decision = verdict["recommended_action"]
@@ -284,6 +285,10 @@ def proposal(seed, verdict, rows, *, now):
         direct = _rate_targets(seed, direct)
         if not direct:
             return None, "scope_mismatch"
+        # 仅同类失败能刷新限速时效。首页访问、恢复回执和另一类认证错误均不能替旧扫描续期。
+        direct = [r for r in direct if (item := rate_evidence.event(r)) and item.category == verdict["attack_type"]]
+        if not direct:
+            return None, "no_direct_evidence"
     if decision in BLOCK_ACTIONS:
         timeline = stream_evidence.stage_review(verdict, rows)
         direct = _block_triggers(verdict, rows, direct, timeline=timeline)
@@ -294,10 +299,19 @@ def proposal(seed, verdict, rows, *, now):
             return None, "blocked_by_policy"
     try:
         times = [datetime.fromisoformat(r["timestamp"]) for r in direct]
-        fresh = 0 <= (now - max(times)).total_seconds() <= 300
-    except (KeyError, ValueError, TypeError):
-        fresh = False
-    if not fresh:
+        last = max(times)
+        age = (now - last).total_seconds()
+    except (KeyError, ValueError, TypeError, OverflowError):
+        if freshness is not None:
+            freshness["expired_at_stage"] = "invalid_time"
+        return None, "stale"
+    if not 0 <= age <= RESPONSE_WINDOW_SECONDS:
+        if freshness is not None:
+            if age < 0:
+                freshness["expired_at_stage"] = "future_time"
+            else:
+                freshness.update(evidence_age_seconds=round(age, 3),
+                                 expires_at_epoch=last.timestamp() + RESPONSE_WINDOW_SECONDS)
         return None, "stale"
     ids = verdict["evidence_log_ids"]
     if decision == "rate_limit":
@@ -314,10 +328,24 @@ def proposal(seed, verdict, rows, *, now):
     }, None
 
 
+def expiry_stage(deadline, timing, attempt):
+    """用同一系统时钟比较截止点。重试和退避时不能用首轮排队时长推断本轮入队时间。"""
+    start, end = timing["started"], timing["ended"]
+    if end < start:
+        return "clock_change"
+    if deadline < start:
+        queued = timing.get("queue_seconds")
+        if attempt != 1 or queued is None:
+            return "before_model"
+        return "before_queue" if deadline < start - queued else "queue"
+    return "model" if deadline < end else "verification"
+
+
 def submit(folder, seed, verdict, rows, *, provisional=False):
-    body, reason = proposal(seed, verdict, rows, now=datetime.now(UTC))
+    freshness = {}
+    body, reason = proposal(seed, verdict, rows, now=datetime.now(UTC), freshness=freshness)
     if reason:
-        return {"status": reason}
+        return {"status": reason, **freshness}
     if provisional:
         if body["action"] != "rate_limit":
             return {"status": "requires_review"}

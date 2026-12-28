@@ -98,6 +98,54 @@ def _has_capacity(db, disconnected):
     return True
 
 
+def _recovery_visits(db, asset, instant):
+    """仅识别已经独立核验的限速解除回访。旧单据或时间相同本身不能排除新活动。"""
+    visits = set()
+    # 原案可能已离开采集窗口，解除和后置核验则发生得更晚，因此按回执写回时间查询。
+    receipts = db.execute(
+        """SELECT i.case_id,i.source,i.action_id,i.result,e.result AS effect
+           FROM investigations i JOIN effect_checks e USING(case_id)
+           WHERE i.updated>=? AND i.state!='investigating' AND i.action_id IS NOT NULL
+             AND e.result IS NOT NULL AND json_extract(i.result,'$.input.asset_id')=?""",
+        (instant - WINDOW, asset),
+    )
+    for item in receipts:
+        record = json.loads(item["result"])
+        effect = json.loads(item["effect"])
+        seed = record.get("input") or {}
+        action = record.get("action") or {}
+        check = record.get("post_check") or {}
+        recovery = check.get("recovery") or {}
+        target = recovery.get("target") or {}
+        if (not isinstance(effect, dict) or effect.get("verified") is not True
+                or effect.get("registry_verified") is not True or effect.get("status") != "effective"
+                or effect.get("judgement") != "EFFECT_OK" or effect.get("missing_count") != 0
+                or effect.get("outside_count") != 0 or not effect.get("case_id")
+                or effect["case_id"] == item["case_id"] or record.get("case_id") != item["case_id"]
+                or record.get("registry_verified") is not True or seed.get("case_id") != item["case_id"]
+                or not item["action_id"] or action.get("action_id") != item["action_id"]
+                or action != record.get("disposition") or action.get("action") != "rate_limit"
+                or action.get("status") != "revoked" or action.get("asset_id") != asset
+                or action.get("target") != item["source"] or seed.get("src_ip") != item["source"]
+                or action.get("post_check") != check or check.get("passed") is not True
+                or recovery.get("state") != "restored" or target.get("status") != 200
+                or (recovery.get("control") or {}).get("status") != 200):
+            continue
+        ended = stream_evidence.parse_ts(recovery.get("ended_at"))
+        stamp = stream_evidence.parse_ts(target.get("at"))
+        if not ended or not stamp or not ended < stamp <= ended + timedelta(minutes=5):
+            continue
+        original = seed.get("evidence_log_ids")
+        cited = effect.get("evidence_log_ids")
+        if not all(isinstance(ids, list) and ids and all(isinstance(k, str) and k for k in ids)
+                   and len(ids) == len(set(ids)) for ids in (original, cited)):
+            continue
+        # 原案以外只能有处置中、解除后各一对目标和对照记录。引用额外日志时不猜哪条是回访。
+        if set(original) <= set(cited) and len(cited) == len(original) + 4:
+            visits.update((item["source"], key, stamp) for key in set(cited) - set(original))
+    return visits
+
+
 def schedule(directory, rows, excluded, *, now=None, disconnected=False):
     """每轮最多抽查一个来源。重启后从调查台账读取上次时间，不重置调用预算。"""
     asset = os.getenv("SECLOG_STREAM_PATROL_ASSET", "").strip()
@@ -117,13 +165,20 @@ def schedule(directory, rows, excluded, *, now=None, disconnected=False):
             if item["patrol"] and instant - item["started"] < INTERVAL:
                 return
             skip.add((asset, item["source"]))
+        recovery_visits = _recovery_visits(db, asset, instant)
 
     groups = defaultdict(list)
     for row in rows:
         source = row.get("src_ip")
         if row.get("asset_id") != asset or not source or (asset, source) in skip:
             continue
-        if not 0 <= instant - datetime.fromisoformat(row["timestamp"]).timestamp() < WINDOW:
+        stamp = datetime.fromisoformat(row["timestamp"])
+        if not 0 <= instant - stamp.timestamp() < WINDOW:
+            continue
+        # 只从定时抽样中剔除核验过的读取。初筛仍检查全量日志，其他编号仍可触发同源新调查。
+        if ((source, row["log_id"], stamp) in recovery_visits and row["log_source"] == "nginx_access"
+                and row.get("action_or_method") == "GET" and row.get("status_code") == 200
+                and not any(row.get(k) for k in ("user", "session_id", "payload_summary", "capture_id", "user_agent"))):
             continue
         groups[source].append(row)
     if not groups:
