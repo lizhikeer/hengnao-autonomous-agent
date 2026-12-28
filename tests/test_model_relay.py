@@ -373,6 +373,90 @@ def _tool_round(data, *names):
     messages.extend({"role": "tool", "tool_call_id": c["id"], "content": "untrusted error"} for c in calls)
 
 
+def _platform_investigation():
+    data = _investigation()
+    data["tools"] = [_case_tool("mcp.seclog_" + name, {"type": "string"})
+                     for name in ("query_logs", "get_context", "search_knowledge")]
+    data["tools"].append({"type": "function", "function": {"name": "mcp.seclog_health"}})
+    data["tools"].extend({"type": "function", "function": {"name": f"platform_helper_{i}"}} for i in range(16))
+    return data
+
+
+@pytest.mark.parametrize("recover", [False, True])
+def test_platform_catalog_only_offers_bound_investigation_tools(service, caplog, recover):
+    client, send = service
+    send.side_effect = lambda *a, **k: httpx.Response(200, json={"choices": []})
+    caplog.set_level("INFO", logger="uvicorn.error")
+    data = _platform_investigation()
+    expected = {t["function"]["name"] for t in data["tools"][:3]}
+
+    def submit():
+        assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+        sent = json.loads(send.call_args.args[0].content)
+        assert {t["function"]["name"] for t in sent["tools"]} == expected
+        assert all("case_id" in t["function"]["parameters"]["required"] for t in sent["tools"])
+        assert sent["messages"][1:] == data["messages"][1:]
+        return sent
+
+    assert submit()["tool_choice"]["function"]["name"] == "mcp.seclog_query_logs"
+    _parallel_results(data)
+    data["tools"].reverse()
+    assert "tool_choice" not in submit()
+    _tool_round(data, "platform_helper_0")
+    retry = submit()
+    assert all(name in retry["messages"][0]["content"] for name in expected)
+    assert "platform_helper" not in retry["messages"][0]["content"]
+    if recover:
+        _tool_round(data, "mcp.seclog_get_context", "platform_helper_1")
+        assert "tool_choice" not in submit()
+    else:
+        _tool_round(data, "platform_helper_1")
+        assert submit()["tool_choice"] == "none"
+        assert "MODEL_LIMIT unknown_tool_limit" in caplog.text
+    assert "platform_helper" not in caplog.text and "INV-" not in caplog.text and "MODEL_SCOPE" not in caplog.text
+
+
+@pytest.mark.parametrize("change", [
+    "explicit", "other_contract", "no_health", "ambiguous", "duplicate", "unbound", "untracked",
+    "changed", "invalid_type", "disabled", "explicit_followup",
+])
+def test_platform_tools_remain_available_outside_tracked_auto_investigation(service, change):
+    client, send = service
+    send.side_effect = lambda *a, **k: httpx.Response(200, json={"choices": []})
+    data = _platform_investigation()
+    if change in {"changed", "explicit_followup"}:
+        assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+        _parallel_results(data)
+    if change in {"explicit", "explicit_followup"}:
+        data["tool_choice"] = data["tools"][-1]
+    if change == "changed":
+        data["tools"][-1]["function"]["name"] = "new_helper"
+    if change == "other_contract":
+        data["messages"][0]["content"] = "Help me summarize"
+    if change == "no_health":
+        data["tools"].pop(3)
+    if change == "ambiguous":
+        data["tools"].append({"type": "function", "function": {"name": "alias.seclog_get_context"}})
+    if change == "duplicate":
+        data["tools"].append(data["tools"][-1])
+    if change == "unbound":
+        data["tools"][1]["function"]["parameters"]["properties"]["case_id"]["pattern"] = "^INV-"
+    if change == "untracked":
+        _parallel_results(data)
+    if change == "invalid_type":
+        data["tools"][-1]["type"] = "custom"
+    if change == "disabled":
+        relay.app.state.tool_limit = 0
+    assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+    sent = json.loads(send.call_args.args[0].content)
+    assert sent["tools"][3:] == data["tools"][3:]
+    if change == "changed":
+        data["tools"][-1]["function"]["name"] = "platform_helper_15"
+        _tool_round(data, "platform_helper_1")
+        assert client.post(relay.PATH, headers=AUTH, json=data).status_code == 200
+        assert len(json.loads(send.call_args.args[0].content)["tools"]) == 20
+
+
 @pytest.mark.parametrize("recover", [False, True])
 def test_unknown_tool_gets_one_retry_then_final_answer_or_resumes(service, caplog, recover):
     client, send = service

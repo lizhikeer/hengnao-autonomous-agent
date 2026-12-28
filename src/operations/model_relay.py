@@ -13,6 +13,7 @@ import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import httpx
@@ -42,6 +43,7 @@ _RESULT_FIELDS = set(_OUTPUT_ORDER) - {"attacker_ip", "unknown_items"}
 _CASE = re.compile(r"(?<![A-Za-z0-9_-])INV-(?:STREAM-[0-9a-f]{18}|[0-9a-f]{16})(?![A-Za-z0-9_-])")
 _LOG_TOOL = re.compile(r"(?:^|[.:_-])seclog_query_logs$")
 _READ_TOOL = re.compile(r"(?:^|[.:_-])seclog_(query_logs|get_context|search_knowledge)$")
+_HEALTH_TOOL = re.compile(r"(?:^|[.:_-])seclog_health$")
 _FINAL_FORMAT = (
     "最后只输出一个完整 JSON 对象，直接以 { 开始、以 } 结束，不加代码块和额外说明。"
     f"按原类型依次写入以下键，每个键只写一次，最后一个键写完立即闭合对象。{'、'.join(_OUTPUT_ORDER)}。"
@@ -285,6 +287,33 @@ def _read_names(tools):
     return tuple(sorted(names))
 
 
+def _investigation_tools(tools, bound):
+    """识别恒脑调查节点完整的只读工具集。平台还会附带健康检查和与本案无关的通用工具。"""
+    if bound != 3 or len(tools) < 4:
+        return None, tools
+    names, readers = set(), {}
+    health = 0
+    for tool in tools:
+        if not isinstance(tool, dict) or tool.get("type") != "function":
+            return None, tools
+        fn = tool.get("function")
+        name = fn.get("name") if isinstance(fn, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", name) or name in names:
+            return None, tools
+        names.add(name)
+        if match := _READ_TOOL.search(name):
+            if match[1] in readers:
+                return None, tools
+            readers[match[1]] = tool
+        elif _HEALTH_TOOL.search(name):
+            health += 1
+    if health != 1 or len(readers) != 3:
+        return None, tools
+    # 只保留工具清单摘要用于跨轮比对。顺序变化不影响可用工具，名称改变后不再沿用首轮约束。
+    signature = hashlib.sha256("\n".join(sorted(names)).encode()).digest()
+    return signature, list(readers.values())
+
+
 def _unknown_rounds(messages, names):
     """倒查至多两轮完整回执。并行调用只要有一个已声明的工具，就允许继续取证。"""
     end = len(messages)
@@ -318,7 +347,16 @@ def _unknown_rounds(messages, names):
     return 2
 
 
-def _finish_investigation(data, state, guidance, now):
+class _Investigation(NamedTuple):
+    started: float
+    updated: float
+    completed: int
+    closed: bool
+    names: tuple[str, ...]
+    catalog: bytes | None
+
+
+def _finish_investigation(data, state, guidance, now, *, bound=0):
     """只限制本服务发起的单案自动取证。平台裁剪历史时，仍按同一调查的请求数计时。"""
     if not state.tool_limit or guidance not in {"first_query", "applied", "no_logs", "no_query", "structured_input"}:
         return None
@@ -336,23 +374,35 @@ def _finish_investigation(data, state, guidance, now):
     key = hashlib.sha256(case.encode()).digest()
     cases = state.rounds
     # 不持有消息、工具结果或明文编号。读取与更新之间不让出事件循环。
-    while cases and now - next(iter(cases.values()))[1] >= SESSION_RETENTION_SECONDS:
+    while cases and now - next(iter(cases.values())).updated >= SESSION_RETENTION_SECONDS:
         cases.popitem(last=False)
-    if guidance == "first_query":
+    # 仅本中转主动发起首查、三个取证工具都已绑定同一案号时收窄选择。
+    # 显式工具选择、非调查请求、未跟踪的历史对话都沿用调用方声明。
+    first = guidance == "first_query"
+    if not first and key not in cases:
+        return None
+    signature, readers = _investigation_tools(data["tools"], bound)
+    if signature and (first or signature == cases[key].catalog):
+        if not case.startswith("INV-STREAM-"):
+            _log.info("MODEL_SCOPE %s", json.dumps({
+                "case": key.hex()[:16], "offered": len(data["tools"]), "selected": len(readers),
+            }))
+        data["tools"] = readers
+    else:
+        signature = None
+    if first:
         cases.pop(key, None)
         if len(cases) >= MAX_TRACKED_CASES:
             cases.popitem(last=False)
-        cases[key] = (now, now, 0, False, _read_names(data["tools"]))
+        cases[key] = _Investigation(now, now, 0, False, _read_names(data["tools"]), signature)
         return None
     # 只跟踪已经由本服务选择首查的任务。并行返回多条工具结果也只算一轮。
-    if key not in cases:
-        return None
     history = sum(m.get("role") == "tool" and messages[i - 1].get("role") == "assistant"
                   for i, m in enumerate(messages) if i)
-    start, _, completed, closed, names = cases.pop(key)
+    start, _, completed, closed, names, previous = cases.pop(key)
     count = max(completed + 1, history)
     # 工具清单发生变化时无法断定旧调用无效。仅依据平台回传的调用结构，不解析日志里的报错文字。
-    if names and names != _read_names(data["tools"]):
+    if previous != signature or (names and names != _read_names(data["tools"])):
         names = ()
     unknown = _unknown_rounds(messages, names) if names and guidance == "applied" else 0
     reason = None
@@ -362,7 +412,7 @@ def _finish_investigation(data, state, guidance, now):
         reason = "time_limit"
     elif unknown == 2:
         reason = "unknown_tool_limit"
-    cases[key] = (start, now, count, closed or bool(reason), names)
+    cases[key] = _Investigation(start, now, count, closed or bool(reason), names, signature)
     if closed:
         return "exhausted"
     if not reason:
@@ -593,7 +643,7 @@ async def chat(request: Request):
             return _error(403, "Model not allowed")
         bound = _bind_read_tools(data, state.case_binding)
         guidance = _first_query(data, state.first_query) or _guide_after_logs(data, state.final_note)
-        decision = _finish_investigation(data, state, guidance, time.monotonic())
+        decision = _finish_investigation(data, state, guidance, time.monotonic(), bound=bound)
         if decision == "exhausted":
             _log.warning("MODEL_LIMIT exhausted")
             return _error(422, "Investigation tool budget exhausted")
