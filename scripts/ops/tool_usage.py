@@ -102,7 +102,9 @@ def _measure(receipt, events, *, view=None):
                "returned_rows": 0, "new_log_ids": 0, "empty_log_calls": 0, "truncated": 0, "knowledge_calls": 0,
                "repeat_card_calls": 0, "failed": 0, "unmeasured": 0,
                "partial_log_calls": 0, "known_rows": 0,
-               "lookup_notes": 0, "login_examples": 0, "capture_unavailable": 0, "login_rejected": 0}
+               "lookup_notes": 0, "login_examples": 0, "capture_unavailable": 0, "login_rejected": 0,
+               "login_attempts": 0, "login_successes": 0, "login_id_only": 0,
+               "login_subject_errors": 0, "login_retry_hints": 0, "login_retry_matched": 0}
     outputs = [e for _, e in selected if e["channel"] == "model"]
     if outputs:
         last = outputs[-1]
@@ -129,14 +131,27 @@ def _measure(receipt, events, *, view=None):
             raise ValueError("工具耗时无效")
         total_ms += ms
         kind = event["tool"]
+        if kind == "get_context":
+            # fields 只列参数名，不含始终绑定的 case_id。旧记录缺少字段时只能按明确的拒绝原因计数。
+            fields = event.get("fields")
+            has_login = isinstance(fields, list) and "login_log_id" in fields
+            rejected = event["status"] == 422 and event.get("parameter_issue") in (
+                "login_scope", "login_history", "login_subject", "login_evidence",
+            )
+            if has_login or rejected:
+                metrics["login_attempts"] += 1
+                metrics["login_successes"] += int(event["status"] == 200)
+                metrics["login_id_only"] += int(fields == ["login_log_id"])
+                metrics["login_rejected"] += int(rejected)
+                metrics["login_subject_errors"] += int(rejected and event["parameter_issue"] == "login_subject")
+                metrics["login_retry_hints"] += int(rejected and event.get("login_retry_hint") is True)
+                metrics["login_retry_matched"] += int(event["status"] == 200 and event.get("login_retry_matched") is True)
         if event["status"] != 200:
             metrics["failed"] += 1
             if event["status"] == 422:
                 issue = event.get("parameter_issue")
                 if kind == "query_logs" and issue == "capture_missing":
                     metrics["capture_unavailable"] += 1
-                if kind == "get_context" and issue in ("login_scope", "login_history", "login_subject", "login_evidence"):
-                    metrics["login_rejected"] += 1
             continue
         if kind == "get_context":
             continue

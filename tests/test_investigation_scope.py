@@ -600,6 +600,110 @@ def test_live_lookup_rejects_unrelated_or_non_login_rows_before_history(client, 
     assert not history.called
 
 
+@pytest.mark.parametrize("mode", [
+    "same_user", "other_user", "unrelated", "ambiguous", "asset", "wrong_source", "opposite", "other_case",
+    "different_dataset", "invalid_id", "missing", "compact_no_refs", "no_login", "placeholder", "foreign_origin",
+])
+def test_rejected_login_lookup_only_suggests_a_unique_bound_record(client, source, monkeypatch, mode):
+    case = "INV-" + "9" * 16
+    other = "INV-" + "8" * 16
+    monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+    for key in (case, other):
+        scope.bind({**SEED, "case_id": key}, replay_format="compact_no_refs" if mode == "compact_no_refs" else "compact")
+    history = Mock(side_effect=AssertionError("历史回放不得读取现场画像"))
+    monkeypatch.setattr(datasource.ClickHouseLogSource, "login_history", history)
+    wrong = _login_row(1, user="first_actor", trace_id="CHAIN-CASE-91")
+    target = _login_row(2, user="second_actor", trace_id="CHAIN-CASE-91")
+    if mode == "same_user":
+        wrong.update(log_source="nginx_access", user="second_actor", action_or_method="GET")
+    if mode == "unrelated":
+        target["user"] = "unrelated"
+    if mode == "wrong_source":
+        target["src_ip"] = "192.0.2.222"
+    if mode == "foreign_origin":
+        wrong["src_ip"] = "192.0.2.222"
+    if mode == "opposite":
+        target["action_or_method"] = "login_success"
+    if mode == "different_dataset":
+        target["trace_id"] = "STREAM-" + "c" * 24
+    if mode == "invalid_id":
+        target["log_id"] = "not-an-identifier"
+    if mode == "no_login":
+        target["action_or_method"] = "session_opened"
+    if mode == "placeholder":
+        target["user"] = "unknown"
+    source[0][:] = [wrong, target]
+    if mode == "ambiguous":
+        source[0].append(_login_row(3, user=target["user"], trace_id=target["trace_id"]))
+    if mode == "other_case":
+        seclog_query_logs(case_id=other, log_source="auth_log")
+        source[0][:] = [wrong]
+    seclog_query_logs(case_id=case, log_source="auth_log")
+    request = {"case_id": case, "login_log_id": wrong["log_id"], "user": "second_actor"}
+    if mode == "missing":
+        request["login_log_id"] = "LOG-20261222-9921"
+    if mode == "asset":
+        request["asset_id"] = "other"
+    if mode == "placeholder":
+        request["user"] = target["user"]
+    before = app.registry.known_log_ids(case_id=case)
+    rejected = seclog_get_context(**request)
+    assert rejected["code"] == "invalid_params"
+    assert all(word not in json.dumps(rejected) for word in ("first_actor", "second_actor", "192.0.2."))
+    assert app.registry.known_log_ids(case_id=case) == before
+    rest = client.post("/tools/get_context", json=request)
+    assert rest.status_code == 422 and "retry" not in rest.json()["details"]
+    if mode in {"same_user", "other_user"}:
+        retry = rejected["details"]["retry"]
+        assert retry == {"case_id": case, "login_log_id": target["log_id"]}
+        confirmed = seclog_get_context(**retry)
+        assert confirmed["asset_context"]["evaluated_at"] == target["timestamp"]
+    else:
+        assert "retry" not in rejected["details"] and target["log_id"] not in json.dumps(rejected)
+    assert not history.called
+
+
+def test_live_login_retry_requires_explicit_second_request(source, monkeypatch, caplog):
+    first, second = _login_row(1, user="actor_one"), _login_row(2, user="actor_two")
+    source[0][:] = [first, second]
+    case = SEED["case_id"]
+    history = Mock(return_value={"source": "clickhouse", "log_id": second["log_id"], "event_time": second["timestamp"],
+                                 "sample_days": 3, "successes": 6, "same_source_successes": 1, "hours_utc": [10]})
+    monkeypatch.setattr(datasource.ClickHouseLogSource, "login_history", history)
+    seclog_query_logs(case_id=case, log_source="auth_log")
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        reply = seclog_get_context(case_id=case, user=second["user"], login_log_id=first["log_id"])
+    assert not history.called and reply["code"] == "invalid_params"
+    assert reply["details"]["retry"] == {"case_id": case, "login_log_id": second["log_id"]}
+    timing, = [r.message for r in caplog.records if "INVESTIGATION_TOOL" in r.message]
+    assert json.loads(timing.split("INVESTIGATION_TOOL ")[1])["login_retry_hint"] is True
+    assert all(v not in timing for v in (first["user"], second["user"], first["log_id"], second["log_id"], case))
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        corrected = seclog_get_context(**reply["details"]["retry"])
+    assert history.call_count == 1 and history.call_args.args[0].log_id == second["log_id"]
+    assert corrected["login_history"] == history.return_value
+    assert json.loads(caplog.records[-1].message.split("INVESTIGATION_TOOL ")[1])["login_retry_matched"] is True
+
+
+def test_login_retry_matches_once_within_the_same_case(source):
+    first, second = _login_row(1), _login_row(2)
+    case = SEED["case_id"]
+    source[0][:] = [first, second]
+    seclog_query_logs(case_id=case, log_source="auth_log")
+    registry = app.registry
+    registry.note_login_hint(case, second["log_id"])
+    assert not registry.match_login_hint(case, second["log_id"], 0)
+    assert not registry.match_login_hint(case, first["log_id"], float("inf"))
+    assert not registry.match_login_hint("other", second["log_id"], float("inf"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        matches = list(pool.map(lambda _: registry.match_login_hint(case, second["log_id"], float("inf")), range(2)))
+    assert matches.count(True) == 1
+    registry.note_login_hint(case, second["log_id"])
+    registry.clear()
+    assert not registry.match_login_hint(case, second["log_id"], float("inf"))
+
+
 def test_login_history_uses_one_registered_record_without_copying_the_case(client, source, monkeypatch):
     row = _login_row(1)
     source[0][:] = [row]

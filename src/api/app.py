@@ -513,7 +513,8 @@ def _timed_tool(function):
         if os.getenv("SECLOG_TOOL_TIMINGS") != "1":
             return function(req)
         wall_started = time.time()
-        start = time.monotonic()
+        # 与登录纠错提示使用同一高精度时钟，便于区分相邻的两次工具调用。
+        start = time.perf_counter()
         counts = {}
         token = _tool_counts.set(counts)
         result = None
@@ -527,7 +528,7 @@ def _timed_tool(function):
                 **counts,
                 "channel": tool_channel.get(),
                 "tool": function.__name__,
-                "ms": round((time.monotonic() - start) * 1000, 2),
+                "ms": round((time.perf_counter() - start) * 1000, 2),
                 "status": getattr(result, "status_code", 200 if result is not None else 500),
             }
             if isinstance(result, dict) and "verified" in result:
@@ -535,6 +536,9 @@ def _timed_tool(function):
             if function.__name__ == "get_context":
                 record["fields"] = [k for k in ("asset_id", "user", "login_log_id", "at_time") if getattr(req, k, None)]
                 record["live"] = bool(case and case.startswith("INV-STREAM-"))
+                if (record["channel"] == "mcp" and record["status"] == 200 and case and req.login_log_id
+                        and registry.match_login_hint(case, req.login_log_id, start)):
+                    record["login_retry_matched"] = True
             items = getattr(result, "items", None)
             if isinstance(items, list):
                 record["returned"] = len(items)
@@ -1211,6 +1215,42 @@ def query_logs(req: QueryLogsRequest):
 # ---------------------------------------------------------------------------
 
 
+def _login_rejection(req, entry, issue):
+    """拒绝不匹配的补查。仅在本案已查回的原始来源中有唯一匹配时给出可复核编号。"""
+    message = ("账号或资产与登录记录不符。用 case_id 和 login_log_id 可核对原记录。" if issue == "login_subject"
+               else "请使用本案来源的 auth_log 登录成功或失败记录。")
+    case = req.case_id or ""
+    user = req.user if req.user is not None else entry.user
+    live = case.startswith("INV-STREAM-")
+    if (tool_channel.get() != "mcp" or replay_tool_format.get() == "compact_no_refs"
+            or not re.fullmatch(r"INV-(?:STREAM-[0-9a-f]{18}|[0-9a-f]{16})", case)
+            or not entry.scope_anchor or entry.stream != live or req.asset_id not in (None, entry.asset_id)
+            or not user or user.strip().lower() in {"", "-", "unknown"}):
+        return _invalid_query(issue, message)
+    if issue == "login_subject":
+        message = "账号与登录记录不符。"
+    matches = [
+        row for row in registry.snapshot(case_id=case)
+        if row.scope_anchor and row.log_source == "auth_log" and row.user == user
+        and row.asset_id == entry.asset_id and row.query_params.get("data_source") == "clickhouse"
+        and row.login_action in {"login_failure", "login_success"}
+        and (not entry.login_action or row.login_action == entry.login_action)
+        and (row.stream if live else row.replay_login_at and not row.stream)
+        and re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", row.log_id)
+    ]
+    if len(matches) != 1:
+        return _invalid_query(issue, message + "请核对已查回的账号、登录结果和时间，再选取对应的编号。")
+    # 只给出再次调用所需的最少字段；不代替调用方改写账号，也不读取任何登录历史。
+    match, = matches
+    if (counts := _tool_counts.get()) is not None:
+        registry.note_login_hint(case, match.log_id)
+        counts["login_retry_hint"] = True
+    action = "登录成功" if match.login_action == "login_success" else "登录失败"
+    return _invalid_query(issue, message + f"本案已查回一条符合目标账号的{action}记录。"
+                          "请确认时间，匹配后用以下参数重新补查。",
+                          {"retry": {"case_id": case, "login_log_id": match.log_id}})
+
+
 @app.post(
     "/tools/get_context",
     response_model=GetContextResponse,
@@ -1233,9 +1273,9 @@ def get_context(req: GetContextRequest):
                 or entry.asset_id == "unknown" or entry.query_params.get("data_source") != "clickhouse"):
             return _invalid_query("login_evidence", "请先在本案查询 auth_log，用带账号的登录记录编号填写 login_log_id。")
         if req.user not in (None, entry.user) or req.asset_id not in (None, entry.asset_id):
-            return _invalid_query("login_subject", "账号或资产与登录记录不符。用 case_id 和 login_log_id 可核对原记录。")
+            return _login_rejection(req, entry, "login_subject")
         if entry.scope_anchor is not None and (not entry.scope_anchor or not entry.login_action):
-            return _invalid_query("login_scope", "请使用本案来源的 auth_log 登录成功或失败记录。")
+            return _login_rejection(req, entry, "login_scope")
         if case.startswith("INV-STREAM-"):
             if entry.scope_anchor is not None and not entry.stream:
                 return _invalid_query("login_scope", "请使用本案已查回的现场登录记录。")

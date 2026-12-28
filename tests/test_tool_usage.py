@@ -119,6 +119,31 @@ def test_lookup_notes_exclude_other_channels_and_reject_mixed_controls(tmp_path)
     assert trial["lookup_notes"] == 1 and trial["login_examples"] == 2
 
 
+def test_login_lookup_counts_distinguish_failures_omissions_and_other_channels(tmp_path):
+    (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+
+    def context(i, fields, **values):
+        return line(i, tool="get_context", fields=fields, **values)
+
+    events = [
+        context(1, ["asset_id", "at_time"]),
+        context(2, ["login_log_id"]),
+        context(3, ["user", "asset_id", "login_log_id"], status=422, parameter_issue="login_subject", login_retry_hint=True),
+        context(4, ["login_log_id"], status=503),
+        context(5, ["user", "login_log_id"], login_retry_matched=True),
+        context(6, ["login_log_id"], channel="api"),
+        context(7, ["login_log_id"], case="different"),
+        line(8, tool="get_context", status=422, parameter_issue="login_evidence"),
+        line(9, tool="get_context"),
+        context(10, "login_log_id"),
+    ]
+    metrics, = tool_usage.report(tmp_path, events)
+    assert metrics["login_attempts"] == 5 and metrics["login_successes"] == 2
+    assert metrics["login_id_only"] == 2 and metrics["login_rejected"] == 2
+    assert metrics["login_subject_errors"] == metrics["login_retry_hints"] == 1 and metrics["failed"] == 3
+    assert metrics["login_retry_matched"] == 1
+
+
 def test_slow_local_verification_cannot_shift_the_platform_window():
     receipt = {**RECEIPT, "received_at": RECEIPT["checked_at"], "checked_at": "2026-12-26T06:05:04+00:00"}
     events = [

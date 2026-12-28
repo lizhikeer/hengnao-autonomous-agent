@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -79,6 +80,8 @@ class EvidenceRegistry:
         self._action_reviews: dict[str, tuple[str, str, bool]] = {}
         # 只记同案上次命中的卡片版本，不保存查询词、正文或向量。
         self._last_cards: dict[str, frozenset[tuple[str, int | None]]] = {}
+        # 仅用于核对后续工具调用，不改动已登记的证据，也不向日志输出具体编号。
+        self._login_hints: OrderedDict[tuple[str, str], float] = OrderedDict()
 
     # -- 写入 ---------------------------------------------------------------
 
@@ -225,6 +228,23 @@ class EvidenceRegistry:
             self._last_cards[case_id] = current
             return len(current - previous)
 
+    def note_login_hint(self, case_id: str, log_id: str) -> None:
+        """只保留最近的未使用提示。同一条记录被反复提示时，以最早一次为准。"""
+        with self._lock:
+            if log_id in self._buckets.get(case_id, {}):
+                self._login_hints.setdefault((case_id, log_id), time.perf_counter())
+                if len(self._login_hints) > 1024:
+                    self._login_hints.popitem(last=False)
+
+    def match_login_hint(self, case_id: str, log_id: str, started: float) -> bool:
+        """只统计提示发出后才开始的同案、同编号成功查询。并行在途和后续重复查询不计入。"""
+        with self._lock:
+            key = (case_id, log_id)
+            if key not in self._login_hints or self._login_hints[key] >= started:
+                return False
+            del self._login_hints[key]
+            return True
+
     def action_review(self, case_id, fingerprint, proposal=None):
         """同案只保存一份处置修正前的枚举。二次核对整份结论的摘要，禁止把旧建议附给新结论。"""
         with self._lock:
@@ -247,6 +267,7 @@ class EvidenceRegistry:
             self._traces.clear()
             self._action_reviews.clear()
             self._last_cards.clear()
+            self._login_hints.clear()
 
     def stats(self) -> dict[str, int]:
         with self._lock:
