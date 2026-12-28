@@ -361,6 +361,26 @@ def _ingress_status():
         return None
 
 
+def _source_window():
+    """只返回最近一轮的计数。巡检停止或读取失败后，不再显示旧的采集量。"""
+    location = os.getenv("SECLOG_STREAM_DATABASE")
+    if not location:
+        return None
+    try:
+        with Path(location).with_name("source_window.json").open("rb") as f:
+            record = json.loads(f.read(512))
+        checked = record["checked"]
+        if type(checked) not in (int, float) or not -1 <= datetime.now(UTC).timestamp() - checked <= 90:
+            return None
+        counts = {k: record[k] for k in ("web", "ssh_auth", "ssh_connections", "common_assets")}
+        if (not all(type(v) is int and v >= 0 for v in counts.values())
+                or counts["common_assets"] > min(counts["ssh_auth"], counts["ssh_connections"])):
+            return None
+        return {"checked": checked, **counts}
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        return None
+
+
 @router.get("/review/state", tags=["处置工作台"])
 def state(name: str = Depends(reviewer)):
     try:
@@ -394,6 +414,7 @@ def state(name: str = Depends(reviewer)):
         "revoked": [a for a in reversed(actions) if a["lifecycle"] == executor.REVOKED][:100],
         "patrol": patrol, "stream": stream, "patrol_error": error, "notifications": tasks,
         "stream_ingress": _ingress_status() if stream is not None else None,
+        "stream_sources": _source_window() if stream is not None else None,
     }, headers=HEADERS)
 
 

@@ -1,0 +1,32 @@
+# 独立的 SSH 日志目录和读取游标。接入现有流式管道，不改变网站采集器。
+services:
+  ssh-filebeat:
+    image: docker.elastic.co/beats/filebeat:8.13.4
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 160m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [pipeline]
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    environment:
+      SSH_ASSET_ID: ${SSH_ASSET_ID:?请指定 SSH 资产编号}
+      SSH_ASSET_IP: ${SSH_ASSET_IP:?请指定台账中的服务地址}
+    volumes:
+      - ./stream/ssh-filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - cursor:/usr/share/filebeat/data
+      - type: bind
+        source: ${SSH_LOG_DIR:?请指定独立日志目录}
+        target: /ssh
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=16m
+networks:
+  pipeline:
+    external: true
+    name: seclog-stream_pipeline
+volumes:
+  cursor:

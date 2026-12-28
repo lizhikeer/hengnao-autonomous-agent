@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-28",
+  "base": "26f1ae9a2ea42e8cb7150c208a35d373794d0255",
+  "deployed_sha256": {
+    "scripts/ops/stream_watch.py": "bd674be5e9066c9aa4babf199041751167a053186498351079cc0a47ca967d48",
+    "src/api/review_console.py": "4b030ec7d94763e899498fee898e76ae172f6234e9edff19b7d4bd196ea80bd4",
+    "src/api/console/review.js": "9579d3427f8b31e275c9a973089f3ed469f790e4978a927675da1a0d2d3a62d6",
+    "docker/stream.ssh.yml": "dc4cc8b1d879e24df028c509e7d7a9c11ea7adca9289d5a5acbff6d7f89d2598",
+    "docker/stream/ssh-filebeat.yml": "a05582551b0b419cd090d45fce30d30acfadd7ffb0b8adf3fedbac258a46f78a",
+    "docker/stream/ssh.sh": "01e89d3cca905ec7447a2187a0b4eede8c54a78988af0e4e66a48c486e461e56",
+    "scripts/ops/ssh_source.py": "7d9c4e0d41032189ebe7d4cf633a3ae1f817cf20f8464b655585ed9321a5bcc9",
+    "docker/stream/ssh-metadata.zeek": "f581cfb571a299a710f4864e71fdfa20a6c1c86d1555ae931d65d596e12ee581",
+    "docker/stream.host.yml": "64b1803ea3b0ba13a077d04c2c7c02bf335d2f9a003cc1a816cca50c49f0e446",
+    "docker/stream/ssh-host.sh": "357685541bf492134ac759272612668125986646daf28737f806fc3fbd25b448"
+  },
+  "source": {
+    "existing": "nas-host-01",
+    "runtime": "nas-runtime-01",
+    "registry": "仅部署端保存实际地址。API、流式解析和调查容器挂载同一只读台账。",
+    "active_scope": "主机 SSH 登录结果及本机 22 端口无载荷 TCP 握手的连接元数据。首次启动从当前文件末尾读取，账号代号及读取游标仅使用本机状态目录。",
+    "check": "网站目录复用、主机地址不符均被启动前检查拒绝。SSH 来源未加入自动处置范围。"
+  },
+  "lab": {
+    "method": "独立内网中的 Filebeat 和 Kafka 读取模拟日志，过滤 1 条无关认证记录、3 条不匹配连接及 1 条损坏记录。消费完成后，调用部署版解析函数和写入器写入 ClickHouse 会话临时表。隔离 SQLite 队列运行真实登记逻辑，不派发恒脑或处置。",
+    "input": 15,
+    "first_check": {
+      "rows": 10,
+      "by_source": {"zeek_conn":5,"auth_log":5},
+      "trigger": 10,
+      "class_name": "Brute_Force",
+      "observation": "failed_logins",
+      "action": "block_ip_short_term",
+      "approval": true,
+      "cited": 10
+    },
+    "replay": {
+      "kafka": 10,
+      "stored": 10,
+      "redelivered": 10,
+      "polls": 2,
+      "queued": 1,
+      "lead": "failed_logins",
+      "classification": "Brute_Force",
+      "cited": 10,
+      "sources": {"web":0,"ssh_auth":5,"ssh_connections":5,"common_assets":1}
+    }
+  },
+  "live": {
+    "method": "两次授权的正常登录。先观察首批记录，重启后核对，再在认证采集器暂停期间登录一次，恢复后回读 ClickHouse。按同一资产、脱敏来源、客户端端口和不超过 45 秒的时间差核对。本项验证采集和正常访问处理。",
+    "initial": {
+      "records": 2,
+      "successful": 1,
+      "connections": 1,
+      "same_source_port": 1,
+      "tokenized_accounts": 1,
+      "summary_removed": true,
+      "masked": true,
+      "assigned": 2,
+      "investigations": 0,
+      "actions": 0,
+      "live_auth_leads": 0
+    },
+    "after_first_restart": {
+      "records": 2,
+      "successful": 1,
+      "connections": 1,
+      "same_source_port": 1,
+      "tokenized_accounts": 1,
+      "summary_removed": true,
+      "masked": true,
+      "assigned": 2,
+      "investigations": 0,
+      "actions": 0,
+      "live_auth_leads": 0
+    },
+    "after_backfill": {
+      "records": 4,
+      "successful": 2,
+      "connections": 2,
+      "same_source_port": 2,
+      "tokenized_accounts": 2,
+      "summary_removed": true,
+      "masked": true,
+      "assigned": 4,
+      "investigations": 0,
+      "actions": 0,
+      "live_auth_leads": 0
+    },
+    "scope": "未测试真实口令攻击或执行主机封禁。仅凭相同公网网段无法确认同一来源。"
+  }
+}

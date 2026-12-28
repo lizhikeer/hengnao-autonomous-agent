@@ -1922,6 +1922,36 @@ def record_gate_decisions(directory, rows):
     return remaining
 
 
+def _record_sources(directory, rows):
+    """复用本轮 ClickHouse 入库窗口，不把告警数量或恒脑入口状态当成采集状态。"""
+    web = auth = connections = 0
+    login_assets, network_assets = set(), set()
+    for row in rows:
+        asset = row.get("asset_id")
+        if not asset or asset == "unknown":
+            continue
+        source = row.get("log_source")
+        if source == "nginx_access":
+            web += 1
+        elif (source == "auth_log" and row.get("uri_or_target") == "sshd"
+              and row.get("action_or_method") in {"login_failure", "login_success"}):
+            auth += 1
+            login_assets.add(asset)
+        elif (source == "zeek_conn" and row.get("dest_port") == 22
+              and str(row.get("action_or_method")).lower() == "tcp"
+              and row.get("dest_ip") and row["dest_ip"] == stream_ingest.asset_registry().get(asset)):
+            connections += 1
+            network_assets.add(asset)
+    # 只写入统计值。两类日志同属一台资产不代表具体连接已与登录配对。
+    try:
+        write(directory / "source_window.json", {
+            "checked": time.time(), "web": web, "ssh_auth": auth, "ssh_connections": connections,
+            "common_assets": len(login_assets & network_assets),
+        })
+    except OSError:
+        print("source_window_unavailable", flush=True)
+
+
 def poll(query, config, directory, kb=None, *, scheduler=None):
     queue.initialize(directory)
     if scheduler:
@@ -1930,7 +1960,10 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         scheduler.receipts.schedule(directory)
     else:
         reconcile(directory)
-    rows = record_gate_decisions(directory, recent(query))
+    rows = recent(query)
+    if scheduler:
+        _record_sources(directory, rows)
+    rows = record_gate_decisions(directory, rows)
     queue.record_object_receipts(directory, rows)
     try:
         uploads = prior_uploads(query, rows)

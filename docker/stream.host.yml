@@ -1,0 +1,48 @@
+# NAS 本机可选数据源。认证过滤进程不联网，Zeek 只处理过滤后的 TCP 握手包。
+services:
+  ssh-auth-source:
+    image: seclog-stream-writer
+    pull_policy: never
+    network_mode: none
+    restart: unless-stopped
+    user: "${SSH_FEED_UID:?}:${SSH_FEED_GID:?}"
+    group_add: ["${SSH_AUTH_GID:?}"]
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 80m
+    entrypoint: ["python", "-I", "-B", "/filter.py"]
+    volumes:
+      - ../scripts/ops/ssh_source.py:/filter.py:ro
+      - type: bind
+        source: ${SSH_AUTH_FILE:?}
+        target: /source/auth.log
+        read_only: true
+        bind:
+          create_host_path: false
+      - ${SSH_LOG_DIR:?}:/out
+      - ${SSH_STATE_DIR:?}:/state
+  ssh-connection-source:
+    image: zeek/zeek:lts
+    pull_policy: never
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    user: "0:${SSH_FEED_GID:?}"
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    working_dir: /run/zeek
+    tmpfs:
+      - /run/zeek:rw,nosuid,nodev,noexec,size=8m
+    environment:
+      SSH_ASSET_IP: ${SSH_ASSET_IP:?}
+    entrypoint: ["zeek", "-b", "-C", "-i", "${SSH_INTERFACE:?}", "-f", "${SSH_HEADER_FILTER:?}", "/meta.zeek"]
+    volumes:
+      - ./stream/ssh-metadata.zeek:/meta.zeek:ro
+      - type: bind
+        source: ${SSH_LOG_DIR:?}/conn.log
+        target: /out/conn.log
+        bind:
+          create_host_path: false

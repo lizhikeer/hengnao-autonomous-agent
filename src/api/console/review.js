@@ -580,6 +580,16 @@ function ingressText(result) {
   const wait = ["ok","stale"].includes(result.status) ? "" : "，暂停新恒脑请求，继续本地核查";
   return info[result.status]+wait+"。最近检查 "+date(result.checked);
 }
+function sourceText(s) {
+  if(!s)return "采集统计暂不可用";
+  const counts="近 30 分钟入库 · 网站访问 "+s.web+" 条 · SSH 认证 "+s.ssh_auth+
+    " 条 · 22 端口入站连接 "+s.ssh_connections+" 条";
+  if(!s.ssh_auth && !s.ssh_connections)return counts+"。暂无 SSH 记录";
+  if(!s.ssh_auth)return counts+"。缺少 SSH 认证记录";
+  if(!s.ssh_connections)return counts+"。缺少 22 端口入站连接记录";
+  if(!s.common_assets)return counts+"。认证与连接分属不同资产";
+  return counts+"。"+s.common_assets+" 台资产同时有两类记录";
+}
 function render() {
   if(!data) return;
   const nav=document.querySelector("nav"), list=$("records");
@@ -594,7 +604,7 @@ function render() {
   $("title").textContent=tabs[tab];
   $("intro").textContent=tab==="patrol"?"隔离靶机最近 60 项调查。待复核案例暂不参与检索。":"展开记录查看证据编号和处理详情。";
   if(tab==="notifications")$("intro").textContent="最近 100 条通知。已投递表示邮件服务器已接收。";
-  if(tab==="stream")$("intro").textContent=ingressText(data.stream_ingress);
+  if(tab==="stream")$("intro").textContent=sourceText(data.stream_sources)+"。"+ingressText(data.stream_ingress);
   if(!data[tab]){$("intro").textContent=tab==="notifications"?"通知记录读取失败":tab==="stream"?"未接入实时调查库":data.patrol_error || "未接入巡检库";return;}
   const query=$("search").value.trim().toLowerCase();
   for(const r of data[tab]){

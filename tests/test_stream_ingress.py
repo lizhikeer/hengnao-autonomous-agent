@@ -205,6 +205,63 @@ def test_unavailable_entrance_defers_cloud_reviews_without_starting_their_timers
     assert not worker.ingress.waiting and worker.platform.until == before and worker.cloud_waiting()
 
 
+def test_source_window_tracks_ingest_not_diagnosis(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    monkeypatch.setattr(stream.stream_ingest, "asset_registry", lambda: {"one": "10.0.0.1", "two": "10.0.0.2"})
+    auth = {"asset_id": "one", "user": "private-name", "log_source": "auth_log",
+            "action_or_method": "login_failure", "uri_or_target": "sshd"}
+    conn = {"asset_id": "two", "dest_ip": "10.0.0.2", "log_source": "zeek_conn",
+            "action_or_method": "TCP", "dest_port": 22}
+    rows = [auth, {**auth, "action_or_method": "login_success"}, conn,
+            {**auth, "action_or_method": "session_opened"}, {**auth, "uri_or_target": "/signin"},
+            {**conn, "action_or_method": "udp"}, {**conn, "dest_port": 443}, {**conn, "dest_ip": "10.0.0.1"},
+            {**auth, "asset_id": "unknown"}, {"asset_id": "one", "log_source": "nginx_access"}]
+    stream._record_sources(tmp_path, rows)
+    result = review_console._source_window()
+    assert result == {"checked": result["checked"], "web": 1, "ssh_auth": 2, "ssh_connections": 1, "common_assets": 0}
+    assert "private-name" not in (tmp_path / "source_window.json").read_text()
+    stream._record_sources(tmp_path, rows + [{**conn, "asset_id": "one", "dest_ip": "10.0.0.1"}])
+    assert review_console._source_window()["common_assets"] == 1
+    stream._record_sources(tmp_path, [])
+    assert review_console._source_window()["ssh_auth"] == 0
+
+
+def test_poll_records_activity_even_if_there_are_no_alerts(tmp_path, controller, monkeypatch):
+    row = {"asset_id": "nas-host-01", "log_source": "auth_log", "uri_or_target": "sshd",
+           "action_or_method": "login_success", "src_ip": "192.0.2.60", "log_id": "LOG-20261228-0001"}
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    worker = Mock(running=True)
+    worker.ingress.status = "ok"
+    monkeypatch.setattr(stream, "record_gate_decisions", lambda directory, rows: [])
+    monkeypatch.setattr(stream.stream_patrol, "schedule", lambda *a, **kw: None)
+    stream.poll(lambda sql: json.dumps(row), {}, tmp_path, scheduler=worker)
+    assert review_console._source_window()["ssh_auth"] == 1
+    assert not queue.active(tmp_path)
+
+
+def test_source_window_write_failure_does_not_stop_polling(tmp_path, monkeypatch):
+    def fail(*args):
+        raise OSError("disk")
+
+    monkeypatch.setattr(stream, "write", fail)
+    stream._record_sources(tmp_path, [])
+    assert not (tmp_path / "source_window.json").exists()
+
+
+@pytest.mark.parametrize("change", [
+    {"ssh_auth": -1}, {"common_assets": 2}, {"web": True}, {"ssh_connections": "1"},
+    {"checked": 1}, {"checked": 1e20}, {"checked": None},
+])
+def test_stale_or_invalid_source_counts_are_unavailable(tmp_path, monkeypatch, change):
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    record = {"checked": time.time(), "web": 1, "ssh_auth": 1, "ssh_connections": 1, "common_assets": 1}
+    path = tmp_path / "source_window.json"
+    path.write_text(json.dumps({**record, **change}), encoding="utf-8")
+    assert review_console._source_window() is None
+    path.write_text(json.dumps({**record, "secret": "private"}), encoding="utf-8")
+    assert review_console._source_window() == record
+
+
 @pytest.mark.parametrize("status", ["ok", "private-name", [], None])
 def test_console_exposes_only_fresh_known_status_without_url(controller, tmp_path, status):
     file = tmp_path / "ingress.json"
