@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from scripts.ops import stream_evidence
+from scripts.ops import patrol_queue, stream_evidence, stream_watch
 from src.ai_engine.behavior_rules import assess_outbound, dns_channels
 from src.ai_engine.investigation import InvestigationSession
 
@@ -22,6 +22,93 @@ def event(i, *, query=False, peer="192.0.2.78", **changes):
         ),
         **changes,
     }
+
+
+def query_seed(rows):
+    return {"case_id": f"INV-STREAM-{len(rows):018x}", "asset_id": rows[0]["asset_id"],
+            "src_ip": rows[0]["src_ip"], "evidence_log_ids": [r["log_id"] for r in rows]}
+
+
+@pytest.mark.parametrize("change", [
+    "steady", "unverified", "uncited", "missing_reference", "local_alert", "wrong_case", "wrong_asset",
+    "active", "new_signal", "error", "action", "normal", "malicious", "other_lead", "flow",
+])
+def test_dns_repeats_require_a_complete_inconclusive_investigation(tmp_path, change):
+    rows = [event(i, query=True, bytes_out=150) for i in range(5)]
+    old, new = query_seed(rows[:3]), query_seed(rows)
+    case = old["case_id"]
+    patrol_queue.initialize(tmp_path)
+    patrol_queue.register(tmp_path, {"case_id": case, "source": old["src_ip"], "diagnosis": "unknown"},
+                          rows[:3], job={"input": old, "phase": "running"})
+    verdict = {"case_id": case, "attack_type": "insufficient_evidence", "is_malicious": False,
+               "recommended_action": "none", "victim_asset": old["asset_id"], "evidence_log_ids": old["evidence_log_ids"]}
+    record = {"case_id": case, "input": old, "result": verdict, "lead": "activity",
+              "registry_verified": True, "diagnosis": "insufficient_evidence", "status": "needs_review"}
+    if change == "unverified":
+        record["registry_verified"] = False
+    if change == "uncited":
+        verdict["evidence_log_ids"] = []
+    if change == "missing_reference":
+        verdict["evidence_log_ids"] = old["evidence_log_ids"][:-1]
+    if change == "local_alert":
+        record["local_alert"] = {"confirmed": True}
+    if change == "wrong_case":
+        verdict["case_id"] = new["case_id"]
+    if change == "wrong_asset":
+        verdict["victim_asset"] = "other"
+    if change == "error":
+        record["error"] = "invalid_evidence"
+    if change == "action":
+        verdict["recommended_action"] = "block_ip"
+    if change == "normal":
+        record["diagnosis"] = verdict["attack_type"] = "none"
+    if change == "malicious":
+        verdict["is_malicious"] = True
+    if change == "other_lead":
+        record["lead"] = "outbound_pattern"
+    if change == "new_signal":
+        # 初查多引了日志，也不能用普通线索覆盖新增的周期通信告警。
+        verdict["evidence_log_ids"] = new["evidence_log_ids"] + ["extra"]
+    if change == "flow":
+        rows.append(event(4))
+    if change != "active":
+        patrol_queue.complete(tmp_path, case, record)
+    lead = "periodic_dns" if change == "new_signal" else "activity"
+    assert stream_watch.covered_by_previous(tmp_path, new, records=rows, lead=lead) == (change == "steady")
+
+
+@pytest.mark.parametrize("change", [
+    {"dest_ip": "192.0.2.77"}, {"src_ip": "10.0.0.20"}, {"asset_id": "other"}, {"capture_id": "other"},
+    {"bytes_out": 5000}, {"dest_port": 443}, {"log_source": "zeek_conn"}, {"timestamp": "bad"},
+    {"payload_summary": "qtype=TXT;query=sampledata0004.example.org"},
+    {"payload_summary": "qtype=TXT;query=sampledata0004.lab.test;rcode=SERVFAIL"},
+    {"payload_summary": "qtype=A;query=sampledata0004.lab.test;rcode=NOERROR"},
+    {"timestamp": event(8)["timestamp"]},
+])
+def test_dns_change_requires_new_review(change):
+    rows = [event(i, query=True, bytes_out=150) for i in range(5)]
+    seed = query_seed(rows)
+    assert stream_evidence.dns_query_prefixes(seed, rows)
+    rows[-1].update(change)
+    assert not stream_evidence.dns_query_prefixes(seed, rows)
+
+
+def test_dns_repeat_cannot_defer_burst_or_keep_extending():
+    rows = [event(i, query=True, bytes_out=150) for i in range(10)]
+    def covered(n):
+        return sorted(len(group) for group in stream_evidence.dns_query_prefixes(query_seed(rows[:n]), rows[:n][::-1]))
+
+    assert covered(4) == [3] and covered(5) == [3, 4] and not covered(6)
+    assert covered(7) == [6] and covered(10) == [7, 8, 9]
+    for row in rows:
+        row["trace_id"] = "STREAM-" + "a" * 24
+        row["dest_ip"] = "8.8.8.0"
+    assert not covered(5)
+    for row in rows:
+        row["payload_summary"] += ";resolver_v1=" + "b" * 32
+    assert covered(5) == [3, 4]
+    rows[4]["payload_summary"] = rows[4]["payload_summary"].replace("b" * 32, "c" * 32)
+    assert not covered(5)
 
 
 def session(rows):

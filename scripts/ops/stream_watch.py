@@ -1848,27 +1848,50 @@ class Scheduler:
                 self.platform.started(case)
 
 
-def covered_by_previous(directory, seed):
+def _reviewed_dns(job, previous, seed):
+    """只复用同一原案已登记、完整引用且明确证据不足的初查，不继承处置或正常结论。"""
+    record = json.loads(job["dns_result"] or "{}")
+    result = record.get("result") or {}
+    original = record.get("input") or {}
+    return (record.get("registry_verified") is True and record.get("lead") == "activity"
+            and record.get("diagnosis") == result.get("attack_type") == "insufficient_evidence"
+            and record.get("case_id") == result.get("case_id") == original.get("case_id") == job["case_id"]
+            and original.get("src_ip") == seed["src_ip"] and result.get("victim_asset") == seed["asset_id"]
+            and not original.get("related_asset_count") and not original.get("profile_deviations")
+            and previous == set(original.get("evidence_log_ids") or [])
+            and result.get("is_malicious") is False and result.get("recommended_action") == "none"
+            and previous <= set(result.get("evidence_log_ids") or [])
+            and not any(record.get(k) for k in ("local_alert", "action", "approval_id", "error", "evidence_gap")))
+
+
+def covered_by_previous(directory, seed, *, records=(), lead=None):
     """窗口向前移动时，原调查中尚未移出窗口的部分证据不能单独再触发一次。"""
     ids = set(seed["evidence_log_ids"])
+    prefixes = stream_evidence.dns_query_prefixes(seed, records) if lead == "activity" else ()
     with queue.connect(directory) as db:
         jobs = db.execute(
-            """SELECT evidence,json_extract(result,'$.result.evidence_log_ids') AS confirmed FROM investigations
+            """SELECT case_id,evidence,json_extract(result,'$.result.evidence_log_ids') AS confirmed,
+                      json_extract(result,'$.lead') AS lead,
+                      CASE WHEN ? AND state='needs_review' THEN result END AS dns_result FROM investigations
                WHERE started>=? AND source=? AND json_extract(result,'$.input.asset_id')=?
                AND coalesce(json_extract(result,'$.input.patrol'),0)=0
                AND coalesce(json_extract(result,'$.input.upload_followup'),0)>=?
                AND coalesce(json_extract(result,'$.input.export_followup'),0)>=?
                AND (state='investigating' OR json_extract(result,'$.registry_verified')=1)
                AND coalesce(json_extract(result,'$.input.profile_only'),0)<=?""",
-            (time.time() - stream_patrol.WINDOW - 60, seed["src_ip"], seed["asset_id"],
+            (bool(prefixes), time.time() - stream_patrol.WINDOW - 60, seed["src_ip"], seed["asset_id"],
              int(bool(seed.get("upload_followup"))),
              int(bool(seed.get("export_followup"))),
              int(bool(seed.get("profile_only")))),
         )
-        # 一条新证据也允许重新调查。不能把多起历史调查的证据合并后做排除。
+        # 每次只比较一份原案，不能把多起历史调查的证据拼成排除依据。
         for job in jobs:
             # 恒脑可能补查到初筛时尚未到达的抓包证据。单独残留的同案网络记录也应去重。
             covered = set(json.loads(job["evidence"]))
+            if lead == "periodic_dns" and job["lead"] != lead:
+                continue
+            if covered in prefixes and _reviewed_dns(job, covered, seed):
+                return True
             covered.update(json.loads(job["confirmed"] or "[]"))
             if ids < covered:
                 return True
@@ -1929,7 +1952,7 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         path = directory / (seed["case_id"] + ".json")
         if path.exists() or (directory / path.name.replace("INV-STREAM-", "INV-", 1)).exists():
             continue
-        if covered_by_previous(directory, seed):
+        if covered_by_previous(directory, seed, records=records, lead=reason):
             continue
         if scheduler:
             triggers = [r for r in records if r["log_id"] in seed["evidence_log_ids"]]

@@ -235,6 +235,53 @@ def dns_leads(rows):
     yield from clues.values()
 
 
+def dns_query_prefixes(seed, rows):
+    """找出可以沿用首查的纯 TXT 查询前缀。新通道、突增或连接佐证仍立即调查。"""
+    ids = set(seed["evidence_log_ids"])
+    if (not 4 <= len(ids) <= 100 or len(ids) != len(seed["evidence_log_ids"])
+            or any(seed.get(k) for k in ("profile_deviations", "related_asset_count", "network_support", "patrol"))):
+        return ()
+    selected = [r for r in rows if r["log_id"] in ids]
+    if len(selected) != len(ids) or {r["log_id"] for r in selected} != ids:
+        return ()
+    scopes, points, sessions = set(), [], set()
+    for row in selected:
+        if (row.get("log_source") != "zeek_dns" or row.get("dest_port") != 53 or not row.get("dest_ip")
+                or row.get("src_ip") != seed["src_ip"] or row.get("asset_id") != seed["asset_id"]
+                or type(row.get("bytes_out")) is not int or not 0 < row["bytes_out"] <= 512):
+            return ()
+        resolver = dns_resolver(row)
+        stamp = parse_ts(row.get("timestamp"))
+        fields = [item.partition("=") for item in (row.get("payload_summary") or "").split(";")]
+        values = {k: v for k, _, v in fields}
+        label, _, suffix = values.get("query", "").lower().rstrip(".").partition(".")
+        if (resolver is None or not stamp or len(fields) != len(values)
+                or values.get("qtype") not in {"TXT", "16"} or values.get("rcode") not in {None, "NOERROR", "0"}
+                or not re.fullmatch("[a-z0-9-]{12,63}", label) or len(set(label)) < 7
+                or label.startswith("xn--") or (suffix and "." not in suffix)):
+            return ()
+        scopes.add((row["dest_ip"], resolver, row.get("capture_id") or "", suffix, values.get("rcode")))
+        points.append((stamp, row["log_id"]))
+        if row.get("session_id"):
+            sessions.add(row["session_id"])
+    if len(scopes) != 1 or any(
+        r.get("log_source") == "zeek_conn" and r.get("session_id") in sessions for r in rows
+    ):
+        return ()
+    points.sort()
+    gaps = [(b[0] - a[0]).total_seconds() for a, b in pairwise(points)]
+    if min(gaps) < 30 or max(gaps) > min(gaps) * 1.25:
+        return ()
+    # 跨过 TXT 突增阈值必须保留新调查。最多合并三条后续查询、五分钟，不能逐次滚动续期。
+    required = {key for clue in dns_leads(selected) for key in clue["related_event_ids"]}
+    prefixes = []
+    for n in range(max(3, len(points) - 3), len(points)):
+        prefix = {key for _, key in points[:n]}
+        if required <= prefix and points[-1][0] - points[n - 1][0] <= timedelta(minutes=5):
+            prefixes.append(prefix)
+    return prefixes
+
+
 def review_dns(seed, verdict, local, evidence):
     """仅用两次独立查询的共同引用重建 DNS 周期。对端或触发来源无法核实时不合并。"""
     if (not local or local.get("verified") is not True or not local.get("case_id")
