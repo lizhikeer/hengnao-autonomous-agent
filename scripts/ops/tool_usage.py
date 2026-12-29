@@ -27,6 +27,9 @@ def _output_event(data):
     ):
         return None
     item = {"case": data.get("case"), "channel": "model", "shape": data["shape"]}
+    elapsed, first = data.get("request_ms"), data.get("first_byte_ms")
+    if type(elapsed) is int and type(first) is int and 0 <= first <= elapsed:
+        item.update(request_ms=elapsed, first_byte_ms=first)
     item["guided"] = data.get("guidance") == "applied"
     item["first_query"] = data.get("guidance") == "first_query"
     item["tool_retry"] = data.get("guidance") == "tool_retry"
@@ -111,6 +114,14 @@ def _measure(receipt, events, *, view=None):
         last = outputs[-1]
         metrics["model_calls"] = len(outputs)
         metrics["model_tool_rounds"] = sum(e.get("tool") is True for e in outputs)
+        metrics["multi_tool_rounds"] = sum(len(e.get("tool_kinds", ())) > 1 for e in outputs)
+        # 首字节等待已经包含在模型请求耗时中。只累计带计时的完整回执，不从总耗时反推平台开销。
+        measured = [e for e in outputs if "request_ms" in e and "first_byte_ms" in e]
+        metrics["timed_model_calls"] = len(measured)
+        if len(measured) == len(outputs):
+            metrics["model_request_ms"] = sum(e["request_ms"] for e in measured)
+            metrics["model_first_byte_ms"] = sum(e["first_byte_ms"] for e in measured)
+            metrics["model_slowest_ms"] = max(e["request_ms"] for e in measured)
         metrics["first_query_requested"] = outputs[0].get("first_query") is True
         metrics["first_tool_result"] = calls[0][1]["tool"] if calls else None
         metrics["guided_rounds"] = sum(e.get("guided") is True for e in outputs)

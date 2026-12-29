@@ -1,0 +1,78 @@
+{
+  "date": "2026-12-29",
+  "base": "57465042525123dc3c4141606649aa6d50db7b16",
+  "deployed_sha256": {
+    "src/operations/model_relay.py": "f2a6ba54c56655ee1231f062b797cf6b2cbb75efe6e0e189f87c575c1df9459b",
+    "scripts/ops/tool_usage.py": "c50432b7ebb89bf1b3c5888b53761449196e89bc90273a4d5b9bfe56ebe734c7"
+  },
+  "method": "NAS 恒脑私有工作流，按当前初筛生成输入。每两案一组，两路并发，每案交替试原版与首查后并行补查提示。只读回放，断网容器独立评分。实验只对冻结回放生效，未执行处置和入库。",
+  "decision": "保留原调度。试验组 12 案中 11 案触发提示，30 号未触发，仍计入分母。合计等待略降，耗时中位数、未新增编号的查询次数均上升，严格动作匹配减少 1 案。",
+  "scores": {
+    "columns": ["variant", "attacks", "model_alerts", "joint_alerts", "benign", "false_alerts", "uncertain", "eligible", "strict_actions", "strict_cases"],
+    "rows": [
+      [
+        "base",
+        9,
+        7,
+        9,
+        2,
+        0,
+        1,
+        7,
+        4,
+        ["06", "07", "17", "25"]
+      ],
+      [
+        "batch",
+        9,
+        8,
+        9,
+        2,
+        0,
+        1,
+        7,
+        3,
+        ["04", "06", "25"]
+      ]
+    ]
+  },
+  "time_basis": "模型耗时按评测会话汇总完整请求，含首字节等待。对照阶段使用中转同一进程连续输出的请求计时和结果摘要配对。上线后改为单条带会话摘要的独立计时。MCP 耗时按工具累计，可能重叠。",
+  "columns": ["scene", "mode", "hint_applied", "verified", "wait_s", "model_calls", "request_s", "first_byte_s", "mcp_ms", "tools", "log_queries", "no_new_ids", "context_knowledge_together", "model", "joint", "suggestion", "refs", "tool_errors"],
+  "rows": [
+    ["04", "batch", true, true, 25.868, 5, 19.916, 5.139, 328, 10, 7, 5, true, "XSS", "XSS", "block_ip", 10, 0],
+    ["06", "base", false, true, 18.16, 4, 12.388, 3.868, 255, 5, 3, 0, false, "Brute_Force", "Brute_Force", "block_ip_short_term", 16, 0],
+    ["04", "base", false, true, 19.014, 5, 12.918, 3.91, 230, 6, 3, 1, false, "insufficient_evidence", "XSS", "block_ip_short_term", 8, 0],
+    ["06", "batch", true, true, 21.737, 6, 14.804, 6.017, 228, 8, 3, 0, true, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 1],
+    ["07", "base", false, true, 20.476, 7, 15.161, 6.427, 262, 7, 5, 3, false, "Scan", "Scan", "rate_limit", 9, 0],
+    ["09", "batch", true, true, 13.957, 3, 9.04, 2.66, 304, 3, 1, 0, true, "none", "none", "none", 12, 0],
+    ["07", "batch", true, true, 16.378, 4, 10.906, 3.497, 259, 5, 3, 1, true, "Scan", "Scan", "none", 12, 0],
+    ["09", "base", false, true, 20.164, 7, 14.638, 6.828, 375, 6, 4, 2, false, "none", "none", "none", 12, 0],
+    ["10", "batch", true, true, 24.865, 7, 19.795, 6.865, 318, 9, 6, 5, true, "insufficient_evidence", "insufficient_evidence", "none", 11, 0],
+    ["11", "base", false, true, 21.735, 7, 15.884, 5.859, 274, 8, 5, 4, false, "Brute_Force", "Brute_Force", "none", 6, 0],
+    ["10", "base", false, true, 17.934, 5, 12.59, 4.449, 220, 6, 3, 2, false, "insufficient_evidence", "insufficient_evidence", "none", 11, 0],
+    ["11", "batch", true, true, 20.811, 6, 15.334, 5.685, 236, 9, 6, 5, true, "Brute_Force", "Brute_Force", "none", 6, 0],
+    ["15", "base", false, true, 28.609, 7, 22.96, 7.519, 382, 13, 11, 9, false, "insufficient_evidence", "C2_Exfiltration", "none", 14, 0],
+    ["17", "batch", true, true, 18.504, 5, 13.416, 5.677, 234, 6, 3, 0, true, "Malicious_Upload", "Malicious_Upload", "block_ip_short_term", 5, 0],
+    ["15", "batch", true, true, 21.06, 4, 14.904, 5.066, 304, 8, 6, 4, true, "insufficient_evidence", "C2_Exfiltration", "none", 18, 0],
+    ["17", "base", false, true, 17.006, 5, 11.541, 4.794, 214, 5, 3, 0, false, "Malicious_Upload", "Malicious_Upload", "block_ip", 5, 0],
+    ["21", "batch", true, true, 22.351, 7, 17.276, 7.625, 311, 9, 7, 4, true, "Malicious_Upload_After_C2_Exfiltration_After_SQL_Injection_After_Brute_Force", "Malicious_Upload_After_SQL_Injection_After_Brute_Force", "block_ip", 12, 0],
+    ["25", "base", false, true, 28.663, 12, 23.041, 10.834, 346, 11, 6, 3, false, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 1],
+    ["21", "base", false, true, 24.381, 10, 18.608, 8.736, 285, 9, 7, 4, false, "C2_Exfiltration_After_Malicious_Upload_After_SQL_Injection_After_Brute_Force", "Malicious_Upload_After_SQL_Injection_After_Brute_Force", "block_ip", 12, 0],
+    ["25", "batch", true, true, 24.598, 6, 18.745, 6.646, 291, 11, 8, 5, true, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 0],
+    ["29", "base", false, true, 19.29, 6, 13.69, 6.627, 210, 5, 3, 1, false, "Scan", "Scan", "none", 5, 0],
+    ["30", "batch", false, true, 27.742, 12, 20.781, 10.383, 304, 11, 9, 8, false, "insufficient_evidence", "insufficient_evidence", "none", 6, 0],
+    ["29", "batch", true, true, 17.86, 5, 12.768, 4.941, 234, 7, 4, 1, true, "Scan", "Scan", "none", 5, 0],
+    ["30", "base", false, true, 24.124, 6, 18.697, 6.532, 322, 10, 7, 6, false, "insufficient_evidence", "insufficient_evidence", "none", 6, 0]
+  ],
+  "errors": [
+    ["06", "batch", "get_context", 422, "login_scope"],
+    ["25", "base", "get_context", 422, "login_evidence"]
+  ],
+  "post_deploy": {
+    "columns": ["scene", "wait_s", "calls", "timed", "multi_tool_rounds", "request_ms", "first_byte_ms", "slowest_ms", "tool_ms", "query_logs", "repeat_nonempty", "empty"],
+    "rows": [
+      ["10", 20.465, 4, 4, 2, 15561, 3740, 4732, 218.73, 3, 0, 2],
+      ["25", 19.05, 5, 5, 2, 13199, 4084, 4192, 275.59, 4, 1, 0]
+    ]
+  }
+}

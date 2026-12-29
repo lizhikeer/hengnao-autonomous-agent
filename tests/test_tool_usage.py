@@ -63,6 +63,33 @@ def test_relay_and_api_events_do_not_inflate_each_others_counts(tmp_path):
     assert "generated_queries" not in partial and "query_count_delta" not in partial
 
 
+def test_model_time_bound_to_replay_not_adjacent_log_lines(tmp_path):
+    (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")
+    call = line(5, shape="empty", finish="tool_calls", tool=True, request_ms=1200, first_byte_ms=470,
+                tool_kinds=["get_context", "search_knowledge"]).replace(tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
+    end = line(20, shape="object", finish="stop", tool=False, request_ms=2500, first_byte_ms=525).replace(
+        tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
+    other = end.replace(hashlib.sha256(SESSION.encode()).hexdigest()[:16], "a" * 16)
+    entry, = tool_usage.report(tmp_path, [end, line(10), other, call, end.replace("06:04:", "06:05:")])
+    assert entry["model_calls"] == entry["timed_model_calls"] == 2
+    assert entry["model_tool_rounds"] == entry["multi_tool_rounds"] == 1
+    assert entry["model_request_ms"] == 3700 and entry["model_first_byte_ms"] == 995
+    assert entry["model_slowest_ms"] == 2500 and entry["tool_ms"] == 15
+
+
+@pytest.mark.parametrize("values", [{}, {"request_ms": True, "first_byte_ms": 0},
+                                    {"request_ms": 123, "first_byte_ms": -3}, {"request_ms": 5, "first_byte_ms": 6}])
+def test_partial_timing_keeps_calls_without_reporting_a_false_speedup(values):
+    def event(second, **timing):
+        return line(second, shape="object", finish="stop", tool=False, **timing).replace(
+            tool_usage.MARKER, tool_usage.OUTPUT_MARKER)
+
+    logs = [event(3, request_ms=15, first_byte_ms=2), event(8, **values)]
+    item = tool_usage._measure(RECEIPT, list(tool_usage._events(logs)))
+    assert item["model_calls"] == 2 and item["timed_model_calls"] == 1
+    assert "model_request_ms" not in item and "model_first_byte_ms" not in item
+
+
 @pytest.mark.parametrize("reason", ["round_limit", "time_limit", "unknown_tool_limit"])
 def test_budget_stop_and_parallel_tools_do_not_inflate_received_calls(tmp_path, reason):
     (tmp_path / "CHAIN-CASE-01.json").write_text(json.dumps(RECEIPT), encoding="utf-8")

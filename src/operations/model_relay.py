@@ -114,10 +114,11 @@ async def lifespan(app):
 
 def _report(started, stats, status, outcome):
     # 只输出计时、字节数和固定枚举。错误响应、异常正文、模型输入与身份信息不进入诊断日志。
+    elapsed = round((time.monotonic() - started) * 1000)
     _log.info("MODEL_CALL %s", json.dumps({
-        **stats, "status": status, "outcome": outcome,
-        "ms": round((time.monotonic() - started) * 1000),
+        **stats, "status": status, "outcome": outcome, "ms": elapsed,
     }))
+    return elapsed
 
 
 def _evaluation_tag(payload):
@@ -605,7 +606,7 @@ class Completion(StreamingResponse):
             raise RuntimeError("Upstream response exceeded deadline") from None
         finally:
             await self.upstream.aclose()
-            _report(self.started, self.stats, 200, self.outcome)
+            elapsed = _report(self.started, self.stats, 200, self.outcome)
             if self.tag and self.outcome == "complete":
                 try:
                     info = (_output_stats(self.sample, self.media_type, self.tag) if self.sample is not None
@@ -616,7 +617,10 @@ class Completion(StreamingResponse):
                     info["guidance"] = self.guidance
                 if self.bound:
                     info["bound_tools"] = self.bound
-                _log.info("MODEL_OUTPUT %s", json.dumps({"case": self.tag, **info}))
+                # 并发调查不能依赖相邻日志行配对。只在冻结回放摘要中关联本次请求的两段计时。
+                _log.info("MODEL_OUTPUT %s", json.dumps({
+                    "case": self.tag, "request_ms": elapsed, "first_byte_ms": self.stats["first_byte_ms"], **info,
+                }))
             self.sample = None
 
 

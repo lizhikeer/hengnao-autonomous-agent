@@ -127,6 +127,11 @@ def test_replay_shape_only_records_fixed_metadata(service, caplog, suffix):
     assert all(t not in caplog.text for t in (case, KEY, "机密", "secret-ref"))
     reports = [json.loads(r.message.removeprefix("MODEL_OUTPUT ")) for r in caplog.records
                if r.message.startswith("MODEL_OUTPUT ")]
+    if not suffix:
+        timing, = [json.loads(r.message.removeprefix("MODEL_CALL ")) for r in caplog.records
+                   if r.message.startswith("MODEL_CALL ")]
+        assert reports[0].pop("request_ms") == timing["ms"]
+        assert reports[0].pop("first_byte_ms") == timing["first_byte_ms"]
     expected = {"case": hashlib.sha256(case.encode()).hexdigest()[:16], "finish": "stop",
                 "tool": False, "done": True, "characters": len(text), "shape": "object", "citations": 1,
                 "verdict_case": "matched"}
