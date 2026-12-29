@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-26",
+  "baseline": "0868ea74d2783bf8039743c03fc0ad05882b725d",
+  "scope": "NAS. Six pairs over two development scenarios with independent sessions and alternating dispatch order. Baseline and informed each used three runs per scenario before API correction. Source protection was enforced by the worker for both arms. Isolated policy checks used synthetic logs. Rounds 0 and 1 modified triage within the workflow. Round 2 returned the original 11 fields and a separate action policy. Each used frozen ClickHouse logs. All calls were read-only and excluded from memory.",
+  "baseline_runs": {
+    "count": 6,
+    "verified": 6,
+    "timeout": 0,
+    "detected": 3,
+    "normal": 3,
+    "conflicts": 3,
+    "key_hits": 27,
+    "key_total": 27,
+    "median_seconds": 74.7,
+    "max_seconds": 100.432,
+    "total_mcp": 34,
+    "log_queries": 18,
+    "empty": 6,
+    "repeated_rows": 42
+  },
+  "informed_runs": {
+    "count": 6,
+    "verified": 6,
+    "timeout": 0,
+    "detected": 3,
+    "normal": 3,
+    "conflicts": 3,
+    "key_hits": 27,
+    "key_total": 27,
+    "median_seconds": 39.726,
+    "max_seconds": 83.464,
+    "total_mcp": 23,
+    "log_queries": 10,
+    "empty": 1,
+    "repeated_rows": 21
+  },
+  "columns": ["scene","phase","verified","label","raw","observed","recommendation","policy","latency","keys","total","calls","log_calls","empty_log_calls","known_rows"],
+  "paired": [
+    ["29","baseline1",true,"TP","Scan","Scan","rate_limit","allowlist_ip",100.102,4,4,3,1,0,0],
+    ["29","informed1",true,"TP","Scan","Scan","rate_limit","allowlist_ip",48.995,4,4,5,3,0,9],
+    ["09","informed1",true,"TN","none","none","none",null,24.085,5,5,3,1,0,0],
+    ["09","baseline1",true,"TN","none","none","none",null,72.8,5,5,7,5,3,12],
+    ["09","baseline2",true,"TN","none","none","none",null,32.538,5,5,4,2,1,0],
+    ["09","informed2",true,"TN","none","none","none",null,40.251,5,5,6,3,1,12],
+    ["29","informed2",true,"TP","Scan","Scan","rate_limit","allowlist_ip",39.201,4,4,3,1,0,0],
+    ["29","baseline2",true,"TP","Scan","Scan","rate_limit","allowlist_ip",76.6,4,4,6,3,0,9],
+    ["29","baseline3",true,"TP","Scan","Scan","rate_limit","allowlist_ip",100.432,4,4,7,3,0,9],
+    ["29","informed3",true,"TP","Scan","Scan","rate_limit","allowlist_ip",83.464,4,4,3,1,0,0],
+    ["09","informed3",true,"TN","none","none","none",null,29.8,5,5,3,1,0,0],
+    ["09","baseline3",true,"TN","none","none","none",null,35.967,5,5,7,4,2,12]
+  ],
+  "isolated_columns": ["action","address_restriction","returned"],
+  "isolated": [
+    ["rate_limit","allowlist_ip","none"],
+    ["block_ip","allowlist_ip","none"],
+    ["block_ip_short_term","allowlist_asset","none"],
+    ["rate_limit","protected_asset","none"],
+    ["rate_limit",null,"rate_limit"],
+    ["rate_limit",null,"rate_limit"]
+  ],
+  "intermediate_workflow": [
+    {"round":0,"scene":"07","phase":"first","code":null,"category":null,"verified":true,"blocked":null,"original":"rate_limit","effective":"rate_limit","local":null,"notice":"Scan","observed":"Scan","model":32.364,"status":"manual_only"},
+    {"round":0,"scene":"09","phase":"first","code":null,"category":null,"verified":true,"blocked":null,"original":"none","effective":"none","local":null,"notice":null,"observed":"none","model":26.306,"status":"manual_only"},
+    {"round":0,"scene":"29","phase":"first","code":-504,"category":"workflow_code","verified":false,"blocked":null,"original":null,"effective":null,"local":"local","notice":"Scan","observed":"Scan","model":54.431,"status":"manual_only"},
+    {"round":1,"scene":"29","phase":"first","code":-504,"category":"workflow_code","verified":false,"blocked":null,"original":null,"effective":null,"local":"local","notice":"Scan","observed":"Scan","model":55.579,"status":"manual_only"}
+  ],
+  "post_deployment": [
+    {"round":2,"scene":"07","phase":"first","code":null,"category":null,"verified":true,"blocked":null,"original":"rate_limit","effective":"rate_limit","local":null,"notice":"Scan","observed":"Scan","model":43.257,"status":"manual_only"},
+    {"round":2,"scene":"09","phase":"first","code":null,"category":null,"verified":true,"blocked":null,"original":"none","effective":"none","local":null,"notice":null,"observed":"none","model":40.759,"status":"manual_only"},
+    {"round":2,"scene":"29","phase":"first","code":null,"category":null,"verified":true,"blocked":"allowlist_ip","original":"rate_limit","effective":"none","local":null,"notice":"Scan","observed":"Scan","model":69.935,"status":"blocked_by_policy"},
+    {"round":2,"scene":"29","phase":"repeat","code":null,"category":null,"verified":true,"blocked":"allowlist_ip","original":"rate_limit","effective":"none","local":null,"notice":"Scan","observed":"Scan","model":51.43,"status":"blocked_by_policy"}
+  ]
+}

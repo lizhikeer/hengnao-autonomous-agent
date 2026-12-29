@@ -1,0 +1,242 @@
+{
+  "date": "2026-12-26",
+  "scope": "断网测试使用固定判定和真实等待时间。恒脑只读回放在独立容器临时将首查阈值调至 5 秒，未改变线上阈值。每批独立记录，不覆盖原始结果。",
+  "production": {
+    "first_seconds": 240,
+    "grace_seconds": 90,
+    "live_homepage": {
+      "case_id": "INV-STREAM-e0be1c0a29628b18d2",
+      "status": "patrol_clear",
+      "error": null,
+      "phase": null,
+      "registry_verified": true,
+      "diagnosis": "none",
+      "model_wait_seconds": 17.853,
+      "late": null,
+      "attempts": 1,
+      "local": 3.317,
+      "cited": [
+        "LOG-20261226-0141"
+      ],
+      "trigger": [
+        "LOG-20261226-0141"
+      ],
+      "citations": 1,
+      "action": "no_action",
+      "platform": "none"
+    }
+  },
+  "isolated": {
+    "model": "isolated_http_fixture",
+    "primary_seconds": 240,
+    "delay_seconds": 286,
+    "actual_seconds": 286.011,
+    "evidence": 5,
+    "verified": true,
+    "retained_error": "TimeoutError",
+    "phase": "receiving_late",
+    "requests": 1,
+    "actions": 0,
+    "candidates": 0,
+    "rechecks": 0
+  },
+  "real": {
+    "first_seconds": 5,
+    "grace_seconds": 90,
+    "initial": [
+      {
+        "scene": "CHAIN-CASE-15",
+        "session": "INV-d19a084540924ee5",
+        "phase": "receiving_late",
+        "status": "needs_review",
+        "primary": "TimeoutError",
+        "registry": false,
+        "seconds": 5,
+        "late": {
+          "case_id": "INV-d19a084540924ee5",
+          "seconds": 53.795,
+          "verified": false,
+          "status": "manual_only",
+          "error": "platform_rejected",
+          "diagnosis": null,
+          "evidence_log_ids": []
+        },
+        "eligible": 1,
+        "calls": 1,
+        "submit": 0,
+        "learn": 0,
+        "local": true,
+        "disposition": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-16",
+        "session": "INV-9caf9a08671541c5",
+        "phase": "receiving_late",
+        "status": "needs_review",
+        "primary": "TimeoutError",
+        "registry": false,
+        "seconds": 5,
+        "late": {
+          "case_id": "INV-9caf9a08671541c5",
+          "seconds": 21.058,
+          "verified": true,
+          "status": "verified",
+          "error": null,
+          "diagnosis": "SQL_Injection",
+          "evidence_log_ids": [
+            "LOG-20261119-1604",
+            "LOG-20261119-1605",
+            "LOG-20261119-1606",
+            "LOG-20261119-1607",
+            "LOG-20261119-1608",
+            "LOG-20261119-1611"
+          ]
+        },
+        "eligible": 0,
+        "calls": 1,
+        "submit": 0,
+        "learn": 0,
+        "local": true,
+        "disposition": "manual_only"
+      }
+    ],
+    "before_context_split": [
+      {
+        "scene": "CHAIN-CASE-15",
+        "session": "INV-48e5782b49374a66",
+        "phase": "receiving_late",
+        "status": "needs_review",
+        "primary": "TimeoutError",
+        "registry": false,
+        "seconds": 5,
+        "late": {
+          "case_id": "INV-48e5782b49374a66",
+          "seconds": 36.722,
+          "verified": false,
+          "status": "manual_only",
+          "error": "late_source_mismatch",
+          "diagnosis": null,
+          "evidence_log_ids": []
+        },
+        "platform_code": null,
+        "category": null,
+        "eligible": 1,
+        "calls": 1,
+        "submit": 0,
+        "learn": 0,
+        "local": true,
+        "disposition": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-20",
+        "session": "INV-446c0e9996f8412a",
+        "phase": "receiving_late",
+        "status": "needs_review",
+        "primary": "TimeoutError",
+        "registry": false,
+        "seconds": 5,
+        "late": {
+          "case_id": "INV-446c0e9996f8412a",
+          "seconds": 29.102,
+          "verified": false,
+          "status": "manual_only",
+          "error": "late_source_mismatch",
+          "diagnosis": null,
+          "evidence_log_ids": []
+        },
+        "platform_code": null,
+        "category": null,
+        "eligible": 1,
+        "calls": 1,
+        "submit": 0,
+        "learn": 0,
+        "local": true,
+        "disposition": "manual_only"
+      }
+    ],
+    "after_context_split": [
+      {
+        "scene": "CHAIN-CASE-15",
+        "session": "INV-73f1e0db07e1487f",
+        "phase": "receiving_late",
+        "status": "needs_review",
+        "primary": "TimeoutError",
+        "registry": false,
+        "seconds": 5,
+        "late": {
+          "case_id": "INV-73f1e0db07e1487f",
+          "seconds": 42.865,
+          "verified": true,
+          "status": "manual_only",
+          "error": "dns_risk_review",
+          "diagnosis": null,
+          "evidence_log_ids": [
+            "LOG-20261119-1501",
+            "LOG-20261119-1502",
+            "LOG-20261119-1503",
+            "LOG-20261119-1504",
+            "LOG-20261119-1505",
+            "LOG-20261119-1506",
+            "LOG-20261119-1507",
+            "LOG-20261119-1508",
+            "LOG-20261119-1509",
+            "LOG-20261119-1510",
+            "LOG-20261119-1511",
+            "LOG-20261119-1512",
+            "LOG-20261119-1514",
+            "LOG-20261119-1515",
+            "LOG-20261119-1516",
+            "LOG-20261119-1517",
+            "LOG-20261119-1518"
+          ],
+          "context_ids": [
+            "LOG-20261119-1513"
+          ]
+        },
+        "platform_code": null,
+        "category": null,
+        "eligible": 0,
+        "calls": 1,
+        "submit": 0,
+        "learn": 0,
+        "local": true,
+        "disposition": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-20",
+        "session": "INV-26bb48b2bc0e47fd",
+        "phase": "receiving_late",
+        "status": "needs_review",
+        "primary": "TimeoutError",
+        "registry": false,
+        "seconds": 5,
+        "late": {
+          "case_id": "INV-26bb48b2bc0e47fd",
+          "seconds": 31.92,
+          "verified": true,
+          "status": "verified",
+          "error": null,
+          "diagnosis": "insufficient_evidence",
+          "evidence_log_ids": [
+            "LOG-20261121-2001",
+            "LOG-20261121-2002",
+            "LOG-20261121-2003",
+            "LOG-20261121-2004",
+            "LOG-20261121-2005"
+          ],
+          "context_ids": [
+            "LOG-20261121-2007"
+          ]
+        },
+        "platform_code": null,
+        "category": null,
+        "eligible": 0,
+        "calls": 1,
+        "submit": 0,
+        "learn": 0,
+        "local": true,
+        "disposition": "manual_only"
+      }
+    ]
+  }
+}

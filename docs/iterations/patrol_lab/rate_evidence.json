@@ -1,0 +1,266 @@
+{
+  "date": "2026-12-26",
+  "baseline": "23986096c1488aa5c4446e7f5bdf7e506af59255",
+  "mode": "isolated synthetic records, loopback HTTP, temporary ledgers, no live enforcement",
+  "cases": [
+    {
+      "scene": "five_recent",
+      "expected": true,
+      "proposed_before": true,
+      "proposed_after": true,
+      "submitted_references": 5,
+      "api_policy_test": "executed"
+    },
+    {
+      "scene": "four_paths",
+      "expected": false,
+      "proposed_before": false,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "expired_plus_normal",
+      "expected": false,
+      "proposed_before": true,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "expired_plus_recent_miss",
+      "expected": false,
+      "proposed_before": true,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "mixed_listeners",
+      "expected": false,
+      "proposed_before": true,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "same_path",
+      "expected": false,
+      "proposed_before": false,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "same_fragment",
+      "expected": false,
+      "proposed_before": true,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "control",
+      "expected": false,
+      "proposed_before": true,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "shared",
+      "expected": false,
+      "proposed_before": false,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "shared_mapped",
+      "expected": false,
+      "proposed_before": true,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "independent_normal",
+      "expected": true,
+      "proposed_before": false,
+      "proposed_after": true,
+      "submitted_references": 5,
+      "api_policy_test": "executed"
+    },
+    {
+      "scene": "stale_with_recent_nonweb",
+      "expected": false,
+      "proposed_before": true,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "one_long_window",
+      "expected": false,
+      "proposed_before": false,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "only_future",
+      "expected": false,
+      "proposed_before": false,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    },
+    {
+      "scene": "auth_valid",
+      "expected": true,
+      "proposed_before": true,
+      "proposed_after": true,
+      "submitted_references": 8,
+      "api_policy_test": "executed"
+    },
+    {
+      "scene": "auth_mixed_port",
+      "expected": false,
+      "proposed_before": true,
+      "proposed_after": false,
+      "submitted_references": 0,
+      "api_policy_test": "blocked_by_policy"
+    }
+  ],
+  "active_after_cleanup": 0,
+  "ordinary": {
+    "time": "2026-12-26T09:48:01.707228+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T09:47:55+00:00",
+      "deadline": "2026-12-26T09:52:55+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T09:47:56+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T09:47:56+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  },
+  "interrupted": {
+    "time": "2026-12-26T09:46:18.813890+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T09:46:12+00:00",
+      "deadline": "2026-12-26T09:51:12+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T09:46:13+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T09:46:13+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true,
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "original_action_matched": true
+  },
+  "approved": {
+    "states": [
+      "approval_required",
+      "executed",
+      "revoked"
+    ],
+    "requests": 1,
+    "same_action": true,
+    "api_restarted": true,
+    "before": [
+      200,
+      200
+    ],
+    "during": [
+      403,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ]
+  },
+  "replay": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "by_split": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 14,
+        "review_conflicts": 3,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "unchanged": true
+  }
+}

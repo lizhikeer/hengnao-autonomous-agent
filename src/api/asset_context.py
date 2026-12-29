@@ -24,7 +24,10 @@ from __future__ import annotations
 
 import fnmatch
 import os
-from datetime import datetime, time as dtime, timedelta, timezone
+import threading
+from datetime import UTC, datetime, timedelta, timezone
+from datetime import time as dtime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 
@@ -40,7 +43,8 @@ class AssetContextUnavailable(RuntimeError):
         self.details = details or {}
 
 
-_cache: dict[str, Any] = {"dir": None, "mtime": None, "data": None}
+_config_lock = threading.Lock()
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 def config_path() -> Path:
@@ -67,18 +71,28 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
-def _load() -> dict[str, Any]:
-    base = config_path()
+def _signature(base):
+    """撤销维护窗口或修改处置白名单时，独立使缓存失效。原子替换文件也必须可见。"""
+    signature = []
+    for name in ("assets.yaml", "maintenance-windows.yaml", "response-policy.yaml"):
+        try:
+            info = (base / name).stat()
+            signature.append((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+        except FileNotFoundError:
+            signature.append(None)
+        except OSError as exc:
+            raise AssetContextUnavailable(f"无法读取 {name} 元数据", details={"file": name}) from exc
+    return tuple(signature)
+
+
+@lru_cache(maxsize=1)
+def _snapshot(base, signature):
     assets_file = base / "assets.yaml"
-    if not assets_file.exists():
+    if signature[0] is None:
         raise AssetContextUnavailable(
             f"资产台账不存在：{assets_file}",
             details={"config_dir": str(base), "hint": "SECLOG_CONFIG_DIR"},
         )
-    mtime = assets_file.stat().st_mtime
-    if _cache["data"] is not None and _cache["dir"] == str(base) and _cache["mtime"] == mtime:
-        return _cache["data"]
-
     assets_doc = _load_yaml(assets_file)
     windows_doc = _load_yaml(base / "maintenance-windows.yaml")
     policy_doc = _load_yaml(base / "response-policy.yaml")
@@ -94,12 +108,24 @@ def _load() -> dict[str, Any]:
         "version": assets_doc.get("version"),
         "updated": assets_doc.get("updated"),
     }
-    _cache.update({"dir": str(base), "mtime": mtime, "data": data})
     return data
 
 
+def _load() -> dict[str, Any]:
+    with _config_lock:
+        base = config_path()
+        for _ in range(2):
+            stamp = _signature(base)
+            data = _snapshot(base, stamp)
+            if _signature(base) == stamp:
+                return data
+            _snapshot.cache_clear()
+    raise AssetContextUnavailable("资产配置正在更新", details={"config_dir": str(base)})
+
+
 def reset_cache() -> None:
-    _cache.update({"dir": None, "mtime": None, "data": None})
+    with _config_lock:
+        _snapshot.cache_clear()
 
 
 # ---------------------------------------------------------------------------
@@ -107,13 +133,17 @@ def reset_cache() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _tz():
+def _tz(name):
     try:
         from zoneinfo import ZoneInfo  # noqa: PLC0415
 
-        return ZoneInfo(_load()["timezone"])
-    except Exception:  # 缺 tzdata 时退化为固定 UTC+8（中国无夏令时）
-        return CST
+        return ZoneInfo(name)
+    except (KeyError, ValueError, TypeError, ImportError) as exc:
+        if name == "Asia/Shanghai":
+            return CST
+        if name == "UTC":
+            return UTC
+        raise AssetContextUnavailable("维护窗口时区不可用", details={"file": "maintenance-windows.yaml"}) from exc
 
 
 def _parse_at(at_time: Optional[str]) -> Optional[datetime]:
@@ -124,18 +154,18 @@ def _parse_at(at_time: Optional[str]) -> Optional[datetime]:
         dt = datetime.fromisoformat(text)
     except ValueError:
         return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def _match_window(
-    windows: list[dict[str, Any]], at_time: Optional[str]
+    windows: list[dict[str, Any]], at_time: Optional[str], *, zone=None
 ) -> tuple[Optional[bool], Optional[dict[str, Any]]]:
     """返回 (是否在窗口内, 命中的窗口)。未给时间时返回 (None, None)。"""
     dt = _parse_at(at_time)
     if dt is None:
         return None, None
-    local = dt.astimezone(_tz())
-    weekday = local.strftime("%a").lower()[:3]
+    local = dt.astimezone(zone or _tz(_load()["timezone"]))
+    weekday = _WEEKDAYS[local.weekday()]
     for window in windows or []:
         days = [str(d).lower()[:3] for d in (window.get("days") or [])]
         if days and weekday not in days:
@@ -155,6 +185,31 @@ def _match_window(
 # ---------------------------------------------------------------------------
 
 
+def scan_timing(context, source, timestamps):
+    """只对台账中明确登记的单一扫描源，逐条核对网站记录的时间。动作授权另行核查。"""
+    plans = [
+        window for window in context.get("maintenance_windows", [])
+        if window.get("asset_id") == context["asset_id"]
+        and isinstance(window.get("authorized_src_ips"), list) and source in window["authorized_src_ips"]
+        and isinstance(window.get("allowed_actions"), list) and "vuln_scan" in window["allowed_actions"]
+        and window.get("start") and window.get("end")
+    ]
+    if not plans or not timestamps:
+        return None
+    zone = _tz(context["timezone"])
+    events = [_parse_at(t) for t in timestamps]
+    if any(t is None for t in events):
+        return None
+    # 一个时间点只计一次，即使多条计划相互重叠。查询时间和模型填写的 at_time 不参与计数。
+    within = sum(_match_window(plans, t, zone=zone)[0] for t in events)
+    status = "outside" if not within else "inside" if within == len(events) else "mixed"
+    return {
+        "status": status, "inside": within, "outside": len(events) - within,
+        "first_local": min(events).astimezone(zone).isoformat(),
+        "last_local": max(events).astimezone(zone).isoformat(),
+    }
+
+
 def _find_asset(data: dict[str, Any], target: str) -> Optional[dict[str, Any]]:
     for asset in data["assets"].values():
         if target in (asset.get("asset_id"), asset.get("ip")):
@@ -171,7 +226,7 @@ def get_asset_context(target: str, *, at_time: Optional[str] = None) -> Optional
 
     asset_id = asset.get("asset_id")
     windows = [w for w in data["windows"] if w.get("asset_id") == asset_id]
-    in_window, matched = _match_window(windows, at_time)
+    in_window, matched = _match_window(windows, at_time, zone=_tz(data["timezone"]))
 
     allow_asset = next((a for a in data["allow_assets"] if a.get("asset_id") == asset_id), None)
     return {

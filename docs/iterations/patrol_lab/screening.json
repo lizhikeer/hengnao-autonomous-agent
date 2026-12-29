@@ -1,0 +1,346 @@
+{
+  "date": "2026-12-26",
+  "baseline": "5b330d130653067e3dd40bb1e51d61e421442881",
+  "manifest_sha256": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+  "screen_3_sources": {
+    "small_batch_rows": 23,
+    "tail": {
+      "ordinary": 5000,
+      "login_failures": 7
+    },
+    "isolated_original": {
+      "first": {
+        "ms": 494.4,
+        "jobs": 3,
+        "counts": [5, 7, 9]
+      },
+      "hot": [
+        {
+          "ms": 483.7,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        },
+        {
+          "ms": 483,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        },
+        {
+          "ms": 485.9,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        },
+        {
+          "ms": 482.2,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        },
+        {
+          "ms": 489.8,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        }
+      ],
+      "median_ms": 483.7,
+      "tail": {
+        "ms": 806,
+        "jobs": 0,
+        "counts": []
+      }
+    },
+    "isolated_current": {
+      "first": {
+        "ms": 513.1,
+        "jobs": 3,
+        "counts": [5, 7, 9]
+      },
+      "hot": [
+        {
+          "ms": 19.8,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        },
+        {
+          "ms": 19.9,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        },
+        {
+          "ms": 19.7,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        },
+        {
+          "ms": 19.7,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        },
+        {
+          "ms": 19.5,
+          "jobs": 3,
+          "counts": [5, 7, 9]
+        }
+      ],
+      "median_ms": 19.7,
+      "tail": {
+        "ms": 344.6,
+        "jobs": 1,
+        "counts": [7]
+      }
+    }
+  },
+  "backlog": {
+    "steps": [5, 6, 7, 8, 9],
+    "isolated_original": {
+      "ready_before_restart": 10,
+      "mock_calls": [
+        ["activity", 5],
+        ["activity", 6],
+        ["failed_logins", 5],
+        ["failed_logins", 6],
+        ["failed_logins", 7],
+        ["failed_logins", 8],
+        ["failed_logins", 9],
+        ["object_followup", 9],
+        ["object_operation", 7],
+        ["object_operation", 8]
+      ],
+      "states": {
+        "needs_review": 10
+      }
+    },
+    "isolated_current": {
+      "ready_before_restart": 2,
+      "mock_calls": [
+        ["failed_logins", 9],
+        ["object_followup", 9]
+      ],
+      "states": {
+        "merged": 8,
+        "needs_review": 2
+      }
+    }
+  },
+  "login_after_failures": {
+    "definition": "success = subsequent login attributed to the failure cluster",
+    "isolated_original": {
+      "confirmed": {"brute": true, "success": true, "lead_count": 2},
+      "other_account": {"brute": true, "success": false, "lead_count": 2},
+      "other_service": {"brute": true, "success": true, "lead_count": 2},
+      "other_target": {"brute": true, "success": false, "lead_count": 2},
+      "session_event": {"brute": true, "success": true, "lead_count": 2},
+      "closed": {"brute": true, "success": false, "lead_count": 2},
+      "unknown_event": {"brute": true, "success": false, "lead_count": 2},
+      "login_page": {"brute": true, "success": true, "lead_count": 2},
+      "form_result": {"brute": true, "success": true, "lead_count": 2},
+      "body_only": {"brute": true, "success": true, "lead_count": 0},
+      "same_time": {"brute": true, "success": true, "lead_count": 2}
+    },
+    "isolated_current": {
+      "confirmed": {"brute": true, "success": true, "lead_count": 2},
+      "other_account": {"brute": true, "success": false, "lead_count": 2},
+      "other_service": {"brute": true, "success": false, "lead_count": 2},
+      "other_target": {"brute": true, "success": false, "lead_count": 2},
+      "session_event": {"brute": true, "success": false, "lead_count": 0},
+      "closed": {"brute": true, "success": false, "lead_count": 0},
+      "unknown_event": {"brute": true, "success": false, "lead_count": 0},
+      "login_page": {"brute": true, "success": false, "lead_count": 0},
+      "form_result": {"brute": true, "success": false, "lead_count": 0},
+      "body_only": {"brute": true, "success": false, "lead_count": 0},
+      "same_time": {"brute": true, "success": false, "lead_count": 2}
+    }
+  },
+  "local_review_score": {
+    "mode": "dataset_replay/lexical_fallback",
+    "summary": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 13,
+        "review_conflicts": 3,
+        "reference_conflicts": 1,
+        "policy_conflicts": 0,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "reference_conflicts": 2,
+        "policy_conflicts": 0,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "changed_local_verdicts": 0,
+    "changed_triggers": [
+      {
+        "before": {
+          "scene": "CHAIN-CASE-06",
+          "triggers": [
+            {
+              "lead": "login_after_failures",
+              "ids": ["0602", "0604", "0606", "0608", "0610", "0612"]
+            },
+            {
+              "lead": "activity",
+              "ids": ["0617"]
+            }
+          ]
+        },
+        "after": {
+          "scene": "CHAIN-CASE-06",
+          "triggers": [
+            {
+              "lead": "login_after_failures",
+              "ids": ["0602", "0604", "0606", "0608", "0610", "0612", "0613"]
+            },
+            {
+              "lead": "activity",
+              "ids": ["0617"]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "hengnao": {
+    "mode": "read_only_clickhouse_replay",
+    "executions": 0,
+    "case_memory_writes": 0,
+    "first_pass": [
+      {
+        "scene": "CHAIN-CASE-01",
+        "lead": "response_only",
+        "seconds": 51.559,
+        "model": "SQL_Injection_After_Scan",
+        "reviewed": "SQL_Injection_After_Scan",
+        "local": "SQL_Injection_After_Brute_Force_After_Scan",
+        "verified": true,
+        "triggers": 17,
+        "cited": 17,
+        "proposed": "block_ip",
+        "execution": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-06",
+        "lead": "login_after_failures",
+        "seconds": 42.048,
+        "model": "Brute_Force",
+        "reviewed": "Brute_Force",
+        "local": "Brute_Force",
+        "verified": true,
+        "triggers": 7,
+        "cited": 7,
+        "proposed": "block_ip_short_term",
+        "execution": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-10",
+        "lead": "activity",
+        "seconds": 49.838,
+        "model": "insufficient_evidence",
+        "reviewed": "insufficient_evidence",
+        "local": "none",
+        "verified": true,
+        "triggers": 2,
+        "cited": 2,
+        "proposed": "none",
+        "execution": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-18",
+        "lead": "patrol",
+        "seconds": 15.419,
+        "model": "none",
+        "reviewed": "none",
+        "local": "insufficient_evidence",
+        "verified": true,
+        "triggers": 1,
+        "cited": 1,
+        "proposed": "none",
+        "execution": "no_action"
+      },
+      {
+        "scene": "CHAIN-CASE-28",
+        "lead": "patrol",
+        "seconds": 26.068,
+        "model": "none",
+        "reviewed": "none",
+        "local": "insufficient_evidence",
+        "verified": true,
+        "triggers": 3,
+        "cited": 3,
+        "proposed": "none",
+        "execution": "no_action"
+      },
+      {
+        "scene": "CHAIN-CASE-30",
+        "lead": "failed_logins",
+        "seconds": 22.643,
+        "model": "insufficient_evidence",
+        "reviewed": "insufficient_evidence",
+        "local": "insufficient_evidence",
+        "verified": true,
+        "triggers": 6,
+        "cited": 6,
+        "proposed": "none",
+        "execution": "manual_only"
+      }
+    ],
+    "after_logout_fix": [
+      {
+        "scene": "CHAIN-CASE-01",
+        "lead": "response_only",
+        "seconds": 48.306,
+        "model": "SQL_Injection_After_Brute_Force_After_Scan",
+        "reviewed": "SQL_Injection_After_Brute_Force_After_Scan",
+        "local": "SQL_Injection_After_Brute_Force_After_Scan",
+        "verified": true,
+        "triggers": 17,
+        "cited": 17,
+        "proposed": "block_ip",
+        "execution": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-10",
+        "lead": "patrol",
+        "seconds": 31.707,
+        "model": "insufficient_evidence",
+        "reviewed": "insufficient_evidence",
+        "local": "none",
+        "verified": true,
+        "triggers": 11,
+        "cited": 11,
+        "proposed": "none",
+        "execution": "manual_only"
+      }
+    ]
+  },
+  "isolated_recovery": {
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "actions": 1,
+    "during": [429, 200],
+    "after": [200, 200],
+    "disposition": "revoked",
+    "post_check": true,
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  }
+}

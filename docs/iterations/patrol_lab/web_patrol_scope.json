@@ -1,0 +1,380 @@
+{
+  "archived_web_reviews": {
+    "date": "2026-12-25T05:12:27.538522+00:00",
+    "archived_gap": "INV-STREAM-eaea3a50f411a30e71",
+    "read_only": true,
+    "probe": [
+      {
+        "mode": "original_window",
+        "case": "INV-STREAM-53de4357bdfc44b6aa",
+        "seconds": 34.2,
+        "state": "sent",
+        "error": null,
+        "diagnosis": "none",
+        "action": "none",
+        "valid": true,
+        "source_match": true,
+        "asset_match": true,
+        "citations": 7,
+        "anchor_hits": 1,
+        "outside": 6
+      },
+      {
+        "mode": "focused",
+        "case": "INV-STREAM-912279f80f134bbdbe",
+        "seconds": 20.47,
+        "state": "sent",
+        "error": null,
+        "diagnosis": "insufficient_evidence",
+        "action": "none",
+        "valid": true,
+        "source_match": true,
+        "asset_match": true,
+        "citations": 1,
+        "anchor_hits": 1,
+        "outside": 0
+      }
+    ],
+    "scope_counts": [
+      {
+        "case": "INV-STREAM-ac2bb36a9f99581bc0",
+        "mode": "original",
+        "count": 5,
+        "sample": 3,
+        "hits": 3,
+        "other_source": 0,
+        "later": 0
+      },
+      {
+        "case": "INV-STREAM-ac2bb36a9f99581bc0",
+        "mode": "time",
+        "count": 5,
+        "sample": 3,
+        "hits": 3,
+        "other_source": 0,
+        "later": 0
+      },
+      {
+        "case": "INV-STREAM-ac2bb36a9f99581bc0",
+        "mode": "bound",
+        "count": 5,
+        "sample": 3,
+        "hits": 3,
+        "other_source": 0,
+        "later": 0
+      },
+      {
+        "case": "INV-STREAM-eaea3a50f411a30e71",
+        "mode": "original",
+        "count": 7,
+        "sample": 1,
+        "hits": 1,
+        "other_source": 0,
+        "later": 6
+      },
+      {
+        "case": "INV-STREAM-eaea3a50f411a30e71",
+        "mode": "time",
+        "count": 1,
+        "sample": 1,
+        "hits": 1,
+        "other_source": 0,
+        "later": 0
+      },
+      {
+        "case": "INV-STREAM-eaea3a50f411a30e71",
+        "mode": "bound",
+        "count": 1,
+        "sample": 1,
+        "hits": 1,
+        "other_source": 0,
+        "later": 0
+      }
+    ],
+    "time_only": [
+      {
+        "original": "INV-STREAM-ac2bb36a9f99581bc0",
+        "previous_seconds": 23.517,
+        "previous_error": null,
+        "previous_outcome": "none",
+        "session": "INV-STREAM-9fd66a9a13ef431b8b",
+        "seconds": 70.144,
+        "source_match": false,
+        "citations": 5,
+        "anchor_hits": 3,
+        "verified": false,
+        "outcome": "insufficient_evidence",
+        "action": "none",
+        "gap": "patrol_source_mismatch",
+        "error": null
+      },
+      {
+        "original": "INV-STREAM-b1782933435e1d630d",
+        "previous_seconds": 26.531,
+        "previous_error": null,
+        "previous_outcome": "none",
+        "session": "INV-STREAM-16338056c7a345e797",
+        "seconds": 20.774,
+        "source_match": true,
+        "citations": 1,
+        "anchor_hits": 1,
+        "verified": true,
+        "outcome": "none",
+        "action": "none",
+        "gap": null,
+        "error": null
+      },
+      {
+        "original": "INV-STREAM-eaea3a50f411a30e71",
+        "previous_seconds": 45.499,
+        "previous_error": "invalid_evidence",
+        "previous_outcome": null,
+        "session": "INV-STREAM-48b8fdd1ae0f4570bd",
+        "seconds": 15.843,
+        "source_match": true,
+        "citations": 1,
+        "anchor_hits": 1,
+        "verified": true,
+        "outcome": "none",
+        "action": "none",
+        "gap": null,
+        "error": null
+      }
+    ],
+    "strict_rejection_trial": [
+      {
+        "original": "INV-STREAM-ac2bb36a9f99581bc0",
+        "previous_seconds": 23.517,
+        "previous_error": null,
+        "previous_outcome": "none",
+        "session": "INV-STREAM-dd3bf1cefa43482ebb",
+        "seconds": 22.93,
+        "source_match": false,
+        "subject": "unidentified",
+        "citations": 0,
+        "anchor_hits": 0,
+        "verified": false,
+        "outcome": null,
+        "action": null,
+        "gap": null,
+        "error": "platform_rejected"
+      },
+      {
+        "original": "INV-STREAM-b1782933435e1d630d",
+        "previous_seconds": 26.531,
+        "previous_error": null,
+        "previous_outcome": "none",
+        "session": "INV-STREAM-bd8ea7b70b41409ab3",
+        "seconds": 16.749,
+        "source_match": false,
+        "subject": "unidentified",
+        "citations": 0,
+        "anchor_hits": 0,
+        "verified": false,
+        "outcome": null,
+        "action": null,
+        "gap": null,
+        "error": "platform_rejected"
+      },
+      {
+        "original": "INV-STREAM-eaea3a50f411a30e71",
+        "previous_seconds": 45.499,
+        "previous_error": "invalid_evidence",
+        "previous_outcome": null,
+        "session": "INV-STREAM-44abb9c203064e94bd",
+        "seconds": 18.143,
+        "source_match": false,
+        "subject": "unidentified",
+        "citations": 0,
+        "anchor_hits": 0,
+        "verified": false,
+        "outcome": null,
+        "action": null,
+        "gap": null,
+        "error": "platform_rejected"
+      }
+    ],
+    "final": [
+      {
+        "original": "INV-STREAM-ac2bb36a9f99581bc0",
+        "previous_seconds": 23.517,
+        "previous_error": null,
+        "previous_outcome": "none",
+        "session": "INV-STREAM-bae0d0896308441d80",
+        "seconds": 22.89,
+        "source_match": true,
+        "subject": "source",
+        "citations": 5,
+        "anchor_hits": 3,
+        "verified": true,
+        "outcome": "insufficient_evidence",
+        "action": "none",
+        "gap": null,
+        "platform": null,
+        "category": null,
+        "error": null
+      },
+      {
+        "original": "INV-STREAM-b1782933435e1d630d",
+        "previous_seconds": 26.531,
+        "previous_error": null,
+        "previous_outcome": "none",
+        "session": "INV-STREAM-be02e8cecd28467ab4",
+        "seconds": 16.574,
+        "source_match": false,
+        "subject": "other",
+        "citations": 1,
+        "anchor_hits": 1,
+        "verified": false,
+        "outcome": "none",
+        "action": "none",
+        "gap": "patrol_source_mismatch",
+        "platform": null,
+        "category": null,
+        "error": null
+      },
+      {
+        "original": "INV-STREAM-eaea3a50f411a30e71",
+        "previous_seconds": 45.499,
+        "previous_error": "invalid_evidence",
+        "previous_outcome": null,
+        "session": "INV-STREAM-a45bb584251a4a7894",
+        "seconds": 14.426,
+        "source_match": true,
+        "subject": "source",
+        "citations": 1,
+        "anchor_hits": 1,
+        "verified": true,
+        "outcome": "none",
+        "action": "none",
+        "gap": null,
+        "platform": null,
+        "category": null,
+        "error": null
+      }
+    ],
+    "retry": [
+      {
+        "failed_session": "INV-STREAM-be02e8cecd28467ab4",
+        "new_session": "INV-STREAM-d533c2380d6049dfb0",
+        "seconds": 11.789,
+        "status": "verified",
+        "verified": true,
+        "outcome": "insufficient_evidence",
+        "error": null,
+        "citations": 1,
+        "duplicates": 0,
+        "isolated_queue": true
+      }
+    ],
+    "prior_effect_subset": [
+      {
+        "original": "INV-STREAM-ca3a68feb6ee41a7eb",
+        "reason": "effect_missing_pair",
+        "called": false
+      },
+      {
+        "original": "INV-STREAM-1a4527769c967afd18",
+        "called": true,
+        "post_check": true,
+        "expected": 9,
+        "check": {
+          "case_id": "INV-STREAM-e284d872a92942eebc",
+          "verified": false,
+          "registry_verified": false,
+          "judgement": "EFFECT_UNKNOWN",
+          "evidence_log_ids": [],
+          "status": "manual_only",
+          "error": null,
+          "platform_code": null
+        }
+      }
+    ]
+  },
+  "live_loopback_drill": {
+    "requests": [
+      {
+        "at": "2026-12-25T05:08:25.902891+00:00",
+        "elapsed": 0.029,
+        "fixture": [
+          404,
+          404,
+          404,
+          404,
+          404
+        ]
+      },
+      {
+        "at": "2026-12-25T05:08:34.922844+00:00",
+        "elapsed": 9.049,
+        "action": "rate_limit",
+        "issued": "2026-12-25T05:08:34+00:00",
+        "expiry": "2026-12-25T05:10:34+00:00",
+        "id": "ACT-20261225050834-f7f3af89243741b6"
+      },
+      {
+        "at": "2026-12-25T05:08:36.941761+00:00",
+        "elapsed": 11.067,
+        "path": "/review/availability",
+        "target": 429,
+        "control": 200
+      },
+      {
+        "at": "2026-12-25T05:10:37.492696+00:00",
+        "elapsed": 131.618,
+        "path": "/review/availability",
+        "target": 200,
+        "control": 200,
+        "orders": 1,
+        "revoked_at": "2026-12-25T05:10:34+00:00"
+      }
+    ],
+    "investigation": {
+      "case": "INV-STREAM-86932f10458fe74561",
+      "state": "needs_review",
+      "calls": 1,
+      "input_count": 5,
+      "phase": null,
+      "local": "Scan",
+      "local_verified": true,
+      "model": "Scan",
+      "registry": true,
+      "error": null,
+      "gap": null,
+      "seconds": 27.297,
+      "agreement": true,
+      "action": "revoked",
+      "action_id": "ACT-20261225050834-f7f3af89243741b6",
+      "post": true,
+      "restored": "restored",
+      "effect": {
+        "case_id": "INV-STREAM-8098ddc90c6d4a36b2",
+        "verified": true,
+        "registry_verified": true,
+        "seconds": 26.318,
+        "missing_count": 0,
+        "outside_count": 0,
+        "judgement": "EFFECT_OK",
+        "evidence_log_ids": [
+          "LOG-20261225-2407",
+          "LOG-20261225-3483",
+          "LOG-20261225-3657",
+          "LOG-20261225-3848",
+          "LOG-20261225-5919",
+          "LOG-20261225-6465",
+          "LOG-20261225-6717",
+          "LOG-20261225-7226",
+          "LOG-20261225-9239"
+        ],
+        "status": "effective",
+        "error": null,
+        "platform_code": null
+      }
+    }
+  },
+  "checks": 7,
+  "offsets": [
+    "raw_logs 219 219",
+    "parsed_logs 219 219"
+  ]
+}

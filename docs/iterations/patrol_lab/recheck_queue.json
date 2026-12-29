@@ -1,0 +1,65 @@
+{
+  "date_local": "2026-12-28",
+  "baseline": "d72d92db535e849b94bc899332ec708fbac97b36",
+  "model": "deepseek-v4.1-flash-1214",
+  "deployed_sha256": {
+    "scripts/ops/stream_watch.py": "7edaf01b0a5263cfd119c87a7e62bf74c8131a85c89932c7391fadab4bc23d9f",
+    "scripts/ops/stream_recheck.py": "2efb114ffffa07d70ae0656bd46ad01864c90d73e1f3ec8c998832327623a1f9",
+    "src/api/review_console.py": "a477dac8c57df7fe2b1ad09cb6726a57d5bbdfb300c4589bb4aa80c80410801b",
+    "src/api/console/review.js": "a694ca673f72451fa942a1b6988da91e1c242243f75d18f79b3c989ffd85ce31"
+  },
+  "queue": {
+    "design": "在 NAS 断网容器中复制两种失败状态，共 8 案。按模拟时间每 30 秒轮询，观察 1 小时，使用固定补查回执。序号 0～6 为告警，7 为抽查。数据库与原案隔离。",
+    "before": {
+      "requested": 8,
+      "claimed": 6,
+      "order": [7,6,5,4,3,2],
+      "seconds": [60,390,720,1050,1380,1710],
+      "duplicates": 0,
+      "originals_unchanged": true,
+      "action_calls": 0,
+      "candidate_writes": 0
+    },
+    "after": {
+      "requested": 8,
+      "claimed": 8,
+      "order": [0,1,2,3,4,5,6,7],
+      "seconds": [60,360,660,960,1260,1560,1860,2160],
+      "duplicates": 0,
+      "originals_unchanged": true,
+      "action_calls": 0,
+      "candidate_writes": 0
+    }
+  },
+  "real_window": {"eligible":4,"consistent":4,"logs":4,"mode":"read_only"},
+  "experiment": {
+    "design": "从已保存的 04 号结构化失败、15 号跨资产拒收记录构造独立台账。模拟等待 1 秒或 2,110 秒，使用冻结日志和隔离编号调用恒脑，验证每个台账只发出一次补查。未向生产审批、执行和案例系统提交。",
+    "initial_columns": ["scene","age_s","calls","anchors_loaded","verified","status","diagnosis","error","seconds","citations"],
+    "initial": [
+      ["04",1,1,0,true,"verified","insufficient_evidence",null,16.067,9],
+      ["15",1,1,0,true,"verified","insufficient_evidence",null,13.372,11],
+      ["04",2110,1,7,false,"manual_only",null,"invalid_evidence",12.047,0],
+      ["15",2110,1,13,true,"verified","insufficient_evidence",null,13.607,13]
+    ],
+    "initial_failure": "04 号历史补查只回读 7 条触发记录，恒脑输出引用 9 条，无法通过本地证据核对。",
+    "columns": ["scene","age_s","calls","anchors_loaded","window_logs_loaded","verified","status","diagnosis","error","seconds","citations"],
+    "staged": [
+      ["04",2110,1,7,9,true,"verified","XSS",null,14.408,7],
+      ["15",2110,1,13,13,false,"manual_only",null,"invalid_evidence",15.013,0]
+    ],
+    "stage_failure": "15 号历史补查出现重复 JSON 字段，隔离台账已保留本次拒收。",
+    "trace_columns": ["scene","age_s","model_rounds","query_logs","output_shape","citations","request_response_calls"],
+    "deployed": [
+      ["04",1,1,0,0,true,"verified","XSS",null,19.188,11],
+      ["15",1,1,0,0,true,"verified","insufficient_evidence",null,19.015,14],
+      ["04",2110,1,7,9,true,"verified","insufficient_evidence",null,16.54,9],
+      ["15",2110,1,13,13,true,"verified","insufficient_evidence",null,15.965,13]
+    ],
+    "trace": [
+      ["04",1,4,3,"object",11,0],
+      ["15",1,5,3,"object",14,0],
+      ["04",2110,5,2,"object",9,0],
+      ["15",2110,5,2,"object",13,0]
+    ]
+  }
+}

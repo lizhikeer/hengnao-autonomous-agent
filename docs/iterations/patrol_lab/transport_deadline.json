@@ -1,0 +1,543 @@
+{
+  "date": "2026-12-26",
+  "baseline": "27e83273bd4e6e586d3cd1464c0d66eadbb9a257",
+  "loopback": {
+    "ordinary_seconds": 0.7,
+    "late_seconds": 0.3,
+    "before": [
+      {
+        "mode": "body",
+        "slow": [
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "elapsed": 1
+          },
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "elapsed": 1.001
+          }
+        ],
+        "next": {
+          "status": "failed",
+          "error": "late_expired",
+          "late": true,
+          "elapsed": 1
+        },
+        "server_received": [
+          1,
+          2
+        ],
+        "closed_before_cleanup": []
+      },
+      {
+        "mode": "headers",
+        "slow": [
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "elapsed": 1
+          },
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "elapsed": 1
+          }
+        ],
+        "next": {
+          "status": "failed",
+          "error": "late_expired",
+          "late": true,
+          "elapsed": 1
+        },
+        "server_received": [
+          1,
+          2
+        ],
+        "closed_before_cleanup": []
+      }
+    ],
+    "after": [
+      {
+        "mode": "body",
+        "slow": [
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "elapsed": 1
+          },
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "elapsed": 1
+          }
+        ],
+        "next": {
+          "status": "sent",
+          "error": null,
+          "late": false,
+          "elapsed": 0.012
+        },
+        "server_received": [
+          1,
+          2,
+          3
+        ],
+        "closed_before_cleanup": [
+          1,
+          2
+        ]
+      },
+      {
+        "mode": "headers",
+        "slow": [
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "elapsed": 1
+          },
+          {
+            "status": "failed",
+            "error": "late_expired",
+            "late": true,
+            "elapsed": 1
+          }
+        ],
+        "next": {
+          "status": "sent",
+          "error": null,
+          "late": false,
+          "elapsed": 0.013
+        },
+        "server_received": [
+          1,
+          2,
+          3
+        ],
+        "closed_before_cleanup": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "dns_delay": {
+    "injected_seconds": 1.6,
+    "budget_seconds": 0.45,
+    "per_call_loop": {
+      "elapsed": 1.66,
+      "status": "failed",
+      "error": "TimeoutError",
+      "started": true,
+      "awaited_dns": true
+    },
+    "shared_loop": {
+      "elapsed": 0.45,
+      "status": "failed",
+      "error": "TimeoutError",
+      "started": true,
+      "awaited_dns": false
+    }
+  },
+  "real_read_only": {
+    "mode": "frozen replay / no action or memory submission",
+    "initial_regular": [
+      {
+        "scene": "CHAIN-CASE-13",
+        "lead": "followup_login",
+        "total": 40.441,
+        "model": 40.352,
+        "raw": "Brute_Force",
+        "observed": "Brute_Force_After_Scan",
+        "verified": true,
+        "refs": 5,
+        "error": "network_review_only",
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.42,
+        "network_verified": true,
+        "dns_refs": 0,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "none"
+      },
+      {
+        "scene": "CHAIN-CASE-15",
+        "lead": "periodic_dns",
+        "total": 32.821,
+        "model": 32.751,
+        "raw": "insufficient_evidence",
+        "observed": "C2_Exfiltration",
+        "verified": true,
+        "refs": 16,
+        "error": "dns_risk_review",
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 0.312,
+        "network_verified": null,
+        "dns_refs": 13,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "none"
+      },
+      {
+        "scene": "CHAIN-CASE-16",
+        "lead": "response_only",
+        "total": 24.347,
+        "model": 24.27,
+        "raw": "SQL_Injection",
+        "observed": "SQL_Injection",
+        "verified": true,
+        "refs": 6,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.329,
+        "network_verified": null,
+        "dns_refs": 0,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "block_ip"
+      },
+      {
+        "scene": "CHAIN-CASE-18",
+        "lead": "patrol",
+        "total": 25.646,
+        "model": 25.625,
+        "raw": "none",
+        "observed": "none",
+        "verified": true,
+        "refs": 1,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.287,
+        "network_verified": null,
+        "dns_refs": 0,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "none"
+      }
+    ],
+    "regular": [
+      {
+        "scene": "CHAIN-CASE-13",
+        "lead": "followup_login",
+        "total": 41.826,
+        "model": 41.752,
+        "raw": "Brute_Force",
+        "observed": "Brute_Force_After_Scan",
+        "verified": true,
+        "refs": 5,
+        "error": "network_review_only",
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.361,
+        "network_verified": true,
+        "dns_refs": 0,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "none"
+      },
+      {
+        "scene": "CHAIN-CASE-15",
+        "lead": "periodic_dns",
+        "total": 66.76,
+        "model": 66.729,
+        "raw": "C2_Exfiltration",
+        "observed": "C2_Exfiltration",
+        "verified": true,
+        "refs": 15,
+        "error": "dns_peer_only",
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 0.31,
+        "network_verified": null,
+        "dns_refs": 13,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "none"
+      },
+      {
+        "scene": "CHAIN-CASE-16",
+        "lead": "response_only",
+        "total": 33.301,
+        "model": 33.25,
+        "raw": "SQL_Injection",
+        "observed": "SQL_Injection",
+        "verified": true,
+        "refs": 6,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.357,
+        "network_verified": null,
+        "dns_refs": 0,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "block_ip"
+      },
+      {
+        "scene": "CHAIN-CASE-18",
+        "lead": "patrol",
+        "total": 18.824,
+        "model": 18.809,
+        "raw": "none",
+        "observed": "none",
+        "verified": true,
+        "refs": 1,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.331,
+        "network_verified": null,
+        "dns_refs": 0,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "none"
+      }
+    ],
+    "dns_safeguard": [
+      {
+        "reason": "dns_peer_only",
+        "original_action": "block_ip",
+        "effective_action": "none"
+      }
+    ],
+    "late_drill": [
+      {
+        "scene": "CHAIN-CASE-18",
+        "lead": "patrol",
+        "total": 23.564,
+        "model": 5,
+        "raw": null,
+        "observed": null,
+        "verified": false,
+        "refs": 0,
+        "error": "TimeoutError",
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.366,
+        "network_verified": null,
+        "dns_refs": 0,
+        "late": true,
+        "code": null,
+        "category": null,
+        "selected": null,
+        "total_response": 23.518,
+        "late_checked": true,
+        "late_diagnosis": "none",
+        "late_error": null,
+        "references": 1,
+        "first_empty": true,
+        "submissions": 1
+      }
+    ],
+    "stream_before": [
+      {
+        "scene": "CHAIN-CASE-12",
+        "seconds": 45,
+        "code": null,
+        "error": "JSONDecodeError",
+        "registered": false,
+        "within": false,
+        "refs": 0
+      },
+      {
+        "scene": "CHAIN-CASE-12",
+        "seconds": 61.82,
+        "code": null,
+        "error": "JSONDecodeError",
+        "registered": false,
+        "within": false
+      },
+      {
+        "scene": "CHAIN-CASE-12",
+        "seconds": 49.53,
+        "code": null,
+        "error": "JSONDecodeError",
+        "registered": false,
+        "within": false
+      },
+      {
+        "scene": "CHAIN-CASE-12",
+        "seconds": 41.54,
+        "code": null,
+        "error": "JSONDecodeError",
+        "registered": false,
+        "within": false
+      }
+    ],
+    "stream_shape": {
+      "frames": 764,
+      "bad_events": 0,
+      "terminal_parameters": [
+        {
+          "i": 763,
+          "keys": 11,
+          "matches": true,
+          "has_content": false,
+          "object": true,
+          "result_key": false
+        },
+        {
+          "i": 764,
+          "keys": 11,
+          "matches": true,
+          "has_content": false,
+          "object": true,
+          "result_key": false
+        }
+      ]
+    },
+    "stream_after": [
+      {
+        "scene": "CHAIN-CASE-12",
+        "seconds": 43.37,
+        "code": null,
+        "error": null,
+        "registered": true,
+        "within": true,
+        "diagnosis": "SQL_Injection_After_Scan",
+        "action": "block_ip",
+        "refs": 11,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order": false
+      },
+      {
+        "scene": "CHAIN-CASE-18",
+        "seconds": 29,
+        "code": null,
+        "error": null,
+        "registered": true,
+        "within": true,
+        "diagnosis": "none",
+        "action": "none",
+        "refs": 1,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order": false
+      },
+      {
+        "scene": "CHAIN-CASE-21",
+        "seconds": 67.76,
+        "code": null,
+        "error": null,
+        "registered": true,
+        "within": true,
+        "diagnosis": "Malicious_Upload_After_SQL_Injection_After_Brute_Force",
+        "action": "block_ip",
+        "refs": 14,
+        "unsupported": [],
+        "conflict": null,
+        "gap": null,
+        "order": false
+      }
+    ],
+    "ordinary_after": [
+      {
+        "scene": "CHAIN-CASE-16",
+        "lead": "response_only",
+        "total": 36.737,
+        "model": 36.682,
+        "raw": "SQL_Injection",
+        "observed": "SQL_Injection",
+        "verified": true,
+        "refs": 6,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.362,
+        "network_verified": null,
+        "dns_refs": 0,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "block_ip"
+      },
+      {
+        "scene": "CHAIN-CASE-18",
+        "lead": "patrol",
+        "total": 16.385,
+        "model": 16.366,
+        "raw": "none",
+        "observed": "none",
+        "verified": true,
+        "refs": 1,
+        "error": null,
+        "review_status": null,
+        "local_verified": true,
+        "local_seconds": 3.34,
+        "network_verified": null,
+        "dns_refs": 0,
+        "late": false,
+        "code": null,
+        "category": null,
+        "selected": "none"
+      }
+    ]
+  },
+  "local_review": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "unchanged": true
+  },
+  "isolated_flow": {
+    "time": "2026-12-26T09:56:41.180377+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T09:56:34+00:00",
+      "deadline": "2026-12-26T10:01:34+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T09:56:36+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T09:56:36+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true,
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "original_action_matched": true
+  }
+}

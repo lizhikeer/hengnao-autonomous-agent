@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
+import logging
 import sys
 from pathlib import Path
 
@@ -246,8 +248,110 @@ def test_investigation_entry_exposes_read_only_tools(mcp_service):
             f"{base}{path}", {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, "seclog.91666.icu"
         )
         assert status == 200, body[:200]
-        names = {t["name"] for t in _sse_payload(body)["result"]["tools"]}
-        assert names == expected, path
+        tools = {t["name"]: t for t in _sse_payload(body)["result"]["tools"]}
+        assert set(tools) == expected, path
+        assert all(t.get("description", "").strip() for t in tools.values())
+        from api.schemas import QueryLogsRequest, SearchKnowledgeRequest
+
+        for name, model in [("seclog_query_logs", QueryLogsRequest), ("seclog_search_knowledge", SearchKnowledgeRequest)]:
+            props = tools[name]["inputSchema"]["properties"]
+            reference = model.model_json_schema()["properties"]
+            for key in ("log_source", "time_window", "capture_log_id", "limit", "query"):
+                if key in reference:
+                    assert props[key] == {k: v for k, v in reference[key].items() if k not in {"description", "examples"}}
+            assert "time_window_minutes" not in props
+
+
+@pytest.mark.parametrize(("tool", "args", "issue"), [
+    ("query_logs", {"log_source": "private-unsupported"}, "invalid_source"),
+    ("query_logs", {"limit": 201}, "invalid_limit"),
+    ("query_logs", {"limit": None}, "invalid_limit"),
+    ("query_logs", {"time_window": "private-duration"}, "relative_window"),
+    ("query_logs", {"capture_log_id": "private-id"}, "invalid_capture"),
+    ("get_context", {"login_log_id": "private-id"}, "login_evidence"),
+    ("search_knowledge", {"query": "x"}, "invalid_query_text"),
+    ("search_knowledge", {"query": "private-question", "limit": 21}, "invalid_limit"),
+    ("search_knowledge", {}, "invalid_query_text"),
+])
+def test_invalid_mcp_input_is_counted_once_without_logging_arguments(
+    tool, args, issue, monkeypatch, tmp_path, caplog,
+):
+    from api import app, service, tool_history
+
+    case = "INV-STREAM-" + "b" * 18
+    database = tmp_path / "metrics.db"
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    monkeypatch.setenv("SECLOG_TOOL_HISTORY", str(database))
+    monkeypatch.setattr(app, tool, lambda *_: pytest.fail("无效参数不得进入业务处理"))
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        result = asyncio.run(service.investigation_mcp.call_tool("seclog_" + tool, {**args, "case_id": case}))
+    assert result.isError and result.structuredContent["details"]["reason"] == issue
+    event, = [_json.loads(record.message.partition(" ")[2]) for record in caplog.records
+              if record.message.startswith("INVESTIGATION_TOOL ")]
+    assert event["tool"] == tool and event["phase"] == "input" and event["status"] == 422
+    assert event["parameter_issue"] == issue and event["channel"] == "mcp"
+    audit, = tool_history.recent([case])[case]
+    assert audit["issue"] == issue
+    for value in ("private-", case):
+        assert value not in caplog.text and value not in str(result) and value.encode() not in database.read_bytes()
+
+
+@pytest.mark.parametrize("setting", ["SECLOG_SCOPE_DATABASE", "SECLOG_EVAL_SCOPE_DATABASE"])
+def test_managed_tool_requires_case_and_keeps_general_entry_compatible(setting, monkeypatch, caplog, tmp_path):
+    from api import app, service
+
+    monkeypatch.setenv(setting, str(tmp_path / "scope.db"))
+    monkeypatch.setenv("SECLOG_TOOL_TIMINGS", "1")
+    monkeypatch.setenv("SECLOG_DATA_SOURCE", "dataset_replay")
+    app.reset_source_cache()
+    args = {"trace_id": "CHAIN-CASE-01", "limit": 2}
+
+    async def check():
+        limited = service.investigation_mcp
+        definition = next(t for t in await limited.list_tools() if t.name == "seclog_query_logs")
+        assert "case_id" in definition.inputSchema["required"]
+        original = next(t for t in await service.mcp.list_tools() if t.name == "seclog_query_logs")
+        assert "case_id" not in original.inputSchema.get("required", [])
+        for extra in ({}, {"case_id": None}, {"case_id": " "}):
+            reply = await limited.call_tool("seclog_query_logs", {**args, **extra})
+            assert reply.isError and reply.structuredContent["details"]["reason"] == "missing_case"
+        assert not app.registry.known_log_ids(case_id="")
+        _, reply = await service.mcp.call_tool("seclog_query_logs", args)
+        assert len(reply["items"]) == 2
+        _, failure = await limited.call_tool("seclog_query_logs", {"case_id": "ordinary"})
+        assert failure["code"] == "invalid_params"
+
+    app.registry.clear()
+    try:
+        with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+            asyncio.run(check())
+        logs = [_json.loads(r.message.partition(" ")[2]) for r in caplog.records if r.message.startswith("INVESTIGATION_TOOL ")]
+        assert [e.get("parameter_issue") for e in logs] == ["missing_case"] * 3 + [None, "missing_filter"]
+    finally:
+        app.registry.clear()
+        app.reset_source_cache()
+
+
+def test_transport_returns_actionable_errors_without_untrusted_values(mcp_service):
+    for path in ("/investigation/", "/mcp/"):
+        reply = _mcp_call(mcp_service, path, "seclog_query_logs", {"log_source": "private-invalid-source"})
+        assert reply["code"] == "invalid_params" and reply["details"]["reason"] == "invalid_source"
+        assert "private-invalid-source" not in str(reply) and "nginx_access" in reply["message"]
+        retry = _mcp_call(mcp_service, path, "seclog_query_logs", {"trace_id": "CHAIN-CASE-01", "limit": 1})
+        assert len(retry["items"]) == 1
+
+
+@pytest.mark.parametrize(("end", "issue"), [
+    ("private-invalid-time", "invalid_timestamp"),
+    ("2026-12-26T10:00:00Z", "window_order"),
+    ("2026-12-26T09:59:59Z", "window_order"),
+])
+def test_invalid_log_window_points_to_original_alert_without_echoing_values(mcp_service, end, issue):
+    reply = _mcp_call(mcp_service, "/investigation/", "seclog_query_logs", {
+        "time_start": "2026-12-26T10:00:00Z", "time_end": end, "log_source": "auth_log",
+    })
+    assert reply["code"] == "invalid_params" and reply["details"]["reason"] == issue
+    assert "原告警" in reply["message"] and end not in str(reply)
 
 
 def test_public_host_registration_covers_port_variants():

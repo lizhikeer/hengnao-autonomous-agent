@@ -1,0 +1,135 @@
+{
+  "date": "2026-12-28",
+  "base": "a883e1076ca8933085438be0c4af9ebf15efa172",
+  "deployed_sha256": {
+    "src/ai_engine/behavior_rules.py": "8158839ff2fa4a25e36d7bbc58d553dc2aa7e016c29b2a4ad294516569521eed",
+    "scripts/ops/stream_watch.py": "01f76f28a301b8352c47f75a09f91df461cf946fc2be10cd27b4a4d72002fed6",
+    "scripts/ops/stream_evidence.py": "eecb5a3de8165ffc50d2760f5fcccb232a7796c3f850ac40e699bd737211a90c",
+    "scripts/ops/investigation_order.py": "7ea17eb7f17170b77682614ad7b9bea8d90d617bf7ced22cb73456ae710f18cc"
+  },
+  "scope": {
+    "method": "按事件时刻每 10 秒分批，使用当时可见的记录生成待调查输入和证据阶段。同一案件可跨多个窗口。核对 30 案的 349 组输入，只有 06 号发生变化。单账号修复前后完整批次一致。",
+    "count": 349,
+    "columns": ["case","inputs","same_as_base","same_since_multi_account_fix_before_prompt","same_after_prompt_as_base"],
+    "rows": [
+      ["01",16,true,true,true],
+      ["02",25,true,true,true],
+      ["03",0,true,true,true],
+      ["04",15,true,true,true],
+      ["05",17,true,true,true],
+      ["06",16,false,true,false],
+      ["07",8,true,true,true],
+      ["08",7,true,true,true],
+      ["09",12,true,true,true],
+      ["10",0,true,true,true],
+      ["11",6,true,true,true],
+      ["12",15,true,true,true],
+      ["13",14,true,true,true],
+      ["14",16,true,true,true],
+      ["15",16,true,true,true],
+      ["16",14,true,true,true],
+      ["17",28,true,true,true],
+      ["18",0,true,true,true],
+      ["19",0,true,true,true],
+      ["20",11,true,true,true],
+      ["21",21,true,true,true],
+      ["22",17,true,true,true],
+      ["23",14,true,true,true],
+      ["24",17,true,true,true],
+      ["25",10,true,true,true],
+      ["26",11,true,true,true],
+      ["27",0,true,true,true],
+      ["28",0,true,true,true],
+      ["29",14,true,true,true],
+      ["30",9,true,true,true]
+    ]
+  },
+  "workflow": {
+    "model": "deepseek-v4.1-flash-1214",
+    "method": "NAS 恒脑私有工作流，06 号案冻结记录与 ClickHouse 回读一致。以第一条线索触发的 02:10:50 UTC 为零点。每个窗口独立编号，50 秒和 80 秒各测两次。首个登录成功事件在第 140 秒。只读评测，不提交动作或案例。",
+    "columns": ["seconds_after_first","lead","triggers","status","registered","model","joint","error","cited","call_seconds","local_alert","model_action","platform_category","local_diagnosis","local_verified","local_seconds","local_alert_refs","records","connection_triggers","success_visible","trigger_accounts"],
+    "base": [
+      [0,"failed_logins",3,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",6,26.895,false,"rate_limit",null,"insufficient_evidence",true,0.275,0,6,0,false,3],
+      [50,"failed_logins",5,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",10,22.809,false,"block_ip_short_term",null,"insufficient_evidence",true,0.331,0,10,0,false,5],
+      [80,"failed_logins",6,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",8,19.688,false,"block_ip_short_term",null,"insufficient_evidence",true,0.242,0,12,0,false,5],
+      [150,"login_after_failures",7,"needs_review",true,"Brute_Force","Brute_Force",null,14,18.407,true,"block_ip_short_term",null,"Brute_Force",true,0.446,7,14,0,true,5],
+      [50,"failed_logins",5,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",10,19.685,false,"block_ip_short_term",null,"insufficient_evidence",true,0.271,0,10,0,false,5],
+      [80,"failed_logins",6,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",11,25.169,false,"block_ip_short_term",null,"insufficient_evidence",true,0.31,0,12,0,false,5]
+    ],
+    "candidate": [
+      [0,"failed_logins",3,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",6,22.482,false,"block_ip_short_term",null,"insufficient_evidence",true,0.275,0,6,0,false,3],
+      [50,"failed_logins",10,"needs_review",true,"Brute_Force","Brute_Force",null,10,23.799,true,"block_ip_short_term",null,"Brute_Force",true,0.343,10,10,5,false,5],
+      [80,"failed_logins",11,"needs_review",true,"Brute_Force","Brute_Force",null,12,18.945,true,"block_ip_short_term",null,"Brute_Force",true,0.231,11,12,5,false,5],
+      [150,"login_after_failures",12,"needs_review",true,"Brute_Force","Brute_Force",null,14,25.562,true,"block_ip_short_term",null,"Brute_Force",true,0.272,12,14,5,true,5],
+      [50,"failed_logins",10,"needs_review",true,"Brute_Force","Brute_Force",null,10,21.698,true,"block_ip_short_term",null,"Brute_Force",true,0.244,10,10,5,false,5],
+      [80,"failed_logins",11,"needs_review",true,"Brute_Force","Brute_Force",null,12,18.066,true,"block_ip_short_term",null,"Brute_Force",true,0.245,11,12,5,false,5]
+    ],
+    "post_method": "在隔离 SQLite 队列中每 50 毫秒读取一次进度，记录恒脑返回前首次看到本地告警的耗时。最后一列为该耗时（秒），空值表示未观察到本地告警。",
+    "first_deployment": [
+      [0,"failed_logins",3,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",6,16.223,false,"block_ip_short_term",null,"insufficient_evidence",true,0.568,0,6,0,false,3,null],
+      [50,"failed_logins",10,"needs_review",true,"Brute_Force","Brute_Force",null,10,23.131,true,"block_ip_short_term",null,"Brute_Force",true,0.328,10,10,5,false,5,0.364],
+      [80,"failed_logins",11,"needs_review",true,"Brute_Force","Brute_Force",null,12,24.372,true,"block_ip_short_term",null,"Brute_Force",true,0.273,11,12,5,false,5,0.307],
+      [150,"login_after_failures",12,"needs_review",true,"Brute_Force","Brute_Force",null,14,21.543,true,"block_ip_short_term",null,"Brute_Force",true,0.275,12,14,5,true,5,0.307]
+    ],
+    "post_columns": ["seconds_after_first","lead","triggers","status","registered","model","joint","error","cited","call_seconds","local_alert","model_action","platform_category","local_diagnosis","local_verified","local_seconds","local_alert_refs","records","connection_triggers","success_visible","trigger_accounts","local_alert_seen_seconds"],
+    "after_single_fix": [
+      [0,"failed_logins",3,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",6,23.222,false,"block_ip_short_term",null,"insufficient_evidence",true,0.377,0,6,0,false,3,null],
+      [50,"failed_logins",10,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",7,18.375,true,"rate_limit",null,"Brute_Force",true,0.286,10,10,5,false,5,0.307],
+      [150,"login_after_failures",12,"needs_review",true,"Brute_Force","Brute_Force",null,14,19.093,true,"block_ip_short_term",null,"Brute_Force",true,0.277,12,14,5,true,5,0.306]
+    ],
+    "prompt_trial": [
+      [0,"failed_logins",3,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,6,24.703,false,"none",null,"insufficient_evidence",true,0.28,0,6,0,false,3],
+      [50,"failed_logins",10,"needs_review",true,"Brute_Force","Brute_Force",null,10,20.227,true,"block_ip_short_term",null,"Brute_Force",true,0.284,10,10,5,false,5],
+      [80,"failed_logins",11,"needs_review",true,"Brute_Force","Brute_Force",null,12,20.172,true,"block_ip_short_term",null,"Brute_Force",true,0.274,11,12,5,false,5],
+      [0,"failed_logins",3,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",6,21.385,false,"block_ip_short_term",null,"insufficient_evidence",true,0.264,0,6,0,false,3],
+      [50,"failed_logins",10,"needs_review",true,"Brute_Force","Brute_Force",null,10,17.469,true,"block_ip_short_term",null,"Brute_Force",true,0.27,10,10,5,false,5],
+      [80,"failed_logins",11,"needs_review",true,"Brute_Force","Brute_Force",null,12,23.364,true,"block_ip_short_term",null,"Brute_Force",true,0.456,11,12,5,false,5]
+    ],
+    "prompt_method": "在相同窗口更换 SSH 取证提示，3、5、6 次失败各试 2 次。部署前测试数据单列。首次更改时普通巡检容器被误要求加载流式调查模块，检查失败后自动回滚，按各服务实际入口检查通过后再次部署。",
+    "release": [
+      [0,"failed_logins",3,"needs_review",true,"Brute_Force","insufficient_evidence","unconfirmed_auth_pattern",6,19.338,false,"block_ip_short_term",null,"insufficient_evidence",true,0.498,0,6,0,false,3,null],
+      [50,"failed_logins",10,"needs_review",true,"Brute_Force","Brute_Force",null,10,21.958,true,"block_ip_short_term",null,"Brute_Force",true,0.282,10,10,5,false,5,0.306],
+      [80,"failed_logins",11,"needs_review",true,"Brute_Force","Brute_Force",null,12,17.496,true,"block_ip_short_term",null,"Brute_Force",true,0.275,11,12,5,false,5,0.306],
+      [150,"login_after_failures",12,"needs_review",true,"Brute_Force","Brute_Force",null,14,14.407,true,"block_ip_short_term",null,"Brute_Force",true,0.273,12,14,5,true,5,0.307]
+    ]
+  },
+  "ingest": {
+    "method": "断网容器中使用合成的 SSH 和 Zeek 日志，调用实际解析、行为分析和证据核验代码。未向主机发起登录。normal 为两次失败后正常登录，single 为同一个账号连续失败。",
+    "columns": ["mode","events","pairs_group","diagnosis","recommendation","review_issue"],
+    "before_single_fix": [
+      ["intact",10,1,"Brute_Force","block_ip_short_term",null],
+      ["normal",6,0,"insufficient_evidence","none",null],
+      ["single",10,0,"Brute_Force","none","unconfirmed_auth_pattern"],
+      ["masked",10,0,"insufficient_evidence","none",null],
+      ["slow",10,0,"insufficient_evidence","none",null],
+      ["missing",9,0,"insufficient_evidence","none",null],
+      ["shared",10,0,"insufficient_evidence","none",null]
+    ],
+    "candidate": [
+      ["intact",10,1,"Brute_Force","block_ip_short_term",null],
+      ["normal",6,0,"insufficient_evidence","none",null],
+      ["single",10,1,"Brute_Force","block_ip_short_term",null],
+      ["masked",10,0,"insufficient_evidence","none",null],
+      ["slow",10,0,"insufficient_evidence","none",null],
+      ["missing",9,0,"insufficient_evidence","none",null],
+      ["shared",10,0,"insufficient_evidence","none",null]
+    ],
+    "filebeat": {
+      "method": "断网容器使用与当前线上相同的 Filebeat 镜像和配置。模拟日志写入独立目录，经控制台输出交给部署版解析器和本地调查器，未投递生产 Kafka、ClickHouse 或知识库。",
+      "version": "8.13.4",
+      "config_sha256": "fbb7e0fc8a4b8671635dfd501e3da309bd229be3eee6cafaff6474e17a532a14",
+      "observed": {
+        "rows": 10,
+        "by_source": {"zeek_conn":5,"auth_log":5},
+        "trigger": 10,
+        "class_name": "Brute_Force",
+        "observation": "failed_logins",
+        "action": "block_ip_short_term",
+        "approval": true,
+        "cited": 10
+      }
+    },
+    "production": "检查时 Filebeat 只配置 web-prod-01。采集目录没有 conn.log，最近 24 小时的流式记录中 SSH 认证和 22 端口连接均为 0。",
+    "production_stats": {"observations":9,"ssh_events":0,"failed":0,"with_port":0,"tcp_22":0}
+  }
+}

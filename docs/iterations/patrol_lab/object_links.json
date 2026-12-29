@@ -1,0 +1,316 @@
+{
+  "date": "2026-12-26",
+  "manifest_sha256": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+  "offline": {
+    "mode": "dataset_replay/lexical_fallback",
+    "summary": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 13,
+        "review_conflicts": 3,
+        "reference_conflicts": 1,
+        "policy_conflicts": 0,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "reference_conflicts": 2,
+        "policy_conflicts": 0,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "normal_case_26_key_hits": [
+      2,
+      3
+    ],
+    "normal_case_26_key_total": 3
+  },
+  "parser_synthetic": [
+    {
+      "scenario": "exact",
+      "before": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0
+      },
+      "after": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 1,
+        "lead": "object_followup",
+        "ids": 9
+      }
+    },
+    {
+      "scenario": "same_masked",
+      "before": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0
+      },
+      "after": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 1,
+        "lead": "object_followup",
+        "ids": 9
+      }
+    },
+    {
+      "scenario": "visitors",
+      "before": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0
+      },
+      "after": {
+        "reads": 0,
+        "submits": 0,
+        "linked": 0,
+        "lead": null,
+        "ids": 0
+      }
+    },
+    {
+      "scenario": "foreign_submit",
+      "before": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0
+      },
+      "after": {
+        "reads": 6,
+        "submits": 0,
+        "linked": 0,
+        "lead": "activity",
+        "ids": 6
+      }
+    },
+    {
+      "scenario": "foreign_read",
+      "before": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0
+      },
+      "after": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0,
+        "lead": "object_operation",
+        "ids": 8
+      }
+    },
+    {
+      "scenario": "other_order",
+      "before": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0
+      },
+      "after": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0,
+        "lead": "object_operation",
+        "ids": 8
+      }
+    },
+    {
+      "scenario": "wrong_kind",
+      "before": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0
+      },
+      "after": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0,
+        "lead": "object_operation",
+        "ids": 8
+      }
+    },
+    {
+      "scenario": "too_late",
+      "before": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0
+      },
+      "after": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0,
+        "lead": "object_operation",
+        "ids": 8
+      }
+    },
+    {
+      "scenario": "different_service",
+      "before": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0
+      },
+      "after": {
+        "reads": 6,
+        "submits": 2,
+        "linked": 0,
+        "lead": "object_operation",
+        "ids": 8
+      }
+    }
+  ],
+  "hengnao": {
+    "mode": "frozen_clickhouse_read_only",
+    "execution_enabled": false,
+    "automatic_memory_enabled": false,
+    "passes": [
+      {
+        "review": "before_xss_review_fix",
+        "cases": [
+          {
+            "scene": "CHAIN-CASE-22",
+            "model_seconds": 89.848,
+            "model_class": "Path_Traversal_Privilege_After_XSS",
+            "model_advice": "block_ip",
+            "verified": true,
+            "cited_triggers": 6,
+            "trigger_total": 6,
+            "linked": 0,
+            "review": "insufficient_evidence",
+            "gap": "object_permission_unknown"
+          },
+          {
+            "scene": "CHAIN-CASE-23",
+            "model_seconds": 40.028,
+            "model_class": "Path_Traversal_Privilege",
+            "model_advice": "none",
+            "verified": true,
+            "cited_triggers": 9,
+            "trigger_total": 9,
+            "linked": 1,
+            "review": "insufficient_evidence",
+            "gap": "object_permission_unknown"
+          },
+          {
+            "scene": "CHAIN-CASE-26",
+            "model_seconds": 50.662,
+            "model_class": "insufficient_evidence",
+            "model_advice": "none",
+            "verified": true,
+            "cited_triggers": 6,
+            "trigger_total": 6,
+            "linked": 0,
+            "review": "insufficient_evidence",
+            "gap": null
+          }
+        ]
+      },
+      {
+        "review": "final",
+        "cases": [
+          {
+            "scene": "CHAIN-CASE-22",
+            "model_seconds": 72.799,
+            "model_class": "Path_Traversal_Privilege_After_XSS",
+            "model_advice": "block_ip_short_term",
+            "verified": true,
+            "cited_triggers": 6,
+            "trigger_total": 6,
+            "linked": 0,
+            "review": "XSS",
+            "gap": "object_permission_unknown"
+          },
+          {
+            "scene": "CHAIN-CASE-23",
+            "model_seconds": 39.439,
+            "model_class": "Path_Traversal_Privilege",
+            "model_advice": "none",
+            "verified": true,
+            "cited_triggers": 9,
+            "trigger_total": 9,
+            "linked": 1,
+            "review": "insufficient_evidence",
+            "gap": "object_permission_unknown"
+          },
+          {
+            "scene": "CHAIN-CASE-26",
+            "model_seconds": 34.905,
+            "model_class": "insufficient_evidence",
+            "model_advice": "none",
+            "verified": true,
+            "cited_triggers": 6,
+            "trigger_total": 6,
+            "linked": 0,
+            "review": "insufficient_evidence",
+            "gap": null
+          }
+        ]
+      }
+    ],
+    "first_pass_rechecked": [
+      {
+        "scene": "CHAIN-CASE-22",
+        "conflict": "object_permission_unknown",
+        "primary": "XSS",
+        "links": []
+      },
+      {
+        "scene": "CHAIN-CASE-23",
+        "conflict": "object_permission_unknown",
+        "primary": null,
+        "links": [
+          {
+            "read_id": "LOG-20261126-2303",
+            "operation_id": "LOG-20261126-2307",
+            "followup_id": "LOG-20261126-2318"
+          }
+        ]
+      },
+      {
+        "scene": "CHAIN-CASE-26",
+        "conflict": null,
+        "primary": null,
+        "links": []
+      }
+    ]
+  },
+  "isolated_recovery": {
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  }
+}

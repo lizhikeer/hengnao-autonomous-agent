@@ -1,0 +1,163 @@
+{
+  "date": "2026-12-26",
+  "baseline": "e9e3bd9861accd608ed5622e60bb7a3f80895b0b",
+  "scope": "NAS isolated comparison, three runs per version with 5000 closed investigations, four simulated 350 ms receipt lookups, two occupied model slots and fixture-backed local evidence. Seconds since poll start. Visibility means written to the investigation ledger, not browser refresh. In the separate live run, 3 real read-only Hengnao calls and 4 simulated 750 ms receipt lookups ran together. Isolated HTTP exercise used fixed verdict and test reviewer only.",
+  "before": [
+    {
+      "first_query": 1.4283,
+      "visible": 2.0206,
+      "complete": 2.0277,
+      "peak": 1,
+      "reads": 4,
+      "model": 0,
+      "submitted": 0
+    },
+    {
+      "first_query": 1.4278,
+      "visible": 1.4579,
+      "complete": 1.4655,
+      "peak": 1,
+      "reads": 4,
+      "model": 0,
+      "submitted": 0
+    },
+    {
+      "first_query": 1.4319,
+      "visible": 1.5039,
+      "complete": 1.5115,
+      "peak": 1,
+      "reads": 4,
+      "model": 0,
+      "submitted": 0
+    }
+  ],
+  "after": [
+    {
+      "first_query": 0.0141,
+      "visible": 0.5973,
+      "complete": 1.0061,
+      "peak": 2,
+      "reads": 4,
+      "model": 0,
+      "submitted": 0
+    },
+    {
+      "first_query": 0.0151,
+      "visible": 0.0462,
+      "complete": 0.757,
+      "peak": 2,
+      "reads": 4,
+      "model": 0,
+      "submitted": 0
+    },
+    {
+      "first_query": 0.0154,
+      "visible": 0.0462,
+      "complete": 0.7561,
+      "peak": 2,
+      "reads": 4,
+      "model": 0,
+      "submitted": 0
+    }
+  ],
+  "lost_reply": {
+    "time": "2026-12-26T17:58:06.014747+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T17:57:59+00:00",
+      "deadline": "2026-12-26T18:02:59+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T17:58:00+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T17:58:00+00:00"
+      },
+      "state": "restored",
+      "paired": true
+    },
+    "rate_history": {
+      "minutes": 30,
+      "active_seconds": 5,
+      "provisional": false
+    },
+    "recommendation": "none",
+    "history_recalled": true,
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true,
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "original_action_matched": true
+  },
+  "concurrent_replay": {
+    "receipts": 4,
+    "all_read": 1.55,
+    "duration": 87.62,
+    "investigations": [
+      {
+        "scene": "07",
+        "queue": 40.441,
+        "third": true,
+        "model": 36.419,
+        "visible": 0.49,
+        "local": true,
+        "prepared": 0.608,
+        "local_first": true,
+        "observed": "Scan",
+        "raw": "Scan",
+        "verified": true,
+        "error": null,
+        "attempts": 1
+      },
+      {
+        "scene": "09",
+        "queue": 0.11,
+        "third": false,
+        "model": 40.201,
+        "visible": null,
+        "local": true,
+        "prepared": 0.714,
+        "local_first": false,
+        "observed": "none",
+        "raw": "none",
+        "verified": true,
+        "error": null,
+        "attempts": 1
+      },
+      {
+        "scene": "24",
+        "queue": 0.057,
+        "third": false,
+        "model": 87.535,
+        "visible": 0.49,
+        "local": true,
+        "prepared": 0.418,
+        "local_first": false,
+        "observed": "Path_Traversal_Privilege_After_Scan",
+        "raw": "Path_Traversal_Privilege_After_Scan",
+        "verified": true,
+        "error": null,
+        "attempts": 1
+      }
+    ]
+  }
+}

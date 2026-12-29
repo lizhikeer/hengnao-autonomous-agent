@@ -112,7 +112,7 @@
       } },
       "then": { "properties": { "case_details": { "properties": {
         "verification": { "properties": {
-          "method": { "enum": ["controlled_experiment", "human_evidence_review"] },
+          "method": { "enum": ["controlled_experiment", "human_evidence_review", "agent_evidence_review"] },
           "reference": { "$ref": "#/$defs/nonempty" }
         } }
       } } } }
@@ -223,7 +223,7 @@
           "type": "object", "additionalProperties": false,
           "required": ["method", "reference", "notes"],
           "properties": {
-            "method": { "enum": ["unverified", "controlled_experiment", "human_evidence_review"] },
+            "method": { "enum": ["unverified", "controlled_experiment", "human_evidence_review", "agent_evidence_review"] },
             "reference": { "$ref": "#/$defs/nullable_id" },
             "notes": { "$ref": "#/$defs/nonempty" }
           }

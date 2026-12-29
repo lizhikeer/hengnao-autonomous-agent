@@ -1,0 +1,57 @@
+{
+  "time": "2026-12-21T19:07:18.363871+00:00",
+  "case": "INV-STREAM-0368e125634db51844",
+  "faults_injected": [
+    -301,
+    -504
+  ],
+  "attempts": 2,
+  "retry_wait_seconds": 30.0,
+  "mode": "manual_only",
+  "state": "needs_review",
+  "local": {
+    "case_id": "INV-STREAM-cec8953cb0fc4f528c",
+    "tools": [
+      "query_logs",
+      "get_context",
+      "search_knowledge",
+      "query_logs",
+      "query_logs"
+    ],
+    "failures": [],
+    "cards": [
+      {
+        "card_id": "MEM-DEV-007",
+        "version": 2
+      },
+      {
+        "card_id": "KB-WSTG-017",
+        "version": 2
+      },
+      {
+        "card_id": "MEM-DEV-009",
+        "version": 1
+      },
+      {
+        "card_id": "KB-W3-MW-002",
+        "version": 1
+      },
+      {
+        "card_id": "KB-WSTG-003",
+        "version": 2
+      }
+    ],
+    "retrieval": "ok",
+    "verified": true,
+    "diagnosis": "Scan",
+    "evidence_log_ids": [
+      "LOG-20261221-1040",
+      "LOG-20261221-3706",
+      "LOG-20261221-4708",
+      "LOG-20261221-5241",
+      "LOG-20261221-6697"
+    ]
+  },
+  "actions": 0,
+  "candidates": 0
+}

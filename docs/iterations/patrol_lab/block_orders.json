@@ -1,0 +1,129 @@
+{
+  "date": "2026-12-26",
+  "baseline": "975d4a9b9c9b6e1d2123924653f521b137cecd40",
+  "scope": "NAS isolated loopback, synthetic requests, fixture reviewer",
+  "live_approvals": 0,
+  "live_model_calls": 0,
+  "same_evidence": {
+    "before": {
+      "approvals": 2,
+      "actions": 3,
+      "after_revoking_first": 403,
+      "duplicate_status": "PENDING_APPROVAL",
+      "later_status": "PENDING_APPROVAL",
+      "durations": [1440, 1440, 240]
+    },
+    "after": {
+      "approvals": 1,
+      "actions": 1,
+      "after_revoking_first": 200,
+      "duplicate_status": "BLOCKED",
+      "later_status": "BLOCKED",
+      "durations": [
+        240
+      ]
+    }
+  },
+  "concurrent_and_policy_limits": {
+    "requested_minutes": 240,
+    "relaxed_limit_minutes": 480,
+    "tightened_limit_minutes": 30,
+    "before": {
+      "concurrent": {
+        "submitted": 8,
+        "pending": 8,
+        "executed": 8,
+        "duplicate": 0
+      },
+      "relaxed": 480,
+      "tightened": 30
+    },
+    "after": {
+      "concurrent": {
+        "submitted": 8,
+        "pending": 1,
+        "executed": 1,
+        "duplicate": 7
+      },
+      "relaxed": 240,
+      "tightened": 30
+    }
+  },
+  "http_pair": ["target", "control"],
+  "manual_release": {
+    "input": "synthetic",
+    "api_restart": true,
+    "pending_duplicates": 8,
+    "active_duplicates": 1,
+    "orders": 1,
+    "approval_limit": 240,
+    "over_limit_http": 422,
+    "approved_minutes": 5,
+    "before": [200, 200],
+    "during": [403, 200],
+    "after": [200, 200],
+    "active": 0,
+    "configured_seconds": 300,
+    "audit_events": 2,
+    "executions": 1,
+    "revocations": 1
+  },
+  "lost_reply_and_memory": {
+    "model": "fixed_verdict",
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "original_action_matched": true,
+    "actions": 1,
+    "during": [429, 200],
+    "after": [200, 200],
+    "post_check": true,
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  },
+  "offline_replay": {
+    "changed_results": 0,
+    "dev": {
+      "total": 22,
+      "attacks": 15,
+      "detected": 14,
+      "false_positive": 0,
+      "abstained": 5,
+      "diagnosed": 14,
+      "exact_chain": 7,
+      "action_matches": 13,
+      "review_conflicts": 3,
+      "reference_conflicts": 1,
+      "policy_conflicts": 0,
+      "key_hits": 71,
+      "key_total": 72
+    },
+    "holdout_test": {
+      "total": 8,
+      "attacks": 5,
+      "detected": 5,
+      "false_positive": 0,
+      "abstained": 3,
+      "diagnosed": 5,
+      "exact_chain": 3,
+      "action_matches": 3,
+      "review_conflicts": 1,
+      "reference_conflicts": 2,
+      "policy_conflicts": 0,
+      "key_hits": 25,
+      "key_total": 26
+    }
+  },
+  "automatic_release": {
+    "input": "synthetic",
+    "approved_minutes": 1,
+    "elapsed_seconds": 60,
+    "automatic_revocation_delay_seconds": 0,
+    "audit": ["executed", "revoked"],
+    "before": [200, 200],
+    "during": [403, 200],
+    "near_expiry": [403, 200],
+    "after": [200, 200],
+    "active": 0
+  }
+}

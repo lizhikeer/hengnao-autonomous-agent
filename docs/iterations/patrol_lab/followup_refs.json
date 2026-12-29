@@ -1,0 +1,42 @@
+{
+  "date_utc": "2026-12-27",
+  "base": "26618cb54103cd8cc1856f94860aa9725dd64ec5",
+  "scope": "NAS ClickHouse, private Hengnao OpenAPI. Per-pair same input except the evaluation ID. Same API validation in both arms. The original arm used compact_no_refs. The refs arm added examples and capture availability notes to compact responses. Two concurrent requests per pair with alternating submission order. Six previously evaluated scenes, using follow-up for 14. No response submission, memory writes or live attack traffic.",
+  "recovery": "Host monitoring opened the temporary evaluation database with another UID. Two DNS results were saved before their final queue writes failed. The database passed integrity checks. Both byte-identical files were restored using queue recovery without resubmission. Remaining pairs ran in a fresh evaluation directory. Timings come from saved model calls.",
+  "fields": "seconds measures the platform wait. model is the platform workflow result. review is the NAS assessment. action is only the platform suggestion. hints and login_hints count log queries providing the replay note and at least one login example respectively. repeat counts successful nonempty log queries with no new IDs. Tool errors are grouped by parameter code. local_time reports seconds until independent review when available.",
+  "columns": ["scene","mode","seconds","verified","model","review","action","reason","trigger_rows","cited_triggers","refs","mcp","reads","hints","login_hints","login_calls","repeat","issues","late","local_time","tool_ms"],
+  "pairs": [
+    ["01","original",31.458,true,"C2_Exfiltration_After_SQL_Injection_After_Brute_Force_After_Scan","SQL_Injection_After_Brute_Force_After_Scan","block_ip","unconfirmed_remote_endpoint",17,17,19,6,3,0,0,1,0,[],false,0.518,342.96],
+    ["01","refs",75.273,true,"SQL_Injection_After_Brute_Force_After_Scan","SQL_Injection_After_Brute_Force_After_Scan","block_ip",null,17,17,19,8,5,2,2,1,0,[],false,0.551,312.52],
+    ["07","original",46.057,true,"Scan","Scan","block_ip_short_term",null,7,7,15,4,3,0,0,0,0,[],false,0.622,307.9],
+    ["07","refs",45.876,true,"Scan","Scan","rate_limit",null,7,7,15,6,3,2,0,0,0,[],false,0.622,825.81],
+    ["10","original",44.649,true,"insufficient_evidence","insufficient_evidence","none",null,11,11,11,8,5,0,0,1,1,[],false,3.47,328.08],
+    ["10","refs",63.817,true,"none","none","none",null,11,11,11,8,4,2,2,3,1,[],false,3.486,271.77],
+    ["11","original",33.429,true,"Brute_Force","Brute_Force","none","network_review_only",6,6,6,7,4,0,0,2,0,[],false,0.358,304.62],
+    ["11","refs",28.614,true,"Brute_Force","Brute_Force","none","network_review_only",6,6,6,6,4,1,1,1,0,[],false,0.375,327.16],
+    ["14","original",40.524,true,"Malicious_Upload","Malicious_Upload","block_ip_short_term",null,2,2,3,8,6,0,0,0,0,[],false,0.733,383.99],
+    ["14","refs",23.786,true,"Malicious_Upload","Malicious_Upload","block_ip_short_term",null,2,2,3,7,5,2,0,0,0,[],false,0.731,405.47],
+    ["15","original",160.85,true,"C2_Exfiltration","C2_Exfiltration","none","dns_risk_review",13,13,15,7,5,0,0,0,2,[],false,0.402,383.23],
+    ["15","refs",59.55,true,"insufficient_evidence","C2_Exfiltration","none","local_alert_review",13,13,17,4,2,1,0,0,0,[],false,0.392,282.54]
+  ],
+  "checks": [
+    {"scene":"01","rows":23,"login_actions":["login_failure"],"capture_disabled":true,"wrong_case_denied":1},
+    {"scene":"03","rows":14,"login_actions":["login_success"],"capture_disabled":true,"wrong_case_denied":1},
+    {"scene":"07","rows":15,"login_actions":[],"capture_disabled":true,"wrong_case_denied":0},
+    {"scene":"10","rows":11,"login_actions":["login_success","login_failure"],"capture_disabled":true,"wrong_case_denied":2},
+    {"scene":"11","rows":6,"login_actions":["login_failure"],"capture_disabled":true,"wrong_case_denied":1},
+    {"scene":"14","rows":3,"login_actions":[],"capture_disabled":true,"wrong_case_denied":0},
+    {"scene":"15","rows":17,"login_actions":[],"capture_disabled":true,"wrong_case_denied":0},
+    {"scene":"30","rows":6,"login_actions":["login_failure"],"capture_disabled":true,"wrong_case_denied":1}
+  ],
+  "capture": {"scene":"cap","rows":6,"capture":1,"connections":3,"wrong_case":"rejected"},
+  "live_capture": {"seconds":17.04,"verified":true,"diagnosis":"none","model":"none","refs":6,"action":"none","disposition":"no_action","late":false,"error":null,"gap":null,"call_columns":["tool","rows","status","capture_options"],"calls":[["query_logs",6,200,1],["query_logs",3,200,null],["get_context",null,200,null],["search_knowledge",5,200,null],["query_logs",3,200,null]],"verification":[true,true,true]},
+  "lookup": "Synthetic in-process evidence lookup on NAS. Median in microseconds, 30 alternating trials covering first, middle and last identifiers. Database and network excluded.",
+  "lookup_columns": ["registered","old_us","new_us"],
+  "lookup_us": [
+    [50,4.189,0.483],
+    [500,29.117,0.557],
+    [5000,283.861,0.677],
+    [50000,5836.939,2.656]
+  ]
+}

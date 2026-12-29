@@ -1,0 +1,143 @@
+{
+  "window": "2026-12-26 UTC",
+  "scope": "恒脑上传场景为只读回放。首查与后续调查按原始场景分别记录。解析器采用独立的内存合成事件，现场通过回环访问靶机首页。",
+  "upload_replay": [
+    {
+      "scene": "CHAIN-CASE-14",
+      "phase": "followup",
+      "lead": "same_file_accessed",
+      "valid": true,
+      "session": "INV-51aafb7e436f47cf",
+      "seconds": 23.49,
+      "upload_steps": [
+        {
+          "entry": "LOG-20261118-1401",
+          "upload": "LOG-20261118-1403",
+          "access": "LOG-20261118-1404",
+          "gap": null
+        }
+      ],
+      "model": "Malicious_Upload",
+      "action": "block_ip_short_term",
+      "label": "TP",
+      "diagnosis_ok": true,
+      "exact": false,
+      "action_match": false,
+      "key_hits": 2,
+      "key_total": 6,
+      "target": true,
+      "conflict": null,
+      "permission": null
+    },
+    {
+      "scene": "CHAIN-CASE-17",
+      "phase": "first",
+      "lead": "same_file_accessed",
+      "valid": true,
+      "session": "INV-fd31d0c6dece4a43",
+      "seconds": 37.58,
+      "upload_steps": [
+        {
+          "entry": "LOG-20261119-1708",
+          "upload": "LOG-20261119-1709",
+          "access": "LOG-20261119-1710",
+          "gap": null
+        },
+        {
+          "entry": "LOG-20261119-1708",
+          "upload": "LOG-20261119-1709",
+          "access": "LOG-20261119-1711",
+          "gap": null
+        },
+        {
+          "entry": "LOG-20261119-1708",
+          "upload": "LOG-20261119-1709",
+          "access": "LOG-20261119-1712",
+          "gap": null
+        },
+        {
+          "entry": "LOG-20261119-1708",
+          "upload": "LOG-20261119-1709",
+          "access": "LOG-20261119-1713",
+          "gap": null
+        }
+      ],
+      "model": "Malicious_Upload",
+      "action": "block_ip_short_term",
+      "label": "TP",
+      "diagnosis_ok": true,
+      "exact": false,
+      "action_match": false,
+      "key_hits": 4,
+      "key_total": 4,
+      "target": true,
+      "conflict": null,
+      "permission": null
+    }
+  ],
+  "full_window_check": [
+    {
+      "session": "INV-51aafb7e436f47cf",
+      "case": "CHAIN-CASE-14.followup",
+      "steps": 1,
+      "full_window_unsupported": [
+        "Scan"
+      ]
+    },
+    {
+      "session": "INV-fd31d0c6dece4a43",
+      "case": "CHAIN-CASE-17",
+      "steps": 4,
+      "full_window_unsupported": [
+        "Scan"
+      ]
+    }
+  ],
+  "parser": {
+    "zeek_origin_and_bytes": true,
+    "same_origin": true,
+    "replay": true,
+    "masked": true,
+    "different_origin": true,
+    "legacy": true,
+    "different_name": true,
+    "failed_access": true,
+    "time_reversal": true,
+    "outside_day": true,
+    "same_second": true,
+    "ipv6": true,
+    "ipv6_other": true
+  },
+  "live_web": {
+    "case_id": "INV-STREAM-3c5a5b8505f6e1064b",
+    "status": "patrol_clear",
+    "error": null,
+    "phase": null,
+    "registry_verified": true,
+    "diagnosis": "none",
+    "model_wait_seconds": 14.139,
+    "citations": 1,
+    "action": "no_action",
+    "platform": "none",
+    "observations": [
+      {
+        "time": "06:18:07",
+        "status": 200,
+        "id": "LOG-20261226-5223"
+      },
+      {
+        "time": "06:21:08",
+        "status": 200,
+        "id": "LOG-20261226-9293"
+      }
+    ],
+    "trigger": [
+      "LOG-20261226-5223"
+    ],
+    "cited": [
+      "LOG-20261226-5223"
+    ],
+    "review_status": "pending",
+    "published": false
+  }
+}

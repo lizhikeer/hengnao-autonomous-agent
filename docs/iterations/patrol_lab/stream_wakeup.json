@@ -1,0 +1,130 @@
+{
+  "date": "2026-12-26",
+  "base": "c170bcf76a26dda25fe8b1010a4fa9a94c616401",
+  "scope": "NAS signed application exercises. First two polling observations come from previous runs, third immediately before deployment. No real account changes or address bans.",
+  "definitions": {
+    "to_storage_s": "Application exercise start to last of five blocked writes reaching ClickHouse",
+    "storage_to_alert_s": "Last required ClickHouse ingest timestamp to investigation registration",
+    "to_alert_s": "Exercise start to investigation registration, measured per run",
+    "model_s": "Hengnao wait reported separately, not included in alert delay"
+  },
+  "exercises": [
+    {
+      "mode": "poll",
+      "application_start": "2026-12-26T13:36:22.442689+00:00",
+      "to_storage_s": 5.521,
+      "storage_to_alert_s": 4.215,
+      "to_alert_s": 9.736,
+      "model_s": 33.074,
+      "model_diagnosis": "insufficient_evidence",
+      "local_alert": "Path_Traversal_Privilege",
+      "verified": true,
+      "refs": 5,
+      "action": false,
+      "candidate": false
+    },
+    {
+      "mode": "poll",
+      "application_start": "2026-12-26T13:39:22.160569+00:00",
+      "to_storage_s": 1.719,
+      "storage_to_alert_s": 5.364,
+      "to_alert_s": 7.083,
+      "model_s": 32.781,
+      "model_diagnosis": "Path_Traversal_Privilege",
+      "local_alert": "Path_Traversal_Privilege",
+      "verified": true,
+      "refs": 5,
+      "action": false,
+      "candidate": false
+    },
+    {
+      "mode": "poll",
+      "application_start": "2026-12-26T15:13:58.766300+00:00",
+      "to_storage_s": 5.582,
+      "storage_to_alert_s": 5.663,
+      "to_alert_s": 11.245,
+      "model_s": 14.668,
+      "model_diagnosis": "Path_Traversal_Privilege",
+      "local_alert": "Path_Traversal_Privilege",
+      "verified": true,
+      "refs": 5,
+      "action": false,
+      "candidate": false
+    },
+    {
+      "mode": "wakeup",
+      "application_start": "2026-12-26T15:18:28.727117+00:00",
+      "to_storage_s": 3.697,
+      "storage_to_alert_s": 0.553,
+      "to_alert_s": 4.25,
+      "model_s": 25.096,
+      "model_diagnosis": "Path_Traversal_Privilege",
+      "local_alert": "Path_Traversal_Privilege",
+      "verified": true,
+      "refs": 5,
+      "action": false,
+      "candidate": false
+    },
+    {
+      "mode": "wakeup",
+      "application_start": "2026-12-26T15:19:06.618237+00:00",
+      "to_storage_s": 3.662,
+      "storage_to_alert_s": 0.435,
+      "to_alert_s": 4.097,
+      "model_s": 14.107,
+      "model_diagnosis": "Path_Traversal_Privilege",
+      "local_alert": "Path_Traversal_Privilege",
+      "verified": true,
+      "refs": 5,
+      "action": false,
+      "candidate": false
+    },
+    {
+      "mode": "wakeup",
+      "application_start": "2026-12-26T15:19:46.574322+00:00",
+      "to_storage_s": 3.742,
+      "storage_to_alert_s": 0.46,
+      "to_alert_s": 4.202,
+      "model_s": 24.926,
+      "model_diagnosis": "Path_Traversal_Privilege",
+      "local_alert": "Path_Traversal_Privilege",
+      "verified": true,
+      "refs": 5,
+      "action": false,
+      "candidate": false
+    }
+  ],
+  "isolated_poll_test": {
+    "start_delay_seconds": 0.2,
+    "before": {
+      "idle": 9.8,
+      "both_occupied": 9.801
+    },
+    "after": {
+      "idle": 0.8,
+      "both_occupied": 0.8
+    }
+  },
+  "isolated_protection": {
+    "scope": "Loopback target, notification and fixed verdict simulated. Times from notification. Status order is target, control.",
+    "wake": {
+      "wake": 0.8,
+      "decision": 1.538,
+      "observed": 1.54
+    },
+    "model": "fixed_verdict",
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  }
+}

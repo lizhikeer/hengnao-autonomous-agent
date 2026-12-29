@@ -1,0 +1,23 @@
+{
+  "date_utc": "2026-12-27",
+  "scope": "NAS ClickHouse frozen logs, private SecLog V3 W6. Before and after via Hengnao OpenAPI. Canvas via studio. Separate investigation IDs. Evaluation only, early action, approval submission and memory writes disabled.",
+  "node_base": "3453cc03397d77f869d3b1a8f33f38ab6cc5419e",
+  "node_patch": "design/hengnao_workflows/platform_nodes/v3_code_evidence_review.patch",
+  "fields": "Platform is the workflow final output. Login checks list [input type, suggested type, identical full verdict] in API order including NAS rechecks. Nulls indicate unavailable or inapplicable measurements. HTTP errors include rejected tool calls.",
+  "rejection": {
+    "stage": "after",
+    "scene": "10",
+    "tool": "query_logs",
+    "status": 422,
+    "reason": "capture_missing"
+  },
+  "columns": ["stage","scene","seconds","platform","cited","pairs","scanned_ports","review_source","suggestion","disposition","query_logs","get_context","search_knowledge","http_errors","verified","checks","login_checks"],
+  "runs": [
+    ["before","11",65.952,"insufficient_evidence",6,6,0,"network_review","none","manual_only",5,2,1,0,4,4,[["Brute_Force","Brute_Force",false],["insufficient_evidence","Brute_Force",false],["insufficient_evidence","Brute_Force",false],["Brute_Force","Brute_Force",true]]],
+    ["canvas","11",null,"Brute_Force",6,null,null,null,"none","manual_review",6,1,1,0,2,2,[["Brute_Force","Brute_Force",false],["insufficient_evidence","Brute_Force",false]]],
+    ["after","10",55.871,"none",11,null,null,null,"none","no_action",5,2,1,1,3,3,[]],
+    ["after","11",35.241,"Brute_Force",6,6,0,"platform_login_review","none","manual_only",4,1,1,0,4,4,[["Brute_Force","Brute_Force",false],["insufficient_evidence","Brute_Force",false],["Brute_Force","Brute_Force",true],["Brute_Force","Brute_Force",true]]],
+    ["after","13",29.396,"Brute_Force_After_Scan",5,3,4,"platform_login_review","none","manual_only",4,1,1,0,4,4,[["Brute_Force","Brute_Force_After_Scan",false],["Brute_Force","Brute_Force_After_Scan",false],["Brute_Force_After_Scan","Brute_Force_After_Scan",true],["Brute_Force_After_Scan","Brute_Force_After_Scan",true]]],
+    ["after","30",40.131,"insufficient_evidence",6,null,null,null,"none","manual_only",4,2,1,0,3,3,[]]
+  ]
+}

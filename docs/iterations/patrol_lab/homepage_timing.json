@@ -1,0 +1,116 @@
+{
+  "date": "2026-12-26",
+  "base": "acbed11a07caf32e46f61d1f50893026d3210a12",
+  "scope": "NAS isolated read-only replay of a single homepage trigger and one historical same-source visit. No actions or learning.",
+  "historical_seconds": 210.756,
+  "original_tools_available": false,
+  "pilot_excluded": {
+    "calls": 6,
+    "reason": "Pilot required exact trigger ID equality and omitted legitimate supplemental evidence."
+  },
+  "alternate_prompt_trial": [
+    {"gap":null,"supplemental":1,"refs":2,"brief":false,"seconds":24.254,"verified":true,"raw":"none","action":"none","error":null,"calls":5,"first":2.873,"logs":3,"empty":1,"repeat":1,"server_ms":304.14},
+    {"gap":null,"supplemental":1,"refs":2,"brief":true,"seconds":22.994,"verified":true,"raw":"none","action":"none","error":null,"calls":5,"first":3.92,"logs":3,"empty":1,"repeat":1,"server_ms":282.15},
+    {"gap":null,"supplemental":1,"refs":2,"brief":true,"seconds":13.893,"verified":true,"raw":"none","action":"none","error":null,"calls":4,"first":3.251,"logs":3,"empty":1,"repeat":1,"server_ms":277.52},
+    {"gap":null,"supplemental":1,"refs":2,"brief":false,"seconds":18.896,"verified":true,"raw":"none","action":"none","error":null,"calls":5,"first":2.633,"logs":3,"empty":1,"repeat":1,"server_ms":295.34},
+    {"gap":null,"supplemental":1,"refs":2,"brief":false,"seconds":22.037,"verified":true,"raw":"none","action":"none","error":null,"calls":4,"first":3.489,"logs":3,"empty":1,"repeat":1,"server_ms":284.65},
+    {"gap":null,"supplemental":1,"refs":2,"brief":true,"seconds":12.266,"verified":true,"raw":"none","action":"none","error":null,"calls":2,"first":2.049,"logs":1,"empty":0,"repeat":0,"server_ms":246.68}
+  ],
+  "deployed_prompt_trial": [
+    {"gap":null,"supplemental":1,"refs":2,"brief":true,"seconds":15.191,"verified":true,"raw":"none","action":"none","error":null,"calls":4,"first":2.135,"logs":3,"empty":1,"repeat":1,"server_ms":292.37},
+    {"gap":null,"supplemental":1,"refs":2,"brief":false,"seconds":29.942,"verified":true,"raw":"none","action":"none","error":null,"calls":5,"first":4.338,"logs":3,"empty":1,"repeat":1,"server_ms":314.05},
+    {"gap":null,"supplemental":1,"refs":2,"brief":false,"seconds":46.179,"verified":true,"raw":"none","action":"none","error":null,"calls":5,"first":3.625,"logs":3,"empty":1,"repeat":1,"server_ms":286.19},
+    {"gap":null,"supplemental":1,"refs":2,"brief":true,"seconds":11.844,"verified":true,"raw":"none","action":"none","error":null,"calls":3,"first":2.605,"logs":1,"empty":0,"repeat":0,"server_ms":252.24},
+    {"gap":null,"supplemental":1,"refs":2,"brief":true,"seconds":15.273,"verified":true,"raw":"none","action":"none","error":null,"calls":2,"first":3.567,"logs":1,"empty":0,"repeat":0,"server_ms":183.21},
+    {"gap":null,"supplemental":1,"refs":2,"brief":false,"seconds":23.886,"verified":true,"raw":"none","action":"none","error":null,"calls":4,"first":3.612,"logs":3,"empty":1,"repeat":1,"server_ms":423.91}
+  ],
+  "scheduler_checks": [
+    {
+      "transport": {
+        "connect": 0.109,
+        "send": 0,
+        "headers": 12.836,
+        "body": 0.002,
+        "phase": "complete"
+      },
+      "verified": true,
+      "outcome": "none",
+      "refs": 2,
+      "extra": 1,
+      "error": null,
+      "action": false,
+      "candidate": false,
+      "model": 12.995,
+      "queue_seconds": 0.001,
+      "calls": {
+        "calls": 3,
+        "log_queries": 1,
+        "failed": 0,
+        "empty": 0,
+        "repeated": 0,
+        "first_seconds": 2.985,
+        "active_seconds": 0.229,
+        "longest_gap": 2.88,
+        "tail_seconds": 5.15
+      }
+    },
+    {
+      "transport": {
+        "connect": 0.135,
+        "send": 0.001,
+        "headers": 19.787,
+        "body": 0.001,
+        "phase": "complete"
+      },
+      "verified": true,
+      "outcome": "none",
+      "refs": 2,
+      "extra": 1,
+      "error": null,
+      "action": false,
+      "candidate": false,
+      "model": 19.957,
+      "queue_seconds": 0.001,
+      "calls": {
+        "calls": 4,
+        "log_queries": 3,
+        "failed": 0,
+        "empty": 1,
+        "repeated": 1,
+        "first_seconds": 2.383,
+        "active_seconds": 0.24,
+        "longest_gap": 4.385,
+        "tail_seconds": 10.302
+      }
+    }
+  ],
+  "stored_through_restart": 3,
+  "concurrent_bench": {
+    "before_lock": {
+      "submitted": 360,
+      "recorded": 359,
+      "after_restart": 359,
+      "median_ms": 0.27,
+      "p95_ms": 3.48,
+      "max_ms": 15.58
+    },
+    "with_lock": [
+      {
+        "submitted": 360,
+        "recorded": 360,
+        "after_restart": 360,
+        "median_ms": 0.27,
+        "p95_ms": 0.67,
+        "max_ms": 14.76
+      },
+      {
+        "submitted": 360,
+        "recorded": 360,
+        "after_restart": 360,
+        "median_ms": 0.27,
+        "p95_ms": 1.02,
+        "max_ms": 15.37
+      }
+    ]
+  }
+}

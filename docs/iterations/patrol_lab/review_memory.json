@@ -1,0 +1,16 @@
+{
+  "published_test_copies": [
+    [
+      "verified_correct_case",
+      5
+    ],
+    [
+      "verified_error_revision",
+      5
+    ]
+  ],
+  "rejected": 1,
+  "retrieved": 2,
+  "excluded_same_case": 2,
+  "profile": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1"
+}

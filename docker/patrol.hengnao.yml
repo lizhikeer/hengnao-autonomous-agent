@@ -1,0 +1,40 @@
+# 与 patrol.compose.yml 叠加，调查结果通过专用目录交付。靶机保持 network_mode: none。
+services:
+  patrol:
+    environment:
+      PATROL_EXCHANGE: /exchange
+    volumes:
+      - patrol_exchange:/exchange
+  hengnao:
+    image: seclog-api:0.5.0-rc1
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    healthcheck:
+      disable: true
+    env_file:
+      - ${PATROL_HENGNAO_ENV:?set PATROL_HENGNAO_ENV}
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_HTTP_PORT: 8123
+      CLICKHOUSE_DATABASE: log_ai
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-seclog}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD}
+    volumes:
+      - patrol_exchange:/exchange
+      - ../scripts:/app/scripts:ro
+      - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
+    command: ["python", "-u", "-m", "scripts.ops.patrol_hengnao"]
+    networks: [seclog_backend]
+volumes:
+  patrol_exchange:
+    external: true
+    name: seclog-patrol_patrol_exchange
+networks:
+  seclog_backend:
+    external: true
+    name: docker_default

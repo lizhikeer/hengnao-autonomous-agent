@@ -1,0 +1,241 @@
+{
+  "date": "2026-12-26",
+  "baseline": "4fb6146d7ca3145bbb74a4075f3d6c7f37b42d7d",
+  "scope": {
+    "test": "isolated_loopback",
+    "maximum_seconds": 120,
+    "window_seconds": 30,
+    "minimum_pairs": 8,
+    "model_slots": "occupied_by_two_waiting_threads",
+    "timing": "first synthetic write to HTTP 429, after warm-up, excluding Filebeat and polling",
+    "http_order": ["target", "control"]
+  },
+  "database": {
+    "engine": "ClickHouse 24.8.14.39",
+    "network": "none",
+    "schema": "sql/clickhouse/06_full_chain_logs.sql",
+    "prerequisite": "security_logs from 01_init.sql",
+    "initial_errors": [
+      "COMMENT ON syntax",
+      "Nullable version"
+    ],
+    "fixed_schema_runs": 2,
+    "batch_final_state": "complete",
+    "temporary_removed": true
+  },
+  "local_gate": {
+    "mock_tool_baseline": [
+      {
+        "status": 200,
+        "triggers": 16,
+        "eligible": false,
+        "diagnosis": "insufficient_evidence",
+        "verified": true,
+        "failures": ["mixed_access", "mixed_access", "mixed_access"],
+        "action": null,
+        "ids": 8,
+        "tools": ["query_logs", "get_context", "search_knowledge"]
+      },
+      {
+        "status": 401,
+        "triggers": 16,
+        "eligible": false,
+        "diagnosis": "insufficient_evidence",
+        "verified": true,
+        "failures": ["mixed_access", "mixed_access", "mixed_access"],
+        "action": null,
+        "ids": 16,
+        "tools": ["query_logs", "get_context", "search_knowledge"]
+      }
+    ],
+    "mock_tool_current": [
+      {
+        "status": 200,
+        "triggers": 16,
+        "eligible": true,
+        "diagnosis": "Brute_Force",
+        "verified": true,
+        "failures": [],
+        "action": "rate_limit",
+        "ids": 16,
+        "tools": ["query_logs", "get_context", "search_knowledge"]
+      },
+      {
+        "status": 401,
+        "triggers": 16,
+        "eligible": true,
+        "diagnosis": "Brute_Force",
+        "verified": true,
+        "failures": [],
+        "action": "rate_limit",
+        "ids": 16,
+        "tools": ["query_logs", "get_context", "search_knowledge"]
+      }
+    ]
+  },
+  "integration": {
+    "isolated_api_missing_dsn_delimiter": {
+      "query": "connection_failed",
+      "action": null
+    },
+    "rest_manual_release": {
+      "synthetic_logs": 16,
+      "paired": 8,
+      "cards": 5,
+      "knowledge": "ok",
+      "verified": true,
+      "slots_occupied": 2,
+      "early": "executed",
+      "seconds": 1.514,
+      "before": [200, 200],
+      "during": [429, 200],
+      "after": [200, 200],
+      "revoked": true,
+      "model": "unavailable_fixture"
+    },
+    "rest_expiry_without_background_sweep": {
+      "synthetic_logs": 16,
+      "paired": 8,
+      "cards": 5,
+      "knowledge": "ok",
+      "verified": true,
+      "slots_occupied": 2,
+      "early": "executed",
+      "seconds": 1.149,
+      "remaining": 119.329,
+      "before": [200, 200],
+      "during": [429, 200],
+      "after": [200, 200],
+      "expiry": "executed",
+      "model": "unavailable_fixture"
+    },
+    "rest_login_before_submit": {
+      "synthetic_logs": 17,
+      "model": "unavailable_fixture",
+      "paired": 8,
+      "verified": true,
+      "injected_success": 1,
+      "status": "blocked_by_policy",
+      "before": [200, 200],
+      "after": [200, 200],
+      "actions": 0
+    },
+    "service_expiry": {
+      "synthetic_logs": 16,
+      "paired": 8,
+      "cards": 5,
+      "knowledge": "ok",
+      "verified": true,
+      "slots_occupied": 2,
+      "early": "executed",
+      "seconds": 1.239,
+      "remaining": 119.842,
+      "before": [200, 200],
+      "during": [429, 200],
+      "after": [200, 200],
+      "expiry": "revoked",
+      "model": "unavailable_fixture"
+    },
+    "service_login_before_submit": {
+      "synthetic_logs": 17,
+      "model": "unavailable_fixture",
+      "paired": 8,
+      "verified": true,
+      "injected_success": 1,
+      "status": "blocked_by_policy",
+      "before": [200, 200],
+      "after": [200, 200],
+      "actions": 0,
+      "displayed_pairs": 8
+    }
+  },
+  "hengnao": {
+    "mode": "read_only_clickhouse_replay",
+    "executions": 0,
+    "calls": [
+      {
+        "scene": "CHAIN-CASE-06",
+        "seconds": 63.814,
+        "verified": true,
+        "raw": "Brute_Force",
+        "local": "Brute_Force",
+        "action": "block_ip_short_term",
+        "trigger_total": 7,
+        "trigger_coverage": 7,
+        "disposition": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-10",
+        "seconds": 44.612,
+        "verified": true,
+        "raw": "insufficient_evidence",
+        "local": "none",
+        "action": "none",
+        "trigger_total": 11,
+        "trigger_coverage": 11,
+        "disposition": "manual_only"
+      },
+      {
+        "scene": "CHAIN-CASE-30",
+        "seconds": 20.995,
+        "verified": true,
+        "raw": "insufficient_evidence",
+        "local": "insufficient_evidence",
+        "action": "none",
+        "trigger_total": 6,
+        "trigger_coverage": 6,
+        "disposition": "manual_only"
+      }
+    ]
+  },
+  "local_review_score": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "summary": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 13,
+        "review_conflicts": 3,
+        "reference_conflicts": 1,
+        "policy_conflicts": 0,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "reference_conflicts": 2,
+        "policy_conflicts": 0,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "changed_cases": 0
+  },
+  "scan_regression": {
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "lost_reply": true,
+    "api_restarted": true,
+    "submissions": 1,
+    "actions": 1,
+    "during": [429, 200],
+    "after": [200, 200],
+    "disposition": "revoked",
+    "post_check": true,
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  }
+}

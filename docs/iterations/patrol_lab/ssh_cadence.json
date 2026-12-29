@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-29",
+  "base": "da89b6b6684b7c7265fcf957579ba3f038139be6",
+  "deployed_sha256": {
+    "scripts/ops/stream_watch.py": "f0f837b9af0231655969f5df633683d51f6e5d0d99d8e42631cb5f460e210e61",
+    "scripts/ops/stream_patrol.py": "47b3204f49c78a9d801c1990de261141eb9b2ba94bbf67caa2920d2443589e01",
+    "src/api/review_console.py": "d15b95e9de127ac5dd396c291e058b0034fb404848115960787caee560212408",
+    "src/api/console/review.js": "446cd1eb24d4eb6339f7b6a3b5be7f1a7f64744fad3b1e1635b8a9e043dfa478",
+    "docker/stream.compose.yml": "2d3957de21b49c00f9506694ccc2f176f4bce3f961cd87a6fab99d00becdf3ee"
+  },
+  "scope": "NAS 上同一组脱敏样本按两种提示先后送恒脑私有工作流，只读抽查。每组本地配对 10 条连接、10 条成功认证。按同一对的两个编号都通过登记核验统计模型引用。",
+  "model": "deepseek-v4.1-flash-1214",
+  "columns": [
+    "sample",
+    "variant",
+    "verified",
+    "diagnosis",
+    "cited",
+    "complete_pairs",
+    "seconds"
+  ],
+  "observations": [
+    [1, "all", true, "insufficient_evidence", 20, 10, 41.215],
+    [2, "all", true, "insufficient_evidence", 12, 2, 47.327],
+    [3, "all", true, "insufficient_evidence", 20, 10, 30.699],
+    [4, "all", true, "insufficient_evidence", 7, 2, 30.595],
+    [1, "representative", true, "insufficient_evidence", 8, 4, 23.303],
+    [2, "representative", true, "insufficient_evidence", 20, 10, 35.707],
+    [3, "representative", true, "insufficient_evidence", 12, 6, 22.276],
+    [4, "representative", true, "insufficient_evidence", 10, 4, 25.522]
+  ],
+  "replay": {
+    "method": "临时调查队列按事件时间登记，模拟模型错误建议封禁，验证同日去重、重启、处置隔离。首次脚本未按时间顺序回放，触发限频，仅派发 3 组，不计入下列结果。",
+    "periodic": 4,
+    "scheduled": 4,
+    "irregular_scheduled": 0,
+    "duplicated": 0,
+    "actions": 0,
+    "candidates": 0
+  },
+  "live": {
+    "method": "部署版调度器在隔离台账抽查一组历史样本，使用真实恒脑与 ClickHouse。",
+    "sample": 1,
+    "verified": true,
+    "diagnosis": "insufficient_evidence",
+    "seconds": 24.594,
+    "cited": 6,
+    "complete_pairs": 3,
+    "disposition": "manual_only",
+    "model_action": "none"
+  }
+}

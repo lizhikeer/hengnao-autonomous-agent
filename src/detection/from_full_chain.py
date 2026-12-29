@@ -36,7 +36,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from src.schemas import NormalizedLog
@@ -48,6 +48,7 @@ from src.schemas.models import LogResult, SourceType
 #   zeek_*       → security_device（网络侧设备日志）
 LOG_SOURCE_MAP: dict[str, SourceType] = {
     "nginx_access": "oa",
+    "nginx_error": "oa",
     "auth_log": "vpn",
     "zeek_conn": "security_device",
     "zeek_http": "security_device",
@@ -66,10 +67,10 @@ _ACTION_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
 
 def _parse_ts(raw: Any) -> datetime:
     if isinstance(raw, datetime):
-        return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+        return raw if raw.tzinfo else raw.replace(tzinfo=UTC)
     text = str(raw).replace("Z", "+00:00")
     dt = datetime.fromisoformat(text)
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def _infer_result(status_code: Any) -> LogResult:
@@ -91,11 +92,13 @@ def _infer_result(status_code: Any) -> LogResult:
 def _infer_action(log_source: str, uri: str, method: str) -> str:
     """推断业务动作。
 
-    认证日志直接视为 login（它的语义就是一次登录尝试）；
+    认证日志区分登录结果与会话生命周期；
     Web 日志先按 URI 关键词匹配，匹配不到再退化为 api_call。
     """
     if log_source == "auth_log":
-        return "login"
+        if method in {"login_success", "login_failure"}:
+            return "login"
+        return method if method in {"session_opened", "session_closed"} else "auth_event"
     if log_source == "zeek_conn":
         return "connect"
 
@@ -119,7 +122,16 @@ def to_normalized(row: dict[str, Any]) -> NormalizedLog:
 
     user = row.get("user_name") if row.get("user_name") not in (None, "") else row.get("user")
     action = _infer_action(log_source, uri, method)
-    result = _infer_result(row.get("status_code"))
+    # sshd 与应用认证日志没有 HTTP 状态码。优先采用认证事件自身的结果。
+    if log_source == "auth_log" and method in {"login_failure", "login_success"}:
+        result = "fail" if method == "login_failure" else "success"
+    elif log_source == "nginx_error":
+        result = "error"
+    else:
+        result = _infer_result(row.get("status_code"))
+    # 网页送达成功只反映请求结果。认证成功由认证服务单独记录。
+    if log_source != "auth_log" and action == "login" and result == "success":
+        action = "login_request"
 
     return NormalizedLog(
         event_id=str(row.get("log_id") or row.get("event_id") or ""),
@@ -146,6 +158,8 @@ def to_normalized(row: dict[str, Any]) -> NormalizedLog:
         # extra="allow" 允许带过去，供审计与下游展示，但不参与规则判定
         attack_stage_hint=str(row.get("attack_stage_hint") or "") or None,
         log_source=log_source or None,
+        # 统一动作 api_call 不区分读取和提交。保留 HTTP 方法供后续对象访问核对。
+        action_or_method=method or None,
         asset_id=str(row.get("asset_id") or "") or None,
         payload_summary=str(row.get("payload_summary") or "") or None,
         # 补充规则（扫描探测）需要状态码，NormalizedLog 无此字段，走 extra 透传

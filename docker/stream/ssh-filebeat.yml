@@ -1,0 +1,85 @@
+# 一个目录对应一台登记主机。只接收带时区的 OpenSSH 认证结果和发往该主机 22 端口的 Zeek 连接。
+filebeat.inputs:
+  - type: filestream
+    id: ssh-auth-${SSH_ASSET_ID}
+    paths: [/ssh/auth.log]
+    fields: &asset
+      asset_id: "${SSH_ASSET_ID}"
+      asset_ip: "${SSH_ASSET_IP}"
+      ssh_local: ${SSH_LOCAL_METADATA:false}
+    prospector.scanner.check_interval: 2s
+    backoff.max: 2s
+    processors:
+      - script:
+          lang: javascript
+          source: |
+            function process(event) {
+              var raw = event.Get("message");
+              event.Delete("message");
+              event.Delete("event.original");
+              var m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))\s+\S+\s+sshd(?:-session)?\[\d+\]: (Accepted|Failed) (password|publickey) for (?:invalid user )?(\S{1,128}) from ([a-fA-F0-9:.]+) port ([1-9]\d{0,4}) ssh2(?:\s|:|$)/.exec(raw);
+              if (!m || Number(m[6]) > 65535 || /^(?:-|unknown)$/i.test(m[4])) { event.Cancel(); return; }
+              event.Put("login", m[4].toLowerCase());
+              event.Put("prefix", m[1]+" host sshd[0]: "+m[2]+" "+m[3]+" for ");
+              event.Put("peer", " from "+m[5]+" port "+m[6]+" ssh2");
+              var tag = / ssh2 ssh_origin_v1=([a-f0-9]{32})$/.exec(raw);
+              if (event.Get("fields.ssh_local") === true && tag && /^ssh-[a-f0-9]{24}$/.test(m[4]))
+                event.Put("peer",event.Get("peer")+" ssh_origin_v1="+tag[1]);
+            }
+      - fingerprint:
+          fields: ["fields.asset_id", "login"]
+          target_field: account
+          method: sha256
+          encoding: hex
+      - script:
+          lang: javascript
+          source: |
+            function process(event) {
+              var id = event.Get("account");
+              if (!id || !/^[a-f0-9]{64}$/i.test(id)) { event.Cancel(); return; }
+              event.Put("message",event.Get("prefix")+"acct-"+id.slice(0,24)+event.Get("peer"));
+            }
+      - include_fields:
+          fields: ["fields.asset_id", "fields.asset_ip", "fields.ssh_local", "log.file.path", "log.offset", "message"]
+
+  - type: filestream
+    id: ssh-tcp-${SSH_ASSET_ID}
+    paths: [/ssh/conn.log]
+    fields: *asset
+    prospector.scanner.check_interval: 2s
+    backoff.max: 2s
+    processors:
+      - script:
+          lang: javascript
+          source: |
+            function process(event) {
+              var raw = event.Get("message");
+              event.Delete("message");
+              event.Delete("event.original");
+              var row;
+              try { row = JSON.parse(raw); } catch (e) { event.Cancel(); return; }
+              if (!row || row["id.resp_h"] !== event.Get("fields.asset_ip") || row["id.resp_p"] !== 22 ||
+                  String(row.proto).toLowerCase() !== "tcp" || typeof row.ts !== "number" ||
+                  !/^[a-fA-F0-9:.]+$/.test(row["id.orig_h"]) || !/^[1-9]\d{0,4}$/.test(row["id.orig_p"]) ||
+                  row["id.orig_p"] > 65535 || !/^[A-Z0-9]{1,6}$/.test(row.conn_state)) { event.Cancel(); return; }
+              var out = {ts:row.ts, proto:"tcp", "id.orig_h":row["id.orig_h"], "id.orig_p":Number(row["id.orig_p"]),
+                         "id.resp_h":row["id.resp_h"], "id.resp_p":22, conn_state:row.conn_state};
+              if (typeof row.uid === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(row.uid)) out.uid = row.uid;
+              if (event.Get("fields.ssh_local") === true && /^[a-f0-9]{32}$/.test(row.ssh_origin_v1))
+                out.ssh_origin_v1 = row.ssh_origin_v1;
+              ["duration","orig_bytes","resp_bytes"].forEach(function(k) {
+                if (typeof row[k] === "number" && row[k] >= 0) out[k] = row[k];
+              });
+              event.Put("message",JSON.stringify(out));
+            }
+      - include_fields:
+          fields: ["fields.asset_id", "fields.asset_ip", "fields.ssh_local", "log.file.path", "log.offset", "message"]
+queue.mem.flush.timeout: 1s
+output.kafka:
+  hosts: ["kafka:9092"]
+  topic: raw_logs
+  required_acks: -1
+  codec.json:
+    pretty: false
+    escape_html: false
+logging.to_files: false

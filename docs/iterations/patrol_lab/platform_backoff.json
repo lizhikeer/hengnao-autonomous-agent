@@ -1,0 +1,43 @@
+{
+  "date_utc": "2026-12-27",
+  "base": "1275591c9510a0642da0e443810af21813aac9e0",
+  "scope": "NAS. Private Hengnao OpenAPI. Sequential pairs on eight previously evaluated scenes, alternating order. Each call used a distinct evaluation ID. No intervention or memory submission. Timings are seconds except tool_ms. Report lengths in characters. Tool events are observed server-side. Waiting between tools and workflow checks cannot be assigned entirely to model inference.",
+  "prior_profile": "32 observed verified workflows from frozen replays. Columns show median and nearest-rank p95 in seconds. Phases are measured relative to tool completion timestamps. Historical cases are not a representative production sample. first = first MCP response, middle = time from first to last MCP response, after = last MCP response to first workflow API check, verify = remaining wait. tools is summed server time. Distributions are separate, their quantiles are not additive.",
+  "prior": {"total":[45.314,117.251],"first":[3.368,7.748],"middle":[13.1175,57.141],"after":[19.4835,75.242],"verify":[0.8435,1.218],"tools":[0.343,0.66]},
+  "columns": ["scene","arm","model_seconds","verified","code","summary","unknown","refs","model","action","calls","failed","first_result_s","between_tools_s","before_workflow_check_s","workflow_tail_s","tool_ms","local_check_s"],
+  "paired": [
+    ["13","baseline",74.06,true,null,629,567,11,"Scan","rate_limit",8,0,3.13,22.1,48.03,0.79,540.98,0.009],
+    ["14","baseline",10.38,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0],
+    ["15","baseline",14.92,false,-504,0,0,0,null,null,1,0,5.53,0,null,null,30.7,0],
+    ["16","baseline",9.55,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0],
+    ["17","baseline",12.47,false,-504,0,0,0,null,null,2,0,3.47,0.05,null,null,27.65,0],
+    ["18","baseline",10.18,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0],
+    ["19","baseline",10.07,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0],
+    ["20","baseline",20.51,false,-504,0,0,0,null,null,1,0,11.27,0,null,null,28.89,0],
+    ["13","brief_report",101.04,true,null,169,179,10,"Scan","rate_limit",7,0,4.23,43.81,52.14,0.86,392.16,0.008],
+    ["14","brief_report",17.48,false,-504,0,0,0,null,null,5,0,1.98,5.7,null,null,276.21,0],
+    ["15","brief_report",9.9,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0],
+    ["16","brief_report",10.01,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0],
+    ["17","brief_report",10.26,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0],
+    ["18","brief_report",9.65,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0],
+    ["19","brief_report",10.15,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0],
+    ["20","brief_report",10.18,false,-504,0,0,0,null,null,0,0,null,null,null,null,0,0]
+  ],
+  "assessment": {"decision":"retain","reasons":["invalid","policy_conflicts","incomplete_baseline","incomplete_timing"],"baseline":{"total":8,"attacks":5,"normal":3,"missing":0,"invalid":7,"abstained":0,"detected":1,"false_alarms":0,"diagnosis":0,"action":0,"normal_interventions":0,"policy_conflicts":1,"reference_conflicts":2,"dns_interceptions":0,"references":11,"key_hits":5,"key_total":37,"concurrency_rejections":0,"resumed":0,"full_attack_chain":0,"rpc_errors":7,"supplemented":0},"brief_report":{"total":8,"attacks":5,"normal":3,"missing":0,"invalid":7,"abstained":0,"detected":1,"false_alarms":0,"diagnosis":0,"action":0,"normal_interventions":0,"policy_conflicts":1,"reference_conflicts":2,"dns_interceptions":0,"references":10,"key_hits":5,"key_total":37,"concurrency_rejections":0,"resumed":0,"full_attack_chain":0,"rpc_errors":7,"supplemented":0}},
+  "separate_check_after_60s": {"message_terms":["调用失败","错误","服务","内部"],"message_length":514,"has_data":false,"status":"failed","error":"platform_rejected","code":-504,"category":null,"timing":{"connect":0.106,"send":0,"headers":9.689,"body":0.002,"phase":"complete"},"summary":null},
+  "schedule_replay": "Simulated arrivals at the time offsets of the 14 consecutive failed replies, with simulated model and local callbacks in an offline container. The second cohort held nine tasks for a simulated successful recovery. Same workload and monotonic clock. No extra platform calls.",
+  "old": {"sent":14,"queued":0,"local_queued":0,"persisted":0,"max_sent":1,"final_queue":0,"duplicates":0},
+  "new": {"sent":5,"queued":9,"local_queued":9,"persisted":9,"max_sent":1,"recovery_attempts":[1,2],"final_queue":0,"duplicates":0},
+  "local_scope": "The pause was forced with three failed records in a separate evaluation queue. Local checks used NAS ClickHouse, the knowledge service and the evidence registry. No outbound agent or action requests.",
+  "local_replay": [
+    {"scene":"01","lead":"response_only","seconds":0.311,"verified":true,"diagnosis":"SQL_Injection_After_Brute_Force_After_Scan","retrieval":"ok","signal":"SQL_Injection_After_Brute_Force_After_Scan","ids":21,"failures":0},
+    {"scene":"07","lead":"distinct_probes","seconds":0.241,"verified":true,"diagnosis":"Scan","retrieval":"ok","signal":"Scan","ids":14,"failures":0},
+    {"scene":"14","lead":"same_file_accessed","seconds":0.58,"verified":true,"diagnosis":"Malicious_Upload","retrieval":"ok","signal":"Malicious_Upload","ids":2,"failures":0},
+    {"scene":"15","lead":"periodic_dns","seconds":0.332,"verified":true,"diagnosis":"C2_Exfiltration","retrieval":"ok","signal":"C2_Exfiltration","ids":13,"failures":0}
+  ],
+  "probe_method": "Deployed code with the first three recorded failures injected only in the temporary scheduler. Waited for the actual 30-second interval and submitted a fresh scan case once to the private agent.",
+  "probe": {"local":"Scan","local_ready":0.319,"dispatch":30.017,"calls":1,"code":-504,"category":"platform_internal","verified":false,"seconds":10.563,"model":null,"review":"Scan","suggestion":null,"disposition":"manual_only","alert":true,"late":false,"refs":0,"delayed":true,"pause_after":60},
+  "capture": {"verified":false,"error":"platform_rejected","category":"platform_internal","code":-504,"seconds":9.675,"late":false},
+  "offline_batch": {"isolated":true,"planned":16,"sent":1,"replies":1,"auto_recheck":0,"backoff":120,"note":"Synthetic non-retryable upstream billing error. All replies simulated in a container with no network."},
+  "gate": "The paired release assessment was made on the pre-guard version of the replay scripts. The final batch guard stops collection after a confirmed balance failure."
+}

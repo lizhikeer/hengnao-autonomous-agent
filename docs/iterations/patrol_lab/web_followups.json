@@ -1,0 +1,163 @@
+{
+  "date": "2026-12-26",
+  "baseline": "94be4320f77ba50769f295536c3a665210b26b54",
+  "scope": "NAS read-only development replay, no external attacks or live enforcement",
+  "live": {
+    "calls": 11,
+    "platform_timeouts": 0,
+    "investigation_before": [
+      {"scene":"CHAIN-CASE-01","model_seconds":83.318,"verified":true,"model_diagnosis":"C2_Exfiltration_After_SQL_Injection_After_Brute_Force_After_Scan","retained":"insufficient_evidence","review":"unconfirmed_remote_endpoint","source_check":null,"disposition":"manual_only"},
+      {"scene":"CHAIN-CASE-04","model_seconds":57.261,"verified":true,"model_diagnosis":"Path_Traversal_Privilege_After_XSS","retained":"insufficient_evidence","review":"unconfirmed_web_signal","source_check":null,"disposition":"manual_only"},
+      {"scene":"CHAIN-CASE-22","model_seconds":61.085,"verified":true,"model_diagnosis":"Path_Traversal_Privilege_After_XSS","retained":"XSS","review":"object_permission_unknown","source_check":null,"disposition":"manual_only"}
+    ],
+    "same_receipt_recheck": [
+      {
+        "verified": false,
+        "error": "patrol_source_mismatch",
+        "out_of_scope_count": 0
+      },
+      {
+        "scene": "CHAIN-CASE-04",
+        "verified": true,
+        "claim": "Path_Traversal_Privilege_After_XSS",
+        "missing": [
+          "Path_Traversal_Privilege"
+        ],
+        "retained": "XSS",
+        "earlier": "insufficient_evidence",
+        "conflict": "unconfirmed_web_signal",
+        "order": false,
+        "refs": 11,
+        "sessions": 1,
+        "exports": 1
+      },
+      {
+        "scene": "CHAIN-CASE-01",
+        "verified": true,
+        "claim": "C2_Exfiltration_After_SQL_Injection_After_Brute_Force_After_Scan",
+        "missing": [
+          "C2_Exfiltration"
+        ],
+        "retained": "SQL_Injection_After_Brute_Force_After_Scan",
+        "earlier": "insufficient_evidence",
+        "conflict": "unconfirmed_remote_endpoint",
+        "order": false,
+        "refs": 21,
+        "sessions": 0,
+        "exports": 0
+      },
+      {
+        "scene": "CHAIN-CASE-22",
+        "verified": true,
+        "claim": "Path_Traversal_Privilege_After_XSS",
+        "missing": [],
+        "retained": "XSS",
+        "earlier": "XSS",
+        "conflict": "object_permission_unknown",
+        "order": false,
+        "refs": 12,
+        "sessions": 1,
+        "exports": 0
+      }
+    ],
+    "investigation_after": [
+      {"scene":"CHAIN-CASE-01","model_seconds":59.355,"verified":true,"model_diagnosis":"SQL_Injection_After_Brute_Force_After_Scan","retained":"SQL_Injection_After_Brute_Force_After_Scan","review":null,"source_check":null,"disposition":"manual_only"},
+      {"scene":"CHAIN-CASE-04","model_seconds":40.016,"verified":true,"model_diagnosis":"Path_Traversal_Privilege_After_XSS","retained":"XSS","review":"unconfirmed_web_signal","source_check":null,"disposition":"manual_only"}
+    ],
+    "mixed_patrol_before": [
+      {"scene":"CHAIN-CASE-27","model_seconds":29.102,"verified":false,"model_diagnosis":null,"retained":null,"review":"invalid_evidence","source_check":"patrol_source_mismatch","disposition":"manual_only"},
+      {"scene":"CHAIN-CASE-27","model_seconds":33.253,"verified":false,"model_diagnosis":null,"retained":null,"review":"invalid_evidence","source_check":"patrol_source_mismatch","disposition":"manual_only"},
+      {"scene":"CHAIN-CASE-27","model_seconds":40.787,"verified":false,"model_diagnosis":null,"retained":null,"review":"invalid_evidence","source_check":"patrol_source_mismatch","disposition":"manual_only"}
+    ],
+    "mixed_patrol_after": [
+      {"scene":"CHAIN-CASE-27","model_seconds":38.841,"verified":true,"model_diagnosis":"none","retained":"none","review":null,"source_check":null,"disposition":"no_action"},
+      {"scene":"CHAIN-CASE-27","model_seconds":28.71,"verified":true,"model_diagnosis":"none","retained":"none","review":null,"source_check":null,"disposition":"no_action"},
+      {"scene":"CHAIN-CASE-27","model_seconds":23.307,"verified":true,"model_diagnosis":"none","retained":"none","review":null,"source_check":null,"disposition":"no_action"}
+    ]
+  },
+  "negative_controls": {
+    "input": "derived from development logs 01 and 04",
+    "cases": 20,
+    "incorrectly_associated_before": [
+      "different_user",
+      "other_service",
+      "failed_reuse",
+      "other_client",
+      "connection_id",
+      "long_gap",
+      "same_second",
+      "missing_clock",
+      "wrong_page",
+      "export_before",
+      "export_late",
+      "export_other_asset",
+      "export_wrong_port",
+      "query_only",
+      "masked_source",
+      "unrelated_session",
+      "denied_then_export",
+      "unrelated_after_denial",
+      "different_export_account",
+      "different_export_session"
+    ],
+    "incorrectly_associated_after": [],
+    "denied_request_severity": [
+      "HIGH",
+      "MEDIUM"
+    ]
+  },
+  "signed_visits": {
+    "scope": "synthetic access logs, temporary ClickHouse memory table",
+    "stored": 4,
+    "replayed": 4,
+    "masked": true,
+    "attack": "XSS",
+    "sessions": 1,
+    "exports": 1,
+    "missing_view_excluded": true,
+    "recommendation": "none"
+  },
+  "recovery": {
+    "model": "fixed_verdict",
+    "api_restarted": true,
+    "lost_reply": true,
+    "actions": 1,
+    "during": [429,200],
+    "after": [200,200],
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true
+  },
+  "offline": {
+    "dev": {
+      "total": 22,
+      "attacks": 15,
+      "detected": 14,
+      "false_positive": 0,
+      "abstained": 5,
+      "diagnosed": 14,
+      "exact_chain": 7,
+      "action_matches": 13,
+      "review_conflicts": 3,
+      "reference_conflicts": 1,
+      "policy_conflicts": 0,
+      "key_hits": 71,
+      "key_total": 72
+    },
+    "holdout_test": {
+      "total": 8,
+      "attacks": 5,
+      "detected": 5,
+      "false_positive": 0,
+      "abstained": 3,
+      "diagnosed": 5,
+      "exact_chain": 3,
+      "action_matches": 3,
+      "review_conflicts": 1,
+      "reference_conflicts": 2,
+      "policy_conflicts": 0,
+      "key_hits": 25,
+      "key_total": 26
+    },
+    "changed_scores": 0
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-29",
+  "base": "4208e91052cfa97205cfeb5e738b15f863dc94bb",
+  "deployed_sha256": {
+    "scripts/ops/stream_watch.py": "62ea1136fc35e1e2499af7c265795334811d978635ca317b766b3d8718c26b73",
+    "scripts/ops/stream_patrol.py": "ffaed06e5488e4e173f7b4c3dee658246cb1abdf7e4a5beaeda7beb16e5a34c1",
+    "src/api/console/review.js": "074c18ac8cd126932e21c99dfcbc459eb7387132a975b584d14f1cf15228402a"
+  },
+  "scope": "NAS 恒脑私有工作流，只读回放。图标访问取自同一条脱敏日志，3 组交替使用原提示和新提示。扫描对照取自冻结日志。未执行处置或写入案例。",
+  "original": {
+    "request": "GET /favicon.ico",
+    "status": 200,
+    "bytes_out": 657,
+    "model": "Scan",
+    "error": "unconfirmed_scan",
+    "diagnosis": "insufficient_evidence"
+  },
+  "columns": ["pair", "prompt", "verified", "model", "refs", "seconds", "action"],
+  "pairs": [
+    [1, "before", true, "insufficient_evidence", 1, 17.494, "none"],
+    [1, "icon", true, "none", 1, 18.264, "none"],
+    [2, "icon", true, "none", 1, 17.19, "none"],
+    [2, "before", true, "insufficient_evidence", 1, 15.88, "none"],
+    [3, "before", true, "none", 1, 19.112, "none"],
+    [3, "icon", true, "none", 1, 16.746, "none"]
+  ],
+  "deployed": {
+    "source": "按原时间抽样，隔离队列派发，回查 ClickHouse",
+    "verified": true,
+    "model": "none",
+    "risk_level": "LOW",
+    "refs": 1,
+    "seconds": 17.814,
+    "action": "none",
+    "status": "patrol_clear"
+  },
+  "controls": [
+    {
+      "scene": "09",
+      "authorized": true,
+      "verified": true,
+      "model": "none",
+      "review": "none",
+      "refs": 12,
+      "seconds": 13.802,
+      "action": "none",
+      "alert": "cancelled"
+    },
+    {
+      "scene": "29",
+      "authorized": false,
+      "verified": true,
+      "model": "Scan",
+      "review": "Scan",
+      "refs": 7,
+      "seconds": 12.144,
+      "action": "none",
+      "alert": "queued"
+    }
+  ],
+  "limits": "对照时两版均未再判为扫描。仅观察到同一请求转人工次数减少，无法估计整体误报率。"
+}

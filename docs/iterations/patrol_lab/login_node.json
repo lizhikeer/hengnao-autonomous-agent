@@ -1,0 +1,83 @@
+{
+  "measured": "2026-12-25T06:03:22.002822+00:00",
+  "platform_changed": false,
+  "platform_calls": 3,
+  "node_location": "NAS",
+  "read_only": true,
+  "raw_and_reviewed": [
+    {
+      "scene": "CHAIN-CASE-11",
+      "session": "INV-5f5687ea4c7b416a",
+      "raw": "insufficient_evidence",
+      "original_action": "none",
+      "revised": "Brute_Force",
+      "action": "none",
+      "approval": true,
+      "valid": true,
+      "has_link": true,
+      "matched": 7,
+      "citations": 8,
+      "outside_asset": 0,
+      "seconds": 50.2,
+      "node_seconds": 0.732
+    },
+    {
+      "scene": "CHAIN-CASE-13",
+      "session": "INV-8fbdb050eada4802",
+      "raw": "Brute_Force",
+      "original_action": "block_ip_short_term",
+      "revised": "Brute_Force_After_Scan",
+      "action": "none",
+      "approval": true,
+      "valid": true,
+      "has_link": true,
+      "matched": 3,
+      "citations": 5,
+      "outside_asset": 0,
+      "seconds": 49.82,
+      "node_seconds": 0.264
+    },
+    {
+      "scene": "CHAIN-CASE-30",
+      "session": "INV-1969969ad5114812",
+      "raw": "insufficient_evidence",
+      "original_action": "none",
+      "revised": "insufficient_evidence",
+      "action": "none",
+      "approval": true,
+      "valid": true,
+      "has_link": false,
+      "matched": 0,
+      "citations": 6,
+      "outside_asset": 0,
+      "seconds": 33.42,
+      "node_seconds": 0.395
+    }
+  ],
+  "replayed_in_worker": [
+    {
+      "scene": "CHAIN-CASE-11",
+      "linked": true,
+      "model": "insufficient_evidence",
+      "final": "Brute_Force",
+      "receipt": true,
+      "action": "none",
+      "status": "manual_only"
+    },
+    {
+      "scene": "CHAIN-CASE-13",
+      "linked": true,
+      "model": "Brute_Force",
+      "final": "Brute_Force_After_Scan",
+      "receipt": true,
+      "action": "none",
+      "status": "manual_only"
+    },
+    {
+      "scene": "CHAIN-CASE-30",
+      "linked": false,
+      "model": "insufficient_evidence"
+    }
+  ],
+  "submitted_actions": 0
+}

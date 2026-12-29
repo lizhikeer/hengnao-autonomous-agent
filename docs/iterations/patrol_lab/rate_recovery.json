@@ -1,0 +1,215 @@
+{
+  "date": "2026-12-26",
+  "baseline": "ccb9cfa5d316cd3503c8be67d1c8accef07cec3c",
+  "scope": "NAS. Isolated HTTP checks used a fixed verdict, temporary reviewer and fresh local index. Clock cases used the target application and an isolated ledger with explicit event times. Hengnao calls read frozen logs without response submissions or memory writes.",
+  "isolated_http": [
+    {
+      "time": "2026-12-26T16:45:58.554563+00:00",
+      "model": "fixed_verdict",
+      "reviewer": "isolated_fixture",
+      "http_evidence": 5,
+      "actual_queries_verified": true,
+      "polls": 2,
+      "actions": 1,
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "disposition": "revoked",
+      "post_check": true,
+      "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+      "before_revisit": "waiting",
+      "recovery": {
+        "ended_at": "2026-12-26T16:45:52+00:00",
+        "deadline": "2026-12-26T16:50:52+00:00",
+        "target": {
+          "status": 200,
+          "at": "2026-12-26T16:45:53+00:00"
+        },
+        "control": {
+          "status": 200,
+          "at": "2026-12-26T16:45:53+00:00"
+        },
+        "state": "restored",
+        "paired": true
+      },
+      "rate_history": {
+        "minutes": 30,
+        "active_seconds": 3,
+        "provisional": false
+      },
+      "recommendation": "none",
+      "history_recalled": true,
+      "same_evidence_excluded": true,
+      "new_investigation_recall": true
+    },
+    {
+      "time": "2026-12-26T16:46:17.924885+00:00",
+      "model": "fixed_verdict",
+      "reviewer": "isolated_fixture",
+      "http_evidence": 5,
+      "actual_queries_verified": true,
+      "polls": 2,
+      "actions": 1,
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "disposition": "revoked",
+      "post_check": true,
+      "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+      "before_revisit": "waiting",
+      "recovery": {
+        "ended_at": "2026-12-26T16:46:11+00:00",
+        "deadline": "2026-12-26T16:51:11+00:00",
+        "target": {
+          "status": 200,
+          "at": "2026-12-26T16:46:12+00:00"
+        },
+        "control": {
+          "status": 200,
+          "at": "2026-12-26T16:46:12+00:00"
+        },
+        "state": "restored",
+        "paired": true
+      },
+      "rate_history": {
+        "minutes": 30,
+        "active_seconds": 5,
+        "provisional": false
+      },
+      "recommendation": "none",
+      "history_recalled": true,
+      "same_evidence_excluded": true,
+      "new_investigation_recall": true,
+      "lost_reply": true,
+      "api_restarted": true,
+      "submissions": 1,
+      "original_action_matched": true
+    }
+  ],
+  "isolated_clock": [
+    {
+      "mode": "full",
+      "paired": true,
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "history": {
+        "minutes": 30,
+        "active_seconds": 1800,
+        "provisional": false
+      },
+      "recovery": "restored",
+      "recommendation": "rate_limit"
+    },
+    {
+      "mode": "other_route",
+      "paired": false,
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "history": {
+        "minutes": 30,
+        "active_seconds": 1800,
+        "provisional": false
+      },
+      "recovery": "insufficient",
+      "recommendation": "none"
+    },
+    {
+      "mode": "other_method",
+      "paired": false,
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "history": {
+        "minutes": 30,
+        "active_seconds": 1800,
+        "provisional": false
+      },
+      "recovery": "insufficient",
+      "recommendation": "none"
+    },
+    {
+      "mode": "provisional",
+      "paired": true,
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "history": {
+        "minutes": 2,
+        "active_seconds": 120,
+        "provisional": true
+      },
+      "recovery": "restored",
+      "recommendation": "none"
+    }
+  ],
+  "hengnao_read_only": [
+    {
+      "scene": "CHAIN-CASE-15",
+      "model": 37.031,
+      "visible": 0.461,
+      "early": "C2_Exfiltration",
+      "verified": true,
+      "local_verified": true,
+      "refs": 18,
+      "observed": "C2_Exfiltration",
+      "raw": "insufficient_evidence",
+      "error": "local_alert_review",
+      "original": "none",
+      "selected": "none",
+      "dns_reason": null,
+      "restriction": null,
+      "disposition": "manual_only",
+      "lead": "periodic_dns"
+    },
+    {
+      "scene": "CHAIN-CASE-29",
+      "model": 59.537,
+      "visible": 0.463,
+      "early": "Scan",
+      "verified": true,
+      "local_verified": true,
+      "refs": 10,
+      "observed": "Scan",
+      "raw": "Scan",
+      "error": null,
+      "original": "rate_limit",
+      "selected": "rate_limit",
+      "dns_reason": null,
+      "restriction": "allowlist_ip",
+      "disposition": "blocked_by_policy",
+      "lead": "distinct_probes"
+    }
+  ]
+}

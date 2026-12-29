@@ -1,0 +1,33 @@
+{
+  "checked_at": "2026-12-21T18:43:16.351661+00:00",
+  "rows": [
+    {
+      "rule": "query",
+      "request_id": "GUARD-82bc27bd374b4db6b3",
+      "blocked": 403,
+      "same_source": 200,
+      "control": 200
+    },
+    {
+      "rule": "script",
+      "request_id": "GUARD-e8e5271085dd435583",
+      "blocked": 403,
+      "same_source": 200,
+      "control": 200
+    },
+    {
+      "rule": "path",
+      "request_id": "GUARD-c8643843ab344ba285",
+      "blocked": 403,
+      "same_source": 200,
+      "control": 200
+    },
+    {
+      "rule": "upload",
+      "request_id": "GUARD-bf716632bf8945cc8c",
+      "blocked": 403,
+      "same_source": 200,
+      "control": 200
+    }
+  ]
+}

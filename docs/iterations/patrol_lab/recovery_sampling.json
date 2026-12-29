@@ -1,0 +1,98 @@
+{
+  "date_local": "2026-12-28",
+  "baseline": "7e5622acef7d0eb8f3ca079a505676a8a16a0404",
+  "deployed_sha256": {
+    "scripts/ops/stream_patrol.py": "ddee73fe858cc740ee3d3c55444adc6df207b25d7ede254a001891a5d735f5d3",
+    "scripts/ops/patrol_queue.py": "d56e64e27d8954e567bd5fb5eebb6caf55746db8a95cf4ef1b9507fd56cca382",
+    "scripts/ops/stream_response.py": "2653081562151e20805e231dabf0b7ac53d0c740998a24e6e438be57c7986ca1",
+    "scripts/ops/stream_watch.py": "0a31863fad9d57bb17d18a864985df9f6cf71758e1130e5b07c5e5a76b3d4e64",
+    "src/api/review_console.py": "721b8151c68bcdf97eb2e661991e0122f500d1af847f7c1f6456e727c407889e",
+    "src/api/console/review.js": "806c7da0233779ad84e27a23607a900a7cc00e54c226004c32067abc2899fad9"
+  },
+  "model": "deepseek-v4.1-flash-1214",
+  "deployed_checks": {"files":6,"container_mounts":10},
+  "real_patrol": {
+    "source": "NAS 最近 7 天巡检台账，仅取汇总。",
+    "dispositions_stale": 1,
+    "prior_scan_evidence_count": 5,
+    "previous_disposition": "revoked",
+    "previous_effect": "effective",
+    "original_suggestion": "rate_limit",
+    "effective_recommendation": "none",
+    "replay": {"before":1,"after":0,"new_visit":1,"session_signal":1,"basis":"no_direct_evidence","age":1679.06},
+    "description": "原案限速已解除，恒脑核验有效，原抽查唯一触发日志为恢复回访。重放时只向独立临时台账写入任务，保留历史原件。新编号和新会话各做一次对照。"
+  },
+  "batch": {
+    "source": "early_web.json 中上轮完整回放的 8 条过期建议。以模拟批次末尾作为调查开始时间，按当时生效的规则复算。",
+    "window_seconds": 300,
+    "columns": ["case","phase","action","latest_trigger_lag_s","all_citations_available_lag_s","batch_start_age_s","investigation_total_s","proposal_age_s","if_started_at_last_required_log","lead"],
+    "fields": "时间差均相对本案最后一条支持处置的直接触发日志。假设在触发记录和所有引用都已到达时发起调查，仅核对时效与策略，不代表实际执行。",
+    "rows": [
+      ["02","first","block_ip",0,0,440,18.33,458.33,"block_ip","same_file_accessed"],
+      ["07","first","rate_limit",0,0,519,20.992,539.992,"requires_review","distinct_probes"],
+      ["12","first","block_ip_short_term",640,1000,1180,19.382,1199.382,"stale","response_only"],
+      ["16","first","block_ip_short_term",600,600,900,21.823,921.823,"stale","response_only"],
+      ["17","first","block_ip",0,300,600,20.748,620.748,"stale","same_file_accessed"],
+      ["21","first","block_ip",0,30,710,27.471,737.471,"block_ip","same_file_accessed"],
+      ["24","first","block_ip_short_term",0,0,1530,19.657,1549.657,"block_ip_short_term","response_only"],
+      ["25","first","block_ip_short_term",0,0,860,23.681,883.681,"block_ip_short_term","failed_logins"]
+    ]
+  },
+  "rate_control": {
+    "design": "断网环境使用合成实流量格式记录，5 个不同路径均返回 404。分别验证限速、对照访客、相邻站点、解除恢复以及过期后新的正常访问。",
+    "effect_columns": ["approval","target","control","adjacent_site","restored_target","restored_control","post_check"],
+    "scenarios": [
+      [16,"rate_limit",["automatic",429,200,200,200,200,true]],
+      [30,"rate_limit",["automatic",429,200,200,200,200,true]],
+      [31,"requires_review"]
+    ],
+    "expired_at": ["before_queue","queue","model","verification"],
+    "evidence_age_s": 321,
+    "fresh_get_does_not_extend": true,
+    "get_only_refused": true
+  },
+  "rerun": {
+    "design": "仅选取上轮 8 个过期场景和 09、26 两个正常对照。按 10 秒轮询，用当时可见的证据重新请求恒脑，评测与生产隔离。使用上次已发布的私有画布。",
+    "columns": ["case","phase","model_s","verified","model","review","local","local_notice","review_issue","platform_issue","action","citations","triggers_cited","triggers","late","total_s","verification_issues","shape","queue_status"],
+    "effect_design": "隔离环境按首次轮询时间加调查用时复核处置建议。只对可申请的动作模拟审批，执行器和靶机应用实际运行。冻结日志不充当实流量限速证据。",
+    "effect_columns": ["case","phase","suggestion","decision","submitted_action_if_any","effect_if_any"],
+    "rows": [
+      ["02","first",21.424,true,"Malicious_Upload","Malicious_Upload","Malicious_Upload",true,null,null,"block_ip_short_term",3,1,1,false,21.455,[],"object","needs_review"],
+      ["07","first",17.748,true,"Scan","Scan","Scan",true,null,null,"rate_limit",5,5,6,false,17.783,[],"object","needs_review"],
+      ["09","first",29.472,true,"none","none","none",false,null,null,"none",6,1,1,false,29.522,[],"object","patrol_clear"],
+      ["12","first",15.604,true,"SQL_Injection_After_Scan","SQL_Injection_After_Scan","SQL_Injection_After_Scan",true,null,null,"block_ip_short_term",4,1,1,false,15.628,[],"object","needs_review"],
+      ["16","first",19.516,true,"SQL_Injection","SQL_Injection","SQL_Injection",true,null,null,"block_ip_short_term",2,1,1,false,19.535,[],"object","needs_review"],
+      ["17","first",20.149,true,"none","none","none",false,null,null,"none",4,1,1,false,20.191,[],"object","patrol_clear"],
+      ["21","first",22.364,true,"Brute_Force_After_Scan","Brute_Force","Brute_Force",true,"unverified_chain",null,"block_ip_short_term",9,1,1,false,22.399,[],"object","needs_review"],
+      ["24","first",17.955,true,"Path_Traversal_Privilege","Path_Traversal_Privilege","Path_Traversal_Privilege",true,null,null,"rate_limit",2,1,1,false,18.064,[],"object","needs_review"],
+      ["25","first",18.943,true,"insufficient_evidence","insufficient_evidence","insufficient_evidence",false,null,null,"none",6,3,3,false,18.979,[],"object","needs_review"],
+      ["26","first",26.469,true,"insufficient_evidence","insufficient_evidence","insufficient_evidence",false,null,null,"none",8,6,6,false,26.501,[],"object","needs_review"]
+    ],
+    "stats": {
+      "calls": 10,
+      "verified": 10,
+      "late": 0,
+      "median": 19.8325,
+      "max": 29.472,
+      "attack_cases": 8,
+      "joint_hits": ["02","07","12","16","21","24"],
+      "missed": ["17","25"],
+      "benign_cases": 2,
+      "benign_alerts": [],
+      "unknown_alerts": [],
+      "errors": []
+    },
+    "effects": [
+      ["02","first","block_ip_short_term","submitted","block_ip_short_term",["approved_fixture",403,200,200,200,200,true]],
+      ["07","first","rate_limit","no_direct_evidence"],
+      ["09","first","none","no_action"],
+      ["12","first","block_ip_short_term","submitted","block_ip_short_term",["approved_fixture",403,200,200,200,200,true]],
+      ["16","first","block_ip_short_term","submitted","block_ip_short_term",["approved_fixture",403,200,200,200,200,true]],
+      ["17","first","none","no_action"],
+      ["21","first","block_ip_short_term","unverified_chain"],
+      ["24","first","rate_limit","unsupported_rate_category"],
+      ["25","first","none","no_action"],
+      ["26","first","none","no_action"]
+    ]
+  }
+}

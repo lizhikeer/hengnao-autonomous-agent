@@ -1,5 +1,43 @@
 # SecLog-Agent 部署手册（W1 基础设施）
 
+## 恒脑私有模型的 IPv4 入口
+
+当恒脑无法直连仅有 IPv6 的中转站时，在 NAS 启动 [模型转发服务](model-relay.compose.yml)。恒脑按 OpenAI 协议配置，地址填写现有 HTTPS 站点下的 `/model/v1`，可见范围选用户私有。
+
+| 独立环境文件 | 值 |
+| --- | --- |
+| `SECLOG_RELAY_ORIGIN` | 上游 HTTPS 地址，路径为 `/v1` |
+| `SECLOG_RELAY_MODEL` | 唯一允许的模型标识，须与恒脑一致 |
+| `SECLOG_RELAY_DIGEST_FILE` | NAS 上的摘要文件绝对路径，仅含令牌的 SHA-256 小写十六进制值，容器用户 10001 可读 |
+| `SECLOG_RELAY_THINKING` | `disabled` 使用普通模式，`inherit` 沿用请求设置 |
+| `SECLOG_RELAY_FIRST_QUERY` | 首轮优先使用已声明的只读日志查询工具 |
+| `SECLOG_RELAY_FINAL_NOTE` | 查回日志编号后，提示模型只输出一个完整对象，缩短摘要和待查说明 |
+| `SECLOG_RELAY_CASE_BINDING` | 单案调查的只读工具沿用告警编号 |
+| `SECLOG_RELAY_MAX_TOOL_ROUNDS` | 每案最多取证 16 轮，设为 0 关闭轮数和时间限制 |
+
+三个模式开关默认 `on`，`evaluation` 仅用于冻结回放，`off` 关闭。首轮选用查询工具须满足单案、有时间窗、查询工具唯一且调用方未指定其他选择。
+
+自动首查和结果提示同时启用时，并行查询计一轮。达到轮数上限或取证满 180 秒，下一次模型请求只允许返回结论。正在执行的调用沿用原超时。回放报告中 `finalization_reason` 标明触发原因，`generated_queries`、`log_attempts`、`log_calls` 分别统计模型生成、服务收到和成功处理的本案查询。
+
+单次模型调用等待首段内容最多 90 秒，总时长最多 120 秒。一次恒脑调查可能包含多次模型调用。中转日志 `MODEL_CALL` 中的 `headers_ms`、`first_byte_ms` 和 `ms` 分别记录从发出请求到收到响应头、首段内容和调用结束的毫秒数。流式响应中断时，按 `outcome` 核对结果。
+
+NAS 使用 `seclog.91666.icu:18443` 时，在流式巡检的环境文件设置 `SECLOG_STREAM_INGRESS_CHECK=1`。其他部署默认关闭。调查容器每轮检查完成后间隔 20 秒，通过 IPv4 访问公网 `/health`，首次失败后 5 秒复查。审核台“实时调查”显示检查结果，超过 90 秒未更新则标记过期。
+
+公网入口不可用时，新调查保留在队列中，本地取证和已授权的先行限速继续运行。恢复后先放行一案，核验通过再恢复双并发。已在途请求沿用原时限。排队期间触发日志移出采集窗口的案件保留本地结论，转人工复核。
+
+冻结回放可将中转和 API 的 `docker logs --timestamps` 一并送入 `python -m scripts.ops.tool_usage <回执目录>`。按案件摘要关联 `MODEL_OUTPUT` 和工具计时。`first_query_requested` 表示指定了首轮查询，`first_tool_result` 是最先返回的工具，`last_round_guided` 表示最后一轮已追加格式提示。模型返回重复字段时标记 `duplicate_key`。服务端拒绝引用时，查看 `INVESTIGATION_TOOL` 中的 `verification_issue`。
+
+在仓库根目录运行 `docker compose --env-file <环境文件> -p seclog-model -f docker/model-relay.compose.yml up -d`。将以下配置加入现有 Caddy 站点，保留原有 API 转发规则。
+
+~~~caddyfile
+log_skip /model/v1/chat/completions
+reverse_proxy /model/v1/chat/completions 127.0.0.1:18187 {
+    flush_interval -1
+}
+~~~
+
+核对副本对攻击和正常样本的判断及证据引用后，更新 `PATROL_HENGNAO_ENV` 中的 `HENGNAO_AGENT_ID`，重建 `investigate` 和 `hengnao` 两个服务。回退时恢复原编号并重建这两个服务。
+
 > 目标机器：`kekeshenla`（Debian 12 x86_64，7.7G 内存，数据盘 `/vol4` 余量 75G）
 > 部署目录：代码 `~/seclog`，数据 `/vol4/seclog`
 > 对外入口：`https://seclog.91666.icu`（natfrp HTTP 隧道 → 本机 `127.0.0.1:18000`）

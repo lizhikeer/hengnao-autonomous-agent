@@ -1,0 +1,215 @@
+{
+  "at": "2026-12-22T11:05:33.167580+00:00",
+  "summary": {
+    "dev": {
+      "total": 22,
+      "changed": 1,
+      "attacks": 15,
+      "volume": 14,
+      "priority": 15
+    },
+    "holdout_test": {
+      "total": 8,
+      "changed": 2,
+      "attacks": 5,
+      "volume": 3,
+      "priority": 5
+    }
+  },
+  "changed": [
+    {
+      "scene": "CHAIN-CASE-11",
+      "lead": "failed_logins",
+      "jobs": 1,
+      "changed": true,
+      "volume": {
+        "asset": "web-prod-01",
+        "key_source": false
+      },
+      "priority": {
+        "asset": "nas-host-01",
+        "key_source": true
+      }
+    },
+    {
+      "scene": "CHAIN-CASE-13",
+      "lead": "followup_login",
+      "jobs": 2,
+      "changed": true,
+      "volume": {
+        "asset": "web-prod-01",
+        "key_source": false,
+        "run": {
+          "session": "INV-b4221117767e4938",
+          "seconds": 89.57,
+          "valid": true,
+          "diagnosis": "Scan",
+          "match": false,
+          "action": "rate_limit",
+          "key_hits": 5,
+          "key_total": 7,
+          "citations": 10,
+          "actor_matches_source": true,
+          "evidence_warning": null,
+          "policy_restriction": "protected_asset",
+          "stage_evidence": [
+            {
+              "kind": "Scan",
+              "observation": "distinct_probes",
+              "log_ids": [
+                "LOG-20261118-1301",
+                "LOG-20261118-1302",
+                "LOG-20261118-1303",
+                "LOG-20261118-1304"
+              ],
+              "first": "2026-11-18T03:00:05Z",
+              "last": "2026-11-18T03:00:50Z"
+            }
+          ]
+        }
+      },
+      "priority": {
+        "asset": "db-core-01",
+        "key_source": true,
+        "run": {
+          "session": "INV-23670dc7adca46ea",
+          "seconds": 24.7,
+          "valid": true,
+          "diagnosis": "Brute_Force",
+          "match": true,
+          "action": "block_ip_short_term",
+          "key_hits": 2,
+          "key_total": 7,
+          "citations": 5,
+          "actor_matches_source": true,
+          "evidence_warning": "unconfirmed_auth_pattern",
+          "policy_restriction": "target_type_not_allowed",
+          "stage_evidence": []
+        }
+      }
+    },
+    {
+      "scene": "CHAIN-CASE-17",
+      "lead": "same_file_accessed",
+      "jobs": 3,
+      "changed": true,
+      "volume": {
+        "asset": "web-prod-01",
+        "key_source": false,
+        "run": {
+          "session": "INV-c8ede6548f6146ed",
+          "seconds": 66.91,
+          "valid": true,
+          "diagnosis": "Malicious_Upload",
+          "match": true,
+          "action": "block_ip",
+          "key_hits": 4,
+          "key_total": 4,
+          "citations": 15,
+          "actor_matches_source": false,
+          "evidence_warning": null,
+          "policy_restriction": null,
+          "stage_evidence": [
+            {
+              "kind": "Malicious_Upload",
+              "observation": "same_file_accessed",
+              "log_ids": [
+                "LOG-20261119-1709",
+                "LOG-20261119-1710",
+                "LOG-20261119-1711",
+                "LOG-20261119-1712",
+                "LOG-20261119-1713"
+              ],
+              "first": "2026-11-19T06:12:30Z",
+              "last": "2026-11-19T06:20:00Z"
+            }
+          ]
+        }
+      },
+      "priority": {
+        "asset": "web-prod-01",
+        "key_source": true,
+        "run": {
+          "session": "INV-43ad5658af804fea",
+          "seconds": 32.33,
+          "valid": true,
+          "diagnosis": "Malicious_Upload",
+          "match": true,
+          "action": "block_ip_short_term",
+          "key_hits": 4,
+          "key_total": 4,
+          "citations": 7,
+          "actor_matches_source": true,
+          "evidence_warning": null,
+          "policy_restriction": null,
+          "stage_evidence": [
+            {
+              "kind": "Malicious_Upload",
+              "observation": "same_file_accessed",
+              "log_ids": [
+                "LOG-20261119-1709",
+                "LOG-20261119-1710",
+                "LOG-20261119-1711",
+                "LOG-20261119-1712",
+                "LOG-20261119-1713"
+              ],
+              "first": "2026-11-19T06:12:30Z",
+              "last": "2026-11-19T06:20:00Z"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "combined_read_only": [
+    {
+      "scene": "CHAIN-CASE-13",
+      "linked_from_separate_runs": true,
+      "intersection": 0,
+      "reference_count": 7,
+      "matched_across_views": 7,
+      "cases": [
+        {
+          "case_id": "INV-b4221117767e4938",
+          "asset_id": "web-prod-01",
+          "diagnosis": "Scan",
+          "lead": "distinct_probes",
+          "policy_restriction": "protected_asset",
+          "related_cases": {
+            "INV-23670dc7adca46ea": {
+              "asset": "db-core-01",
+              "stage": "login_failure",
+              "time": "2026-11-18T03:02:12Z",
+              "diagnosis": "Brute_Force",
+              "verified_count": 5,
+              "hypothesis": "Brute_Force_After_Scan",
+              "affected_asset": "db-core-01",
+              "accounts": 3
+            }
+          }
+        },
+        {
+          "case_id": "INV-23670dc7adca46ea",
+          "asset_id": "db-core-01",
+          "diagnosis": "Brute_Force",
+          "lead": "followup_login",
+          "policy_restriction": "target_type_not_allowed",
+          "related_cases": {
+            "INV-b4221117767e4938": {
+              "asset": "web-prod-01",
+              "stage": "probe",
+              "time": "2026-11-18T03:00:05Z",
+              "diagnosis": "Scan",
+              "verified_count": 10,
+              "hypothesis": "Brute_Force_After_Scan",
+              "affected_asset": "db-core-01",
+              "accounts": 3
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "model_actions_submitted": 0,
+  "scenarios_reviewed": 30
+}

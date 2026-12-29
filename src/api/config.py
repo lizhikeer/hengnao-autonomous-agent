@@ -21,9 +21,11 @@ LIMIT_DEFAULT = 50
 # --- log_source 白名单（与全链路日志统一 Schema 对齐，见 docs/project design/项目分工与前期架构设计.md 5.1） ---
 ALLOWED_LOG_SOURCES = (
     "nginx_access",
+    "nginx_error",
     "auth_log",
     "zeek_conn",
     "zeek_http",
+    "zeek_dns",
     "all",
 )
 

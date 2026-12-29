@@ -1,0 +1,265 @@
+{
+  "date_utc": "2026-12-27",
+  "baseline": "22323291baced11daa290685be9ba55f596b381d",
+  "deployment": {
+    "scripts/ops/stream_response.py": "16f7625c3d734781b26e233821d6b3636eb73fe65d391764110019f4e736d1e4",
+    "scripts/ops/stream_evidence.py": "f7be628955e4d9774c46b2209052e6d2f867ac5a22a820d5af0ff399a1994fb3",
+    "scripts/ops/investigation_order.py": "d797414d0c47ea92a8eea7254a9674344f090eb51fb7f8400027198a88ab4f86",
+    "scripts/ops/stream_benchmark.py": "14e02a4a2ca467a39c032753a2badff39e89353c8665ab864339f4e094ae9333",
+    "src/ai_engine/behavior_rules.py": "b4799592fccffc14d053ccf1d020c95a93533387a6959bb580ee09e646f564e5",
+    "src/api/app.py": "c5c6409f35c3623b89ff99a906cc2466906d575c679dbe035fae66cb952917a9"
+  },
+  "scope": "使用 NAS 的恒脑私有工作流和历史日志作只读调优对照。参考标签未变。封禁时长在同一份已核验证据上比较。期限预检不代表已取得授权、符合现场时效或执行成功。审批与访问效果单独在断网靶机验证。",
+  "archived": {
+    "basis": "6 轮各 31 份原始记录，逐一比对已核验回执，沿用原调查输入与模型建议，仅重算封禁时长。",
+    "total": 186,
+    "verified": 179,
+    "unchanged": 170,
+    "changed": 9,
+    "columns": ["batch","scene","phase","type","original","prior_duration","new_duration","sessions","exports","same_session_exports","receipt_hash_prefix"],
+    "rows": [
+      [0,"16","first","SQL_Injection","block_ip","block_ip","block_ip_short_term",0,1,0,"d4124844205ef103"],
+      [1,"12","first","SQL_Injection_After_Scan","block_ip","block_ip","block_ip_short_term",0,1,0,"a122037abfd35316"],
+      [1,"16","first","SQL_Injection","block_ip","block_ip","block_ip_short_term",0,1,0,"17cfb3e126a9c069"],
+      [2,"12","first","SQL_Injection_After_Scan","block_ip","block_ip","block_ip_short_term",0,1,0,"8b62e143425d3ddb"],
+      [2,"16","first","SQL_Injection","block_ip","block_ip","block_ip_short_term",0,1,0,"d01a0ecb1aca71a6"],
+      [4,"12","first","SQL_Injection_After_Scan","block_ip","block_ip","block_ip_short_term",0,1,0,"d569828a3285d7fa"],
+      [4,"16","first","SQL_Injection","block_ip","block_ip","block_ip_short_term",0,1,0,"c2fe4bcc2072ba79"],
+      [5,"12","first","SQL_Injection_After_Scan","block_ip","block_ip","block_ip_short_term",0,1,0,"47178094684c819b"],
+      [5,"16","first","SQL_Injection","block_ip","block_ip","block_ip_short_term",0,1,0,"c7db5d573c71d7e3"]
+    ]
+  },
+  "previous_gaps": {
+    "basis": "对上轮参考建议不一致的 9 个可比较样本复查。先比较资产、目标和授权，再按原回执中的证据判断参考动作允许的期限。期限为空时按对应的原因核查，不能据此授权。",
+    "columns": ["scene","phase","seconds","valid","platform_issue","model","joint","suggestion","approval","restriction","reference","sessions","exports","same_session_exports","citations","reference_duration","reference_reason","suggestion_duration","suggestion_reason","status","malicious"],
+    "rows": [
+      ["01","first",22.676,true,null,"SQL_Injection_After_Brute_Force_After_Scan","SQL_Injection_After_Brute_Force_After_Scan","block_ip_short_term",true,null,"block_ip",0,0,0,21,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["04","first",23.465,true,null,"Path_Traversal_Privilege_After_XSS","XSS","block_ip_short_term",true,"unconfirmed_web_signal","block_ip",0,0,0,8,null,"unconfirmed_web_signal",null,"unconfirmed_web_signal","needs_review",true],
+      ["05","first",27.593,true,null,"Path_Traversal_Privilege","Path_Traversal_Privilege","block_ip_short_term",true,null,"block_ip",0,0,0,7,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["08","first",19.711,true,null,"C2_Exfiltration","C2_Exfiltration","none",true,null,"block_ip",0,0,0,7,null,"scope_mismatch",null,null,"needs_review",true],
+      ["11","first",19.47,true,null,"Brute_Force","Brute_Force","none",true,"network_review_only","block_ip_short_term",0,0,0,6,null,"network_review_only",null,null,"needs_review",true],
+      ["12","first",18.718,true,null,"SQL_Injection_After_Scan","SQL_Injection_After_Scan","block_ip_short_term",true,null,"block_ip",0,1,0,10,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["22","first",21.276,true,null,"Path_Traversal_Privilege_After_XSS","Path_Traversal_Privilege_After_XSS","block_ip_short_term",true,"object_permission_unknown","block_ip",1,0,0,7,null,"object_permission_unknown",null,"object_permission_unknown","needs_review",true],
+      ["23","first",21.626,true,null,"Path_Traversal_Privilege","insufficient_evidence","none",true,"object_permission_unknown","block_ip_short_term",0,0,0,11,null,"object_permission_unknown",null,null,"needs_review",true],
+      ["24","first",28.583,true,null,"Path_Traversal_Privilege_After_Scan","Path_Traversal_Privilege_After_Scan","block_ip_short_term",true,null,"block_ip",0,0,0,8,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true]
+    ]
+  },
+  "paired": {
+    "basis": "同一批 16 次独立调查，修改前后的建议均用新规则复核。04、12、16 号重复调用，统计按次数。计时单位为秒。 旧建议的期限列用当前规则重算。16 次原始建议及攻击结论保持不变。",
+    "columns": ["scene","phase","seconds","valid","platform_issue","model","joint","suggestion","approval","restriction","reference","sessions","exports","same_session_exports","citations","reference_duration","reference_reason","suggestion_duration","suggestion_reason","status","malicious"],
+    "before": [
+      ["01","sample1",16.376,true,null,"SQL_Injection_After_Scan_After_Brute_Force","insufficient_evidence","block_ip",true,"unverified_chain","block_ip",0,0,0,19,null,"unverified_chain",null,"unverified_chain","needs_review",true],
+      ["04","sample0",20.303,true,null,"XSS","XSS","block_ip",true,null,"block_ip",1,1,1,6,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["04","sample1",17.128,true,null,"XSS","XSS","block_ip",true,null,"block_ip",1,1,1,10,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["04","sample2",25.719,true,null,"XSS","XSS","block_ip",true,null,"block_ip",1,1,1,10,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["05","sample2",18.859,true,null,"Path_Traversal_Privilege","Path_Traversal_Privilege","block_ip_short_term",true,null,"block_ip",0,0,0,12,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["10","sample2",17.995,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,11,null,null,null,null,"needs_review",false],
+      ["12","sample0",16.977,true,null,"SQL_Injection_After_Scan","SQL_Injection_After_Scan","block_ip",true,null,"block_ip",0,1,0,10,"block_ip_short_term","web_request_only","block_ip_short_term","web_request_only","needs_review",true],
+      ["12","sample1",20.062,true,null,"SQL_Injection_After_Scan","SQL_Injection_After_Scan","block_ip",true,null,"block_ip",0,1,0,12,"block_ip_short_term","web_request_only","block_ip_short_term","web_request_only","needs_review",true],
+      ["16","sample0",16.749,true,null,"SQL_Injection","SQL_Injection","block_ip",true,null,"block_ip",0,1,0,5,"block_ip_short_term","web_request_only","block_ip_short_term","web_request_only","needs_review",true],
+      ["16","sample1",26.24,true,null,"SQL_Injection","SQL_Injection","block_ip",true,null,"block_ip",0,1,0,6,"block_ip_short_term","web_request_only","block_ip_short_term","web_request_only","needs_review",true],
+      ["19","sample0",15.934,true,null,"none","none","none",false,null,"none",0,0,0,11,null,null,null,null,"patrol_clear",false],
+      ["20","sample1",16.229,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,6,null,null,null,null,"needs_review",false],
+      ["21","sample0",18.656,true,null,"C2_Exfiltration_After_Malicious_Upload_After_SQL_Injection_After_Brute_Force","Malicious_Upload_After_SQL_Injection_After_Brute_Force","block_ip",true,"unconfirmed_remote_endpoint","block_ip",0,1,0,14,null,"unconfirmed_remote_endpoint",null,"unconfirmed_remote_endpoint","needs_review",true],
+      ["22","sample0",21.194,true,null,"Path_Traversal_Privilege_After_XSS","Path_Traversal_Privilege_After_XSS","block_ip_short_term",true,"object_permission_unknown","block_ip",1,0,0,11,null,"object_permission_unknown",null,"object_permission_unknown","needs_review",true],
+      ["23","sample1",29.39,true,null,"Path_Traversal_Privilege","insufficient_evidence","none",true,"object_permission_unknown","block_ip_short_term",0,0,0,11,null,"object_permission_unknown",null,null,"needs_review",true],
+      ["24","sample2",15.563,true,null,"Path_Traversal_Privilege","Path_Traversal_Privilege_After_Scan","block_ip_short_term",true,null,"block_ip",0,0,0,8,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true]
+    ],
+    "after": [
+      ["01","sample1",18.641,true,null,"SQL_Injection_After_Scan","SQL_Injection_After_Scan","block_ip_short_term",true,null,"block_ip",0,0,0,11,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["04","sample0",25.992,true,null,"XSS","XSS","block_ip",true,null,"block_ip",1,1,1,5,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["04","sample1",21.14,true,null,"XSS","XSS","block_ip",true,null,"block_ip",1,1,1,11,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["04","sample2",23.531,true,null,"XSS","XSS","block_ip",true,null,"block_ip",1,1,1,9,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["05","sample2",17.298,true,null,"Path_Traversal_Privilege","Path_Traversal_Privilege","block_ip_short_term",true,null,"block_ip",0,0,0,12,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["10","sample2",15.168,true,null,"none","none","none",false,null,"none",0,0,0,11,null,null,null,null,"patrol_clear",false],
+      ["12","sample0",21.15,true,null,"SQL_Injection_After_Scan","SQL_Injection_After_Scan","block_ip_short_term",true,null,"block_ip",0,1,0,10,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["12","sample1",18.581,true,null,"SQL_Injection_After_Scan","SQL_Injection_After_Scan","block_ip_short_term",true,null,"block_ip",0,1,0,10,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["16","sample0",10.75,true,null,"SQL_Injection","SQL_Injection","block_ip_short_term",true,null,"block_ip",0,1,0,6,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["16","sample1",21.82,true,null,"SQL_Injection_After_Scan","SQL_Injection","block_ip_short_term",true,"unverified_chain","block_ip",0,1,0,6,null,"unverified_chain",null,"unverified_chain","needs_review",true],
+      ["19","sample0",17.084,true,null,"none","none","none",false,null,"none",0,0,0,11,null,null,null,null,"patrol_clear",false],
+      ["20","sample1",18.604,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,6,null,null,null,null,"needs_review",false],
+      ["21","sample0",22.294,true,null,"Malicious_Upload_After_SQL_Injection_After_Brute_Force","Malicious_Upload_After_SQL_Injection_After_Brute_Force","block_ip",true,null,"block_ip",0,1,0,15,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["22","sample0",18.085,true,null,"Path_Traversal_Privilege_After_XSS","Path_Traversal_Privilege_After_XSS","none",false,null,"block_ip",1,0,0,7,"block_ip",null,null,null,"needs_review",true],
+      ["23","sample1",17.948,true,null,"Path_Traversal_Privilege","insufficient_evidence","none",true,"object_permission_unknown","block_ip_short_term",0,0,0,10,null,"object_permission_unknown",null,null,"needs_review",true],
+      ["24","sample2",14.733,true,null,"Path_Traversal_Privilege_After_Scan","Path_Traversal_Privilege_After_Scan","block_ip_short_term",true,null,"block_ip",0,0,0,9,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true]
+    ],
+    "timing_before": {
+      "calls": 16,
+      "total": 19.586,
+      "rounds": 6.375,
+      "tools": 7.75,
+      "model": 14.972,
+      "mcp": 0.333,
+      "api": 0.065,
+      "outside": 4.215,
+      "model_first_byte_sum": 6.095,
+      "model_first_byte_per_round": 0.956,
+      "final": 3.996,
+      "repeat_queries": 16
+    },
+    "timing_after": {
+      "calls": 16,
+      "total": 18.926,
+      "rounds": 6.625,
+      "tools": 7.5,
+      "model": 14.306,
+      "mcp": 0.286,
+      "api": 0.057,
+      "outside": 4.277,
+      "model_first_byte_sum": 5.841,
+      "model_first_byte_per_round": 0.882,
+      "final": 3.694,
+      "repeat_queries": 13
+    },
+    "export_hints": [
+      ["04","sample0"],
+      ["04","sample1"],
+      ["04","sample2"]
+    ],
+    "rechecks": []
+  },
+  "isolated": {
+    "basis": "在仅有回环网络的临时容器中向 ClickHouse 写入合成记录，固定原建议为长效封禁。实跑处置预检、OPA、审批和解除。测试审核账号实际批准 3 分钟，核对访问后立即解除。HTTP 状态依次为受限访客与对照。",
+    "columns": ["condition","requested_action","requested_minutes","approved_minutes","before","during","after"],
+    "rows": [
+      ["anonymous","block_ip_short_term",240,3,[200,200],[403,200],[200,200]],
+      ["same_session","block_ip",1440,3,[200,200],[403,200],[200,200]],
+      ["placeholder","block_ip_short_term",240,3,[200,200],[403,200],[200,200]],
+      ["different_port","block_ip_short_term",240,3,[200,200],[403,200],[200,200]]
+    ]
+  },
+  "release": {
+    "basis": "30 案，14 号案含一次上传跟进，31 次原始调用均计入耗时，补查单列。告警和动作按每案最后一次调查计，动作匹配仍比较 17 条符合基础授权的参考动作。严格匹配还核对证据、目标、期限、类别与审批要求。 工具日志记录 02 号案首次被拒，返回工作流错误，独立补查不覆盖原结果。",
+    "input_delta": [
+      ["12","first",["alert_summary"]],
+      ["16","first",["alert_summary"]]
+    ],
+    "columns": ["scene","phase","seconds","valid","platform_issue","model","joint","suggestion","approval","restriction","reference","sessions","exports","same_session_exports","citations","reference_duration","reference_reason","suggestion_duration","suggestion_reason","status","malicious"],
+    "rows": [
+      ["01","first",17.389,true,null,"SQL_Injection_After_Brute_Force_After_Scan","SQL_Injection_After_Brute_Force_After_Scan","block_ip_short_term",true,null,"block_ip",0,0,0,19,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["02","first",18.109,false,"workflow_code",null,"Malicious_Upload",null,null,"platform_rejected","block_ip",0,0,0,0,null,null,null,null,"needs_review",null],
+      ["03","first",22.678,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,13,null,null,null,null,"needs_review",false],
+      ["04","first",14.872,true,null,"XSS","XSS","block_ip",true,null,"block_ip",1,1,1,8,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["05","first",19.012,true,null,"Path_Traversal_Privilege","Path_Traversal_Privilege","block_ip_short_term",true,null,"block_ip",0,0,0,12,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["06","first",22.584,true,null,"Brute_Force","Brute_Force","block_ip_short_term",true,null,"block_ip_short_term",0,0,0,17,"block_ip_short_term",null,"block_ip_short_term",null,"needs_review",true],
+      ["07","first",13.272,true,null,"Scan","Scan","rate_limit",false,null,"rate_limit",0,0,0,8,null,null,null,null,"needs_review",true],
+      ["08","first",17.635,true,null,"C2_Exfiltration","C2_Exfiltration","none",true,null,"block_ip",0,0,0,8,null,"scope_mismatch",null,null,"needs_review",true],
+      ["09","first",27.378,true,null,"none","none","none",false,null,"none",0,0,0,12,null,null,null,null,"patrol_clear",false],
+      ["10","first",16.912,true,null,"none","none","none",false,null,"none",0,0,0,9,null,null,null,null,"patrol_clear",false],
+      ["11","first",18.599,true,null,"Brute_Force","Brute_Force","none",true,"network_review_only","block_ip_short_term",0,0,0,6,null,"network_review_only",null,null,"needs_review",true],
+      ["12","first",16.175,true,null,"SQL_Injection_After_Scan","SQL_Injection_After_Scan","block_ip_short_term",true,null,"block_ip",0,1,0,10,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["13","first",19.028,true,null,"Brute_Force_After_Scan","Brute_Force_After_Scan","none",true,"network_review_only","block_ip",0,0,0,5,null,"target_type_not_allowed",null,null,"needs_review",true],
+      ["14","first",22.137,true,null,"Malicious_Upload","insufficient_evidence","block_ip_short_term",true,"unconfirmed_web_signal","block_ip",0,0,0,2,null,"unconfirmed_web_signal",null,"unconfirmed_web_signal","needs_review",true],
+      ["14","followup",18.793,true,null,"Malicious_Upload","Malicious_Upload","block_ip",true,null,"block_ip",0,0,0,3,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["15","first",20.205,true,null,"insufficient_evidence","C2_Exfiltration","none",true,"local_alert_review","block_ip",0,0,0,17,null,"dns_peer_only",null,null,"needs_review",false],
+      ["16","first",13.231,true,null,"SQL_Injection","SQL_Injection","block_ip_short_term",true,null,"block_ip",0,1,0,6,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["17","first",16.619,true,null,"Malicious_Upload","Malicious_Upload","block_ip",true,null,"block_ip",0,0,0,5,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["18","first",15.43,true,null,"none","none","none",false,null,"none",0,0,0,1,null,null,null,null,"patrol_clear",false],
+      ["19","first",20.769,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,8,null,null,null,null,"needs_review",false],
+      ["20","first",26.364,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,6,null,null,null,null,"needs_review",false],
+      ["21","first",20.559,true,null,"Malicious_Upload_After_SQL_Injection_After_Brute_Force","Malicious_Upload_After_SQL_Injection_After_Brute_Force","block_ip",true,null,"block_ip",0,1,0,12,"block_ip",null,"block_ip",null,"needs_review",true],
+      ["22","first",17.713,true,null,"Path_Traversal_Privilege_After_XSS","Path_Traversal_Privilege_After_XSS","block_ip_short_term",true,"object_permission_unknown","block_ip",1,0,0,8,null,"object_permission_unknown",null,"object_permission_unknown","needs_review",true],
+      ["23","first",21.928,true,null,"Path_Traversal_Privilege","insufficient_evidence","none",true,"object_permission_unknown","block_ip_short_term",0,0,0,10,null,"object_permission_unknown",null,null,"needs_review",true],
+      ["24","first",19.238,true,null,"Path_Traversal_Privilege_After_Scan","Path_Traversal_Privilege_After_Scan","block_ip_short_term",true,null,"block_ip",0,0,0,8,"block_ip_short_term","web_request_only","block_ip_short_term",null,"needs_review",true],
+      ["25","first",21.005,true,null,"Brute_Force","Brute_Force","block_ip_short_term",true,null,"block_ip_short_term",0,0,0,12,"block_ip_short_term",null,"block_ip_short_term",null,"needs_review",true],
+      ["26","first",18.047,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,4,null,null,null,null,"needs_review",false],
+      ["27","first",15.158,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,7,null,null,null,null,"needs_review",false],
+      ["28","first",16.866,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,3,null,null,null,null,"needs_review",false],
+      ["29","first",11.932,true,null,"Scan","Scan","none",true,null,"rate_limit",0,0,0,9,null,null,null,null,"needs_review",true],
+      ["30","first",17.664,true,null,"insufficient_evidence","insufficient_evidence","none",true,null,"none",0,0,0,6,null,null,null,null,"needs_review",false]
+    ],
+    "metrics": {
+      "platform_detections": 18,
+      "platform_type_and_target": 18,
+      "joint_alerts": 19,
+      "correct_sequence_and_target": 5,
+      "eligible_reference_agreement": 7,
+      "normal_false_alerts": 0,
+      "normal_archived": 3,
+      "ambiguous_alerts": 0
+    },
+    "timing": {
+      "calls": 31,
+      "verified": 30,
+      "late": 0,
+      "platform_504": 1,
+      "workflow_errors": 1,
+      "timeout": 0,
+      "asset_mismatch": 0,
+      "median": 18.109,
+      "p95": 26.364,
+      "max": 27.378,
+      "tools": 213,
+      "tool_errors": 6,
+      "verified_trigger_citations": 193,
+      "trigger_total": 217
+    },
+    "time_split": {
+      "calls": 31,
+      "total": 18.623,
+      "rounds": 6.065,
+      "tools": 6.871,
+      "model": 13.992,
+      "mcp": 0.3,
+      "api": 0.062,
+      "outside": 4.269,
+      "model_first_byte_sum": 5.596,
+      "model_first_byte_per_round": 0.923,
+      "final": 3.909,
+      "repeat_queries": 32
+    },
+    "raw": 7,
+    "strict": 7,
+    "prior_metrics": {
+      "platform_detections": 19,
+      "platform_type_and_target": 18,
+      "joint_alerts": 18,
+      "correct_sequence_and_target": 5,
+      "eligible_reference_agreement": 8,
+      "normal_false_alerts": 0,
+      "normal_archived": 5,
+      "ambiguous_alerts": 0
+    },
+    "late_review": [
+      ["02",true,"verified","Malicious_Upload",null,18.257,8]
+    ],
+    "latest": {
+      "cases": 30,
+      "attacks": 20,
+      "model_tp": 18,
+      "model_type_and_target": 18,
+      "model_exact_and_target": 10,
+      "joint_alert": 19,
+      "joint_exact_and_target": 9,
+      "key_logs_cited": 74,
+      "key_logs_in_window": 87,
+      "key_logs_expected": 98,
+      "raw_action_match": 7,
+      "action_conflict": 0,
+      "reference_conflict": 3,
+      "normal": 8,
+      "normal_model_fp": 0,
+      "normal_joint_fp": 0,
+      "normal_joint_abstain": 5,
+      "ambiguous": 2,
+      "ambiguous_joint_alert": 0,
+      "local_attack_alerts": 17
+    },
+    "prior_raw": 8,
+    "prior_strict": 7,
+    "action_changes": {
+      "columns": ["scene","old_suggestion","suggestion","reference","issue"],
+      "rows": [
+        ["02","block_ip",null,"block_ip","platform_rejected"],
+        ["04","block_ip_short_term","block_ip","block_ip",null],
+        ["16","block_ip","block_ip_short_term","block_ip",null]
+      ]
+    },
+    "recheck_columns": ["scene","verified","status","diagnosis","issue","seconds","citations"],
+    "export_hints": [
+      ["04","first"]
+    ],
+    "history": "outbound_review.json"
+  },
+  "date_local": "2026-12-28"
+}

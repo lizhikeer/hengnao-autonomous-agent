@@ -143,6 +143,13 @@ def test_benign_unknown_address_keeps_verified_evidence(platform_node, monkeypat
     assert out["evidence_log_ids"] == ["LOG-20261104-0613"]
 
 
+def test_abstention_with_citations_always_requests_review(platform_node, monkeypatch):
+    data = result("DEV-STRUCTURE", is_malicious=False, attack_type="insufficient_evidence",
+                  risk_level="LOW", recommended_action="none", requires_human_approval=False)
+    monkeypatch.setattr(platform_node, "_post_json", _schema_verifier)
+    assert platform_node.handler(args_for(data))["result_key"] == {**data, "requires_human_approval": True}
+
+
 def test_unknown_address_cannot_keep_ip_block_recommendation(platform_node, monkeypatch):
     data = result("DEV-STRUCTURE", attacker_ip=None)
     monkeypatch.setattr(platform_node, "_post_json", _schema_verifier)

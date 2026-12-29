@@ -1,0 +1,300 @@
+{
+  "date": "2026-12-26",
+  "baseline": "7b9c1b6e90550ce4edc99e2d43d3652a692ee349",
+  "frozen_replay": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "mode": "dataset_replay/lexical_fallback",
+    "before": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 6,
+        "action_matches": 13,
+        "review_conflicts": 3,
+        "reference_conflicts": 1,
+        "policy_conflicts": 0,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "reference_conflicts": 2,
+        "policy_conflicts": 0,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "after": {
+      "dev": {
+        "total": 22,
+        "attacks": 15,
+        "detected": 14,
+        "false_positive": 0,
+        "abstained": 5,
+        "diagnosed": 14,
+        "exact_chain": 7,
+        "action_matches": 13,
+        "review_conflicts": 3,
+        "reference_conflicts": 1,
+        "policy_conflicts": 0,
+        "key_hits": 71,
+        "key_total": 72
+      },
+      "holdout_test": {
+        "total": 8,
+        "attacks": 5,
+        "detected": 5,
+        "false_positive": 0,
+        "abstained": 3,
+        "diagnosed": 5,
+        "exact_chain": 3,
+        "action_matches": 3,
+        "review_conflicts": 1,
+        "reference_conflicts": 2,
+        "policy_conflicts": 0,
+        "key_hits": 25,
+        "key_total": 26
+      }
+    },
+    "changed_cases": [
+      {
+        "scene": "CHAIN-CASE-24",
+        "split": "dev",
+        "expected": "Path_Traversal_Privilege_After_Scan",
+        "diagnosis": "Path_Traversal_Privilege_After_Scan",
+        "label": "TP",
+        "asset": true,
+        "source": true,
+        "action": "block_ip",
+        "action_match": true,
+        "key_hits": 3,
+        "key_total": 3,
+        "review_conflict": null,
+        "reference_conflict": null,
+        "policy_conflict": null
+      }
+    ],
+    "changed_triggers": ["CHAIN-CASE-24"],
+    "changed_alert_summaries": ["CHAIN-CASE-24"]
+  },
+  "previous_receipt": {
+    "before": {
+      "refs": ["2401", "2402", "2403", "2404", "2405", "2406", "2407", "2408", "2411"],
+      "triggers": ["2402", "2403", "2404", "2405", "2406", "2407"],
+      "gap": "unverified_chain",
+      "raw": "Path_Traversal_Privilege_After_Scan",
+      "action": "block_ip_short_term",
+      "order": false,
+      "unsupported": ["Scan"],
+      "stages": [
+        {
+          "kind": "Path_Traversal_Privilege",
+          "observation": "response_only",
+          "ids": ["2402", "2403", "2404", "2405", "2406", "2407"]
+        }
+      ]
+    },
+    "after": {
+      "refs": ["2401", "2402", "2403", "2404", "2405", "2406", "2407", "2408", "2411"],
+      "triggers": ["2402", "2403", "2404", "2405", "2406", "2407"],
+      "gap": null,
+      "raw": "Path_Traversal_Privilege_After_Scan",
+      "action": "block_ip_short_term",
+      "order": false,
+      "unsupported": [],
+      "stages": [
+        {
+          "kind": "Scan",
+          "observation": "denied_path_revisited",
+          "ids": ["2401", "2402", "2403"]
+        },
+        {
+          "kind": "Path_Traversal_Privilege",
+          "observation": "response_only",
+          "ids": ["2404", "2405", "2406", "2407"]
+        }
+      ]
+    }
+  },
+  "hengnao": {
+    "mode": "read_only_frozen_clickhouse",
+    "live_orders": 0,
+    "memory_writes": 0,
+    "results": [
+      {
+        "scene": "CHAIN-CASE-24",
+        "seconds": 43.361,
+        "raw": "Path_Traversal_Privilege_After_Scan",
+        "reviewed": "Path_Traversal_Privilege_After_Scan",
+        "verified": true,
+        "order_conflict": false,
+        "missing": [],
+        "added": null,
+        "proposed": "block_ip",
+        "trigger_count": 7,
+        "cited": 7,
+        "linked": 1
+      },
+      {
+        "scene": "CHAIN-CASE-05",
+        "seconds": 44.908,
+        "raw": "Path_Traversal_Privilege",
+        "reviewed": "Path_Traversal_Privilege",
+        "verified": true,
+        "order_conflict": false,
+        "missing": [],
+        "added": null,
+        "proposed": "block_ip_short_term",
+        "trigger_count": 11,
+        "cited": 11,
+        "linked": 0
+      },
+      {
+        "scene": "CHAIN-CASE-12",
+        "seconds": 34.494,
+        "raw": "SQL_Injection_After_Scan",
+        "reviewed": "SQL_Injection_After_Scan",
+        "verified": true,
+        "order_conflict": false,
+        "missing": [],
+        "added": null,
+        "proposed": "block_ip",
+        "trigger_count": 5,
+        "cited": 5,
+        "linked": 0
+      },
+      {
+        "scene": "CHAIN-CASE-16",
+        "seconds": 29.918,
+        "raw": "SQL_Injection",
+        "reviewed": "SQL_Injection",
+        "verified": true,
+        "order_conflict": false,
+        "missing": [],
+        "added": null,
+        "proposed": "block_ip",
+        "trigger_count": 4,
+        "cited": 4,
+        "linked": 0
+      },
+      {
+        "scene": "CHAIN-CASE-20",
+        "seconds": 22.583,
+        "raw": "insufficient_evidence",
+        "reviewed": "insufficient_evidence",
+        "verified": true,
+        "order_conflict": false,
+        "missing": [],
+        "added": null,
+        "proposed": "none",
+        "trigger_count": 2,
+        "cited": 2,
+        "linked": 0
+      },
+      {
+        "scene": "CHAIN-CASE-24",
+        "seconds": 44.082,
+        "raw": "Path_Traversal_Privilege_After_Scan",
+        "reviewed": "Path_Traversal_Privilege_After_Scan",
+        "verified": true,
+        "order_conflict": false,
+        "missing": [],
+        "added": null,
+        "proposed": "block_ip_short_term",
+        "trigger_count": 7,
+        "cited": 7,
+        "linked": 1
+      },
+      {
+        "scene": "CHAIN-CASE-27",
+        "seconds": 25.539,
+        "raw": "none",
+        "reviewed": "none",
+        "verified": true,
+        "order_conflict": false,
+        "missing": [],
+        "added": null,
+        "proposed": "none",
+        "trigger_count": 7,
+        "cited": 7,
+        "linked": 0
+      },
+      {
+        "scene": "CHAIN-CASE-24",
+        "seconds": 39.885,
+        "raw": "Path_Traversal_Privilege_After_Scan",
+        "reviewed": "Path_Traversal_Privilege_After_Scan",
+        "verified": true,
+        "order_conflict": false,
+        "missing": [],
+        "added": null,
+        "proposed": "block_ip_short_term",
+        "trigger_count": 7,
+        "cited": 7,
+        "linked": 1
+      }
+    ]
+  },
+  "raw_ingest_fixtures": {
+    "plain": {"confirmed": true, "supplement": true, "trigger_count": 4},
+    "masked": {"confirmed": true, "supplement": false, "trigger_count": 4},
+    "foreign": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "late": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "no_config": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "same_target": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "duplicate": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "other_service": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "changed_account": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "missing": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "unrelated": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "relative": {"confirmed": false, "supplement": false, "trigger_count": null},
+    "before_activation": {"confirmed": false, "supplement": false, "trigger_count": null}
+  },
+  "entry_guard": {
+    "mode": "isolated_TargetApp",
+    "fields": ["http", "has_receipt", "rule", "followup", "control"],
+    "prior": {
+      "checked": [
+        [200, false, null, 200, 200],
+        [200, false, null, 200, 200],
+        [200, false, null, 200, 200],
+        [200, false, null, 200, 200],
+        [200, false, null, 200, 200]
+      ],
+      "public": [200, 200, 200, 200, 200]
+    },
+    "updated": {
+      "checked": [
+        [403, true, "path", 200, 200],
+        [403, true, "path", 200, 200],
+        [403, true, "path", 200, 200],
+        [403, true, "path", 200, 200],
+        [403, true, "path", 200, 200]
+      ],
+      "public": [200, 200, 200, 200, 200]
+    }
+  },
+  "memory": {
+    "encoder": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "pending_hidden": true,
+    "original_excluded": true,
+    "matched": ["Path_Traversal_Privilege", "Scan"],
+    "paired_path": true,
+    "references": 4,
+    "type": "verified_error_revision"
+  }
+}

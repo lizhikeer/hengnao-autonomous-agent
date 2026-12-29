@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-29",
+  "base": "e0c45ad2bd381fc47dfb9edb677baa09ff6c61de",
+  "deployed_sha256": {
+    "src/operations/rate_evidence.py": "a9d029716127c70e0cf855b2a786e822d7b3f76a1fe3e74b4fc49cf714f5c9a3",
+    "scripts/ops/stream_investigation.py": "28f92622572a2d8b30d2090df5fca276be797fea0688175bbb3f2734021fa02f",
+    "scripts/ops/investigation_order.py": "687aecd3cb540a97932f86e4a49c7cdd19b33237478e085f7f0b9674bb02e94f"
+  },
+  "method": "NAS 4 组缺端口的历史 404 探测。重新运行当前初筛和排序，以最后一条触发记录的下一秒为窗口结束时间。原版与候选提示交替回放，第二版单独顺序回放。恒脑私有工作流只读取证，禁止处置和案例写入。",
+  "columns": ["sample", "variant", "seconds", "model", "suggestion", "log_queries", "repeated", "empty"],
+  "trials": [
+    [1, "original", 16.242, "insufficient_evidence", "none", 2, 0, 0],
+    [1, "first", 29.709, "insufficient_evidence", "none", 8, 1, 5],
+    [2, "first", 20.119, "Scan", "none", 5, 2, 2],
+    [2, "original", 15.258, "Scan", "none", 2, 0, 1],
+    [3, "original", 18.097, "Scan", "none", 3, 0, 1],
+    [3, "first", 16.82, "insufficient_evidence", "none", 3, 0, 2],
+    [4, "first", 18.3, "Scan", "none", 2, 1, 0],
+    [4, "original", 27.614, "Scan", "rate_limit", 7, 2, 4],
+    [1, "selected", 18.68, "insufficient_evidence", "none", 2, 0, 0],
+    [2, "selected", 18.597, "Scan", "none", 5, 1, 3],
+    [3, "selected", 22.801, "Scan", "none", 4, 0, 2],
+    [4, "selected", 20.001, "Scan", "none", 3, 1, 1]
+  ],
+  "notes": "12 次均引用 5 条触发记录且核验通过，本地均保留扫描告警。第二版与原版各识别 3 组，重复查询各 2 次。限速建议由 1 次降至 0 次。耗时中位数由 17.17 秒升至 19.34 秒，不能据此认定提速。",
+  "controls": {
+    "columns": ["scene", "seconds", "model", "action", "cited"],
+    "rows": [
+      ["07", 22.015, "Scan", "rate_limit", 14],
+      ["09", 16.101, "none", "none", 12],
+      ["10", 28.438, "insufficient_evidence", "none", 7],
+      ["29", 19.628, "Scan", "none", 8]
+    ],
+    "verified": 4
+  },
+  "effect": {
+    "method": "断网容器使用合成访问记录和固定扫描建议。新版仅将明确端口的申请交给 OPA 和隔离靶机。实际 HTTP 核对同一站点的目标和对照，主动解除后复查。",
+    "columns": ["scenario", "alert", "eligible_before", "eligible_after"],
+    "rows": [
+      ["port_missing", true, true, false],
+      ["different_ports", false, false, false],
+      ["same_path", false, false, false],
+      ["normal_visit", false, false, false],
+      ["single_port", true, true, true]
+    ],
+    "during": [429, 200],
+    "after": [200, 200],
+    "orders": 1
+  },
+  "post_deploy": {
+    "verified": true,
+    "sample": 4,
+    "model": "Scan",
+    "joint": "Scan",
+    "action": "none",
+    "seconds": 23.309,
+    "cited": 5,
+    "log_queries": 3,
+    "repeated": 0,
+    "empty": 2
+  },
+  "api": {
+    "method": "NAS 上 6 组历史先行限速，按首条请求后 3 秒模拟执行前检查。原记录均无目标端口。对照仅在临时查询结果补入 8080 端口，再分别模拟追加访问、改变原记录、更换会话、查询截断或失败。未改写历史数据。",
+    "count": 6,
+    "allowed": {
+      "missing": 0,
+      "known": 6,
+      "another_404": 6,
+      "normal_200": 0,
+      "changed_path": 0,
+      "different_session": 0,
+      "truncated": 0,
+      "unavailable": 0
+    }
+  },
+  "limits": "准备阶段首次回放未能启动检测子进程，未调用恒脑。首次断网执行检查缺少 OPA 适配模块，补挂模块与策略后重跑通过。完整端口的流式前置检查和断网靶机执行分别验证。"
+}

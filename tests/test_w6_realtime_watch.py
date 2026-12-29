@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
@@ -340,6 +341,7 @@ def test_openapi_dispatch_sends_signed_workflow_request(tmp_path, capsys):
     assert sign != headers["appkey"]
     body = opener.last_body
     assert body["id"] == "agent-42"
+    assert uuid.UUID(body["sid"]).version == 4
     assert body["stream"] is False
     assert json.loads(body["inputs"]["input"])["case_id"] == "LAB-TARGET-20261217100040"
     assert not (tmp_path / "state" / "pending_tickets.jsonl").exists()
@@ -362,6 +364,34 @@ def test_openapi_failure_falls_back_to_ticket_and_outbox(tmp_path, capsys):
     assert (state_dir / "pending_tickets.jsonl").exists()
     assert (state_dir / "notification_outbox.jsonl").exists()
     assert "[ALERT]" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("returned_case", ["INV-TEST", "INV-OTHER"])
+def test_openapi_checks_and_archives_readonly_result(tmp_path, returned_case):
+    alert = _sample_alert()
+    investigation = {"case_id": "INV-TEST", "run_mode": "evaluation"}
+    result = {**alert, "case_id": returned_case}
+    opener = _FakeOpener(
+        payload={"code": "0", "data": {"results": {"result_key": json.dumps(result)}}}
+    )
+    env = {
+        "HENGNAO_OPENAPI_BASE_URL": "https://open.example.test",
+        "HENGNAO_APP_KEY": "test-id",
+        "HENGNAO_APP_SECRET": "test-secret",
+        "HENGNAO_AGENT_ID": "agent-42",
+    }
+    output = watch.dispatch_alert(
+        alert, investigation=investigation, env=env, state_dir=tmp_path, now=NOW, opener=opener
+    )
+    archive = tmp_path / "hengnao_investigations.jsonl"
+    if returned_case == "INV-TEST":
+        assert output["route"] == "openapi"
+        record = json.loads(archive.read_text(encoding="utf-8"))
+        assert record["input"] == investigation and record["result"] == result
+    else:
+        assert output["route"] == "fallback"
+        assert "invalid_investigation_result" in output["openapi_error"]
+        assert not archive.exists()
 
 
 def test_hengnao_sign_is_bound_to_timestamp_and_secret():

@@ -1,0 +1,16 @@
+{
+  "time": "2026-12-22T11:11:47+00:00",
+  "isolated": true,
+  "model_receipt": "fixture",
+  "reviewer": "fixture",
+  "encoder": "bge-small-zh-v1.5",
+  "original": "Scan",
+  "reason": "unconfirmed_scan",
+  "status": "published",
+  "card": "verified_error_revision",
+  "outcome": "benign",
+  "action": "none",
+  "original_matches": 0,
+  "after_restart_other_matches": 1,
+  "invalid_reviews_blocked": 2
+}

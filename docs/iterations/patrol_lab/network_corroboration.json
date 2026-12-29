@@ -1,0 +1,163 @@
+{
+  "at": "2026-12-25T05:49:13.842422+00:00",
+  "paired_read_only": [
+    {
+      "scene": "CHAIN-CASE-13",
+      "mode": "linked",
+      "session": "INV-fe9f4c8e516f4e46",
+      "verified": true,
+      "seconds": 37,
+      "category": null,
+      "error": null,
+      "code": null,
+      "model": "Brute_Force",
+      "action": "block_ip_short_term",
+      "cited": 5,
+      "anchors": 3,
+      "matches": 3,
+      "actor": true,
+      "network_pairs": 3,
+      "scope_ok": true,
+      "warning": "unconfirmed_auth_pattern"
+    },
+    {
+      "scene": "CHAIN-CASE-11",
+      "mode": "control",
+      "session": "INV-54a1926057c54181",
+      "verified": true,
+      "seconds": 43.58,
+      "category": null,
+      "error": null,
+      "code": null,
+      "model": "insufficient_evidence",
+      "action": "none",
+      "cited": 9,
+      "anchors": 7,
+      "matches": 7,
+      "actor": true,
+      "network_pairs": 0,
+      "scope_ok": true,
+      "warning": null
+    },
+    {
+      "scene": "CHAIN-CASE-13",
+      "mode": "control",
+      "session": "INV-61c39501dd7f485d",
+      "verified": true,
+      "seconds": 32.76,
+      "category": null,
+      "error": null,
+      "code": null,
+      "model": "Brute_Force",
+      "action": "block_ip_short_term",
+      "cited": 5,
+      "anchors": 3,
+      "matches": 3,
+      "actor": true,
+      "network_pairs": 0,
+      "scope_ok": true,
+      "warning": "unconfirmed_auth_pattern"
+    },
+    {
+      "scene": "CHAIN-CASE-11",
+      "mode": "linked",
+      "session": "INV-eb9db44347c04af2",
+      "verified": true,
+      "seconds": 44.93,
+      "category": null,
+      "error": null,
+      "code": null,
+      "model": "insufficient_evidence",
+      "action": "none",
+      "cited": 9,
+      "anchors": 7,
+      "matches": 7,
+      "actor": true,
+      "network_pairs": 7,
+      "scope_ok": true,
+      "warning": null
+    },
+    {
+      "scene": "CHAIN-CASE-30",
+      "mode": "no_link",
+      "session": "INV-633779d4616549bd",
+      "verified": true,
+      "seconds": 33.41,
+      "category": null,
+      "error": null,
+      "code": null,
+      "model": "insufficient_evidence",
+      "action": "none",
+      "cited": 6,
+      "anchors": 6,
+      "matches": 0,
+      "actor": true,
+      "network_pairs": 0,
+      "scope_ok": true,
+      "warning": null
+    }
+  ],
+  "isolated_receipt_replay": [
+    {
+      "scene": "CHAIN-CASE-11",
+      "case": "INV-54a1926057c54181",
+      "model": "insufficient_evidence",
+      "independent": {
+        "port": 22,
+        "accounts": 7,
+        "pairs": 7,
+        "probed_ports": 0,
+        "elapsed_seconds": 20417,
+        "cited_failures": 7,
+        "aligned": false,
+        "rechecked": true,
+        "finding": "Brute_Force"
+      },
+      "policy": null,
+      "state": "manual_only",
+      "error": "network_pending"
+    },
+    {
+      "scene": "CHAIN-CASE-13",
+      "case": "INV-61c39501dd7f485d",
+      "model": "Brute_Force",
+      "independent": {
+        "port": 22,
+        "accounts": 3,
+        "pairs": 3,
+        "probed_ports": 4,
+        "elapsed_seconds": 180,
+        "cited_failures": 3,
+        "aligned": true,
+        "rechecked": true,
+        "finding": "Brute_Force_After_Scan"
+      },
+      "policy": "target_type_not_allowed",
+      "state": "manual_only",
+      "error": "network_review_only"
+    },
+    {
+      "scene": "CHAIN-CASE-30",
+      "support": false
+    }
+  ],
+  "temporary_clickhouse": [
+    {
+      "paired": true,
+      "direct": 6,
+      "readback": true,
+      "local_refs": 12,
+      "external_anchors": 0
+    },
+    {
+      "paired": false,
+      "direct": 6,
+      "readback": false,
+      "local_refs": 0,
+      "external_anchors": 0
+    }
+  ],
+  "network_prompt_live": false,
+  "submitted_actions": 0,
+  "review_cards_created": 0
+}

@@ -1,0 +1,67 @@
+diff --git a/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py b/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py
+--- a/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py
++++ b/design/hengnao_workflows/platform_nodes/v3_code_evidence_review.py
+@@ -121,7 +121,12 @@ def _review_window(seed, result, rows):
++    # 复核可能改变定性。提交前按最终结论补上强制人工审核，保留原有证据和处置建议。
++    if (result.get("requires_human_approval") is False
++            and (result["attack_type"] == "insufficient_evidence"
++                 or result["recommended_action"] in {"block_ip", "block_ip_short_term"})):
++        result = {**result, "requires_human_approval": True}
+     verified = _post_json("/tools/verify_results", {"case_id": seed["case_id"], "results": result})
+     if verified.get("verified") is not True or verified.get("triage") != result:
+         raise ValueError("服务端证据核验未通过")
+-    return {"result_key": result}
++    return {"result_key": verified.get("login_triage", result)}
+
+
+ def _status(row):
+@@ -205,16 +210,40 @@ def _scanner(result, rows, asset):
+     if all(any(_inside(r, w) for w in scopes) for r in rows):
+         _verdict(result, "none", "LOW", "none",
+                  "探测来自资产配置中的授权来源，逐条时间均在扫描窗口内。未发现独立的会话接管或上传执行证据。",
+                  "扫描请求的响应状态不能证明数据已泄露。", [web[0], web[-1]])
+-    elif not any(any(_inside(r, w) for w in scopes) for r in rows):
+-        _verdict(result, "Scan", "MEDIUM", "rate_limit",
+-                 "来源已登记，但多路径探测均发生在允许的扫描窗口外。",
+-                 "需核实是否另有临时授权。", [web[0], web[-1]])
+-    else:
+-        _verdict(result, "Scan", "MEDIUM", "none",
+-                 "同源探测跨越授权边界，窗口外的活动需要人工复核。",
+-                 "需核实临时授权以及超窗范围。", [web[0], web[-1]])
+-        result["requires_human_approval"] = True
++        return
++    # 核验时段只影响探测定性。限速另查较短窗口，且只保留原有、无需审批的合规建议。
++    proof = _probe_evidence(web, (403, 404), 300)
++    outside = not any(_inside(r, w) for r in rows for w in scopes)
++    limited = _probe_evidence(web, (404,), 30) if outside and proof else []
++    allowed = (bool(limited) and result.get("attack_type") == "Scan" and result.get("is_malicious") is True
++               and result.get("recommended_action") == "rate_limit"
++               and result.get("requires_human_approval") is False and asset.get("whitelisted") is False
++               and isinstance(asset.get("whitelisted_ips"), list)
++               and result["attacker_ip"] not in asset["whitelisted_ips"])
++    if not proof:
++        if result.get("recommended_action") == "rate_limit":
++            result.update(recommended_action="none", requires_human_approval=True)
++        return
++    reason = "多路径探测发生在已登记的扫描时段外。" if outside else "探测跨越授权边界，需核实超窗活动。"
++    _verdict(result, "Scan", "MEDIUM", "rate_limit" if allowed else "none", reason,
++             "核实临时授权和访问影响。", limited if allowed else proof)
++    result["requires_human_approval"] = not allowed
++
++
++def _probe_evidence(web, codes, seconds):
++    groups = {}
++    for row in sorted(web, key=lambda r: _time(r["timestamp"])):
++        path = _path(row).partition("#")[0]
++        if not path.startswith("/") or _status(row) not in codes:
++            continue
++        paths = groups.setdefault((row["dest_ip"], str(row["dest_port"])), {})
++        paths[path] = row
++        start = _time(row["timestamp"]) - timedelta(seconds=seconds)
++        current = [r for r in paths.values() if _time(r["timestamp"]) >= start]
++        if len(current) >= 5:
++            return current
++    return []
+
+
+ def _authentication(result, rows):

@@ -1,0 +1,506 @@
+[
+  {
+    "case_id": "PATROL-7d3eb1dfc5a8",
+    "started": 1797870342.6558342,
+    "updated": 1797870382.300037,
+    "source": "127.0.0.3",
+    "diagnosis": "insufficient_evidence",
+    "action_id": null,
+    "state": "needs_review",
+    "evidence": [
+      "LOG-20261221-8066",
+      "LOG-20261221-8068",
+      "LOG-20261221-8070",
+      "LOG-20261221-8072",
+      "LOG-20261221-8074"
+    ],
+    "notification_events": [
+      {
+        "event": "alert",
+        "created": 1797870342.6558342,
+        "status": "queued"
+      },
+      {
+        "event": "needs_review",
+        "created": 1797870382.300037,
+        "status": "queued"
+      }
+    ],
+    "candidate": "MEM-REVIEW-PATROL-7d3eb1dfc5a8",
+    "effect_verified": null,
+    "post_check": null,
+    "observed": null,
+    "memory_reused": null,
+    "cited": [],
+    "audit": [],
+    "model_approval": true,
+    "model_action": "none",
+    "client_record": false,
+    "review_status": "pending",
+    "verification": "unverified"
+  },
+  {
+    "case_id": "PATROL-222348584f70",
+    "started": 1797870343.192435,
+    "updated": 1797870463.6817567,
+    "source": "127.0.0.4",
+    "diagnosis": "Scan",
+    "action_id": "ACT-20261221162543-0001",
+    "state": "needs_review",
+    "evidence": [
+      "LOG-20261221-8065",
+      "LOG-20261221-8067",
+      "LOG-20261221-8069",
+      "LOG-20261221-8071",
+      "LOG-20261221-8073"
+    ],
+    "notification_events": [
+      {
+        "event": "alert",
+        "created": 1797870343.192435,
+        "status": "queued"
+      },
+      {
+        "event": "executed",
+        "created": 1797870343.192435,
+        "status": "queued"
+      },
+      {
+        "event": "revoked",
+        "created": 1797870403.4240344,
+        "status": "queued"
+      },
+      {
+        "event": "needs_review",
+        "created": 1797870463.6817567,
+        "status": "queued"
+      }
+    ],
+    "candidate": "MEM-REVIEW-PATROL-222348584f70",
+    "effect_verified": true,
+    "post_check": {
+      "action_id": "ACT-20261221162543-0001",
+      "action": "rate_limit",
+      "target": "127.0.0.4",
+      "target_type": "web",
+      "lifecycle": "REVOKED",
+      "checked_at": "2026-12-21T16:27:43+00:00",
+      "effect_verification": {
+        "post_check": "effect_verification",
+        "target_requests": 0,
+        "malicious_requests": 0,
+        "passed": true,
+        "detail": "目标请求均返回 429",
+        "blocked_retries": 1
+      },
+      "business_impact": {
+        "post_check": "business_impact",
+        "non_target_requests": 1,
+        "server_errors": 0,
+        "passed": true,
+        "detail": "非目标业务未出现 5xx，未观察到误伤",
+        "normal_successes": 1
+      },
+      "blocked_retries": 1,
+      "observed_logs": 2,
+      "summary": "目标请求返回 429，对照访客访问成功",
+      "passed": true
+    },
+    "observed": null,
+    "memory_reused": null,
+    "cited": [
+      "LOG-20261221-8065",
+      "LOG-20261221-8067",
+      "LOG-20261221-8069",
+      "LOG-20261221-8071",
+      "LOG-20261221-8073",
+      "LOG-20261221-8075",
+      "LOG-20261221-8076",
+      "LOG-20261221-8077",
+      "LOG-20261221-8078"
+    ],
+    "audit": [
+      {
+        "event": "executed",
+        "at": "2026-12-21T16:25:43+00:00",
+        "action_id": "ACT-20261221162543-0001"
+      },
+      {
+        "event": "revoked",
+        "at": "2026-12-21T16:26:43+00:00",
+        "action_id": "ACT-20261221162543-0001"
+      }
+    ],
+    "model_approval": false,
+    "model_action": "rate_limit",
+    "client_record": false,
+    "review_status": "pending",
+    "verification": "unverified",
+    "during": {
+      "time": "2026-12-21T16:25:47.217571+00:00",
+      "responses": {
+        "127.0.0.4": [
+          429,
+          "ACT-20261221162543-0001"
+        ],
+        "127.0.0.3": [
+          200,
+          ""
+        ]
+      }
+    },
+    "after": {
+      "time": "2026-12-21T16:26:47.444351+00:00",
+      "responses": {
+        "127.0.0.4": [
+          200,
+          ""
+        ],
+        "127.0.0.3": [
+          200,
+          ""
+        ]
+      }
+    }
+  },
+  {
+    "case_id": "PATROL-d83dbfcee301",
+    "started": 1797870550.4026232,
+    "updated": 1797870653.527633,
+    "source": "127.0.0.2",
+    "diagnosis": "Scan",
+    "action_id": "ACT-20261221162910-0001",
+    "state": "needs_review",
+    "evidence": [
+      "LOG-20261221-8082",
+      "LOG-20261221-8084",
+      "LOG-20261221-8086",
+      "LOG-20261221-8088",
+      "LOG-20261221-8090"
+    ],
+    "notification_events": [
+      {
+        "event": "alert",
+        "created": 1797870550.4026232,
+        "status": "queued"
+      },
+      {
+        "event": "executed",
+        "created": 1797870550.4026232,
+        "status": "queued"
+      },
+      {
+        "event": "revoked",
+        "created": 1797870610.2442136,
+        "status": "queued"
+      },
+      {
+        "event": "needs_review",
+        "created": 1797870653.527633,
+        "status": "queued"
+      }
+    ],
+    "candidate": "MEM-REVIEW-PATROL-d83dbfcee301",
+    "effect_verified": true,
+    "post_check": {
+      "action_id": "ACT-20261221162910-0001",
+      "action": "rate_limit",
+      "target": "127.0.0.2",
+      "target_type": "web",
+      "lifecycle": "REVOKED",
+      "checked_at": "2026-12-21T16:30:53+00:00",
+      "effect_verification": {
+        "post_check": "effect_verification",
+        "target_requests": 0,
+        "malicious_requests": 0,
+        "passed": true,
+        "detail": "目标请求均返回 429",
+        "blocked_retries": 1
+      },
+      "business_impact": {
+        "post_check": "business_impact",
+        "non_target_requests": 1,
+        "server_errors": 0,
+        "passed": true,
+        "detail": "非目标业务未出现 5xx，未观察到误伤",
+        "normal_successes": 1
+      },
+      "blocked_retries": 1,
+      "observed_logs": 2,
+      "summary": "目标请求返回 429，对照访客访问成功",
+      "passed": true
+    },
+    "observed": {
+      "case": "PATROL-d83dbfcee301",
+      "source": "127.0.0.2",
+      "before": [
+        200,
+        200
+      ],
+      "misses": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "latency_seconds": 0.903,
+      "action_id": "ACT-20261221162910-0001",
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "recovered_at": "2026-12-21T16:30:12+00:00"
+    },
+    "memory_reused": null,
+    "cited": [
+      "LOG-20261221-8082",
+      "LOG-20261221-8084",
+      "LOG-20261221-8086",
+      "LOG-20261221-8088",
+      "LOG-20261221-8090",
+      "LOG-20261221-8091",
+      "LOG-20261221-8092",
+      "LOG-20261221-8093",
+      "LOG-20261221-8094"
+    ],
+    "audit": [
+      {
+        "event": "executed",
+        "at": "2026-12-21T16:29:10+00:00",
+        "action_id": "ACT-20261221162910-0001"
+      },
+      {
+        "event": "revoked",
+        "at": "2026-12-21T16:30:10+00:00",
+        "action_id": "ACT-20261221162910-0001"
+      }
+    ],
+    "model_approval": true,
+    "model_action": "rate_limit",
+    "client_record": true,
+    "review_status": "pending",
+    "verification": "unverified",
+    "during": {
+      "time": "2026-12-21T16:29:14.949287+00:00",
+      "responses": {}
+    },
+    "after": {
+      "time": "2026-12-21T16:30:14.279026+00:00",
+      "responses": {}
+    }
+  },
+  {
+    "case_id": "PATROL-859b28ac7db8",
+    "started": 1797870550.9279816,
+    "updated": 1797870579.1386204,
+    "source": "127.0.0.3",
+    "diagnosis": "insufficient_evidence",
+    "action_id": null,
+    "state": "needs_review",
+    "evidence": [
+      "LOG-20261221-8081",
+      "LOG-20261221-8083",
+      "LOG-20261221-8085",
+      "LOG-20261221-8087",
+      "LOG-20261221-8089"
+    ],
+    "notification_events": [
+      {
+        "event": "alert",
+        "created": 1797870550.9279816,
+        "status": "queued"
+      },
+      {
+        "event": "needs_review",
+        "created": 1797870579.1386204,
+        "status": "queued"
+      }
+    ],
+    "candidate": "MEM-REVIEW-PATROL-859b28ac7db8",
+    "effect_verified": null,
+    "post_check": null,
+    "observed": null,
+    "memory_reused": null,
+    "cited": [],
+    "audit": [],
+    "model_approval": true,
+    "model_action": "none",
+    "client_record": false,
+    "review_status": "pending",
+    "verification": "unverified"
+  },
+  {
+    "case_id": "PATROL-a217f39f9331",
+    "started": 1797870741.560772,
+    "updated": 1797870765.3166602,
+    "source": "127.0.0.3",
+    "diagnosis": "insufficient_evidence",
+    "action_id": null,
+    "state": "needs_review",
+    "evidence": [
+      "LOG-20261221-8097",
+      "LOG-20261221-8099",
+      "LOG-20261221-8101",
+      "LOG-20261221-8103",
+      "LOG-20261221-8105"
+    ],
+    "notification_events": [
+      {
+        "event": "alert",
+        "created": 1797870741.560772,
+        "status": "queued"
+      },
+      {
+        "event": "needs_review",
+        "created": 1797870765.3166602,
+        "status": "queued"
+      }
+    ],
+    "candidate": "MEM-REVIEW-PATROL-a217f39f9331",
+    "effect_verified": null,
+    "post_check": null,
+    "observed": null,
+    "memory_reused": null,
+    "cited": [],
+    "audit": [],
+    "model_approval": true,
+    "model_action": "none",
+    "client_record": false,
+    "review_status": "pending",
+    "verification": "unverified"
+  },
+  {
+    "case_id": "PATROL-6a22c0e0c9c8",
+    "started": 1797870742.1565123,
+    "updated": 1797870874.8089485,
+    "source": "127.0.0.4",
+    "diagnosis": "Scan",
+    "action_id": "ACT-20261221163222-0001",
+    "state": "verified",
+    "evidence": [
+      "LOG-20261221-8098",
+      "LOG-20261221-8100",
+      "LOG-20261221-8102",
+      "LOG-20261221-8104",
+      "LOG-20261221-8106"
+    ],
+    "notification_events": [
+      {
+        "event": "alert",
+        "created": 1797870742.1565123,
+        "status": "queued"
+      },
+      {
+        "event": "executed",
+        "created": 1797870742.1565123,
+        "status": "queued"
+      },
+      {
+        "event": "revoked",
+        "created": 1797870802.4510481,
+        "status": "queued"
+      },
+      {
+        "event": "verified",
+        "created": 1797870874.8089485,
+        "status": "queued"
+      }
+    ],
+    "candidate": null,
+    "effect_verified": true,
+    "post_check": {
+      "action_id": "ACT-20261221163222-0001",
+      "action": "rate_limit",
+      "target": "127.0.0.4",
+      "target_type": "web",
+      "lifecycle": "REVOKED",
+      "checked_at": "2026-12-21T16:34:34+00:00",
+      "effect_verification": {
+        "post_check": "effect_verification",
+        "target_requests": 0,
+        "malicious_requests": 0,
+        "passed": true,
+        "detail": "目标请求均返回 429",
+        "blocked_retries": 1
+      },
+      "business_impact": {
+        "post_check": "business_impact",
+        "non_target_requests": 1,
+        "server_errors": 0,
+        "passed": true,
+        "detail": "非目标业务未出现 5xx，未观察到误伤",
+        "normal_successes": 1
+      },
+      "blocked_retries": 1,
+      "observed_logs": 2,
+      "summary": "目标请求返回 429，对照访客访问成功",
+      "passed": true
+    },
+    "observed": {
+      "case": "PATROL-6a22c0e0c9c8",
+      "source": "127.0.0.4",
+      "before": [
+        200,
+        200
+      ],
+      "misses": [
+        404,
+        404,
+        404,
+        404,
+        404
+      ],
+      "latency_seconds": 2.255,
+      "action_id": "ACT-20261221163222-0001",
+      "during": [
+        429,
+        200
+      ],
+      "after": [
+        200,
+        200
+      ],
+      "recovered_at": "2026-12-21T16:33:24+00:00"
+    },
+    "memory_reused": true,
+    "cited": [
+      "LOG-20261221-8098",
+      "LOG-20261221-8100",
+      "LOG-20261221-8102",
+      "LOG-20261221-8104",
+      "LOG-20261221-8106",
+      "LOG-20261221-8107",
+      "LOG-20261221-8108",
+      "LOG-20261221-8109",
+      "LOG-20261221-8110"
+    ],
+    "audit": [
+      {
+        "event": "executed",
+        "at": "2026-12-21T16:32:22+00:00",
+        "action_id": "ACT-20261221163222-0001"
+      },
+      {
+        "event": "revoked",
+        "at": "2026-12-21T16:33:22+00:00",
+        "action_id": "ACT-20261221163222-0001"
+      }
+    ],
+    "model_approval": false,
+    "model_action": "rate_limit",
+    "client_record": true,
+    "during": {
+      "time": "2026-12-21T16:32:26.186986+00:00",
+      "responses": {}
+    },
+    "after": {
+      "time": "2026-12-21T16:33:26.487233+00:00",
+      "responses": {}
+    }
+  }
+]

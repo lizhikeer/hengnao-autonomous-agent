@@ -1,0 +1,38 @@
+{
+  "date_local": "2026-12-28",
+  "baseline": "6490796c24deaeca803e77647a7a92c9836e97e6",
+  "web_signals_sha256": "a05653073877e88930ba2ecc00a1cdbe5f799e61967f763af9920877878b86cf",
+  "verification_script_sha256": "57df45ebae9d2ffb9260fe51663eac6fd6a38bd10f23fb4dcfb78f17c2122db8",
+  "container_files": {"containers":5,"checks":13,"before_mismatches":["seclog-lab-target/src/web_signals.py"],"after_mismatches":[]},
+  "isolated_target": {
+    "fixture": "live target image, temporary log, loopback only",
+    "columns": ["blocked_sample","benign_same_source","benign_control_source"],
+    "before": {"query":[403,403,403],"script":[403,403,403],"path":[403,403,403],"upload":[403,403,403]},
+    "after": {"query":[403,200,200],"script":[403,200,200],"path":[403,200,200],"upload":[403,200,200]}
+  },
+  "live_target": {
+    "http": 200,
+    "ingest_seconds": 3.996,
+    "observed_seconds": 6.666,
+    "patrol": true,
+    "query_redacted": true,
+    "matches": 1,
+    "state": "investigating",
+    "phase": "ready",
+    "cloud_attempts": 0,
+    "verified": true,
+    "retrieval": "ok",
+    "log_cited": true,
+    "diagnosis": "insufficient_evidence",
+    "alert": false,
+    "action": false,
+    "candidate": false,
+    "sample": "one benign GET /search from NAS loopback",
+    "clock": "seconds from request, polling interval 0.45 s",
+    "access_logs": [244,245],
+    "investigations": [70,71],
+    "tools": ["query_logs","get_context","search_knowledge"],
+    "local_cards": 5,
+    "public_ingress": "timeout"
+  }
+}

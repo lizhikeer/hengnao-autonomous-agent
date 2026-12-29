@@ -1,0 +1,125 @@
+{
+  "clickhouse_test": {
+    "stored": 16,
+    "submissions": 32,
+    "masked": true,
+    "investigations": 1,
+    "pagination_alerts": 0,
+    "reads": 6,
+    "matched_writes": 2,
+    "diagnosis": "insufficient_evidence",
+    "action": "none",
+    "simulated_block_conflict": "object_permission_unknown"
+  },
+  "read_only_hengnao": [
+    {
+      "case": "CHAIN-CASE-23",
+      "mode": "standard",
+      "session": "INV-1e9aa6981f074f63",
+      "seconds": 56.96,
+      "ok": true,
+      "diagnosis": "insufficient_evidence",
+      "action": "none",
+      "error": null,
+      "conflict": null,
+      "reads": 5,
+      "writes": 2
+    },
+    {
+      "case": "CHAIN-CASE-23",
+      "mode": "objects",
+      "session": "INV-4b8485cdaa024535",
+      "seconds": 32.46,
+      "ok": true,
+      "diagnosis": "insufficient_evidence",
+      "action": "none",
+      "error": null,
+      "conflict": null,
+      "reads": 5,
+      "writes": 2
+    },
+    {
+      "case": "CHAIN-CASE-26",
+      "mode": "objects",
+      "session": "INV-0e571d20e7524197",
+      "seconds": 52.65,
+      "ok": true,
+      "diagnosis": "insufficient_evidence",
+      "action": "none",
+      "error": null,
+      "conflict": null,
+      "reads": 5,
+      "writes": 0
+    },
+    {
+      "case": "CHAIN-CASE-26",
+      "mode": "standard",
+      "session": "INV-58b0528c69d840df",
+      "seconds": 66.27,
+      "ok": true,
+      "diagnosis": "insufficient_evidence",
+      "action": "none",
+      "error": null,
+      "conflict": null,
+      "reads": 5,
+      "writes": 0
+    }
+  ],
+  "split": "dev",
+  "actions_submitted": 0,
+  "live_control": {
+    "case_id": "INV-STREAM-ca4877f6618bfb3f71",
+    "state": "patrol_clear",
+    "phase": null,
+    "diagnosis": "none",
+    "code": null,
+    "error": null,
+    "seconds": 26.81,
+    "verified": true,
+    "cited": [
+      "LOG-20261222-5116"
+    ],
+    "patrol": true,
+    "action": false,
+    "rows": 1
+  },
+  "local_replay": {
+    "base": "372e747",
+    "mode": "dataset_replay",
+    "retrieval": "lexical_fallback",
+    "columns": [
+      "scene",
+      "previous",
+      "current"
+    ],
+    "metrics": [
+      "diagnosis",
+      "action",
+      "citation_count"
+    ],
+    "cases": [
+      ["CHAIN-CASE-01",["SQL_Injection_After_Brute_Force_After_Scan","block_ip",21],["SQL_Injection_After_Brute_Force_After_Scan","block_ip",21]],
+      ["CHAIN-CASE-02",["C2_Exfiltration_After_Malicious_Upload","block_ip",10],["C2_Exfiltration_After_Malicious_Upload","block_ip",10]],
+      ["CHAIN-CASE-03",["none","none",9],["none","none",9]],
+      ["CHAIN-CASE-04",["XSS","block_ip",10],["XSS","block_ip",10]],
+      ["CHAIN-CASE-05",["Path_Traversal_Privilege","block_ip",11],["Path_Traversal_Privilege","block_ip",11]],
+      ["CHAIN-CASE-06",["Brute_Force","block_ip_short_term",10],["Brute_Force","block_ip_short_term",10]],
+      ["CHAIN-CASE-07",["Scan","rate_limit",15],["Scan","rate_limit",15]],
+      ["CHAIN-CASE-08",["C2_Exfiltration","block_ip",12],["C2_Exfiltration","block_ip",12]],
+      ["CHAIN-CASE-09",["none","none",13],["none","none",13]],
+      ["CHAIN-CASE-10",["none","none",10],["none","none",10]],
+      ["CHAIN-CASE-11",["insufficient_evidence","none",3],["insufficient_evidence","none",3]],
+      ["CHAIN-CASE-12",["SQL_Injection","block_ip",10],["SQL_Injection","block_ip",10]],
+      ["CHAIN-CASE-21",["Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan","block_ip",15],["Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan","block_ip",15]],
+      ["CHAIN-CASE-22",["Path_Traversal_Privilege_After_XSS","block_ip",8],["Path_Traversal_Privilege_After_XSS","block_ip",8]],
+      ["CHAIN-CASE-23",["Path_Traversal_Privilege","block_ip",6],["insufficient_evidence","none",8]],
+      ["CHAIN-CASE-24",["Path_Traversal_Privilege_After_Scan","block_ip",7],["Path_Traversal_Privilege_After_Scan","block_ip",7]],
+      ["CHAIN-CASE-25",["Brute_Force","block_ip_short_term",12],["Brute_Force","block_ip_short_term",12]],
+      ["CHAIN-CASE-26",["insufficient_evidence","none",2],["insufficient_evidence","none",2]],
+      ["CHAIN-CASE-27",["insufficient_evidence","none",1],["insufficient_evidence","none",1]],
+      ["CHAIN-CASE-28",["insufficient_evidence","none",7],["insufficient_evidence","none",7]],
+      ["CHAIN-CASE-29",["Scan","none",9],["Scan","none",9]],
+      ["CHAIN-CASE-30",["insufficient_evidence","none",8],["insufficient_evidence","none",8]]
+    ]
+  }
+}

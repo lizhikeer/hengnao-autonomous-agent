@@ -1,0 +1,931 @@
+{
+  "date": "2026-12-26",
+  "scope": "现场只读会话。每组 14 题，每题分别不带和带分类检索一次，limit=10。目标卡排名从 1 开始，null 表示未进入返回列表。字符数按相同 JSON 序列化规则统计，包含元数据。",
+  "datasets": [
+    "data/retrieval_eval/live_queries.json",
+    "data/retrieval_eval/live_validation.json"
+  ],
+  "initial": {
+    "queries": [
+      {
+        "q": 1,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 4,
+        "chars": 17051
+      },
+      {
+        "q": 1,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 3,
+        "chars": 13819
+      },
+      {
+        "q": 2,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 3,
+        "chars": 14478
+      },
+      {
+        "q": 2,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 3,
+        "chars": 13109
+      },
+      {
+        "q": 3,
+        "filter": false,
+        "rank": 3,
+        "case_cards": 2,
+        "chars": 14154
+      },
+      {
+        "q": 3,
+        "filter": true,
+        "rank": 5,
+        "case_cards": 4,
+        "chars": 16122
+      },
+      {
+        "q": 4,
+        "filter": false,
+        "rank": null,
+        "case_cards": 5,
+        "chars": 17979
+      },
+      {
+        "q": 4,
+        "filter": true,
+        "rank": 6,
+        "case_cards": 4,
+        "chars": 15285
+      },
+      {
+        "q": 5,
+        "filter": false,
+        "rank": 6,
+        "case_cards": 1,
+        "chars": 13884
+      },
+      {
+        "q": 5,
+        "filter": true,
+        "rank": 4,
+        "case_cards": 4,
+        "chars": 16500
+      },
+      {
+        "q": 6,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 3,
+        "chars": 14617
+      },
+      {
+        "q": 6,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 4,
+        "chars": 16267
+      },
+      {
+        "q": 7,
+        "filter": false,
+        "rank": 3,
+        "case_cards": 3,
+        "chars": 14341
+      },
+      {
+        "q": 7,
+        "filter": true,
+        "rank": 2,
+        "case_cards": 3,
+        "chars": 13428
+      },
+      {
+        "q": 8,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 10334
+      },
+      {
+        "q": 8,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 3,
+        "chars": 13685
+      },
+      {
+        "q": 9,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 3,
+        "chars": 15777
+      },
+      {
+        "q": 9,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 3,
+        "chars": 15504
+      },
+      {
+        "q": 10,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 2,
+        "chars": 14074
+      },
+      {
+        "q": 10,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 3,
+        "chars": 15513
+      },
+      {
+        "q": 11,
+        "filter": false,
+        "rank": 3,
+        "case_cards": 7,
+        "chars": 19403
+      },
+      {
+        "q": 11,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 2,
+        "chars": 11045
+      },
+      {
+        "q": 12,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 3,
+        "chars": 14976
+      },
+      {
+        "q": 12,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 2,
+        "chars": 11045
+      },
+      {
+        "q": 13,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 2,
+        "chars": 13201
+      },
+      {
+        "q": 13,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 2,
+        "chars": 12223
+      },
+      {
+        "q": 14,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 2,
+        "chars": 12398
+      },
+      {
+        "q": 14,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 2,
+        "chars": 11901
+      }
+    ],
+    "after_case_isolation": [
+      {
+        "q": 1,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 12096
+      },
+      {
+        "q": 1,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 8127
+      },
+      {
+        "q": 2,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 11382
+      },
+      {
+        "q": 2,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 7416
+      },
+      {
+        "q": 3,
+        "filter": false,
+        "rank": 2,
+        "case_cards": 0,
+        "chars": 11898
+      },
+      {
+        "q": 3,
+        "filter": true,
+        "rank": 4,
+        "case_cards": 0,
+        "chars": 12763
+      },
+      {
+        "q": 4,
+        "filter": false,
+        "rank": 7,
+        "case_cards": 0,
+        "chars": 12067
+      },
+      {
+        "q": 4,
+        "filter": true,
+        "rank": 5,
+        "case_cards": 0,
+        "chars": 12753
+      },
+      {
+        "q": 5,
+        "filter": false,
+        "rank": 8,
+        "case_cards": 0,
+        "chars": 12944
+      },
+      {
+        "q": 5,
+        "filter": true,
+        "rank": 5,
+        "case_cards": 0,
+        "chars": 14448
+      },
+      {
+        "q": 6,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 11949
+      },
+      {
+        "q": 6,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 15021
+      },
+      {
+        "q": 7,
+        "filter": false,
+        "rank": 2,
+        "case_cards": 0,
+        "chars": 10244
+      },
+      {
+        "q": 7,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 5699
+      },
+      {
+        "q": 8,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 10272
+      },
+      {
+        "q": 8,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 5698
+      },
+      {
+        "q": 9,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 12598
+      },
+      {
+        "q": 9,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 8886
+      },
+      {
+        "q": 10,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 11868
+      },
+      {
+        "q": 10,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 8876
+      },
+      {
+        "q": 11,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 12526
+      },
+      {
+        "q": 11,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 5623
+      },
+      {
+        "q": 12,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 12927
+      },
+      {
+        "q": 12,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 5881
+      },
+      {
+        "q": 13,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 12229
+      },
+      {
+        "q": 13,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 12911
+      },
+      {
+        "q": 14,
+        "filter": false,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 10283
+      },
+      {
+        "q": 14,
+        "filter": true,
+        "rank": 1,
+        "case_cards": 0,
+        "chars": 12533
+      }
+    ]
+  },
+  "tuned": {
+    "session": "INV-STREAM-4d12c64d88e54498b4",
+    "logs": {
+      "full": 900,
+      "compact": 824
+    },
+    "checks": [
+      {
+        "q": 1,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 11627,
+        "compact": 10707
+      },
+      {
+        "q": 1,
+        "filter": true,
+        "cards": 6,
+        "rank": 1,
+        "full": 7534,
+        "compact": 7045
+      },
+      {
+        "q": 2,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 11382,
+        "compact": 10513
+      },
+      {
+        "q": 2,
+        "filter": true,
+        "cards": 6,
+        "rank": 1,
+        "full": 7416,
+        "compact": 6927
+      },
+      {
+        "q": 3,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 11899,
+        "compact": 10947
+      },
+      {
+        "q": 3,
+        "filter": true,
+        "cards": 10,
+        "rank": 1,
+        "full": 13035,
+        "compact": 12233
+      },
+      {
+        "q": 4,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 13004,
+        "compact": 12186
+      },
+      {
+        "q": 4,
+        "filter": true,
+        "cards": 10,
+        "rank": 1,
+        "full": 13034,
+        "compact": 12232
+      },
+      {
+        "q": 5,
+        "filter": false,
+        "cards": 10,
+        "rank": 2,
+        "full": 12340,
+        "compact": 11455
+      },
+      {
+        "q": 5,
+        "filter": true,
+        "cards": 10,
+        "rank": 3,
+        "full": 14295,
+        "compact": 13528
+      },
+      {
+        "q": 6,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 11949,
+        "compact": 11080
+      },
+      {
+        "q": 6,
+        "filter": true,
+        "cards": 10,
+        "rank": 1,
+        "full": 15021,
+        "compact": 14238
+      },
+      {
+        "q": 7,
+        "filter": false,
+        "cards": 10,
+        "rank": 2,
+        "full": 10244,
+        "compact": 9174
+      },
+      {
+        "q": 7,
+        "filter": true,
+        "cards": 5,
+        "rank": 1,
+        "full": 5699,
+        "compact": 5239
+      },
+      {
+        "q": 8,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 10272,
+        "compact": 9266
+      },
+      {
+        "q": 8,
+        "filter": true,
+        "cards": 5,
+        "rank": 1,
+        "full": 5698,
+        "compact": 5238
+      },
+      {
+        "q": 9,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 12598,
+        "compact": 11745
+      },
+      {
+        "q": 9,
+        "filter": true,
+        "cards": 6,
+        "rank": 1,
+        "full": 8886,
+        "compact": 8429
+      },
+      {
+        "q": 10,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 11868,
+        "compact": 10913
+      },
+      {
+        "q": 10,
+        "filter": true,
+        "cards": 6,
+        "rank": 1,
+        "full": 8876,
+        "compact": 8419
+      },
+      {
+        "q": 11,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 12526,
+        "compact": 11644
+      },
+      {
+        "q": 11,
+        "filter": true,
+        "cards": 5,
+        "rank": 1,
+        "full": 5623,
+        "compact": 5147
+      },
+      {
+        "q": 12,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 12927,
+        "compact": 12061
+      },
+      {
+        "q": 12,
+        "filter": true,
+        "cards": 5,
+        "rank": 1,
+        "full": 5881,
+        "compact": 5405
+      },
+      {
+        "q": 13,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 11337,
+        "compact": 10433
+      },
+      {
+        "q": 13,
+        "filter": true,
+        "cards": 10,
+        "rank": 1,
+        "full": 12114,
+        "compact": 11280
+      },
+      {
+        "q": 14,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 10283,
+        "compact": 9312
+      },
+      {
+        "q": 14,
+        "filter": true,
+        "cards": 10,
+        "rank": 1,
+        "full": 12533,
+        "compact": 11648
+      }
+    ]
+  },
+  "validation": {
+    "session": "INV-STREAM-8115adef49494051ba",
+    "logs": {
+      "full": 900,
+      "compact": 824
+    },
+    "checks": [
+      {
+        "q": 1,
+        "filter": false,
+        "cards": 10,
+        "rank": null,
+        "full": 13766,
+        "compact": 12868
+      },
+      {
+        "q": 1,
+        "filter": true,
+        "cards": 6,
+        "rank": 5,
+        "full": 8127,
+        "compact": 7638
+      },
+      {
+        "q": 2,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 12410,
+        "compact": 11506
+      },
+      {
+        "q": 2,
+        "filter": true,
+        "cards": 6,
+        "rank": 1,
+        "full": 7998,
+        "compact": 7509
+      },
+      {
+        "q": 3,
+        "filter": false,
+        "cards": 10,
+        "rank": 5,
+        "full": 11817,
+        "compact": 10878
+      },
+      {
+        "q": 3,
+        "filter": true,
+        "cards": 10,
+        "rank": 2,
+        "full": 12762,
+        "compact": 11960
+      },
+      {
+        "q": 4,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 12354,
+        "compact": 11485
+      },
+      {
+        "q": 4,
+        "filter": true,
+        "cards": 10,
+        "rank": 1,
+        "full": 12762,
+        "compact": 11960
+      },
+      {
+        "q": 5,
+        "filter": false,
+        "cards": 10,
+        "rank": 7,
+        "full": 11919,
+        "compact": 11034
+      },
+      {
+        "q": 5,
+        "filter": true,
+        "cards": 10,
+        "rank": 2,
+        "full": 13856,
+        "compact": 13089
+      },
+      {
+        "q": 6,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 13468,
+        "compact": 12717
+      },
+      {
+        "q": 6,
+        "filter": true,
+        "cards": 10,
+        "rank": 1,
+        "full": 14298,
+        "compact": 13531
+      },
+      {
+        "q": 7,
+        "filter": false,
+        "cards": 10,
+        "rank": 4,
+        "full": 12815,
+        "compact": 11933
+      },
+      {
+        "q": 7,
+        "filter": true,
+        "cards": 5,
+        "rank": 2,
+        "full": 5954,
+        "compact": 5494
+      },
+      {
+        "q": 8,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 10337,
+        "compact": 9315
+      },
+      {
+        "q": 8,
+        "filter": true,
+        "cards": 5,
+        "rank": 1,
+        "full": 5698,
+        "compact": 5238
+      },
+      {
+        "q": 9,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 13723,
+        "compact": 12940
+      },
+      {
+        "q": 9,
+        "filter": true,
+        "cards": 6,
+        "rank": 1,
+        "full": 8875,
+        "compact": 8418
+      },
+      {
+        "q": 10,
+        "filter": false,
+        "cards": 10,
+        "rank": 3,
+        "full": 11055,
+        "compact": 10151
+      },
+      {
+        "q": 10,
+        "filter": true,
+        "cards": 6,
+        "rank": 2,
+        "full": 8910,
+        "compact": 8453
+      },
+      {
+        "q": 11,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 12096,
+        "compact": 11160
+      },
+      {
+        "q": 11,
+        "filter": true,
+        "cards": 5,
+        "rank": 1,
+        "full": 5870,
+        "compact": 5394
+      },
+      {
+        "q": 12,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 14119,
+        "compact": 13403
+      },
+      {
+        "q": 12,
+        "filter": true,
+        "cards": 5,
+        "rank": 1,
+        "full": 5870,
+        "compact": 5394
+      },
+      {
+        "q": 13,
+        "filter": false,
+        "cards": 10,
+        "rank": 8,
+        "full": 11859,
+        "compact": 10907
+      },
+      {
+        "q": 13,
+        "filter": true,
+        "cards": 10,
+        "rank": 6,
+        "full": 13870,
+        "compact": 13036
+      },
+      {
+        "q": 14,
+        "filter": false,
+        "cards": 10,
+        "rank": 1,
+        "full": 12340,
+        "compact": 11458
+      },
+      {
+        "q": 14,
+        "filter": true,
+        "cards": 10,
+        "rank": 1,
+        "full": 13850,
+        "compact": 13102
+      }
+    ]
+  },
+  "live_probe": {
+    "case_id": "INV-STREAM-2970dcc012fdeeddf1",
+    "status": "patrol_clear",
+    "error": null,
+    "phase": null,
+    "registry_verified": true,
+    "diagnosis": "none",
+    "model_wait_seconds": 14.524,
+    "late": null,
+    "attempts": 1,
+    "local": 3.258,
+    "cited": [
+      "LOG-20261226-2822"
+    ],
+    "trigger": [
+      "LOG-20261226-2822"
+    ],
+    "citations": 1,
+    "action": "no_action",
+    "platform": "none"
+  },
+  "isolated_review": {
+    "time": "2026-12-26T07:39:57.022294+00:00",
+    "model": "fixed_verdict",
+    "reviewer": "isolated_fixture",
+    "http_evidence": 5,
+    "actual_queries_verified": true,
+    "polls": 2,
+    "actions": 1,
+    "during": [
+      429,
+      200
+    ],
+    "after": [
+      200,
+      200
+    ],
+    "disposition": "revoked",
+    "post_check": true,
+    "index": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "before_revisit": "waiting",
+    "recovery": {
+      "ended_at": "2026-12-26T07:39:49+00:00",
+      "deadline": "2026-12-26T07:44:49+00:00",
+      "target": {
+        "status": 200,
+        "at": "2026-12-26T07:39:50+00:00"
+      },
+      "control": {
+        "status": 200,
+        "at": "2026-12-26T07:39:50+00:00"
+      },
+      "state": "restored"
+    },
+    "same_evidence_excluded": true,
+    "new_investigation_recall": true,
+    "initial_memory_unavailable": true,
+    "initial_reuse": false
+  }
+}

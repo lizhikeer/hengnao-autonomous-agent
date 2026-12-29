@@ -1,0 +1,66 @@
+{
+  "date": "2026-12-26",
+  "baseline": "fb644eb3b085239348be9007cd37bef5173e44df",
+  "scope": "NAS read-only development replay. Real ClickHouse queries, retrieval and evidence registry. No new actions or case publication.",
+  "timeout_simulation": {
+    "cloud": "immediate TimeoutError fixture, no real wait",
+    "attacks": 15,
+    "non_attacks": 7,
+    "alerts_before": 1,
+    "alerts_after": 14,
+    "local_alerts": 13,
+    "actions": 0,
+    "candidates": 0,
+    "columns": ["scene","alert_before","alert_after","source","local_stage_refs"],
+    "rows": [
+      ["CHAIN-CASE-01",null,"SQL_Injection_After_Brute_Force_After_Scan","local",11],
+      ["CHAIN-CASE-02",null,"Malicious_Upload","local",6],
+      ["CHAIN-CASE-03",null,null,null,0],
+      ["CHAIN-CASE-04",null,"XSS","local",2],
+      ["CHAIN-CASE-05",null,"Path_Traversal_Privilege","local",5],
+      ["CHAIN-CASE-06",null,"Brute_Force","local",7],
+      ["CHAIN-CASE-07",null,"Scan","local",5],
+      ["CHAIN-CASE-08",null,"C2_Exfiltration","local",10],
+      ["CHAIN-CASE-09",null,null,null,0],
+      ["CHAIN-CASE-10",null,null,null,0],
+      ["CHAIN-CASE-11","Brute_Force","Brute_Force","network",0],
+      ["CHAIN-CASE-12",null,"SQL_Injection_After_Scan","local",3],
+      ["CHAIN-CASE-21",null,"Malicious_Upload_After_SQL_Injection_After_Brute_Force","local",9],
+      ["CHAIN-CASE-22",null,"XSS","local",1],
+      ["CHAIN-CASE-23",null,null,null,0],
+      ["CHAIN-CASE-24",null,"Path_Traversal_Privilege_After_Scan","local",7],
+      ["CHAIN-CASE-25",null,"Brute_Force","local",12],
+      ["CHAIN-CASE-26",null,null,null,0],
+      ["CHAIN-CASE-27",null,null,null,0],
+      ["CHAIN-CASE-28",null,null,null,0],
+      ["CHAIN-CASE-29",null,"Scan","local",5],
+      ["CHAIN-CASE-30",null,null,null,0]
+    ]
+  },
+  "real_hengnao": {
+    "scope": "Time from dispatch to first observed local alert in SQLite, sampled every 50ms. Read-only development cases.",
+    "columns": ["scene","early_alert","visible_seconds","model_seconds","cloud_diagnosis","registry_verified"],
+    "rows": [
+      ["CHAIN-CASE-03",null,null,46.041,"none",true],
+      ["CHAIN-CASE-07","Scan",0.407,38.154,"Scan",true],
+      ["CHAIN-CASE-09",null,null,57.571,"none",true],
+      ["CHAIN-CASE-12","SQL_Injection_After_Scan",0.36,39.21,"SQL_Injection_After_Scan",true],
+      ["CHAIN-CASE-21","Malicious_Upload_After_SQL_Injection_After_Brute_Force",0.728,71.018,"Malicious_Upload_After_SQL_Injection_After_Brute_Force",true],
+      ["CHAIN-CASE-25","Brute_Force",0.461,42.557,"Brute_Force",true],
+      ["CHAIN-CASE-29","Scan",0.36,60.975,"Scan",true],
+      ["CHAIN-CASE-30",null,null,34.339,"insufficient_evidence",true]
+    ]
+  },
+  "historical_invalid_reference": {
+    "scope": "Five original lab-target access records, simulated invalid response, temporary ledger",
+    "previous": null,
+    "current": "Scan",
+    "source": "local",
+    "verified": true,
+    "model_verified": false,
+    "same_evidence": true,
+    "action": false,
+    "memory": false,
+    "error": "invalid_evidence"
+  }
+}

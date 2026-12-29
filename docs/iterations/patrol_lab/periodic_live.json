@@ -1,0 +1,29 @@
+{
+  "time": "2026-12-21T19:38:44.272096+00:00",
+  "case": "INV-STREAM-31b0a6e402d8042528",
+  "asset": "web-prod-01",
+  "trigger": "scheduled_patrol",
+  "client_statuses": [
+    200,
+    404,
+    200
+  ],
+  "sample": [
+    "LOG-20261221-4712",
+    "LOG-20261221-9552",
+    "LOG-20261221-3180"
+  ],
+  "state": "patrol_clear",
+  "attempts": 1,
+  "error": null,
+  "registry_verified": true,
+  "diagnosis": "none",
+  "cited": [
+    "LOG-20261221-3180",
+    "LOG-20261221-4712",
+    "LOG-20261221-9552"
+  ],
+  "recommended": "none",
+  "disposition": "no_action",
+  "notifications": []
+}

@@ -1,0 +1,39 @@
+{
+  "time": "2026-12-21T17:55:22.139277+00:00",
+  "case_id": "REVIEW-1b78e95c0255",
+  "evidence": [
+    "LOG-20261221-0001",
+    "LOG-20261221-0002",
+    "LOG-20261221-0003",
+    "LOG-20261221-0004",
+    "LOG-20261221-0005"
+  ],
+  "approval_id": "APR-20261221175521-16b0137db45c483b",
+  "action_id": "ACT-20261221175522-afcfd1ada9f748f6",
+  "api_processes": [
+    13,
+    21
+  ],
+  "submitter_approval": 401,
+  "duplicate_approval": 422,
+  "duplicate_revoke": 409,
+  "wrong_target": "blocked_by_policy",
+  "wrong_asset": "blocked_by_policy",
+  "before": [
+    200,
+    200
+  ],
+  "during": [
+    403,
+    200
+  ],
+  "after": [
+    200,
+    200
+  ],
+  "audit": [
+    "executed",
+    "revoked"
+  ],
+  "patrol_rows": 9
+}

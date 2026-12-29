@@ -1,0 +1,199 @@
+{
+  "date_utc": "2026-12-27",
+  "base": "a1249507d91b2c402645c874839cc74c9d8df2cf",
+  "activation": "2026-12-27T06:29:56Z",
+  "scope": "NAS. The resolver split checks used synthetic Zeek event records only. Hengnao calls used the published private agent and separate read-only evaluation IDs. No response submission, memory write or attack traffic.",
+  "groups_columns": ["control","distinct_labels_per_group_before","distinct_labels_per_group_after","matched_sessions_after","leads_after"],
+  "groups": [
+    ["one",[6],[6],6,1],
+    ["mixed4",[6],[],0,0],
+    ["independent4",[12],[6,6],12,2],
+    ["mixed6",[6],[],0,0],
+    ["independent6",[12],[6,6],12,2],
+    ["day_change",[6],[],0,0],
+    ["legacy",[6],[],0,1],
+    ["normal",[],[],0,0],
+    ["shared",[],[],0,1],
+    ["cross",[],[],0,1],
+    ["unanswered",[],[],0,1],
+    ["service",[],[],0,0]
+  ],
+  "prior_controls": 27,
+  "frozen": {"scenes":30,"investigations":31,"same_plan_digest":"aedb2a823399bdf46483b53f3c9290ca9d98743e969d9cb3741363fff75e1b49","compared":"First/follow-up reason, DNS group count, subject, time range, alert summary, and trigger IDs. No model judgments included."},
+  "runtime_columns": ["case","events","leads","periodic_groups"],
+  "runtime_checks": [
+    ["one",12,1,1],
+    ["ordinary",12,0,0],
+    ["mixed4",12,0,0],
+    ["two",24,2,2],
+    ["mixed6",12,0,0],
+    ["legacy",12,1,0]
+  ],
+  "runtime_scope": "Used the running parser and investigation containers without publishing to Kafka. Verified reruns, DNS protection, no raw public resolver address in parsed data and no resolver tag in the alert.",
+  "local_time_columns": ["background_web_rows","prior_ms","with_tag_before_filter_ms","released_ms"],
+  "local_time": [
+    [500,0.274,1.419,0.227],
+    [5000,0.97,12.175,0.459],
+    [50000,8.429,118.474,3.351]
+  ],
+  "local_timing": "One DNS series with unrelated web rows in context. Median of nine calls in alternating order on NAS. Only dns_channels is timed.",
+  "platform_fields": ["pair","prompt","seconds","local_seconds","local_alert","platform","review","common_refs","session_matches","cited_triggers","mcp","log_queries","queries_without_new_ids_nonempty","logged_service_ms","tool_errors","verified","suggestion"],
+  "platform": [
+    [1,"baseline",97.457,0.536,true,"insufficient_evidence","C2_Exfiltration",13,0,13,6,4,2,371.07,0,true,"none"],
+    [1,"trial",41.808,0.497,true,"insufficient_evidence","C2_Exfiltration",13,0,13,4,2,0,356.27,0,true,"none"],
+    [2,"trial",92.153,0.363,true,"insufficient_evidence","C2_Exfiltration",13,0,13,4,2,0,285.62,0,true,"none"],
+    [2,"baseline",39.242,0.371,true,"insufficient_evidence","C2_Exfiltration",13,0,13,6,4,2,355.33,0,true,"none"],
+    [3,"baseline",44.752,0.385,true,"insufficient_evidence","C2_Exfiltration",13,0,13,8,5,3,568.38,0,true,"none"],
+    [3,"trial",46.606,0.38,true,"insufficient_evidence","C2_Exfiltration",13,0,13,5,3,1,437.95,0,true,"none"]
+  ],
+  "platform_scope": "Case 15, same 18 archived logs. Trigger IDs and source held fixed. Order alternated within three concurrent pairs. Trial named the missing session match and requested separate observations and impacts. No independent accuracy estimate. Retained baseline prompt.",
+  "release": {
+    "case15": {
+      "index": 0,
+      "mode": "baseline",
+      "seconds": 75.675,
+      "model": "insufficient_evidence",
+      "review": "C2_Exfiltration",
+      "reason": "local_alert_review",
+      "common": 13,
+      "matched": 0,
+      "distinct": 7,
+      "connections": 3,
+      "action": "none",
+      "dns_policy": null,
+      "verified": true,
+      "refs": 18,
+      "late": false,
+      "disposition": "manual_only",
+      "cited_triggers": 13,
+      "gap": null,
+      "code": null,
+      "local_time": 0.385,
+      "local_ok": true,
+      "local_alert": true,
+      "mcp": 8,
+      "reads": 6,
+      "empty": 0,
+      "repeat": 3,
+      "errors": 1,
+      "first_mcp": 3.11,
+      "last_mcp": 60.25,
+      "tool_ms": 392.35,
+      "issues": [
+        "capture_missing"
+      ]
+    },
+    "normal_dns": [
+      {
+        "seconds": 22.283,
+        "verified": true,
+        "diagnosis": "none",
+        "model": "none",
+        "refs": 6,
+        "action": "none",
+        "disposition": "no_action",
+        "late": false,
+        "error": null,
+        "gap": null
+      },
+      {
+        "seconds": 43.778,
+        "verified": true,
+        "diagnosis": "none",
+        "model": "none",
+        "refs": 6,
+        "action": "none",
+        "disposition": "no_action",
+        "late": false,
+        "error": null,
+        "gap": null
+      }
+    ],
+    "normal_scope": "Separate real capture containing site.test, missing.test and text.test on an isolated network. Three DNS and three connection records. The two runs bracketed the performance-only change.",
+    "normal_metrics": [
+      {
+        "calls": [
+          [
+            "query_logs",
+            6,
+            200
+          ],
+          [
+            "get_context",
+            null,
+            200
+          ],
+          [
+            "query_logs",
+            0,
+            200
+          ],
+          [
+            "query_logs",
+            3,
+            200
+          ],
+          [
+            "query_logs",
+            3,
+            200
+          ],
+          [
+            "search_knowledge",
+            5,
+            200
+          ]
+        ],
+        "verification": [
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "calls": [
+          [
+            "query_logs",
+            6,
+            200
+          ],
+          [
+            "query_logs",
+            3,
+            200
+          ],
+          [
+            "get_context",
+            null,
+            200
+          ],
+          [
+            "query_logs",
+            0,
+            200
+          ],
+          [
+            "query_logs",
+            6,
+            200
+          ],
+          [
+            "query_logs",
+            3,
+            200
+          ],
+          [
+            "search_knowledge",
+            10,
+            200
+          ]
+        ],
+        "verification": [
+          true,
+          true,
+          true
+        ]
+      }
+    ]
+  }
+}

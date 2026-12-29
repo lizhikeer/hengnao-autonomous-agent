@@ -69,6 +69,7 @@ class ResponseExecutor(Protocol):
         evidence_log_ids: Any = None,
         *,
         case_id: str = "",
+        asset_id: str = "",
         timeout_minutes: float = 30,
         now: Optional[datetime] = None,
     ) -> dict[str, Any]: ...
@@ -97,6 +98,7 @@ class DispositionRequest:
     reason: str = ""
     expected_effect: str = ""
     rollback_plan: str = ""
+    asset_id: str = ""
 
     def approval_order(self, approved_by: str) -> dict[str, Any]:
         """生成审批单（人工在恒脑【交互节点】提交的那一份）。
@@ -109,6 +111,7 @@ class DispositionRequest:
         """
         return {
             "case_id": self.case_id,
+            "asset_id": self.asset_id,
             "action": self.action,
             "target_ip": self.target_ip,
             "target_user": self.target_user,
@@ -257,6 +260,7 @@ def submit(
         case_id=request.case_id,
         timeout_minutes=timeout_minutes,
         now=now,
+        **({"asset_id": request.asset_id} if request.asset_id else {}),
     )
     status = _STATUS_MAP.get(str(raw.get("status")), str(raw.get("status") or "UNKNOWN"))
     executed = status == EXECUTED or bool(raw.get("executed"))
@@ -432,6 +436,7 @@ def build_request(
         target_user = ""
     return DispositionRequest(
         case_id=str(result.get("case_id") or ""),
+        asset_id=str(result.get("victim_asset") or ""),
         action=action,
         target_ip=target_ip,
         target_user=target_user,

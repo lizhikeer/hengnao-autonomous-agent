@@ -10,7 +10,7 @@ import struct
 import threading
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -160,6 +160,28 @@ def test_healthz_probe_is_silent_and_returns_ok(tmp_path):
     assert len(access_log.read_text(encoding="utf-8").splitlines()) == 1
 
 
+@pytest.mark.parametrize(("marker", "expected"), [("same", 1), ("wrong", 0), ("missing", 0), ("guard", 0)])
+def test_same_second_requires_server_action_receipt(tmp_path, marker, expected):
+    import json
+
+    base = datetime(2026, 12, 17, 10, 0, 0, tzinfo=UTC)
+    rate = rx.evaluate_action("rate_limit", target_type="web", target_ip=RATE_ATTACKER,
+                              evidence_log_ids=EVIDENCE, case_id=CASE, now=base)
+    path = tmp_path / "access.log"
+    event = {"time_iso8601": base.isoformat(), "request": "GET /reports HTTP/1.1", "remote_addr": RATE_ATTACKER,
+             "status": 429, "asset_id": "web-prod-01", "action_id": rate["action_id"]}
+    if marker == "wrong":
+        event["action_id"] = "OTHER"
+    elif marker == "missing":
+        event.pop("action_id")
+    elif marker == "guard":
+        event["guard_id"] = "GUARD"
+    path.write_text(json.dumps(event) + "\n", encoding="utf-8")
+    result = post_check.run_target_post_check(rate["action_id"], log_path=path, now=base + timedelta(seconds=1))
+    assert result["blocked_retries"] == expected
+    assert not result["passed"]  # 同秒拦截也不能替代正常访客的对照证据。
+
+
 def test_rate_limit_action_post_check_passes(tmp_path):
     base = datetime(2026, 12, 17, 10, 0, 0, tzinfo=timezone.utc)
     rate = rx.evaluate_action(
@@ -238,6 +260,63 @@ def test_service_reconciles_expired_actions_once_on_start(monkeypatch):
     assert api_app.settle_expired().count == 0
     assert rx.list_actions()[0]["action_id"] == action
     assert rx.list_actions()[0]["lifecycle"] == rx.REVOKED
+
+
+def test_sweep_deadline_uses_earliest_live_order(monkeypatch):
+    from api import service
+
+    def stamp(seconds):
+        return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
+
+    monkeypatch.setattr(rx, "list_actions", lambda: [
+        {"lifecycle": rx.REVOKED, "expires_at": stamp(-1)},
+        {"lifecycle": rx.EXECUTED, "expires_at": stamp(90)},
+    ])
+    monkeypatch.setattr(rx, "list_pending", lambda: [{"deadline": stamp(22)}])
+    assert 20 < service._next_check(300) <= 22
+    assert service._next_check(10) == 10
+    monkeypatch.setattr(rx, "list_pending", list)
+    assert 88 < service._next_check(300) <= 90
+
+
+def test_new_order_interrupts_idle_timer(monkeypatch):
+    from api import app as api_app
+    from api import service
+
+    ready = threading.Event()
+    deadline = []
+    settled = threading.Event()
+
+    def pending():
+        ready.set()
+        return list(deadline)
+
+    def settle():
+        if deadline and datetime.now(UTC) >= datetime.fromisoformat(deadline[0]["deadline"]):
+            deadline.clear()
+            settled.set()
+
+    monkeypatch.setattr(rx, "list_actions", list)
+    monkeypatch.setattr(rx, "list_pending", pending)
+    monkeypatch.setattr(service, "settle_expired", settle)
+
+    async def run():
+        stop, changed = asyncio.Event(), asyncio.Event()
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(api_app.app.state, "expiry_changed", lambda: loop.call_soon_threadsafe(changed.set), raising=False)
+        task = asyncio.create_task(service._sweep_loop(stop, 300, changed))
+        try:
+            assert await asyncio.to_thread(ready.wait, 2)
+            deadline.append({"deadline": (datetime.now(UTC) + timedelta(seconds=0.3)).isoformat()})
+            await asyncio.to_thread(api_app._expiry_changed)
+            assert not settled.is_set()
+            assert await asyncio.to_thread(settled.wait, 2)
+        finally:
+            stop.set()
+            changed.set()
+            await asyncio.wait_for(task, 2)
+
+    asyncio.run(run())
 
 
 def test_post_check_fails_if_target_bypasses_enforcement(tmp_path):

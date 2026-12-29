@@ -1,0 +1,26 @@
+{
+  "time": "2026-12-21T19:41:41.213820+00:00",
+  "original": "INV-STREAM-31b0a6e402d8042528",
+  "case": "INV-STREAM-3dfc617fd5a5426ba3",
+  "mode": "read_only",
+  "error": null,
+  "registry_verified": true,
+  "diagnosis": "none",
+  "cited": [
+    "LOG-20261221-3180",
+    "LOG-20261221-4712",
+    "LOG-20261221-9552"
+  ],
+  "recommended": "none",
+  "independent_retrieval": {
+    "mode": "hybrid",
+    "degraded": false,
+    "cards": [
+      "KB-FUT-002",
+      "KB-XSS-003",
+      "KB-SQLI-004",
+      "KB-FUT-003",
+      "KB-W3-MW-001"
+    ]
+  }
+}

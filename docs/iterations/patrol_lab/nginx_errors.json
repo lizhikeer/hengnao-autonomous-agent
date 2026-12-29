@@ -1,0 +1,94 @@
+{
+  "kind": "isolated nginx / Filebeat + Kafka + Flink + ClickHouse / REST and MCP",
+  "case": "INV-STREAM-83f77ed1e5b0427682",
+  "batches": [
+    {
+      "time": "2026-12-22T07:31:43Z",
+      "access": {
+        "LOG-20261222-5968": 404,
+        "LOG-20261222-9202": 502
+      },
+      "error": {
+        "LOG-20261222-7706": "severity=error;reason=file_missing",
+        "LOG-20261222-9922": "severity=error;reason=connect_failed"
+      }
+    },
+    {
+      "time": "2026-12-22T07:36:23Z",
+      "access": {
+        "LOG-20261222-3357": 404,
+        "LOG-20261222-4141": 502
+      },
+      "error": {
+        "LOG-20261222-4283": "severity=error;reason=file_missing",
+        "LOG-20261222-9061": "severity=error;reason=connect_failed"
+      }
+    }
+  ],
+  "kafka": {
+    "raw": {
+      "positions": [
+        129,
+        138
+      ],
+      "messages": 10,
+      "sentinel_leaks": 0,
+      "committed": 139,
+      "end": 139
+    },
+    "parsed": {
+      "positions": [
+        129,
+        138
+      ],
+      "messages": 10,
+      "sentinel_leaks": 0,
+      "committed": 139,
+      "end": 139
+    },
+    "initial_offset": "00:00",
+    "fixed_offset": "+00:00",
+    "rejected": [
+      131,
+      132
+    ]
+  },
+  "investigations": {
+    "patrol": {
+      "case_id": "INV-STREAM-4edc89b4e2c4e2712c",
+      "model_wait_seconds": 55.451,
+      "local_ready_seconds": 30.505,
+      "local_verified": true,
+      "local_evidence": [
+        "LOG-20261222-9202"
+      ],
+      "cited_log_ids": [
+        "LOG-20261222-5968",
+        "LOG-20261222-9202"
+      ],
+      "disposition": "no_action",
+      "diagnosis": "none",
+      "registry_verified": true,
+      "scheduled_patrol": true,
+      "request_prompt": "baseline"
+    },
+    "read_only": {
+      "time": "2026-12-22T07:40:38.962096+00:00",
+      "case": "INV-STREAM-c33eac2244d74a91ab",
+      "mode": "evaluation",
+      "error": null,
+      "code": null,
+      "verified": true,
+      "complete": true,
+      "diagnosis": "none",
+      "recommended_action": "none",
+      "evidence": [
+        "LOG-20261222-3357",
+        "LOG-20261222-4283",
+        "LOG-20261222-4141",
+        "LOG-20261222-9061"
+      ],
+      "summary": "在 2026-12-22T07:36:21Z 至 2026-12-22T07:36:26Z 窗口内，来源 127.0.0.1 对资产 web-prod-01（10.0.0.15）仅命中两个请求、共四条去重日志。LOG-20261222-3357 访问 /missing-page 返回 404，与同刻 file_missing 错误 LOG-20261222-4283 对应；LOG-20261222-4141 访问 /service-check 返回 502，与同刻 connect_failed 错误 LOG-20261222-9061 对应。两类结果分别指向资源不存在及上游连接失败，符合业务或配置故障特征，未出现多路径探测、注入、恶意上传或回连证据。资产上下文显示其不在维护窗口且 127.0.0.1 位于资产白名单来源列表，入站补查仅返回相同四条记录、外连查询零命中，缺乏独立安全告警，判断为正常诊断流量而非恶意活动。"
+    }
+  }
+}

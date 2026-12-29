@@ -1,0 +1,76 @@
+{
+  "date": "2026-12-26",
+  "baseline": "9f8e3f5fe32d5f138e776d39bda8fbe0876223d4",
+  "scope": "NAS isolated synthetic log comparison. raw_sources counts distinct IP values after masking. No actions submitted.",
+  "synthetic": {
+    "before": {
+      "single": {"raw_sources":1,"alerts":1,"local":"Scan","action":"none","refs":5,"review_scan":true},
+      "mixed": {"raw_sources":1,"alerts":1,"local":"Scan","action":"none","refs":5,"review_scan":true},
+      "ports": {"raw_sources":1,"alerts":1,"local":"Scan","action":"rate_limit","refs":5,"review_scan":true},
+      "account": {"raw_sources":1,"alerts":1,"local":"Scan","action":"rate_limit","refs":5,"review_scan":true},
+      "real_chain": {"raw_sources":1,"alerts":1,"local":"XSS_After_Scan","action":"none","refs":6,"review_scan":true,"gap":null,"stages":["Scan","XSS"]},
+      "mixed_chain": {"raw_sources":1,"alerts":1,"local":"XSS_After_Scan","action":"none","refs":6,"review_scan":true,"gap":null,"stages":["Scan","XSS"]},
+      "raw_mixed": {"raw_sources":2,"alerts":1,"local":"XSS_After_Scan","action":"block_ip_short_term","refs":6,"review_scan":true,"gap":"unverified_chain","stages":["XSS"]}
+    },
+    "after": {
+      "single": {"raw_sources":1,"alerts":1,"local":"Scan","action":"none","refs":5,"review_scan":true},
+      "mixed": {"raw_sources":1,"alerts":0,"local":"insufficient_evidence","action":"none","refs":5,"review_scan":false},
+      "ports": {"raw_sources":1,"alerts":0,"local":"insufficient_evidence","action":"none","refs":5,"review_scan":false},
+      "account": {"raw_sources":1,"alerts":0,"local":"insufficient_evidence","action":"none","refs":5,"review_scan":false},
+      "real_chain": {"raw_sources":1,"alerts":1,"local":"XSS_After_Scan","action":"none","refs":6,"review_scan":true,"gap":null,"stages":["Scan","XSS"]},
+      "mixed_chain": {"raw_sources":1,"alerts":1,"local":"XSS","action":"none","refs":1,"review_scan":true,"gap":"unverified_chain","stages":["XSS"]},
+      "raw_mixed": {"raw_sources":2,"alerts":1,"local":"XSS","action":"block_ip_short_term","refs":1,"review_scan":true,"gap":"unverified_chain","stages":["XSS"]}
+    }
+  },
+  "storage": {
+    "stored": 10,
+    "distinct_masked_ips": 1,
+    "individuals": 6,
+    "trigger_ids": 5,
+    "unrelated": 0,
+    "repeat_deduplicated": 10,
+    "reviewed": true,
+    "engine": "ClickHouse temporary Memory table"
+  },
+  "hengnao_read_only": [
+    {"scene":"CHAIN-CASE-01","verified":true,"raw":"SQL_Injection_After_Brute_Force_After_Scan","observed":"SQL_Injection_After_Brute_Force_After_Scan","refs":19,"seconds":49.911,"authorized_web_refs":0,"error":null,"restriction":null,"final_recheck":true},
+    {"scene":"CHAIN-CASE-09","verified":true,"raw":"none","observed":"none","refs":12,"seconds":83.653,"authorized_web_refs":11,"error":null,"restriction":null,"final_recheck":true},
+    {"scene":"CHAIN-CASE-12","verified":true,"raw":"SQL_Injection_After_Scan","observed":"SQL_Injection_After_Scan","refs":12,"seconds":39.191,"authorized_web_refs":0,"error":null,"restriction":null,"final_recheck":true},
+    {"scene":"CHAIN-CASE-21","verified":true,"raw":"Malicious_Upload_After_SQL_Injection_After_Brute_Force","observed":"Malicious_Upload_After_SQL_Injection_After_Brute_Force","refs":14,"seconds":51.673,"authorized_web_refs":0,"error":null,"restriction":null,"final_recheck":true},
+    {"scene":"CHAIN-CASE-24","verified":true,"raw":"Path_Traversal_Privilege_After_Scan","observed":"Path_Traversal_Privilege_After_Scan","refs":9,"seconds":40.868,"authorized_web_refs":0,"error":null,"restriction":null,"final_recheck":true},
+    {"scene":"CHAIN-CASE-29","verified":true,"raw":"Scan","observed":"Scan","refs":10,"seconds":42.328,"authorized_web_refs":0,"error":null,"restriction":"allowlist_ip","final_recheck":true}
+  ],
+  "offline_30": {
+    "changed_results": 0,
+    "dev": {
+      "total": 22,
+      "attacks": 15,
+      "detected": 14,
+      "false_positive": 0,
+      "abstained": 5,
+      "diagnosed": 14,
+      "exact_chain": 7,
+      "action_matches": 13,
+      "review_conflicts": 3,
+      "reference_conflicts": 1,
+      "policy_conflicts": 0,
+      "key_hits": 71,
+      "key_total": 72
+    },
+    "holdout_test": {
+      "total": 8,
+      "attacks": 5,
+      "detected": 5,
+      "false_positive": 0,
+      "abstained": 3,
+      "diagnosed": 5,
+      "exact_chain": 3,
+      "action_matches": 3,
+      "review_conflicts": 1,
+      "reference_conflicts": 2,
+      "policy_conflicts": 0,
+      "key_hits": 25,
+      "key_total": 26
+    }
+  }
+}

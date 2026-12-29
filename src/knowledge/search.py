@@ -5,15 +5,19 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Iterator
+from contextlib import nullcontext
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
+from weakref import WeakValueDictionary
 
 from src.memory.knowledge_store import KnowledgeStore
 
 from .categories import categories_for
 from .config import KnowledgeConfig
-from .embedding import BGEEncoder, Encoder
+from .embedding import QUERY_PREFIX, BGEEncoder, Encoder
 from .loader import SourceManifest, scenario_key
 from .qdrant_client import VectorStore
 from .schema import CardValidator, canonical_hash, normalize_card, utc_now
@@ -249,9 +253,20 @@ class KnowledgeService:
                 or any(not isinstance(value, str) for value in filters[name])
             ):
                 raise ValueError(f"{name} 必须是字符串数组")
-        self.vectors.initialize()
+        knowledge_only = filters.get("knowledge_only", False)
+        if not isinstance(knowledge_only, bool):
+            raise ValueError("knowledge_only 必须为布尔值")
+        self.vectors.initialize(knowledge_only=knowledge_only)
         if not baseline:
-            query = expand_query(query, category=category)
+            # 原问题优先，靠近输入上限时不再追加术语，避免挤掉末尾的关键条件。
+            expanded = expand_query(query, category=category)
+            if (
+                expanded != query
+                and len(expanded) <= 500
+                and self.encoder.count_tokens(QUERY_PREFIX + expanded)
+                <= getattr(self.encoder, "max_tokens", 512)
+            ):
+                query = expanded
         vector, now, profile = self.encoder.encode_query(query), utc_now(), self.encoder.profile
         # 旧点清理可能滞后；有限扩大候选池，补足被最终复核排除的结果。
         depth = max(20, top_k * 2)
@@ -263,6 +278,7 @@ class KnowledgeService:
                 now=now,
                 limit=depth,
                 categories=categories,
+                knowledge_only=knowledge_only,
             )
             lexical = self.store.keyword_search(
                 match_query(query),
@@ -271,6 +287,7 @@ class KnowledgeService:
                 now=now,
                 limit=depth * 2,
                 categories=categories,
+                knowledge_only=knowledge_only,
             )
             dense_ids, lexical_ids, candidates = [], [], {}
             for hit in dense:
@@ -336,7 +353,9 @@ class KnowledgeService:
 
     @staticmethod
     def _in_scope(card: dict[str, Any], filters: dict[str, Any]) -> bool:
-        if filters.get("knowledge_only") and card["card_type"] != "security_knowledge":
+        if filters.get("knowledge_only") and (
+            card["card_type"] != "security_knowledge" or card.get("dataset_split") != "knowledge"
+        ):
             return False
         sources = set(card["applicable_log_sources"])
         requested = set(filters.get("log_sources", []))
@@ -378,10 +397,59 @@ class KnowledgeService:
             self._vectors.close()
 
 
+_model_lock = Lock()
+_directories = WeakValueDictionary()
+_directory_lock = Lock()
+
+
+def _local_access(path):
+    """本地 Qdrant 独占存储目录。仅同一进程内使用同一目录的请求需要排队。"""
+    if not path:
+        return nullcontext()
+    resolved = Path(path).resolve()
+    with _directory_lock:
+        # 请求在等待、读取和关闭客户端期间持有强引用，闲置目录无需永久保留。
+        return _directories.setdefault(resolved, Lock())
+
+
+class _QueryEncoder(BGEEncoder):
+    """仅供并发查询共享，避免分词器在不同请求间同时修改截断和填充设置。"""
+
+    def count_tokens(self, text: str) -> int:
+        with _model_lock:
+            return super().count_tokens(text)
+
+    def encode_query(self, text: str) -> list[float]:
+        with _model_lock:
+            return super().encode_query(text)
+
+
+@lru_cache(maxsize=1)
+def _query_encoder(model_path: str, files: tuple) -> _QueryEncoder:
+    # 缓存键包含权重与分词文件的版本。重新加载时仍由 BGEEncoder 校验文件内容和向量维度。
+    return _QueryEncoder(model_path)
+
+
+def _shared_encoder(model_path: str) -> _QueryEncoder:
+    directory = Path(model_path)
+    files = []
+    for path in sorted(directory.rglob("*")):
+        if path.suffix in {".json", ".txt", ".safetensors", ".bin"} and path.is_file():
+            stat = path.stat()
+            files.append((path, stat.st_size, stat.st_mtime_ns, stat.st_ino))
+    # lru_cache 允许并发首次调用重复进入构造函数。锁必须覆盖缓存查找和整个权重加载。
+    with _model_lock:
+        return _query_encoder(model_path, tuple(files))
+
+
 def hybrid_search(query: str, *, top_k: int = 5, filters: dict | None = None) -> list[dict]:
     """保留基础设施约定的函数签名，供接口负责人封装到 FastAPI/MCP。"""
-    service = KnowledgeService(KnowledgeConfig.from_env())
-    try:
-        return service.search(query, top_k=top_k, filters=filters)
-    finally:
-        service.close()
+    config = KnowledgeConfig.from_env()
+    encoder = _shared_encoder(config.model_path)
+    with _local_access(config.qdrant_path):
+        # 每次请求都使用独立的 SQLite、Qdrant 客户端与租户条件，关闭后才释放本地目录。
+        service = KnowledgeService(config, encoder=encoder)
+        try:
+            return service.search(query, top_k=top_k, filters=filters)
+        finally:
+            service.close()

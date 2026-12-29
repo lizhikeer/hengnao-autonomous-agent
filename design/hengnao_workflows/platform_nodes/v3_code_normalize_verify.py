@@ -116,7 +116,8 @@ def _normalize_and_verify(args) -> dict:
     if result["attacker_ip"] == "unknown" and result["recommended_action"] in IP_ACTIONS:
         result["recommended_action"] = "none"
         result["requires_human_approval"] = True
-    if result["recommended_action"] in {"block_ip", "block_ip_short_term"}:
+    if (result["recommended_action"] in {"block_ip", "block_ip_short_term"}
+            or (result["attack_type"] == "insufficient_evidence" and result["requires_human_approval"] is False)):
         result["requires_human_approval"] = True
 
     verified = _post_json("/tools/verify_results", {"case_id": seed["case_id"], "results": result})

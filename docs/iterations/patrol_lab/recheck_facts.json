@@ -1,0 +1,88 @@
+{
+  "date_local": "2026-12-28",
+  "baseline": "55cf5fcacdf3a067ab36e3786dc9311bf541e130",
+  "deployed_sha256": {
+    "scripts/ops/stream_recheck.py": "64928d5b286dbb7c1329635f51b3cd120e3da67499dc5add40cad7f587c1ee31",
+    "src/api/console/review.js": "27e0bb94e7726629ac10110564191f3b636ecc315eaf3906f90d17774d2953d4"
+  },
+  "model": "deepseek-v4.1-flash-1214",
+  "design": "使用隔离评测编号调用恒脑已发布的私有工作流。04、15 号失败样本分别按即时与等待 2,110 秒回放，原版与新提示交替先后，每种时机各 2 组。引用通过核验后仅从同时属于本案触发记录的编号重建行为。对照期间只读，不申请处置或写入候选。",
+  "columns": ["case","age_s","variant","repeat","registered","status","diagnosis","error","seconds","citations","facts","supporting_citations"],
+  "metrics": "confirmed_xss 仅统计模型判断经核验确认为 XSS 的次数。with_reconstructed_facts 统计引用足以重建行为的次数，原版也用相同规则复算。DNS 周期仅说明有重复通信。",
+  "tests": [{"scene":"04","tag":"web","change":"只提示请求数量，分开判断攻击尝试和影响","used":true,"base":{"calls":4,"verified":4,"manual":1,"insufficient":2,"confirmed_xss":1,"with_reconstructed_facts":4,"median_seconds":16.762},"candidate":{"calls":4,"verified":4,"manual":0,"insufficient":0,"confirmed_xss":4,"with_reconstructed_facts":4,"median_seconds":17.118},"rows":[["04",0,"note",1,true,"verified","XSS",null,17.144,3,"web_request",2],["04",0,"base",1,true,"manual_only",null,"unverified_chain",19.129,8,"web_request",2],["04",2110,"note",1,true,"verified","XSS",null,17.484,2,"web_request",2],["04",2110,"base",1,true,"verified","insufficient_evidence",null,17.335,9,"web_request",2],["04",0,"base",2,true,"verified","XSS",null,16.189,8,"web_request",2],["04",0,"note",2,true,"verified","XSS",null,14.139,3,"web_request",2],["04",2110,"base",2,true,"verified","insufficient_evidence",null,14.006,9,"web_request",2],["04",2110,"note",2,true,"verified","XSS",null,17.092,2,"web_request",2]]},{"scene":"15","tag":"dns_counts","change":"给出标签数、连接数和间隔，要求分别引用","used":false,"base":{"calls":4,"verified":3,"manual":1,"insufficient":3,"confirmed_xss":0,"with_reconstructed_facts":3,"median_seconds":16.1005},"candidate":{"calls":4,"verified":4,"manual":0,"insufficient":4,"confirmed_xss":0,"with_reconstructed_facts":1,"median_seconds":17.137},"rows":[["15",0,"base",1,true,"verified","insufficient_evidence",null,16.088,14,"dns_pattern",13],["15",0,"note",1,true,"verified","insufficient_evidence",null,18.686,11,null,0],["15",2110,"base",1,true,"verified","insufficient_evidence",null,16.925,13,"dns_pattern",13],["15",2110,"note",1,true,"verified","insufficient_evidence",null,16.682,13,"dns_pattern",13],["15",0,"note",2,true,"verified","insufficient_evidence",null,16.125,11,null,0],["15",0,"base",2,false,"manual_only",null,"invalid_evidence",16.113,0,null,0],["15",2110,"note",2,true,"verified","insufficient_evidence",null,17.592,9,null,0],["15",2110,"base",2,true,"verified","insufficient_evidence",null,15.362,13,"dns_pattern",13]]},{"scene":"15","tag":"dns_ordered","change":"小批次逐条核对并按时间引用，较大批次保留周期所需证据","used":true,"base":{"calls":4,"verified":3,"manual":1,"insufficient":3,"confirmed_xss":0,"with_reconstructed_facts":3,"median_seconds":15.5945},"candidate":{"calls":4,"verified":4,"manual":0,"insufficient":4,"confirmed_xss":0,"with_reconstructed_facts":4,"median_seconds":18.4815},"rows":[["15",0,"note",1,true,"verified","insufficient_evidence",null,19.189,14,"dns_pattern",13],["15",0,"base",1,false,"manual_only",null,"invalid_evidence",16.051,0,null,0],["15",2110,"note",1,true,"verified","insufficient_evidence",null,21.659,13,"dns_pattern",13],["15",2110,"base",1,true,"verified","insufficient_evidence",null,15.119,13,"dns_pattern",13],["15",0,"base",2,true,"verified","insufficient_evidence",null,15.996,13,"dns_pattern",13],["15",0,"note",2,true,"verified","insufficient_evidence",null,17.774,13,"dns_pattern",13],["15",2110,"base",2,true,"verified","insufficient_evidence",null,15.193,13,"dns_pattern",13],["15",2110,"note",2,true,"verified","insufficient_evidence",null,15.768,13,"dns_pattern",13]]}],
+  "preflight": {
+    "design": "12 个冻结场景分别模拟一次需补查的情况。初版只记录行为，不显示授权窗口对照数量或未采纳的原判。",
+    "columns": ["scene","hint","registered","status","diagnosis","error","seconds","citations","facts","category","supporting_citations","distinct_txt","flows","paired"],
+    "rows": [
+      ["02","web",true,"verified","Malicious_Upload",null,18.937,6,"web_request","Malicious_Upload",1,null,null,null],
+      ["04","web",true,"verified","XSS",null,15.09,5,"web_request","XSS",2,null,null,null],
+      ["05","web",true,"verified","Path_Traversal_Privilege",null,13.316,5,"web_request","Path_Traversal_Privilege",2,null,null,null],
+      ["09","scan_window",true,"manual_only",null,"unexplained_activity",14.464,12,"web_request","XSS",1,null,null,null],
+      ["10",null,true,"verified","insufficient_evidence",null,15.196,11,null,null,0,null,null,null],
+      ["12","web",true,"verified","SQL_Injection",null,18.896,5,"web_request","SQL_Injection",2,null,null,null],
+      ["15","dns",true,"verified","insufficient_evidence",null,14.887,13,"dns_pattern",null,13,7,3,0],
+      ["16","web",true,"manual_only",null,"unverified_chain",17.553,6,"web_request","SQL_Injection",2,null,null,null],
+      ["20",null,true,"manual_only",null,"server_errors_only",12.964,3,null,null,0,null,null,null],
+      ["22","web",true,"verified","XSS",null,16.864,9,"web_request","XSS",1,null,null,null],
+      ["24","web",true,"verified","Path_Traversal_Privilege",null,12.526,8,"web_request","Path_Traversal_Privilege",3,null,null,null],
+      ["26",null,true,"verified","insufficient_evidence",null,13.285,8,null,null,0,null,null,null]
+    ]
+  },
+  "first_deployment": {
+    "sha256": {
+      "scripts/ops/stream_recheck.py": "9c1ede7deb5c9e1911aa995b353743358ffa135521867f0e3e3be38881e53a78",
+      "src/api/console/review.js": "0c0151b04ed13b3063e87de6c71ed6e884cb349dd33fba50e2ad304c82ac855c"
+    },
+    "design": "即时与积压 35 分钟的独立补查。时间按临时队列模拟，工作流实际调用，原调查未覆盖。",
+    "columns": ["scene","age_s","calls","anchors_loaded","window_logs_loaded","verified","status","diagnosis","error","seconds","citations","facts","category","supporting_citations","distinct_txt","interval_s","flows","paired"],
+    "rows": [
+      ["04",1,1,0,0,true,"verified","XSS",null,15.633,7,"web_request","XSS",2,null,null,null,null],
+      ["15",1,1,0,0,true,"verified","insufficient_evidence",null,16.654,13,"dns_pattern",null,13,7,60,3,0],
+      ["04",2110,1,7,9,true,"verified","XSS",null,16.156,2,"web_request","XSS",2,null,null,null,null],
+      ["15",2110,1,13,13,true,"verified","C2_Exfiltration",null,27.277,13,"dns_pattern",null,13,7,60,3,0]
+    ],
+    "control_columns": ["scene","hint","registered","status","diagnosis","error","seconds","citations","facts","category","supporting_citations","distinct_txt","flows","paired","in_scan_window","unaccepted_type"],
+    "controls": [
+      ["09","scan_window",true,"manual_only",null,"unexplained_activity",14.77,5,"web_request","XSS",1,null,null,null,1,"none"],
+      ["10",null,true,"verified","insufficient_evidence",null,17.935,10,null,null,0,null,null,null,null,null],
+      ["20",null,true,"manual_only",null,"server_errors_only",12.784,5,null,null,0,null,null,null,null,"SQL_Injection"],
+      ["26",null,false,"manual_only",null,"invalid_evidence",22.859,0,null,null,0,null,null,null,null,null]
+    ],
+    "notes": "26 号案这次未通过本地证据核验。旧记录只保留 invalid_evidence，无法确定具体缺口。"
+  },
+  "subject_check": {
+    "columns": ["scene","hint","registered","status","diagnosis","error","seconds","citations","facts","category","supporting_citations","distinct_txt","flows","paired","evidence_gap","version","repeat"],
+    "rows": [
+      ["15","dns",true,"verified","insufficient_evidence",null,17.578,13,"dns_pattern",null,13,7,3,0,null,"subject",1],
+      ["26",null,true,"verified","insufficient_evidence",null,21.417,8,null,null,0,null,null,null,null,"original",1],
+      ["15","dns",true,"verified","insufficient_evidence",null,21.805,17,"dns_pattern",null,13,7,3,0,null,"original",1],
+      ["26",null,true,"verified","insufficient_evidence",null,20.486,8,null,null,0,null,null,null,null,"subject",1],
+      ["15","dns",true,"verified","insufficient_evidence",null,17.16,13,"dns_pattern",null,13,7,3,0,null,"original",2],
+      ["26",null,true,"verified","insufficient_evidence",null,25.587,10,null,null,0,null,null,null,null,"subject",2],
+      ["15","dns",true,"verified","insufficient_evidence",null,20.459,13,"dns_pattern",null,13,7,3,0,null,"subject",2],
+      ["26",null,true,"verified","insufficient_evidence",null,20.535,4,null,null,0,null,null,null,null,"original",2]
+    ],
+    "notes": "对 15、26 号案另行比较是否提示沿用来源地址，双方均通过核验，未采用额外提示。"
+  },
+  "telemetry": {
+    "auPair": {"counts":{"sessions":16,"model_rounds":68,"actions":0,"no_result":0,"server_checks":47},"issues":[]},
+    "auDNS": {"counts":{"sessions":8,"model_rounds":36,"actions":0,"no_result":0,"server_checks":23},"issues":[]},
+    "auTest": {"counts":{"sessions":12,"model_rounds":51,"actions":0,"no_result":0,"server_checks":36},"issues":[]},
+    "auAfter": {"counts":{"sessions":4,"model_rounds":18,"actions":0,"no_result":0,"server_checks":12},"issues":[]},
+    "auCtrl": {"counts":{"sessions":4,"model_rounds":19,"actions":0,"no_result":0,"server_checks":11},"issues":[]},
+    "auGap": {"counts":{"sessions":8,"model_rounds":41,"actions":0,"no_result":0,"server_checks":24},"issues":[]},
+    "auRelease": {"counts":{"sessions":6,"model_rounds":28,"actions":0,"no_result":0,"server_checks":18},"issues":[]}
+  },
+  "deployed": {
+    "design": "最终版上线后选择 6 案重新执行只读补查。未采纳的原判单独记录，保持人工核对状态。",
+    "columns": ["scene","hint","registered","status","diagnosis","error","seconds","citations","facts","category","supporting_citations","distinct_txt","flows","paired","in_scan_window","unaccepted_type","evidence_gap"],
+    "rows": [
+      ["04","web",true,"verified","XSS",null,17.239,2,"web_request","XSS",2,null,null,null,null,null,null],
+      ["09","scan_window",true,"manual_only",null,"unexplained_activity",14.416,8,"web_request","XSS",1,null,null,null,1,"none",null],
+      ["10",null,true,"verified","none",null,20.451,10,null,null,0,null,null,null,null,null,null],
+      ["15","dns",true,"verified","insufficient_evidence",null,19.076,13,"dns_pattern",null,13,7,3,0,null,null,null],
+      ["20",null,true,"verified","insufficient_evidence",null,22.395,5,null,null,0,null,null,null,null,null,null],
+      ["26",null,true,"verified","insufficient_evidence",null,13.433,5,null,null,0,null,null,null,null,null,null]
+    ]
+  }
+}

@@ -53,7 +53,7 @@ OUTCOME_VALUES = ("confirmed_attack", "benign", "inconclusive")
 RISK_VALUES = ("low", "medium", "high", "critical")
 DIMENSION_VALUES = ("correct", "incorrect", "unknown", "not_applicable")
 RESPONSE_RESULTS = ("effective", "ineffective", "not_executed", "unknown")
-VERIFICATION_METHODS = ("unverified", "controlled_experiment", "human_evidence_review")
+VERIFICATION_METHODS = ("unverified", "controlled_experiment", "human_evidence_review", "agent_evidence_review")
 
 
 class HoldoutContaminationError(ValueError):
@@ -201,6 +201,7 @@ def _snapshot_summary(row: dict[str, Any]) -> str:
         "dest_port",
         "action_or_method",
         "user",
+        "capture_id",
         "uri_or_target",
         "payload_summary",
         "status_code",
@@ -308,7 +309,7 @@ def _check_review(review: dict[str, Any], case_id: str) -> bool:
     if verification.get("method", "unverified") not in VERIFICATION_METHODS:
         raise ValueError("不支持的复核方式")
     return bool(
-        verification.get("method") in {"controlled_experiment", "human_evidence_review"}
+        verification.get("method") in VERIFICATION_METHODS[1:]
         and _nullable(verification.get("reference"))
         and _nullable(review.get("title"))
         and _nullable(review.get("final_judgement"))
@@ -341,6 +342,7 @@ def build_card(
     dataset_split: Optional[str] = None,
     trace_path: Optional[Path] = None,
     review_path: Optional[Path] = None,
+    stream_bindings: Optional[dict[str, str]] = None,
 ) -> tuple[dict[str, Any], str]:
     """构建并校验一张 pending 候选案例卡，返回 ``(card, card_id)``。"""
     effective_output = Path(output_dir) if output_dir is not None else root / "data" / "case_memories_pending"
@@ -359,6 +361,14 @@ def build_card(
     if not isinstance(evidence_ids_raw, list) or not evidence_ids_raw:
         raise ValueError("调查输出与复核均未提供 evidence_log_ids，无法生成案例证据")
     evidence_ids = list(dict.fromkeys(str(item).strip() for item in evidence_ids_raw))
+    # 实流量演练通过独立回执核验后仍属开发样本。它和正式案例一样逐条绑定本案日志。
+    experiment = split == "development" and confirmed and review["verification"]["method"] == "controlled_experiment"
+    if stream_bindings is not None and (
+        (split != "production" and not experiment) or not re.fullmatch(r"INV-STREAM-[a-f0-9]{18}", case_id)
+        or set(stream_bindings) != set(evidence_ids)
+        or not all(re.fullmatch(r"STREAM-[0-9a-f]{24}", value) for value in stream_bindings.values())
+    ):
+        raise ValueError("实时调查的证据绑定不完整")
     raw_map = {}
     for row in rows:
         log_id = row.get("log_id")
@@ -366,7 +376,9 @@ def build_card(
             continue
         if log_id in raw_map:
             raise ValueError("原始日志存在重复证据编号")
-        if scenario_key(str(row.get("trace_id") or "")) != scenario_key(trace_id):
+        # 流式日志逐条编号，实际日志链必须与经服务端查询核对的逐条映射吻合。
+        expected = stream_bindings[log_id] if stream_bindings is not None else trace_id
+        if scenario_key(str(row.get("trace_id") or "")) != scenario_key(expected):
             raise ValueError("引用证据来自其他日志链")
         raw_map[log_id] = row
     missing = [log_id for log_id in evidence_ids if log_id not in raw_map]
@@ -608,7 +620,9 @@ def build_card(
     origin_raw = review.get("origin") if isinstance(review.get("origin"), dict) else {}
     if origin_raw.get("trace_id") and origin_raw["trace_id"] != trace_id:
         raise ValueError("复核来源与实际日志链不一致")
-    scenario_ids = list(dict.fromkeys([trace_id, *(origin_raw.get("scenario_ids") or [])]))
+    scenario_ids = list(dict.fromkeys([
+        trace_id, *(origin_raw.get("scenario_ids") or []), *(stream_bindings or {}).values(),
+    ]))
     origin = {
         "case_id": str(origin_raw.get("case_id") or case_id),
         "investigation_id": str(origin_raw.get("investigation_id") or review.get("investigation_id") or case_id),
@@ -702,6 +716,7 @@ def write_pending_card(
     *,
     root: Path,
     output_dir: Optional[Path] = None,
+    retry_stream: bool = False,
 ) -> dict[str, Any]:
     target_dir = Path(output_dir) if output_dir is not None else root / "data" / "case_memories_pending"
     target_dir = target_dir.resolve()
@@ -720,12 +735,19 @@ def write_pending_card(
     with lock.open("x", encoding="utf-8"):
         pass
     try:
-        return _persist_candidate(card, root, target_dir)
+        return _persist_candidate(card, root, target_dir, retry_stream=retry_stream)
     finally:
         lock.unlink(missing_ok=True)
 
 
-def _persist_candidate(card: dict[str, Any], root: Path, target_dir: Path) -> dict[str, Any]:
+def _candidate_fingerprint(card):
+    # 重跑时有效期起点和来源访问时间会改变，其他业务字段必须一致。
+    stable = {**card, "valid_from": None}
+    stable["sources"] = [{**source, "accessed_at": None} for source in card["sources"]]
+    return canonical_hash(stable)
+
+
+def _persist_candidate(card: dict[str, Any], root: Path, target_dir: Path, *, retry_stream=False) -> dict[str, Any]:
     path = target_dir / f"{card['card_id']}.json"
     manifest_path = target_dir / "manifest.json"
     if manifest_path.is_symlink():
@@ -741,12 +763,31 @@ def _persist_candidate(card: dict[str, Any], root: Path, target_dir: Path) -> di
     manifest["excluded_scenario_ids"] = excluded_raw
     files = manifest.setdefault("files", {})
     relative = path.relative_to(root.resolve()).as_posix()
+    fingerprint = _candidate_fingerprint(card)
+    report = {
+        "card_id": card["card_id"], "version": card["version"], "review_status": card["review_status"],
+        "card_type": card["card_type"], "card_path": str(path), "manifest_path": str(manifest_path),
+        "relative_card_path": relative,
+    }
+    if path.is_symlink():
+        raise ValueError("候选文件不能是符号链接")
     if path.exists() or relative in files:
+        # 仅处理巡检写完候选、尚未写回调查结果时的重试。编号相同不足以复用，须同时核对
+        # 清单、文件完整性、候选版本和审核状态。人工提案仍遵循原有的同编号拒绝规则。
+        record = files.get(relative)
+        if retry_stream and isinstance(record, dict) and path.is_file():
+            raw = path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            if (record.get("sha256") == digest and record.get("content_hash") == fingerprint
+                    and record.get("card_ids") == [card["card_id"]] and record.get("tenant_id") == card["tenant_id"]
+                    and record.get("dataset_split") == card["dataset_split"] == "production"
+                    and record.get("scenario_ids") == card["origin"]["scenario_ids"]):
+                saved = json.loads(raw)
+                if (isinstance(saved, dict) and saved.get("review_status") == card["review_status"] == "pending"
+                        and all(saved.get(k) == card[k] for k in ("tenant_id", "card_id", "version", "reviewed_at", "reviewed_by"))
+                        and _candidate_fingerprint(saved) == fingerprint):
+                    return {**report, "sha256": digest}
         raise ValueError("待审编号已存在，请另选编号，保留原始记录")
-    # 重跑时有效期起点和自动生成的来源访问时间会改变，去重时只比较实际案例内容。
-    stable = {**card, "valid_from": None}
-    stable["sources"] = [{**source, "accessed_at": None} for source in card["sources"]]
-    fingerprint = canonical_hash(stable)
     for record in files.values():
         if record.get("tenant_id") == card["tenant_id"] and record.get("content_hash") == fingerprint:
             raise ValueError(f"相同内容已在待审清单中：{record['card_ids'][0]}")
@@ -774,16 +815,7 @@ def _persist_candidate(card: dict[str, Any], root: Path, target_dir: Path) -> di
         if temporary is not None:
             temporary.unlink(missing_ok=True)
         raise
-    return {
-        "card_id": card["card_id"],
-        "version": card["version"],
-        "review_status": card["review_status"],
-        "card_type": card["card_type"],
-        "card_path": str(path),
-        "manifest_path": str(manifest_path),
-        "sha256": sha256,
-        "relative_card_path": relative,
-    }
+    return {**report, "sha256": sha256}
 
 
 def propose_case_memory(
@@ -797,6 +829,7 @@ def propose_case_memory(
     version: int = 1,
     output_dir: Optional[Path] = None,
     dataset_split: Optional[str] = None,
+    stream_bindings: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
     trace = json.loads(Path(trace_path).read_text(encoding="utf-8"))
     review = json.loads(Path(review_path).read_text(encoding="utf-8")) if review_path else {}
@@ -825,8 +858,12 @@ def propose_case_memory(
         dataset_split=dataset_split,
         trace_path=trace_path,
         review_path=review_path,
+        stream_bindings=stream_bindings,
     )
-    report = write_pending_card(card, root=root, output_dir=output_dir)
+    retry_stream = bool(stream_bindings and not review_path and not receipt_path and dataset_split == "production"
+                        and card_id == "MEM-REVIEW-" + str(trace.get("case_id"))
+                        and re.fullmatch(r"INV-STREAM-[a-f0-9]{18}", str(trace.get("case_id"))))
+    report = write_pending_card(card, root=root, output_dir=output_dir, retry_stream=retry_stream)
     # 仅对本次复核的单张卡展示审批命令，禁止顺带发布同目录的其他候选。
     ready = card["case_details"]["verification"]["method"] != "unverified"
     report["ready_for_approval"] = ready

@@ -1,0 +1,154 @@
+{
+  "case_id": "INV-STREAM-0368e125634db51844",
+  "evidence": [
+    {
+      "timestamp": "2026-12-21T18:20:55Z",
+      "log_id": "LOG-20261221-1040",
+      "trace_id": "STREAM-52bb390eadd9c567abbac72b",
+      "asset_id": "web-prod-01",
+      "src_ip": "127.0.0.11",
+      "uri_or_target": "/fictional/page-3",
+      "status_code": 404
+    },
+    {
+      "timestamp": "2026-12-21T18:20:55Z",
+      "log_id": "LOG-20261221-3706",
+      "trace_id": "STREAM-3420afffb08b9b28d506f777",
+      "asset_id": "web-prod-01",
+      "src_ip": "127.0.0.11",
+      "uri_or_target": "/fictional/page-2",
+      "status_code": 404
+    },
+    {
+      "timestamp": "2026-12-21T18:20:55Z",
+      "log_id": "LOG-20261221-4708",
+      "trace_id": "STREAM-828977147eeac27fbe3c41b2",
+      "asset_id": "web-prod-01",
+      "src_ip": "127.0.0.11",
+      "uri_or_target": "/fictional/page-4",
+      "status_code": 404
+    },
+    {
+      "timestamp": "2026-12-21T18:20:55Z",
+      "log_id": "LOG-20261221-5241",
+      "trace_id": "STREAM-b6a63cf64d176b89a1503276",
+      "asset_id": "web-prod-01",
+      "src_ip": "127.0.0.11",
+      "uri_or_target": "/fictional/page-0",
+      "status_code": 404
+    },
+    {
+      "timestamp": "2026-12-21T18:20:55Z",
+      "log_id": "LOG-20261221-6697",
+      "trace_id": "STREAM-084b47156d5484c6916415f7",
+      "asset_id": "web-prod-01",
+      "src_ip": "127.0.0.11",
+      "uri_or_target": "/fictional/page-1",
+      "status_code": 404
+    }
+  ],
+  "decision": {
+    "case_id": "INV-STREAM-0368e125634db51844",
+    "attack_type": "Scan",
+    "risk_level": "LOW",
+    "recommended_action": "rate_limit",
+    "requires_human_approval": false,
+    "evidence_log_ids": [
+      "LOG-20261221-1040",
+      "LOG-20261221-3706",
+      "LOG-20261221-4708",
+      "LOG-20261221-5241",
+      "LOG-20261221-6697"
+    ]
+  },
+  "checked_at": 1797877308.911745,
+  "registry_verified": true,
+  "disposition": {
+    "status": "revoked",
+    "action_id": "ACT-20261221182148-05c457d072824a78",
+    "expires_at": "2026-12-21T18:51:48+00:00",
+    "action": "rate_limit",
+    "target": "127.0.0.11",
+    "executed_at": "2026-12-21T18:21:48+00:00",
+    "post_check": {
+      "passed": true,
+      "blocked": 2,
+      "control_ok": 2
+    }
+  },
+  "audit": [
+    {
+      "ts": "2026-12-21T18:21:48+00:00",
+      "action_id": "ACT-20261221182148-05c457d072824a78",
+      "event": "executed",
+      "action": "rate_limit",
+      "expires_at": "2026-12-21T18:51:48+00:00"
+    },
+    {
+      "ts": "2026-12-21T18:55:21+00:00",
+      "action_id": "ACT-20261221182148-05c457d072824a78",
+      "event": "revoked",
+      "action": "rate_limit",
+      "expires_at": "2026-12-21T18:51:48+00:00"
+    }
+  ],
+  "candidate": "MEM-REVIEW-INV-STREAM-0368e125634db51844",
+  "review_status": "pending",
+  "origin_count": 6,
+  "observed": [
+    {
+      "at": "2026-12-21T18:20:54.987240+00:00",
+      "responses": {
+        "127.0.0.11": [
+          200,
+          null
+        ],
+        "127.0.0.10": [
+          200,
+          null
+        ]
+      }
+    },
+    {
+      "at": "2026-12-21T18:21:59.029693+00:00",
+      "responses": {
+        "127.0.0.11": [
+          429,
+          "ACT-20261221182148-05c457d072824a78"
+        ],
+        "127.0.0.10": [
+          200,
+          null
+        ]
+      }
+    },
+    {
+      "at": "2026-12-21T18:51:43.016179+00:00",
+      "responses": {
+        "127.0.0.11": [
+          429,
+          "ACT-20261221182148-05c457d072824a78"
+        ],
+        "127.0.0.10": [
+          200,
+          null
+        ]
+      }
+    },
+    {
+      "at": "2026-12-21T18:51:51.007317+00:00",
+      "responses": {
+        "127.0.0.11": [
+          200,
+          null
+        ],
+        "127.0.0.10": [
+          200,
+          null
+        ]
+      }
+    }
+  ],
+  "decision_seconds_from_last_log": 53.0,
+  "settlement_delay_seconds": 213.0
+}

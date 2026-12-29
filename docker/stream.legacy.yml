@@ -1,0 +1,4 @@
+# 常驻靶机已接入 Filebeat 时叠加此配置。旧监听器仅检测，不再用流水号覆盖流式证据。
+services:
+  lab-watch:
+    command: ["python", "scripts/ops/realtime_watch_trigger.py", "--interval", "10", "--skip-clickhouse"]

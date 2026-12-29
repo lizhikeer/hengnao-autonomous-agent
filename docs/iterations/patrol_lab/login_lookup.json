@@ -1,0 +1,85 @@
+{
+  "date": "2026-12-29",
+  "base": "e3370798e9201cd535bf06b7d3d8c2f7edcc6816",
+  "deployed_sha256": {
+    "src/api/app.py": "a66926a942d9ee24cd68edba6ca997818aaeabeda8c49952ba66217c30906cc1",
+    "src/api/tool_history.py": "f1d829598ccd95bdf6c8a1c2920ea12b008d4338cae12df2712c36a44d3f2b91",
+    "src/api/console/review.js": "b4eb8b29363f128aa4d9c6bb0bc0c718a1960a2da0fdfc0aa7f349f6847dd23b",
+    "src/api/evidence_check.py": "3ead666c5ab5c38ddd613c8102c9fc80dd647a567be275ffebc8422f596f837f"
+  },
+  "scope": "NAS 恒脑私有工作流只读回放。06、25 号各运行 3 次，10、11、13、30 号各 1 次，前后分批，不执行处置或入库。旧记录中 06 和 25 号各有一次登录补查被拒，旧版错误分类不能还原原始编号。",
+  "checks": {
+    "method": "NAS 按原案时间窗取回冻结记录。最终版先确认没有分组，再传入不适用编号触发 422，分别检查后续两次认证查询。首个合格批次提示，后续不重复。10 号少于三个账号不展示。另用隔离进程模拟 100 次并发，每次 8 路同时读取，均命中一次。",
+    "batches": 9,
+    "listed": 55,
+    "usable": 55,
+    "other_ids_rejected": 46,
+    "diagnostics": {
+      "login_other_source": 1,
+      "login_non_auth": 1,
+      "login_non_event": 1,
+      "login_unregistered": 1,
+      "login_missing_identity": 3
+    },
+    "diagnostic_method": "隔离工具记录库注入 7 个无效输入，不读取登录历史。最终变更将重试顺序改用高精度时钟，修复 Windows 上相邻请求被视为同时发起的问题。"
+  },
+  "columns": ["scene", "round", "verified", "wait_s", "model", "joint_diagnosis", "proposal", "refs", "mcp_calls", "log_calls", "no_new_log_ids", "login_lookups", "login_rejected", "max_indexed_per_page"],
+  "before": [
+    ["06", "run0", 1, 22.493, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 8, 4, 1, 3, 0, 0],
+    ["25", "run0", 1, 21.673, "Brute_Force", "Brute_Force", "block_ip_short_term", 13, 8, 5, 2, 1, 0, 0],
+    ["10", "run1", 1, 22.425, "none", "none", "none", 11, 8, 4, 3, 3, 0, 0],
+    ["13", "run1", 1, 26.104, "Brute_Force_After_Scan", "Brute_Force_After_Scan", "none", 5, 9, 5, 4, 2, 0, 0],
+    ["25", "run2", 1, 22.613, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 9, 6, 3, 1, 0, 0],
+    ["06", "run2", 1, 21.867, "Brute_Force", "Brute_Force", "block_ip_short_term", 16, 7, 4, 1, 1, 0, 0],
+    ["11", "run3", 1, 24.826, "Brute_Force", "Brute_Force", "none", 6, 10, 7, 6, 1, 0, 0],
+    ["30", "run3", 1, 22.102, "insufficient_evidence", "insufficient_evidence", "none", 6, 7, 4, 3, 2, 0, 0],
+    ["06", "run4", 1, 19.561, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 6, 3, 0, 2, 0, 0],
+    ["25", "run4", 1, 23.738, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 9, 7, 4, 1, 0, 0]
+  ],
+  "pilot": [
+    ["06", "run0", 1, 20.169, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 6, 3, 0, 1, 0, 7],
+    ["25", "run0", 1, 29.442, "Brute_Force", "insufficient_evidence", "block_ip_short_term", 5, 13, 9, 6, 1, 0, 6],
+    ["10", "run1", 1, 18.564, "none", "none", "none", 11, 7, 3, 2, 2, 0, 0],
+    ["13", "run1", 1, 21.047, "Brute_Force_After_Scan", "Brute_Force_After_Scan", "none", 5, 9, 6, 5, 2, 0, 4],
+    ["25", "run2", 1, 19.241, "Brute_Force", "Brute_Force", "rate_limit", 12, 6, 3, 0, 1, 0, 6],
+    ["06", "run2", 1, 20.024, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 6, 4, 1, 1, 0, 7],
+    ["11", "run3", 1, 23.398, "Brute_Force", "Brute_Force", "none", 6, 9, 6, 5, 1, 0, 6],
+    ["30", "run3", 1, 19.008, "insufficient_evidence", "insufficient_evidence", "none", 6, 8, 5, 4, 2, 0, 6],
+    ["06", "run4", 1, 29.63, "Brute_Force", "Brute_Force", "block_ip_short_term", 16, 10, 3, 2, 6, 0, 7],
+    ["25", "run4", 1, 22.237, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 7, 4, 1, 1, 0, 6]
+  ],
+  "notes": "四组均使用相同脚本和冻结样本。before 为原版，pilot 在综合与认证查询都展示分组，auth_only 只在单独查询认证日志时展示。release 仅在补查选错编号或来源后，下次明确查询认证日志且本批有至少三个账号时提示一次，最多列出最近 8 条编号。成功补查后撤销提示，证据范围不变。",
+  "pilot_concern": "25 号首轮描述六次失败，仅引用两条认证失败。联合告警来自独立核实的本地记录，未采纳模型封禁建议。第二轮建议限速，与参考动作不符。",
+  "score_columns": ["variant", "attack_trials", "joint_alerts", "benign_trials", "false_positives", "eligible", "strict_action_match"],
+  "scores": [
+    ["before", 8, 8, 1, 0, 7, 6],
+    ["pilot", 8, 8, 1, 0, 7, 4],
+    ["auth_only", 8, 8, 1, 0, 7, 5],
+    ["release", 8, 8, 1, 0, 7, 5]
+  ],
+  "auth_only": [
+    ["06", "run0", 1, 22.324, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 9, 5, 2, 3, 0, 7],
+    ["25", "run0", 1, 22.216, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 10, 7, 4, 1, 0, 0],
+    ["10", "run1", 1, 21.939, "insufficient_evidence", "insufficient_evidence", "none", 11, 9, 6, 5, 1, 0, 0],
+    ["13", "run1", 1, 17.774, "Brute_Force_After_Scan", "Brute_Force_After_Scan", "none", 5, 8, 6, 5, 1, 0, 0],
+    ["25", "run2", 1, 23.292, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 9, 7, 4, 1, 0, 6],
+    ["06", "run2", 1, 17.337, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 6, 3, 0, 2, 0, 0],
+    ["11", "run3", 1, 26.149, "Brute_Force", "Brute_Force", "none", 6, 9, 7, 6, 0, 0, 6],
+    ["30", "run3", 1, 23.228, "insufficient_evidence", "insufficient_evidence", "none", 6, 10, 7, 6, 2, 0, 6],
+    ["06", "run4", 1, 19.905, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 6, 3, 0, 1, 0, 0],
+    ["25", "run4", 1, 27.642, "Brute_Force", "Brute_Force", "rate_limit", 12, 8, 6, 3, 1, 0, 6]
+  ],
+  "release": [
+    ["06", "run0", 1, 18.752, "Brute_Force", "Brute_Force", "block_ip_short_term", 16, 6, 3, 0, 1, 0, 0],
+    ["25", "run0", 1, 25.002, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 9, 5, 2, 3, 1, 0],
+    ["10", "run1", 1, 25.133, "insufficient_evidence", "insufficient_evidence", "none", 11, 8, 5, 4, 2, 0, 0],
+    ["13", "run1", 1, 20.718, "Brute_Force_After_Scan", "Brute_Force_After_Scan", "none", 5, 8, 5, 4, 2, 0, 0],
+    ["25", "run2", 1, 22.712, "Brute_Force", "Brute_Force", "none", 12, 9, 6, 3, 1, 0, 0],
+    ["06", "run2", 1, 20.789, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 6, 3, 0, 2, 0, 0],
+    ["11", "run3", 1, 24.124, "Brute_Force", "Brute_Force", "none", 6, 10, 7, 6, 1, 0, 0],
+    ["30", "run3", 1, 23.306, "insufficient_evidence", "insufficient_evidence", "none", 6, 8, 5, 4, 1, 0, 0],
+    ["06", "run4", 1, 22.653, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 7, 4, 1, 2, 0, 0],
+    ["25", "run4", 1, 23.224, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 7, 5, 2, 1, 0, 0]
+  ],
+  "limits": "最终版 25 号 run0 有一次 login_subject 拒绝，后续登录查询成功，无法证明是相同查询。此类错误已有账号与资产校验，未触发本次针对编号与范围的重查提示。25 号 run2 未提短时封禁。10 号由正常转为证据不足。未观察到稳定提速或错误率下降。"
+}

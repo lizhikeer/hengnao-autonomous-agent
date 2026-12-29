@@ -1,0 +1,98 @@
+{
+  "date": "2026-12-28",
+  "baseline": "bd99f1b32fc72dc3e374e65c16086fad232bec01",
+  "deployed_sha256": {
+    "scripts/ops/stream_watch.py": "b6e998a1957f444aa0f9354835862c5dbd9542b8a6000c2bdb122eea34b4b02d",
+    "scripts/ops/stream_evidence.py": "0d79d4886bc1b5e987e93a93ac7163afddcc6fe55fb202d2c726df205bb5bb9d"
+  },
+  "series": "同一资产、来源、解析器和域名后缀的 TXT 长标签查询。仅在原登记引用完整、证据不足、没有独立告警或处置时合并，最多 3 条、5 分钟。新会话旁证、突增和周期通信仍可触发调查。",
+  "queue": {
+    "method": "NAS 断网容器按事件时间切成 10 秒窗口。调用线上 poll 和 SQLite 登记逻辑。调度器模拟 30 秒后完成、引用完整并返回证据不足，关闭独立抽查，不计作模型检出率。",
+    "columns": ["case","original","release","same_plan","old_if_changed","new_if_changed"],
+    "step": ["seconds_after_first","lead","trigger_count"],
+    "rows": [
+      ["01",5,5,true,[],[]],
+      ["02",10,10,true,[],[]],
+      ["03",0,0,true,[],[]],
+      ["04",6,6,true,[],[]],
+      ["05",7,7,true,[],[]],
+      ["06",6,6,true,[],[]],
+      ["07",3,3,true,[],[]],
+      ["08",2,2,true,[],[]],
+      ["09",4,4,true,[],[]],
+      ["10",0,0,true,[],[]],
+      ["11",3,3,true,[],[]],
+      ["12",6,6,true,[],[]],
+      ["13",2,2,true,[],[]],
+      ["14",9,9,true,[],[]],
+      ["15",9,4,false,[[0,"activity",3],[60,"activity",4],[120,"activity",5],[180,"activity",6],[240,"activity",7],[300,"activity",8],[360,"activity",9],[400,"activity",12],[780,"periodic_dns",13]],[[0,"activity",3],[180,"activity",6],[400,"activity",12],[780,"periodic_dns",13]]],
+      ["16",6,6,true,[],[]],
+      ["17",8,8,true,[],[]],
+      ["18",0,0,true,[],[]],
+      ["19",0,0,true,[],[]],
+      ["20",1,1,true,[],[]],
+      ["21",8,8,true,[],[]],
+      ["22",4,4,true,[],[]],
+      ["23",5,5,true,[],[]],
+      ["24",6,6,true,[],[]],
+      ["25",4,4,true,[],[]],
+      ["26",1,1,true,[],[]],
+      ["27",0,0,true,[],[]],
+      ["28",0,0,true,[],[]],
+      ["29",2,2,true,[],[]],
+      ["30",4,4,true,[],[]]
+    ]
+  },
+  "workflow": {
+    "model": "deepseek-v4.1-flash-1214",
+    "method": "恒脑私有工作流只读对照。按 15 号案相同的时间切片，使用独立评测编号和临时台账，核对 ClickHouse 与冻结日志。只记录首次出现的触发集合，按顺序完成调用，跳过重复调查。处置与入库关闭。",
+    "excluded": "首次验证脚本拦截了处置判断入口而中断，未执行处置。调整为模拟只读返回后，从首个窗口重跑。",
+    "columns": ["seconds_after_first","lead","triggers","status","registered","model","joint","error","cited","call_seconds","local_alert","model_action","platform_category"],
+    "original": [
+      [0,"activity",3,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,3,25.648,false,"none",null],
+      [60,"activity",4,"needs_review",false,null,null,"invalid_evidence",0,17.904,false,null,"ambiguous_output"],
+      [120,"activity",5,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,6,19.772,false,"none",null],
+      [180,"activity",6,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,7,27.117,false,"none",null],
+      [240,"activity",7,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,9,20.787,false,"none",null],
+      [300,"activity",8,"needs_review",true,"C2_Exfiltration","insufficient_evidence","unconfirmed_remote_endpoint",10,29.288,false,"none",null],
+      [360,"activity",9,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,11,18.21,false,"none",null],
+      [400,"activity",12,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,12,23.437,false,"none",null],
+      [780,"periodic_dns",13,"needs_review",true,"insufficient_evidence","C2_Exfiltration","local_alert_review",8,17.895,true,"none",null]
+    ],
+    "candidate": [
+      [0,"activity",3,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,3,25.011,false,"none",null],
+      [60,"activity",4,"skip"],
+      [120,"activity",5,"skip"],
+      [180,"activity",6,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,7,27.571,false,"none",null],
+      [240,"activity",7,"skip"],
+      [300,"activity",8,"skip"],
+      [360,"activity",9,"skip"],
+      [400,"activity",12,"needs_review",false,null,null,"platform_rejected",0,40.976,false,null,"workflow_code"],
+      [780,"periodic_dns",13,"needs_review",true,"insufficient_evidence","C2_Exfiltration","local_alert_review",14,18.79,true,"none",null]
+    ],
+    "extra_columns": ["mode","registered","status","diagnosis","error","cited","seconds"],
+    "extra_400": [
+      ["recheck",true,"manual_only",null,"unverified_chain",12,18.038],
+      ["repeat",true,"needs_review","insufficient_evidence",null,12,21.156]
+    ],
+    "release": [
+      [0,"activity",3,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,3,41.187,false,"none",null],
+      [60,"activity",4,"skip"],
+      [120,"activity",5,"skip"],
+      [180,"activity",6,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,7,23.664,false,"none",null],
+      [240,"activity",7,"skip"],
+      [300,"activity",8,"skip"],
+      [360,"activity",9,"skip"],
+      [400,"activity",12,"needs_review",true,"insufficient_evidence","insufficient_evidence",null,12,22.473,false,"none",null],
+      [780,"periodic_dns",13,"needs_review",true,"insufficient_evidence","C2_Exfiltration","local_alert_review",13,53.473,true,"none",null]
+    ],
+    "release_timing_columns": ["model_rounds","model_ms","other_only_rounds","other_only_ms","last_guidance","mcp_calls","mcp_ms","no_new_log_queries","mcp_non_200"],
+    "release_timing": [
+      [12,27684,0,0,"applied",10,371.2,7,0],
+      [5,18080,0,0,"applied",9,258,5,0],
+      [5,16776,0,0,"applied",9,319.21,5,0],
+      [17,45772,11,27074,"round_limit",11,504.55,5,0]
+    ],
+    "timing_note": "按发布版 4 次实际调用顺序排列。模型耗时按中转站相邻调用与输出记录核对。other 仅指工具名未匹配 3 类查询工具，不能据此认定平台报错。MCP 为 API 侧记录的工具请求。"
+  }
+}

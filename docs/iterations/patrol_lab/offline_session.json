@@ -1,0 +1,68 @@
+{
+  "date_local": "2026-12-28",
+  "baseline": "cf422492c12c4c357dc17a4a9058fcd85d6a112e",
+  "deployed_sha256": {
+    "scripts/ops/stream_investigation.py": "a7bab434796ad4a46d0cf8c544bfd17540597b10c76c332772f09930d5337ff8",
+    "src/api/console/review.js": "99c8ab2f12bcba01a8fe64ba112bae95286fced61215fd703929123535ae5633",
+    "scripts/ops/stream_watch.py": "100498045778882b1bd025e50d8ada021535ee155939c3b95ef80c5918948e1e"
+  },
+  "offline_replay": {
+    "cases": 30,
+    "checks": 31,
+    "failed": 0,
+    "first_alerts": 18,
+    "after_followup_alerts": 19,
+    "attack_cases": 20,
+    "missed": ["23"],
+    "benign_cases": 8,
+    "false_alerts": 0,
+    "benign_inconclusive": 5,
+    "uncertain_cases": 2,
+    "uncertain_alerts": 0,
+    "changed_cases": ["22"],
+    "ingress": "timeout",
+    "cloud_attempts": 0,
+    "median_seconds": 0.271,
+    "max_seconds": 0.622
+  },
+  "chain_labels": {
+    "selection": "attack_type contains _After_",
+    "metric": "last local alert including network findings, ordered labels only",
+    "columns": ["case","split","reference","before","after"],
+    "rows": [
+      ["01","dev","SQL_Injection_After_Brute_Force","SQL_Injection_After_Brute_Force_After_Scan","SQL_Injection_After_Brute_Force_After_Scan"],
+      ["12","dev","SQL_Injection_After_Scan","SQL_Injection_After_Scan","SQL_Injection_After_Scan"],
+      ["13","holdout_test","Brute_Force_After_Scan","Brute_Force_After_Scan","Brute_Force_After_Scan"],
+      ["14","holdout_test","Malicious_Upload_After_Scan","Malicious_Upload","Malicious_Upload"],
+      ["17","holdout_test","Malicious_Upload_After_Scan","Malicious_Upload","Malicious_Upload"],
+      ["21","dev","Malicious_Upload_After_SQL_Injection_After_Brute_Force","Malicious_Upload_After_SQL_Injection_After_Brute_Force","Malicious_Upload_After_SQL_Injection_After_Brute_Force"],
+      ["22","dev","Path_Traversal_Privilege_After_XSS","XSS","Path_Traversal_Privilege_After_XSS"],
+      ["24","dev","Path_Traversal_Privilege_After_Scan","Path_Traversal_Privilege_After_Scan","Path_Traversal_Privilege_After_Scan"]
+    ],
+    "exact": [4,5],
+    "holdout": [1,1]
+  },
+  "case_22": {"evidence_checked":6,"linked_stages":5,"authorization":"unconfirmed","recommendation":"none"},
+  "isolated_nas_clickhouse": {
+    "before_queue_fix": "Path_Traversal_Privilege_After_XSS",
+    "after_deployment": {
+      "independent_session": true,
+      "queue_refreshed": true,
+      "queue_label": "XSS",
+      "visitors": 2,
+      "script": 1,
+      "view": 1,
+      "object_reads": 3,
+      "checked": 5,
+      "query_count": 4,
+      "retrieval": "hybrid",
+      "review_console": true,
+      "local_alert": "Path_Traversal_Privilege_After_XSS",
+      "conflict": "XSS",
+      "stale_rejected": true,
+      "actions": 0,
+      "memory_writes": 0,
+      "cloud_attempts": 0
+    }
+  }
+}

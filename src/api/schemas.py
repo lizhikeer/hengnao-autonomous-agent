@@ -196,6 +196,10 @@ class QueryLogsRequest(BaseModel):
         description="本次调查案例编号。带上后返回的 log_id 只能由同一 case 引用；不带只查询，不登记处置证据",
         examples=["EVAL-CHAIN-001"],
     )
+    capture_log_id: Optional[str] = Field(
+        default=None, pattern=r"^LOG-[0-9]{8}-[0-9]{4}$",
+        description="本次流式调查已查到的网络日志编号。补查同一抓包、资产与通信端点的网络日志。",
+    )
     src_ip: Optional[str] = Field(
         default=None,
         description="源 IP 过滤，IPv4/IPv6 格式。攻击溯源时通常填可疑攻击源 IP",
@@ -211,9 +215,9 @@ class QueryLogsRequest(BaseModel):
         description="全链路追踪 ID，用于串联同一攻击故事链的多阶段日志",
         examples=["CHAIN-ATTACK-01"],
     )
-    log_source: Literal["nginx_access", "auth_log", "zeek_conn", "zeek_http", "zeek_dns", "all"] = Field(
+    log_source: Literal["nginx_access", "nginx_error", "auth_log", "zeek_conn", "zeek_http", "zeek_dns", "all"] = Field(
         default="all",
-        description="日志来源白名单枚举：nginx_access(Web访问)/auth_log(认证)/zeek_conn(网络流)/zeek_http(HTTP还原)/zeek_dns(DNS查询)/all(全部)",
+        description="日志来源 nginx_access(网站访问)/nginx_error(网站错误)/auth_log(认证)/zeek_conn(网络流)/zeek_http(HTTP还原)/zeek_dns(DNS查询)/all(全部)",
         examples=["nginx_access"],
     )
     time_window: Optional[str] = Field(
@@ -256,6 +260,9 @@ class LogItem(BaseModel):
     """单条标准化日志（字段对齐全链路日志统一 Schema）。"""
 
     log_id: str = Field(description="日志唯一编号，Agent 证据引用必须使用此 ID", examples=["LOG-20261027-0001"])
+    capture_id: Optional[str] = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", description="归档 PCAP 的 SHA-256 摘要。补查时传本条 log_id。",
+    )
     trace_id: str = Field(description="全链路追踪 ID", examples=["CHAIN-ATTACK-01"])
     timestamp: str = Field(description="日志时间，ISO8601 UTC", examples=["2026-10-27T14:20:05Z"])
     log_source: str = Field(description="日志来源", examples=["nginx_access"])
@@ -295,6 +302,11 @@ class QueryLogsResponse(BaseModel):
 class GetContextRequest(BaseModel):
     """用户画像 + 资产上下文合并查询请求。"""
 
+    case_id: str | None = Field(default=None, min_length=1, max_length=64)
+    login_log_id: str | None = Field(
+        default=None, pattern=r"^LOG-[0-9]{8}-[0-9]{4}$", description="本案查到的认证日志编号，用来确定画像的时间与范围。",
+    )
+
     user: Optional[str] = Field(
         default=None,
         description="目标账号名（与 asset_id 至少填一项）",
@@ -319,6 +331,9 @@ class GetContextResponse(BaseModel):
     """整合 get_user_profile 与 get_asset_context 的响应。"""
 
     meta: QueryMeta = Field(description="查询元信息（含 Mock 标识）")
+    login_history: dict[str, Any] | None = Field(
+        default=None, description="当次登录前的活动统计。独立于账号的静态授权信息。",
+    )
     user_profile: Optional[dict[str, Any]] = Field(
         default=None,
         description="用户行为基线：历史活跃时段、常用源 IP、近期登录成败统计",
@@ -417,6 +432,10 @@ class RequestResponseRequest(BaseModel):
         description="本次调查案例编号，用于隔离证据归属（不同 case 的证据不可混用）",
         examples=["EVAL-CHAIN-001"],
     )
+    provisional: bool = Field(default=False, strict=True, description="仅用于本地查证后的先行限速，最长两分钟。")
+    request_ref: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{32}$", description="巡检端在提交前持久化的请求编号，仅用于防重和回执查询。",
+    )
     action: Literal[
         "block_ip", "block_ip_short_term", "rate_limit", "none", "isolate_account"
     ] = Field(
@@ -455,7 +474,7 @@ class RequestResponseRequest(BaseModel):
         description=(
             "受影响的资产编号（如 web-prod-01）。enforced/simulation 模式下用于判定 target_types 与证据绑定："
             "block_ip 只允许作用在 web 资产上，对 host/database 会被策略拦截。"
-            "不填时在 enforced 模式下按 target_ip 反查资产台账。"
+            "enforced 和 simulation 模式下提交处置须指定资产，避免影响其他业务。"
         ),
         examples=["web-prod-01"],
     )
@@ -562,6 +581,10 @@ class ApproveResponseRequest(BaseModel):
     """人工审批请求：approve 放行 / reject 拒批（兼容 enforced 与 simulation 两种模式）。"""
 
     model_config = ConfigDict(extra="forbid")
+    duration_minutes: int | None = Field(
+        default=None, strict=True, ge=1,
+        description="审批人可缩短 IP 封禁时长。单位为分钟，上限为申请时长与当前策略允许时长中的较小值。",
+    )
     approval_id: str = Field(
         min_length=1,
         max_length=128,
@@ -612,6 +635,7 @@ class ResponseActionItem(BaseModel):
     action_id: str = Field(description="生效动作编号", examples=["ACT-20261125143000-0001"])
     action: str = Field(description="权威动作名", examples=["rate_limit"])
     target: str = Field(description="处置目标（IP 或账号）", examples=["198.51.100.23"])
+    asset_id: str | None = Field(default=None, description="本次处置适用的资产编号")
     target_type: str = Field(default="", description="目标资产类型", examples=["web"])
     lifecycle: str = Field(description="当前生命周期：EXECUTED / REVOKED", examples=["EXECUTED"])
     case_id: Optional[str] = Field(default=None, description="所属案例编号")

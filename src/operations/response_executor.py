@@ -43,15 +43,22 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from uuid import uuid4
+
+from . import approval_ledger
 
 __all__ = [
     "PolicyLoadError",
     "ApprovalError",
     "load_policy",
     "check_action",
+    "recommendation_restriction",
+    "protected_address_actions",
     "reset_cache",
     "BLOCKED_BY_POLICY",
     "ALLOWED",
@@ -174,6 +181,16 @@ def _allowlist_entries(raw: Any, key: str, section: str) -> List[Dict[str, Any]]
     return entries
 
 
+def _address_key(value: str) -> str:
+    """保护范围按主机地址比对，兼容 IPv6 压缩写法和 IPv4 映射地址，保留原始台账字段。"""
+    text = str(value or "").strip()
+    try:
+        addr = ip_address(text)
+    except ValueError:
+        return text
+    return str(getattr(addr, "ipv4_mapped", None) or addr)
+
+
 def load_policy(config_dir: Optional[Path] = None) -> Dict[str, Any]:
     """解析并校验策略，返回归一化后的只读视图（每次调用都重新读盘，不走缓存）。
 
@@ -249,7 +266,10 @@ def load_policy(config_dir: Optional[Path] = None) -> Dict[str, Any]:
     assets_by_ip: Dict[str, Dict[str, Any]] = {}
     for asset in assets_raw:
         if isinstance(asset, dict) and asset.get("ip"):
-            assets_by_ip[str(asset["ip"]).strip()] = asset
+            key = _address_key(asset["ip"])
+            if key in assets_by_ip:
+                raise PolicyLoadError("资产台账存在重复地址，无法唯一确定授权对象")
+            assets_by_ip[key] = asset
 
     # --- 审批要求：状态机在 PENDING_APPROVAL 时按本节校验审批单 ---
     approval_raw = policy_doc.get("approval") or {}
@@ -371,10 +391,10 @@ def _match_allowlist(
     users 支持通配（``ops_*``），用 fnmatchcase 保证大小写敏感的确定性匹配。
     """
     allow = policy["allowlist"]
-    ip = str(target_ip or "").strip()
+    ip = _address_key(target_ip)
 
     for entry in allow["ips"]:
-        if ip and str(entry.get("ip", "")).strip() == ip and _scope_covers(entry.get("scope"), action):
+        if ip and _address_key(entry.get("ip", "")) == ip and _scope_covers(entry.get("scope"), action):
             detail = f"{ip}: {entry.get('reason') or ''}".rstrip(": ")
             return "allowlist_ip", detail
 
@@ -398,12 +418,21 @@ def _match_allowlist(
     return None
 
 
+def protected_address_actions(source: str) -> tuple[str, ...]:
+    """只列出该来源受保护的地址动作，不返回配置原因、地址或其他白名单成员。"""
+    policy = _load_cached()
+    return tuple(action for action in ("rate_limit", "block_ip_short_term", "block_ip")
+                 if _match_allowlist(policy, action, source, ""))
+
+
 def check_action(
     action: str,
     target_type: str = "",
     target_ip: str = "",
     target_user: str = "",
     evidence_log_ids: Any = None,
+    *,
+    asset_id: str = "",
 ) -> Tuple[bool, str]:
     """处置受理前的 Pre-flight ABAC 预检，返回 ``(allowed, policy_reason)``。
 
@@ -451,6 +480,13 @@ def check_action(
         code, detail = hit
         return False, f"{BLOCKED_BY_POLICY}:{code}:{detail}"
 
+    # 同时核对登记资产与角色，避免把核心数据库作为普通网站提交。审批时重新读取当前台账。
+    if asset_id and canonical != "none":
+        assets = [a for a in policy["assets_by_ip"].values() if a.get("asset_id") == asset_id]
+        if len(assets) != 1 or assets[0].get("type") != target_type:
+            return False, f"{BLOCKED_BY_POLICY}:asset_type_mismatch"
+        if target_ip and _address_key(assets[0]["ip"]) == _address_key(target_ip):
+            return False, f"{BLOCKED_BY_POLICY}:protected_asset"
     # 4) target_types 越界：防止误伤数据库/备份机等非授权类型资产
     allowed_types = rule["target_types"]
     if allowed_types:
@@ -467,6 +503,25 @@ def check_action(
         return False, f"{BLOCKED_BY_POLICY}:missing_evidence:{canonical} 必须携带 evidence_log_ids"
 
     return True, ALLOWED
+
+
+def recommendation_restriction(action, asset_id, target_ip, ids, *, requires_approval):
+    """本地调查器与恒脑回执复核共用策略预检。执行时仍需校验证据、有效期和权限。"""
+    if action == "none":
+        return None
+    try:
+        policy = _load_cached()
+        matches = [item for item in policy["assets_by_ip"].values() if item["asset_id"] == asset_id]
+        if len(matches) != 1 or not matches[0].get("type"):
+            return "asset_type_mismatch"
+        allowed, reason = check_action(action, matches[0]["type"], target_ip, "", ids, asset_id=asset_id)
+        if not allowed:
+            return reason.partition(":")[2].partition(":")[0] or "policy_unavailable"
+        if not policy["actions"][action]["auto_execute"] and not requires_approval:
+            return "missing_approval"
+    except (KeyError, TypeError, OSError, PolicyLoadError):
+        return "policy_unavailable"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -486,9 +541,7 @@ def enforcement_log_path() -> Path:
        指到显式位置（容器里通常指向持久化卷）；
     2. ``SECLOG_STATE_DIR`` + ``executed_enforcements.jsonl``：默认布局。
 
-    本项目用 **append-only JSONL** 而不是 SQLite 承载状态机：事件流天然可审计、
-    可 diff、可手工核对，且不需要额外的事务与迁移。``SECLOG_RESPONSE_DB``
-    只是路径覆盖，不会把内容变成数据库文件。
+    靶机沿用 JSONL 执行记录。审批和处置事件保存在同目录的同名 .sqlite3 台账。
     """
     override = os.getenv("SECLOG_RESPONSE_DB", "").strip()
     if override:
@@ -532,6 +585,8 @@ def append_enforcement_record(record: Dict[str, Any]) -> Dict[str, Any]:
     line = json.dumps(record, ensure_ascii=False, sort_keys=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
     return record
 
 
@@ -544,6 +599,7 @@ def _build_record(
     policy_reason: str,
     approved_by: Optional[str] = None,
     case_id: str = "",
+    asset_id: str = "",
     approval_id: str = "",
     ts: Optional[str] = None,
     action_id: str = "",
@@ -567,6 +623,8 @@ def _build_record(
     }
     if case_id:
         record["case_id"] = str(case_id)
+    if asset_id:
+        record["asset_id"] = asset_id
     if approval_id:
         record["approval_id"] = str(approval_id)
     if approved_by:
@@ -588,29 +646,17 @@ def _build_record(
 #: 审批单有效期（分钟）：统一 30 分钟，不写死其他值；到期按 ``approval.on_timeout`` 处理
 DEFAULT_APPROVAL_TIMEOUT_MINUTES = 30
 
-#: 进程内待审批表 {approval_id: 审批单}。审批单本身是运行时状态，不落 jsonl；
-#: 审计只记最终结果（执行记录含 approval_id / approved_by），避免出现两份真相。
-_pending: Dict[str, Dict[str, Any]] = {}
-_approval_seq = {"n": 0}
-_action_seq = {"n": 0}
-
-
 def reset_pending() -> None:
-    """清空待审批表（测试隔离用；生产进程内不应调用）。"""
-    _pending.clear()
-    _approval_seq["n"] = 0
-    _action_seq["n"] = 0
+    """兼容旧测试入口。状态按审计路径隔离，重启或清理进程缓存不能抹掉审批单。"""
 
 
 def _new_approval_id(now: datetime) -> str:
-    _approval_seq["n"] += 1
-    return f"APR-{now.strftime('%Y%m%d%H%M%S')}-{_approval_seq['n']:04d}"
+    return f"APR-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:16]}"
 
 
 def _new_action_id(now: datetime) -> str:
     """生效动作编号：sweep 与后置核验都靠它定位一条具体处置。"""
-    _action_seq["n"] += 1
-    return f"ACT-{now.strftime('%Y%m%d%H%M%S')}-{_action_seq['n']:04d}"
+    return f"ACT-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:16]}"
 
 
 def _max_duration_minutes(action: str) -> int:
@@ -623,6 +669,17 @@ def _max_duration_minutes(action: str) -> int:
         return max(0, int(raw or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def short_block_available():
+    """只有短时策略确实更短且两种封禁都受控时，才允许巡检缩短申请。"""
+    try:
+        actions = _load_cached()["actions"]
+        rules = [actions[name] for name in ("block_ip_short_term", "block_ip")]
+        return (all(rule["risk"] == "high" and not rule["auto_execute"] and rule["requires_evidence"] for rule in rules)
+                and 0 < _max_duration_minutes("block_ip_short_term") < _max_duration_minutes("block_ip"))
+    except (PolicyLoadError, KeyError, TypeError):
+        return False
 
 
 def _required_fields(action: Optional[str] = None) -> List[str]:
@@ -671,8 +728,13 @@ def evaluate_action(
     evidence_log_ids: Any = None,
     *,
     case_id: str = "",
+    asset_id: str = "",
     timeout_minutes: float = DEFAULT_APPROVAL_TIMEOUT_MINUTES,
     now: Optional[datetime] = None,
+    authenticated: bool = False,
+    provisional: bool = False,
+    request_ref: str | None = None,
+    block_basis: list[str] | None = None,
 ) -> Dict[str, Any]:
     """处置决策入口：先过 ABAC 网关，再按风险/自动执行标记流转状态。
 
@@ -693,13 +755,14 @@ def evaluate_action(
           只有显式 low 才自动执行，任何"风险不明"都降级到人工，符合 fail-closed。
     """
     allowed, policy_reason = check_action(
-        action, target_type, target_ip, target_user, evidence_log_ids
+        action, target_type, target_ip, target_user, evidence_log_ids, asset_id=asset_id
     )
     canonical = _canonical_action(action)
     evidence = _normalize_evidence_ids(evidence_log_ids)
     target = _target_of(target_ip, target_user)
     context = {
         "action": canonical,
+        "asset_id": str(asset_id or "").strip(),
         "target_type": str(target_type or "").strip(),
         "target": target,
         "evidence_log_ids": evidence,
@@ -712,19 +775,37 @@ def evaluate_action(
     if canonical == "none":
         return {"status": NO_ACTION, **context}
 
+    if block_basis is not None and (not block_basis or not set(block_basis) <= set(evidence)):
+        return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:missing_block_basis"}
+
     try:
         rule = _load_cached()["actions"][canonical]
     except (PolicyLoadError, KeyError):
         # 网关已放行却取不到规则，说明策略在两次读盘之间变更；以"未知风险"转人工
         rule = {"risk": "unknown", "auto_execute": False}
 
+    if provisional:
+        # 先行处置不能升级为封禁，也不能绕开正常授权或放宽原有时长上限。
+        if (canonical != "rate_limit" or not authenticated or not os.getenv("SECLOG_OPA_BINARY")
+                or len(set(evidence)) < 5 or not _max_duration_minutes(canonical)):
+            return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:provisional_scope"}
+        context["duration_minutes"] = min(2, _max_duration_minutes(canonical))
+
+    if "SECLOG_OPA_BINARY" in os.environ:
+        from .opa_policy import permit
+
+        phase = "execute" if rule["risk"] == _AUTO_EXECUTE_RISK and rule["auto_execute"] else "request"
+        if not rule.get("max_duration_minutes") or not permit(context, rule, phase, authenticated=authenticated):
+            return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:opa_denied"}
+
     if rule["risk"] == _AUTO_EXECUTE_RISK and rule["auto_execute"]:
         moment = now or _now()
-        duration = _max_duration_minutes(canonical)
+        duration = context.get("duration_minutes", _max_duration_minutes(canonical))
         action_id = _new_action_id(moment)
         expires_at = _iso(moment + timedelta(minutes=duration)) if duration > 0 else ""
         record = _build_record(
             action=canonical,
+            asset_id=context["asset_id"],
             target_type=context["target_type"],
             target=target,
             evidence_log_ids=evidence,
@@ -736,7 +817,23 @@ def evaluate_action(
             expires_at=expires_at,
             max_duration_minutes=duration,
         )
-        append_enforcement_record(record)
+        with approval_ledger.transaction(enforcement_log_path()) as db:
+            if request_ref:
+                # 同一写事务内查重。先写 JSONL 后意外退出时，台账会从原执行记录恢复编号。
+                if approval_ledger.submission(db, request_ref):
+                    return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:duplicate_request"}
+                record["request_ref"] = request_ref
+            if provisional:
+                # 多个窗口同时触发同源限速时，检查和写入共用审批台账的写事务。
+                if any(
+                    row.get("target") == target and row.get("lifecycle") == EXECUTED and not row["expired"]
+                    and (not row.get("asset_id") or row["asset_id"] == context["asset_id"])
+                    for row in list_actions(now=moment)
+                ):
+                    return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:already_active"}
+                record["provisional"] = True
+            append_enforcement_record(record)
+            approval_ledger.track(db, record)
         return {
             "status": EXECUTED,
             **context,
@@ -748,8 +845,9 @@ def evaluate_action(
     moment = now or _now()
     approval_id = _new_approval_id(moment)
     deadline = moment + timedelta(minutes=float(timeout_minutes))
-    _pending[approval_id] = {
+    pending = {
         "approval_id": approval_id,
+        "asset_id": context["asset_id"],
         "status": PENDING_APPROVAL,
         "action": canonical,
         "target_type": context["target_type"],
@@ -764,25 +862,43 @@ def evaluate_action(
         "deadline": _iso(deadline),
         "deadline_at": deadline,
         "required_fields": _required_fields(canonical),
+        "requested_duration_minutes": _max_duration_minutes(canonical),
     }
+    if block_basis is not None:
+        pending["block_basis"] = sorted(set(block_basis))
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        if request_ref:
+            if approval_ledger.submission(db, request_ref):
+                return {**context, "status": BLOCKED, "policy_reason": "BLOCKED_BY_POLICY:duplicate_request"}
+            pending["request_ref"] = request_ref
+        if conflict := approval_ledger.block_conflict(db, pending, now or _now()):
+            return {**context, "status": BLOCKED, "policy_reason": f"{BLOCKED_BY_POLICY}:{conflict}"}
+        approval_ledger.save(db, pending)
     return {
         "status": PENDING_APPROVAL,
         **context,
         "approval_id": approval_id,
-        "deadline": _pending[approval_id]["deadline"],
+        "deadline": pending["deadline"],
     }
 
 
-def _pending_or_raise(approval_id: str, now: Optional[datetime]) -> Dict[str, Any]:
-    """取出待审批单；已超时则先按 ``on_timeout`` 结算，再拒绝本次审批操作。"""
-    order = _pending.get(str(approval_id or "").strip())
-    if order is None:
-        raise ApprovalError(f"审批单不存在：{approval_id}")
-    if order["status"] == PENDING_APPROVAL and (now or _now()) >= order["deadline_at"]:
-        expire_pending(now=now)  # 先按 on_timeout=reject 结算，再拒绝本次审批操作
-    if order["status"] != PENDING_APPROVAL:
-        raise ApprovalError(f"审批单状态为 {order['status']}，不能重复审批：{order['approval_id']}")
-    return order
+@contextmanager
+def _resolving(approval_id: str, now: Optional[datetime]):
+    """在同一写事务内检查、执行和结算。超时拒绝须先提交，再向调用方报错。"""
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        items = approval_ledger.orders(db, str(approval_id or "").strip())
+        if not items:
+            raise ApprovalError(f"审批单不存在：{approval_id}")
+        pending = items[0]
+        moment = now or _now()
+        if pending["status"] == PENDING_APPROVAL:
+            if moment < pending["deadline_at"]:
+                yield db, pending, moment
+                approval_ledger.save(db, pending)
+                return
+            _timeout(pending, moment)
+            approval_ledger.save(db, pending)
+    raise ApprovalError(f"审批单状态为 {pending['status']}，不能重复审批：{approval_id}")
 
 
 def approve(
@@ -791,6 +907,7 @@ def approve(
     approved_by: str,
     *,
     now: Optional[datetime] = None,
+    authenticated: bool = False,
 ) -> Dict[str, Any]:
     """人工审批放行：校验 6 项必填字段 → 与待审批单比对 → 落盘执行审计。
 
@@ -812,7 +929,23 @@ def approve(
     if missing:
         raise ApprovalError(f"审批单缺少必填字段：{', '.join(missing)}")
 
-    record_order = _pending_or_raise(approval_id, now)
+    with _resolving(approval_id, now) as (db, pending, moment):
+        return _execute_approved(db, pending, order, submitted_action, approved_by, moment, authenticated)
+
+
+def _execute_approved(db, record_order, order, submitted_action, approved_by, moment, authenticated):
+    # 审批、执行和撤销沿用申请的精确资产。禁止以同类型的其他站点替换原目标。
+    if record_order["case_id"].startswith("INV-STREAM-") and record_order.get("target_ip"):
+        from .rate_evidence import protected_source
+
+        if protected_source(record_order["target_ip"]):
+            raise ApprovalError("审批时目标已列入保护范围，禁止执行")
+    if str(order.get("asset_id") or "").strip() != (record_order.get("asset_id") or ""):
+        raise ApprovalError("审批单与原调查资产不一致")
+    if str(order["case_id"]).strip() != record_order["case_id"]:
+        raise ApprovalError("审批单与原调查编号不一致")
+    if _normalize_evidence_ids(order["evidence_log_ids"]) != record_order["evidence_log_ids"]:
+        raise ApprovalError("审批单与原调查证据不一致")
 
     if submitted_action != record_order["action"]:
         raise ApprovalError(
@@ -833,18 +966,46 @@ def approve(
                 f"{record_order['target_ip'] or '<空>'} 不一致"
             )
 
-    moment = now or _now()
-    duration = _max_duration_minutes(record_order["action"])
+    allowed, reason = check_action(
+        submitted_action, record_order["target_type"], record_order["target_ip"],
+        record_order["target_user"], record_order["evidence_log_ids"],
+        asset_id=record_order.get("asset_id", ""),
+    )
+    if not allowed:
+        raise ApprovalError(f"审批时策略已禁止该动作：{reason}")
+    if approval_ledger.block_conflict(db, record_order, moment, approving=True):
+        raise ApprovalError("同一调查或同组证据已有生效封禁，不能重复执行")
+    # 审批等待期间策略可能调整。当前策略收紧时缩短期限，放宽时仍受原申请约束。
+    current_limit = _max_duration_minutes(record_order["action"])
+    requested = record_order.get("requested_duration_minutes", current_limit)
+    duration = min(current_limit, requested) if type(requested) is int else 0
+    if duration <= 0:
+        raise ApprovalError("审批动作缺少有效的解除期限")
+    selected = order.get("duration_minutes")
+    if selected is not None:
+        if record_order["action"] not in {"block_ip", "block_ip_short_term"}:
+            raise ApprovalError("仅 IP 封禁允许指定执行时长")
+        if type(selected) is not int or not 1 <= selected <= duration:
+            raise ApprovalError(f"封禁时长应为 1 至 {duration} 的整数，单位为分钟")
+        duration = selected
+    if "SECLOG_OPA_BINARY" in os.environ:
+        from .opa_policy import permit
+
+        policy = _load_cached()["actions"][submitted_action]
+        if not permit({**record_order, "duration_minutes": duration}, policy, "approve", authenticated=authenticated,
+                      approval_bound=bool(record_order["approval_id"])):
+            raise ApprovalError("OPA 未授权本次审批执行")
     action_id = _new_action_id(moment)
     expires_at = _iso(moment + timedelta(minutes=duration)) if duration > 0 else ""
     record = _build_record(
         action=record_order["action"],
+        asset_id=record_order.get("asset_id", ""),
         target_type=record_order["target_type"],
         target=record_order["target"],
         evidence_log_ids=record_order["evidence_log_ids"],
         policy_reason=record_order["policy_reason"],
         approved_by=str(approved_by).strip(),
-        case_id=str(order.get("case_id") or record_order.get("case_id") or ""),
+        case_id=record_order["case_id"],
         approval_id=record_order["approval_id"],
         ts=_iso(moment),
         action_id=action_id,
@@ -852,7 +1013,14 @@ def approve(
         expires_at=expires_at,
         max_duration_minutes=duration,
     )
+    details = {field: str(order.get(field) or "").strip() for field in ("expected_effect", "rollback_plan", "reason")}
+    record.update(details)
+    if "block_basis" in record_order:
+        record["block_basis"] = record_order["block_basis"]
+    record_order["duration_minutes"] = duration
     append_enforcement_record(record)
+    approval_ledger.track(db, record)
+    record_order.update(details, action_id=action_id)
 
     record_order.update(
         {"status": APPROVED, "approved_by": record["approved_by"], "resolved_at": record["ts"]}
@@ -876,16 +1044,10 @@ def reject(
     """人工拒批：审批单转 ``REJECTED``，不执行、不写执行审计（拒绝本身不是处置动作）。"""
     if _is_blank(rejected_by):
         raise ApprovalError("reject 必须提供 rejected_by（审批人）")
-    order = _pending_or_raise(approval_id, now)
-    moment = _iso(now or _now())
-    order.update(
-        {
-            "status": REJECTED,
-            "rejected_by": str(rejected_by).strip(),
-            "reject_reason": str(reason or "").strip(),
-            "resolved_at": moment,
-        }
-    )
+    with _resolving(approval_id, now) as (_, order, resolved):
+        moment = _iso(resolved)
+        order.update(status=REJECTED, rejected_by=str(rejected_by).strip(),
+                     reject_reason=str(reason or "").strip(), resolved_at=moment)
     return {
         "status": REJECTED,
         "approval_id": order["approval_id"],
@@ -897,6 +1059,11 @@ def reject(
     }
 
 
+def _timeout(order, moment):
+    order.update(status=REJECTED, rejected_by="SYSTEM_TIMEOUT", resolved_at=_iso(moment),
+                 reject_reason="timeout: 审批超时，按 approval.on_timeout=reject 自动拒绝")
+
+
 def expire_pending(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """结算所有到期审批单，按 ``approval.on_timeout`` 处理，返回本次结算的单据。
 
@@ -906,18 +1073,12 @@ def expire_pending(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """
     moment = now or _now()
     settled: List[Dict[str, Any]] = []
-    for order in list(_pending.values()):
-        if order["status"] != PENDING_APPROVAL or moment < order["deadline_at"]:
-            continue
-        order.update(
-            {
-                "status": REJECTED,
-                "rejected_by": "SYSTEM_TIMEOUT",
-                "reject_reason": "timeout: 审批超时，按 approval.on_timeout=reject 自动拒绝",
-                "resolved_at": _iso(moment),
-            }
-        )
-        settled.append(order)
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        for order in approval_ledger.orders(db):
+            if moment >= order["deadline_at"]:
+                _timeout(order, moment)
+                approval_ledger.save(db, order)
+                settled.append(order)
     return settled
 
 
@@ -966,6 +1127,7 @@ def _fold_lifecycle(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
                         "lifecycle": REVOKED,
                         "revoked_at": record.get("ts"),
                         "revoke_reason": record.get("revoke_reason", ""),
+                        "revoked_by": record.get("revoked_by", "SYSTEM_TIMEOUT"),
                     }
                 )
             continue
@@ -1014,13 +1176,30 @@ def sweep_expired_actions(now: Optional[datetime] = None) -> List[Dict[str, Any]
     解除动作本身也写一条 ``event=revoked`` 的审计，保持 append-only：
     历史上"曾经封过"和"何时解除"都可追溯。
     """
-    moment = now or _now()
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        return _revoke(db, now or _now())
+
+
+def revoke_action(action_id: str, *, case_id: str, reviewer: str, reason: str) -> dict:
+    """仅解除指定调查的单一处置，其他同源处置仍按各自授权生效。"""
+    if not all(s.strip() for s in (action_id, case_id, reviewer, reason)):
+        raise ApprovalError("解除处置须指定调查、处置单、审批人和原因")
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        items = _revoke(db, _now(), action_id, case_id, reviewer, reason)
+        if not items:
+            raise ApprovalError("处置已解除或处置单与调查不匹配")
+        return items[0]
+
+
+def _revoke(db, moment, requested="", case_id="", reviewer="SYSTEM_TIMEOUT", reason="expired"):
     swept: List[Dict[str, Any]] = []
     for action_id, record in _fold_lifecycle(read_enforcement_records()).items():
         if record["lifecycle"] != EXECUTED:
             continue
+        if requested and (requested != action_id or case_id != record.get("case_id")):
+            continue
         expires_at = _parse_iso(record.get("expires_at"))
-        if expires_at is None or moment < expires_at:
+        if not requested and (expires_at is None or moment < expires_at):
             continue
         event = {
             "event": EVENT_REVOKED,
@@ -1029,21 +1208,24 @@ def sweep_expired_actions(now: Optional[datetime] = None) -> List[Dict[str, Any]
             "action": record.get("action", ""),
             "target": record.get("target", ""),
             "target_type": record.get("target_type", ""),
-            "policy_reason": "AUTO_REVOKE: 到达 expires_at 自动解除",
-            "revoke_reason": "expired",
+            "policy_reason": "MANUAL_REVOKE" if requested else "AUTO_REVOKE: 到达 expires_at 自动解除",
+            "revoke_reason": reason,
+            "revoked_by": reviewer,
             "expires_at": record.get("expires_at", ""),
         }
-        for key in ("case_id", "approval_id"):
+        for key in ("case_id", "approval_id", "asset_id"):
             if record.get(key):
                 event[key] = record[key]
         append_enforcement_record(event)
+        approval_ledger.track(db, event)
         swept.append(
             {
                 **record,
                 "action_id": action_id,
                 "lifecycle": REVOKED,
                 "revoked_at": event["ts"],
-                "revoke_reason": "expired",
+                "revoke_reason": reason,
+                "revoked_by": reviewer,
             }
         )
     return swept
@@ -1089,6 +1271,8 @@ def run_post_check(
     other_logs: List[Dict[str, Any]] = []
     is_account_action = record.get("action") == "isolate_account"
     for item in logs:
+        if record.get("asset_id") and item.get("asset_id") != record["asset_id"]:
+            continue
         if target and (
             (is_account_action and target in (item.get("user"), item.get("user_name")))
             or (not is_account_action and target in (item.get("src_ip"), item.get("dest_ip")))
@@ -1141,10 +1325,20 @@ def get_pending(approval_id: str) -> Optional[Dict[str, Any]]:
 
     返回副本而不是引用：调用方拼审批单时不应意外改到状态机内部记录。
     """
-    order = _pending.get(str(approval_id or "").strip())
-    if order is None:
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        items = approval_ledger.orders(db, str(approval_id or "").strip())
+    if not items:
         return None
-    return {key: value for key, value in order.items() if key != "deadline_at"}
+    return {key: value for key, value in items[0].items() if key != "deadline_at"}
+
+
+def approval_history():
+    """保留拒批、超时和通过的审批依据，仅由已验证的审批人查询。"""
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        return [
+            {key: value for key, value in order.items() if key != "deadline_at"}
+            for order in approval_ledger.orders(db, history=True)
+        ]
 
 
 def list_pending(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
@@ -1155,7 +1349,9 @@ def list_pending(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """
     moment = now or _now()
     items: List[Dict[str, Any]] = []
-    for order in _pending.values():
+    with approval_ledger.transaction(enforcement_log_path()) as db:
+        pending = approval_ledger.orders(db)
+    for order in pending:
         if order["status"] != PENDING_APPROVAL:
             continue
         items.append(

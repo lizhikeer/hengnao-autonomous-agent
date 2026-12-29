@@ -1,0 +1,505 @@
+{
+  "scope": "isolated HTTP lab and synthetic login",
+  "case_id": "INV-STREAM-ffa89ddce59aad5530",
+  "timeline_utc": {
+    "first_http": "2026-12-22T04:50:23.822450+00:00",
+    "last_scan_record_ingested": "2026-12-22T04:50:59.337+00:00",
+    "investigation_started": "2026-12-22T04:51:01.585+00:00",
+    "model_response_checked": "2026-12-22T04:52:14.996+00:00",
+    "action_executed": "2026-12-22T04:52:15+00:00",
+    "action_expiry": "2026-12-22T05:22:15+00:00",
+    "action_revoked": "2026-12-22T05:22:16+00:00"
+  },
+  "versions": {
+    "zeek": "9.0.2",
+    "filebeat": "8.13.4",
+    "kafka": "3.7.0",
+    "flink": "1.20.2",
+    "opa": "1.23.3"
+  },
+  "pcap": {
+    "pcap_sha256": "6a701f877c065cfdb4284ccc54e65af8f902ef06d0c6126717d4b2fc01557712",
+    "parser": "zeek_container",
+    "logs": {
+      "conn.log": {
+        "count": 5,
+        "sha256": "0ae03c4dd8846a4eef5825af332230072b963d4b289384a533b1212d26ca5541"
+      },
+      "http.log": {
+        "count": 5,
+        "sha256": "035f7e2c042c71cd810420ef8a8586b71a886f06394e1dbdc30fdc2b00f831f6"
+      }
+    }
+  },
+  "source_readback": {
+    "case": "INV-STREAM-d1002a7d277043458b",
+    "capture_id": "6a701f877c065cfdb4284ccc54e65af8f902ef06d0c6126717d4b2fc01557712",
+    "anchor": "LOG-20261222-6088",
+    "protocol": "REST + /investigation/ MCP",
+    "matching_sessions": 5,
+    "logs": {
+      "nginx": [
+        "LOG-20261222-2672",
+        "LOG-20261222-3789",
+        "LOG-20261222-5644",
+        "LOG-20261222-7035",
+        "LOG-20261222-7516"
+      ],
+      "login": [
+        "LOG-20261222-0375"
+      ],
+      "http": [
+        "LOG-20261222-3114",
+        "LOG-20261222-3550",
+        "LOG-20261222-4077",
+        "LOG-20261222-6088",
+        "LOG-20261222-9712"
+      ],
+      "conn": [
+        "LOG-20261222-0150",
+        "LOG-20261222-4747",
+        "LOG-20261222-6040",
+        "LOG-20261222-7078",
+        "LOG-20261222-7604"
+      ]
+    }
+  },
+  "kafka": {
+    "raw_logs": {
+      "group": "seclog-parser",
+      "committed": 26,
+      "end": 26,
+      "lag": 0
+    },
+    "parsed_logs": {
+      "group": "seclog-writer",
+      "committed": 26,
+      "end": 26,
+      "lag": 0
+    }
+  },
+  "clickhouse": [
+    {
+      "log_source": "auth_log",
+      "total": "1",
+      "distinct_ids": "1"
+    },
+    {
+      "log_source": "nginx_access",
+      "total": "15",
+      "distinct_ids": "15"
+    },
+    {
+      "log_source": "zeek_conn",
+      "total": "5",
+      "distinct_ids": "5"
+    },
+    {
+      "log_source": "zeek_http",
+      "total": "5",
+      "distinct_ids": "5"
+    }
+  ],
+  "live_target_requests": [
+    {
+      "id": "LOG-20261222-2733",
+      "observed": "2026-12-22T04:57:39.000+00:00",
+      "ingested": "2026-12-22T04:57:57.824+00:00",
+      "status": 200
+    },
+    {
+      "id": "LOG-20261222-7344",
+      "observed": "2026-12-22T04:59:29.000+00:00",
+      "ingested": "2026-12-22T04:59:32.772+00:00",
+      "status": 200
+    }
+  ],
+  "login_control": {
+    "case": "INV-STREAM-b4168c1536ab126514",
+    "checked_at": 1797915041.2649524,
+    "created_logs": [
+      "LOG-20261222-0375"
+    ],
+    "registered": true,
+    "diagnosis": "none",
+    "recommendation": "none",
+    "cited": [
+      "LOG-20261222-0375"
+    ],
+    "disposition": {
+      "status": "no_action"
+    },
+    "candidate": "MEM-REVIEW-INV-STREAM-b4168c1536ab126514",
+    "error": null,
+    "attempts": 1,
+    "reviewed": false
+  },
+  "initial_requests": {
+    "time": "2026-12-22T04:50:23.822450+00:00",
+    "sample": [
+      {
+        "status": 404,
+        "action_id": null
+      },
+      {
+        "status": 404,
+        "action_id": null
+      },
+      {
+        "status": 404,
+        "action_id": null
+      },
+      {
+        "status": 404,
+        "action_id": null
+      },
+      {
+        "status": 404,
+        "action_id": null
+      }
+    ]
+  },
+  "http_probes": [
+    {
+      "time": "2026-12-22T04:46:36.048150+00:00",
+      "source": {
+        "status": 200,
+        "action_id": null
+      },
+      "control": {
+        "status": 200,
+        "action_id": null
+      }
+    },
+    {
+      "time": "2026-12-22T04:52:27.503617+00:00",
+      "source": {
+        "status": 429,
+        "action_id": "ACT-20261222045215-225a1af3c04f4939"
+      },
+      "control": {
+        "status": 200,
+        "action_id": null
+      }
+    },
+    {
+      "time": "2026-12-22T05:07:21.896634+00:00",
+      "source": {
+        "status": 429,
+        "action_id": "ACT-20261222045215-225a1af3c04f4939"
+      },
+      "control": {
+        "status": 200,
+        "action_id": null
+      }
+    },
+    {
+      "time": "2026-12-22T05:22:00.471165+00:00",
+      "source": {
+        "status": 429,
+        "action_id": "ACT-20261222045215-225a1af3c04f4939"
+      },
+      "control": {
+        "status": 200,
+        "action_id": null
+      }
+    },
+    {
+      "time": "2026-12-22T05:22:19.018399+00:00",
+      "source": {
+        "status": 200,
+        "action_id": null
+      },
+      "control": {
+        "status": 200,
+        "action_id": null
+      }
+    },
+    {
+      "time": "2026-12-22T05:23:04.170614+00:00",
+      "source": {
+        "status": 200,
+        "action_id": null
+      },
+      "control": {
+        "status": 200,
+        "action_id": null
+      }
+    }
+  ],
+  "request_guards": {
+    "checked_at": "2026-12-22T04:49:26.947958+00:00",
+    "rows": [
+      {
+        "rule": "query",
+        "request_id": "GUARD-11f227109be649989c",
+        "blocked": 403,
+        "same_source": 200,
+        "control": 200
+      },
+      {
+        "rule": "script",
+        "request_id": "GUARD-a4ae47d5329d45639d",
+        "blocked": 403,
+        "same_source": 200,
+        "control": 200
+      },
+      {
+        "rule": "path",
+        "request_id": "GUARD-7e4f194de8834a3285",
+        "blocked": 403,
+        "same_source": 200,
+        "control": 200
+      },
+      {
+        "rule": "upload",
+        "request_id": "GUARD-d7e0a12e425546b08d",
+        "blocked": 403,
+        "same_source": 200,
+        "control": 200
+      }
+    ]
+  },
+  "opa_test": {
+    "version": "Version: 1.23.3",
+    "scope": "isolated ledger",
+    "unauthenticated": "BLOCKED",
+    "rate_limit": "EXECUTED",
+    "block_request": "PENDING_APPROVAL",
+    "unauthenticated_approval": "denied",
+    "authenticated_approval": "EXECUTED"
+  },
+  "audit": {
+    "opa": true,
+    "events": [
+      {
+        "ts": "2026-12-22T04:52:15+00:00",
+        "action_id": "ACT-20261222045215-225a1af3c04f4939",
+        "case_id": "INV-STREAM-ffa89ddce59aad5530",
+        "event": "executed",
+        "action": "rate_limit",
+        "expires_at": "2026-12-22T05:22:15+00:00",
+        "policy_reason": "ALLOWED",
+        "evidence_log_ids": [
+          "LOG-20261222-2672",
+          "LOG-20261222-3789",
+          "LOG-20261222-7035",
+          "LOG-20261222-7516",
+          "LOG-20261222-5644",
+          "LOG-20261222-6088",
+          "LOG-20261222-4077",
+          "LOG-20261222-3114",
+          "LOG-20261222-9712",
+          "LOG-20261222-3550",
+          "LOG-20261222-0150",
+          "LOG-20261222-7078",
+          "LOG-20261222-6040",
+          "LOG-20261222-7604",
+          "LOG-20261222-4747"
+        ]
+      },
+      {
+        "ts": "2026-12-22T05:22:16+00:00",
+        "action_id": "ACT-20261222045215-225a1af3c04f4939",
+        "case_id": "INV-STREAM-ffa89ddce59aad5530",
+        "event": "revoked",
+        "action": "rate_limit",
+        "expires_at": "2026-12-22T05:22:15+00:00",
+        "policy_reason": "AUTO_REVOKE: 到达 expires_at 自动解除",
+        "evidence_log_ids": null
+      }
+    ]
+  },
+  "investigation": {
+    "case": "INV-STREAM-ffa89ddce59aad5530",
+    "checked_at": 1797915134.9963944,
+    "created_logs": [
+      "LOG-20261222-2672",
+      "LOG-20261222-3789",
+      "LOG-20261222-5644",
+      "LOG-20261222-7035",
+      "LOG-20261222-7516"
+    ],
+    "registered": true,
+    "diagnosis": "Scan",
+    "recommendation": "rate_limit",
+    "cited": [
+      "LOG-20261222-2672",
+      "LOG-20261222-3789",
+      "LOG-20261222-7035",
+      "LOG-20261222-7516",
+      "LOG-20261222-5644",
+      "LOG-20261222-6088",
+      "LOG-20261222-4077",
+      "LOG-20261222-3114",
+      "LOG-20261222-9712",
+      "LOG-20261222-3550",
+      "LOG-20261222-0150",
+      "LOG-20261222-7078",
+      "LOG-20261222-6040",
+      "LOG-20261222-7604",
+      "LOG-20261222-4747"
+    ],
+    "disposition": {
+      "status": "revoked",
+      "action_id": "ACT-20261222045215-225a1af3c04f4939",
+      "expires_at": "2026-12-22T05:22:15+00:00",
+      "action": "rate_limit",
+      "target": "127.0.0.14",
+      "executed_at": "2026-12-22T04:52:15+00:00",
+      "post_check": {
+        "passed": true,
+        "blocked": 3,
+        "control_ok": 5,
+        "recovery": {
+          "ended_at": "2026-12-22T05:22:15+00:00",
+          "deadline": "2026-12-22T05:27:15+00:00",
+          "target": {
+            "status": 200,
+            "at": "2026-12-22T05:22:19+00:00"
+          },
+          "control": {
+            "status": 200,
+            "at": "2026-12-22T05:22:19+00:00"
+          },
+          "state": "restored"
+        }
+      }
+    },
+    "candidate": "MEM-REVIEW-INV-STREAM-ffa89ddce59aad5530",
+    "error": null,
+    "attempts": 1,
+    "reviewed": false
+  },
+  "model_effect_check": {
+    "case_id": "INV-STREAM-1c70e4cab7874b22bd",
+    "verified": true,
+    "registry_verified": true,
+    "judgement": "EFFECT_OK",
+    "evidence_log_ids": [
+      "LOG-20261222-1263",
+      "LOG-20261222-2672",
+      "LOG-20261222-3789",
+      "LOG-20261222-4825",
+      "LOG-20261222-5644",
+      "LOG-20261222-6502",
+      "LOG-20261222-7035",
+      "LOG-20261222-7071",
+      "LOG-20261222-7094",
+      "LOG-20261222-7516",
+      "LOG-20261222-7583",
+      "LOG-20261222-7853",
+      "LOG-20261222-9112"
+    ],
+    "status": "effective",
+    "error": null,
+    "platform_code": null
+  },
+  "subset_replay": {
+    "original": "INV-STREAM-ffa89ddce59aad5530",
+    "duplicate": "INV-STREAM-adeb4e1a95e94aad11",
+    "remaining": [
+      "LOG-20261222-5644",
+      "LOG-20261222-7035",
+      "LOG-20261222-7516"
+    ],
+    "before_patch": "invalid_evidence",
+    "replay_skips_subset": true,
+    "replay_skips_new_evidence": false
+  },
+  "case_retrieval": {
+    "case_id": "INV-STREAM-ffa89ddce59aad5530",
+    "card": "MEM-LAB-INV-STREAM-ffa89ddce59aad5530",
+    "verification": "controlled_experiment",
+    "index": "isolated",
+    "model": "bge-small-zh-v1.5:78fbd0f442e0bddb600d:chunk-v1:lex-v1",
+    "base": 77,
+    "evidence": 15,
+    "capture_id": "6a701f877c065cfdb4284ccc54e65af8f902ef06d0c6126717d4b2fc01557712",
+    "pending": [
+      "KB-FUT-002",
+      "KB-WSTG-003",
+      "MEM-DEV-009",
+      "KB-WSTG-017",
+      "MEM-DEV-007"
+    ],
+    "new": [
+      "MEM-LAB-INV-STREAM-ffa89ddce59aad5530",
+      "KB-FUT-002",
+      "KB-WSTG-003",
+      "MEM-DEV-009",
+      "KB-WSTG-017"
+    ],
+    "same_case": [
+      "KB-FUT-002",
+      "KB-WSTG-003",
+      "MEM-DEV-009",
+      "KB-WSTG-017",
+      "MEM-DEV-007"
+    ],
+    "same_trace": [
+      "KB-FUT-002",
+      "KB-WSTG-003",
+      "MEM-DEV-009",
+      "KB-WSTG-017",
+      "MEM-DEV-007"
+    ],
+    "rank": 1
+  },
+  "notifications": {
+    "time": "2026-12-22T05:23:33.810561+00:00",
+    "transport": "SMTP_SSL",
+    "loopback": true,
+    "first_reply": 451,
+    "retry_seconds": 30.13,
+    "accepted": 4,
+    "verified_links": [
+      "pending",
+      "active",
+      "revoked",
+      "patrol"
+    ],
+    "duplicates": 0,
+    "stream_copy": {
+      "case": "INV-STREAM-ffa89ddce59aad5530",
+      "events": [
+        "alert",
+        "executed",
+        "needs_review",
+        "revoked"
+      ],
+      "accepted": 4,
+      "verified_links": [
+        "stream",
+        "active",
+        "stream",
+        "revoked"
+      ]
+    }
+  },
+  "online_outbox": [
+    {
+      "event": "revoked",
+      "status": "queued"
+    },
+    {
+      "event": "needs_review",
+      "status": "queued"
+    },
+    {
+      "event": "executed",
+      "status": "queued"
+    },
+    {
+      "event": "alert",
+      "status": "queued"
+    }
+  ],
+  "restart_check": {
+    "time": "2026-12-22T05:26:51.766421+00:00",
+    "active": 0,
+    "pending": 0,
+    "model_effect": "EFFECT_OK",
+    "review": null
+  }
+}

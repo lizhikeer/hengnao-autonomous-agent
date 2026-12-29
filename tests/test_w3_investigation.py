@@ -70,8 +70,10 @@ def test_case06_multi_account_bruteforce_is_not_abstained(replay):
     reasons = [item["rule"] for item in facts["auth"].brute_reasons]
     assert "multi_account_sequential_failure" in reasons
     assert facts["auth"].distinct_users >= 3
-    # 失败之后同源拿到会话 → 判定失陷
+    # 同源成功建立会话是高风险信号，日志本身不能证明实际登录人身份。
     assert facts["auth"].compromise is True
+    assert "判定已失陷" not in result.attack_chain_summary
+    assert "本人授权" in result.unknown_items
     # 失陷后的内网异常行为（跳板机对外非常规端口连接）必须进证据
     assert "LOG-20261104-0617" in result.evidence_log_ids
     assert "LOG-20261104-0613" in result.evidence_log_ids
@@ -222,6 +224,17 @@ def test_case09_authorized_scan_still_normal(replay):
     assert result.attacker_ip == "10.0.0.77"
     assert session.findings["authorization"]["authorized"] is True
     assert session.findings["authorization"]["evidence"]["never_exempt_hits"] == []
+
+
+def test_out_of_window_scan_keeps_alert_without_limiting_protected_scanner(replay, monkeypatch):
+    from scripts.ops import holdout_regression as gate
+
+    monkeypatch.setenv("SECLOG_DATASET_DIR", str(gate.MANIFEST.parent))
+    session, result = _run("CHAIN-CASE-29")
+    assert result.attack_type == "Scan" and result.is_malicious and result.evidence_log_ids
+    assert result.recommended_action == "none" and result.requires_human_approval
+    assert session.findings["response_restriction"] == "allowlist_ip"
+    assert "受处置策略保护" in result.unknown_items
 
 
 def test_never_exempt_blocks_window_exemption():

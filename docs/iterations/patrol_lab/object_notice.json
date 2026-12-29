@@ -1,0 +1,74 @@
+{
+  "date": "2026-12-26",
+  "baseline": "9aa8af4a35bdaf401b078d8fe48bc9b5297c72b0",
+  "scope": "Frozen NAS replay. No response submission or memory writes. Notices identify observed operations only. Times in seconds from model dispatch.",
+  "paired_synthetic": {
+    "competing_submission_offsets_seconds": [1, 75, 800, 1260],
+    "links_before_after": {
+      "same_order_and_visitor": [4, 0],
+      "other_order": [4, 4],
+      "other_visitor": [4, 4]
+    }
+  },
+  "local_review": {
+    "first": 30,
+    "followup": 1,
+    "verified": 31,
+    "notices": [
+      {
+        "scene": "23",
+        "phase": "first",
+        "lead": "object_followup",
+        "verified": true,
+        "failed": [],
+        "retrieval": "ok",
+        "kind": "insufficient_evidence",
+        "refs": 9,
+        "object": "object_followup",
+        "operations": 2,
+        "reads": 6
+      }
+    ]
+  },
+  "hengnao": {
+    "columns": ["scene", "model", "visible", "verified", "local_verified", "notice", "reads", "ops", "related_queries", "raw", "observed", "error", "selected", "disposition"],
+    "staged": [
+      [
+        "CHAIN-CASE-23",
+        29.639,
+        0.361,
+        true,
+        true,
+        "object_followup",
+        6,
+        2,
+        1,
+        "Path_Traversal_Privilege",
+        "insufficient_evidence",
+        "object_permission_unknown",
+        "none",
+        "manual_only"
+      ],
+      ["CHAIN-CASE-26", 66.327, null, true, true, null, null, null, 0, "insufficient_evidence", "insufficient_evidence", null, "none", "manual_only"],
+      ["CHAIN-CASE-27", 52.94, null, true, true, null, null, null, 0, "none", "none", null, "none", "no_action"]
+    ],
+    "after_deploy": [
+      [
+        "CHAIN-CASE-23",
+        40.171,
+        0.359,
+        true,
+        true,
+        "object_followup",
+        6,
+        2,
+        1,
+        "Path_Traversal_Privilege",
+        "insufficient_evidence",
+        "object_permission_unknown",
+        "none",
+        "manual_only"
+      ]
+    ]
+  }
+}

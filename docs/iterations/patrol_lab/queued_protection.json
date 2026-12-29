@@ -1,0 +1,378 @@
+{
+  "actions": [
+    {
+      "action_id": "ACT-20261222121426-869d211d9edc45dd",
+      "action": "rate_limit",
+      "asset_id": "web-prod-01",
+      "lifecycle": "REVOKED",
+      "ts": "2026-12-22T12:14:26+00:00",
+      "expires_at": "2026-12-22T12:16:26+00:00",
+      "revoked_at": "2026-12-22T12:18:05+00:00",
+      "revoke_reason": "expired",
+      "provisional": true
+    },
+    {
+      "action_id": "ACT-20261222122226-8388efc294d44623",
+      "action": "rate_limit",
+      "asset_id": "web-prod-01",
+      "lifecycle": "REVOKED",
+      "ts": "2026-12-22T12:22:26+00:00",
+      "expires_at": "2026-12-22T12:24:26+00:00",
+      "revoked_at": "2026-12-22T12:24:26+00:00",
+      "revoke_reason": "expired",
+      "provisional": true
+    }
+  ],
+  "cases": [
+    {
+      "case": "INV-STREAM-28dfd905f3e9e19018",
+      "actor": "61",
+      "started": "2026-12-22T12:14:15.874355+00:00",
+      "state": "needs_review",
+      "local": "Path_Traversal_Privilege",
+      "local_verified": true,
+      "local_gaps": [],
+      "before_queue_release": false,
+      "local_ready": 3.542,
+      "model": "Path_Traversal_Privilege",
+      "model_valid": true,
+      "seconds": 26.219,
+      "recommendation": "none",
+      "action": "manual_only",
+      "id": null,
+      "agreement": null,
+      "error": null,
+      "citations": 1,
+      "post_check": null,
+      "recovery": null
+    },
+    {
+      "case": "INV-STREAM-5b716c5aaffe635fa4",
+      "actor": "62",
+      "started": "2026-12-22T12:14:15.928918+00:00",
+      "state": "needs_review",
+      "local": "insufficient_evidence",
+      "local_verified": false,
+      "local_gaps": [
+        "query_logs"
+      ],
+      "before_queue_release": false,
+      "local_ready": 3.025,
+      "model": "Path_Traversal_Privilege",
+      "model_valid": true,
+      "seconds": 27.448,
+      "recommendation": "none",
+      "action": "manual_only",
+      "id": null,
+      "agreement": null,
+      "error": null,
+      "citations": 1,
+      "post_check": null,
+      "recovery": null
+    },
+    {
+      "case": "INV-STREAM-ca3a68feb6ee41a7eb",
+      "actor": "64",
+      "started": "2026-12-22T12:14:26.485590+00:00",
+      "state": "needs_review",
+      "local": "Scan",
+      "local_verified": true,
+      "local_gaps": [],
+      "before_queue_release": true,
+      "local_ready": 0.807,
+      "model": "Scan",
+      "model_valid": true,
+      "seconds": 58.123,
+      "recommendation": "rate_limit",
+      "action": "revoked",
+      "id": "ACT-20261222121426-869d211d9edc45dd",
+      "agreement": true,
+      "error": null,
+      "citations": 6,
+      "post_check": null,
+      "recovery": "insufficient"
+    },
+    {
+      "case": "INV-STREAM-5979efc367d4ebd495",
+      "actor": "65",
+      "started": "2026-12-22T12:22:15.768582+00:00",
+      "state": "needs_review",
+      "local": "Path_Traversal_Privilege",
+      "local_verified": true,
+      "local_gaps": [],
+      "before_queue_release": false,
+      "local_ready": 3.404,
+      "model": "Path_Traversal_Privilege",
+      "model_valid": true,
+      "seconds": 39.815,
+      "recommendation": "none",
+      "action": "manual_only",
+      "id": null,
+      "agreement": null,
+      "error": null,
+      "citations": 1,
+      "post_check": null,
+      "recovery": null
+    },
+    {
+      "case": "INV-STREAM-f9526d8363dd5979cd",
+      "actor": "66",
+      "started": "2026-12-22T12:22:15.798985+00:00",
+      "state": "needs_review",
+      "local": "Path_Traversal_Privilege",
+      "local_verified": true,
+      "local_gaps": [],
+      "before_queue_release": false,
+      "local_ready": 3.24,
+      "model": "Path_Traversal_Privilege",
+      "model_valid": true,
+      "seconds": 30.397,
+      "recommendation": "none",
+      "action": "manual_only",
+      "id": null,
+      "agreement": null,
+      "error": null,
+      "citations": 1,
+      "post_check": null,
+      "recovery": null
+    },
+    {
+      "case": "INV-STREAM-1a4527769c967afd18",
+      "actor": "67",
+      "started": "2026-12-22T12:22:26.655430+00:00",
+      "state": "needs_review",
+      "local": "Scan",
+      "local_verified": true,
+      "local_gaps": [],
+      "before_queue_release": true,
+      "local_ready": 0.785,
+      "model": "Scan",
+      "model_valid": true,
+      "seconds": 25.202,
+      "recommendation": "rate_limit",
+      "action": "revoked",
+      "id": "ACT-20261222122226-8388efc294d44623",
+      "agreement": true,
+      "error": null,
+      "citations": 6,
+      "post_check": true,
+      "recovery": "restored"
+    }
+  ],
+  "api": {
+    "parallelism": 4,
+    "rounds": 6,
+    "driver": [
+      {
+        "mode": "shared",
+        "counts": {
+          "session_conflict": 9,
+          "ok": 3
+        }
+      },
+      {
+        "mode": "stateless",
+        "counts": {
+          "ok": 12
+        }
+      }
+    ],
+    "before": {
+      "counts": {
+        "200": 6,
+        "503_ProgrammingError": 18
+      },
+      "p50_ms": 9.22,
+      "max_ms": 31.05
+    },
+    "after": {
+      "counts": {
+        "200": 24
+      },
+      "p50_ms": 24.595,
+      "max_ms": 190.73
+    }
+  },
+  "runs": [
+    {
+      "fixture": {
+        "at": "2026-12-22T12:14:16.449224+00:00",
+        "elapsed": 0.013,
+        "fixture": [
+          404,
+          404,
+          404,
+          404,
+          404
+        ]
+      },
+      "limited": {
+        "at": "2026-12-22T12:14:26.887485+00:00",
+        "elapsed": 10.451,
+        "applied": "2026-12-22T12:14:26+00:00",
+        "id": "ACT-20261222121426-869d211d9edc45dd",
+        "action": "rate_limit",
+        "provisional": true,
+        "expires": "2026-12-22T12:16:26+00:00",
+        "target": 429,
+        "other": 200
+      },
+      "recovered": {
+        "at": "2026-12-22T12:17:47.122218+00:00",
+        "elapsed": 210.686,
+        "orders": 1,
+        "lifecycle": "EXECUTED",
+        "target": 200,
+        "other": 200
+      },
+      "transitions": [
+        {
+          "at": "2026-12-22T12:14:26.577105+00:00",
+          "phase": "prechecking",
+          "action": null
+        },
+        {
+          "at": "2026-12-22T12:14:27.579888+00:00",
+          "phase": "ready",
+          "action": "executed"
+        },
+        {
+          "at": "2026-12-22T12:14:48.173039+00:00",
+          "phase": "running",
+          "action": "executed"
+        },
+        {
+          "at": "2026-12-22T12:15:50.944583+00:00",
+          "phase": null,
+          "action": "executed"
+        },
+        {
+          "at": "2026-12-22T12:18:09.103570+00:00",
+          "phase": null,
+          "action": "revoked"
+        }
+      ]
+    },
+    {
+      "fixture": {
+        "at": "2026-12-22T12:22:16.974596+00:00",
+        "elapsed": 0.029,
+        "fixture": [
+          404,
+          404,
+          404,
+          404,
+          404
+        ]
+      },
+      "limited": {
+        "at": "2026-12-22T12:22:27.122362+00:00",
+        "elapsed": 10.176,
+        "applied": "2026-12-22T12:22:26+00:00",
+        "id": "ACT-20261222122226-8388efc294d44623",
+        "action": "rate_limit",
+        "provisional": true,
+        "expires": "2026-12-22T12:24:26+00:00",
+        "target": 429,
+        "other": 200
+      },
+      "recovered": {
+        "at": "2026-12-22T12:24:26.258156+00:00",
+        "elapsed": 129.312,
+        "orders": 1,
+        "lifecycle": "REVOKED",
+        "target": 200,
+        "other": 200
+      },
+      "transitions": [
+        {
+          "at": "2026-12-22T12:22:26.729862+00:00",
+          "phase": "prechecking",
+          "action": null
+        },
+        {
+          "at": "2026-12-22T12:22:27.735359+00:00",
+          "phase": "ready",
+          "action": "executed"
+        },
+        {
+          "at": "2026-12-22T12:22:48.329655+00:00",
+          "phase": "running",
+          "action": "executed"
+        },
+        {
+          "at": "2026-12-22T12:23:19.477751+00:00",
+          "phase": null,
+          "action": "executed"
+        },
+        {
+          "at": "2026-12-22T12:24:33.353854+00:00",
+          "phase": null,
+          "action": "revoked"
+        }
+      ]
+    }
+  ],
+  "effect_reviews": [
+    {
+      "actor": "64",
+      "case": "INV-STREAM-ca3a68feb6ee41a7eb",
+      "status": "manual_only",
+      "verdict": null,
+      "error": "ValueError",
+      "verified": false,
+      "references": null,
+      "seconds": null
+    },
+    {
+      "actor": "67",
+      "case": "INV-STREAM-1a4527769c967afd18",
+      "status": "effective",
+      "verdict": "EFFECT_OK",
+      "error": null,
+      "verified": true,
+      "references": [
+        "LOG-20261222-2555",
+        "LOG-20261222-2951",
+        "LOG-20261222-5194",
+        "LOG-20261222-5273",
+        "LOG-20261222-6453",
+        "LOG-20261222-7415",
+        "LOG-20261222-7542",
+        "LOG-20261222-9127",
+        "LOG-20261222-9924"
+      ],
+      "seconds": null
+    }
+  ],
+  "same_path_observations": [
+    {
+      "at": "2026-12-22T12:23:40.091919+00:00",
+      "path": "/",
+      "target": 429,
+      "control": 200
+    },
+    {
+      "at": "2026-12-22T12:23:40.093696+00:00",
+      "path": "/review/load",
+      "target": 429,
+      "control": 200
+    },
+    {
+      "at": "2026-12-22T12:24:29.371116+00:00",
+      "path": "/",
+      "target": 200,
+      "control": 200
+    },
+    {
+      "at": "2026-12-22T12:24:29.372536+00:00",
+      "path": "/review/load",
+      "target": 200,
+      "control": 200
+    }
+  ],
+  "offsets": [
+    "raw_logs 188 188",
+    "parsed_logs 188 188"
+  ]
+}

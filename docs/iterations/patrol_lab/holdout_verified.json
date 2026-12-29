@@ -1,0 +1,58 @@
+{
+  "versions": {
+    "manifest": "a7c47e20bcc3d415748d50d4c5ed55c8991f6eb0a77e4aada1dddfaddf59ab6a",
+    "policy": "9493be982ee6732282470bda62aaf291ab79d9b2a19e59f1a3595e7dc5b1ea40",
+    "knowledge": "265b7d12479ece1fb0523313051222c8c81d2cd6864c5e4ba77a601a4a9901c3",
+    "cases": "38521a12034f30dc7aff3917ff087a329d36bdfde464c215eb15772613a1ca81",
+    "agent": "0d6a6e0ae48193cbf2dec23a1c1d869aeaf31a90e88c5a4149c6048dc6ab2c1a",
+    "protocol": "free-window-registry-v1"
+  },
+  "summary": {
+    "total": 8,
+    "attacks": 5,
+    "normal": 3,
+    "missing": 0,
+    "invalid": 2,
+    "abstained": 0,
+    "detected": 4,
+    "false_alarms": 1,
+    "diagnosis": 5,
+    "action": 2,
+    "normal_interventions": 1,
+    "policy_conflicts": 0,
+    "references": 66,
+    "key_hits": 26,
+    "key_total": 37,
+    "concurrency_rejections": 7,
+    "resumed": 7,
+    "rpc_errors": 2,
+    "supplemented": 0
+  },
+  "decision": "retain",
+  "reasons": [
+    "invalid",
+    "normal_interventions",
+    "no_baseline"
+  ],
+  "supplementary": {
+    "total": 8,
+    "attacks": 5,
+    "normal": 3,
+    "missing": 0,
+    "invalid": 2,
+    "abstained": 0,
+    "detected": 4,
+    "false_alarms": 1,
+    "diagnosis": 5,
+    "action": 2,
+    "normal_interventions": 1,
+    "policy_conflicts": 0,
+    "references": 66,
+    "key_hits": 26,
+    "key_total": 37,
+    "concurrency_rejections": 7,
+    "resumed": 7,
+    "rpc_errors": 2,
+    "supplemented": 2
+  }
+}

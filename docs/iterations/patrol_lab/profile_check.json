@@ -1,0 +1,13 @@
+{
+  "time": "2026-12-21T19:11:31.892271+00:00",
+  "input": "synthetic_authentication_logs",
+  "history": 33,
+  "current": 5,
+  "investigations": 1,
+  "signals": [
+    "new_source_ip",
+    "outside_active_hours"
+  ],
+  "review_only": true,
+  "actions": 0
+}
