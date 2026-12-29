@@ -51,6 +51,8 @@ class EvidenceRecord:
     log_source: str | None = None
     replay_login_at: str | None = None
     login_action: str | None = None
+    # 首次查回时绑定时间、服务和来源。后续同编号记录变化时，不再作为登录补查示例。
+    login_fingerprint: bytes | None = None
     # 时间取自日志本身，不能从模型传来的 at_time 或查询窗口推断记录发生时间。
     observed_at: str | None = None
 
@@ -102,6 +104,7 @@ class EvidenceRegistry:
         log_sources: dict[str, str] | None = None,
         replay_logins: dict[str, str] | None = None,
         login_actions: dict[str, str] | None = None,
+        login_fingerprints: dict[str, bytes] | None = None,
         observed_times: dict[str, str] | None = None,
     ) -> int:
         """登记一次查询返回的证据编号，返回新登记条数。"""
@@ -140,6 +143,7 @@ class EvidenceRegistry:
                     log_source=(log_sources or {}).get(log_id),
                     replay_login_at=(replay_logins or {}).get(log_id),
                     login_action=(login_actions or {}).get(log_id),
+                    login_fingerprint=(login_fingerprints or {}).get(log_id),
                     observed_at=(observed_times or {}).get(log_id),
                 )
                 self._registered_ids.add(log_id)

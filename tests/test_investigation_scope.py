@@ -560,6 +560,72 @@ def test_replay_notes_give_only_queryable_login_ids(source, monkeypatch, client)
     assert client.post("/tools/query_logs", json={"case_id": a, "capture_log_id": rows[1]["log_id"]}).status_code == 422
 
 
+@pytest.mark.parametrize("replay", [False, True])
+def test_login_hint_matches_account_and_endpoint_before_selecting_latest_result(source, monkeypatch, replay):
+    case = SEED["case_id"]
+    if replay:
+        case = "INV-" + "9" * 16
+        monkeypatch.setenv("SECLOG_EVAL_SCOPE_DATABASE", os.environ["SECLOG_SCOPE_DATABASE"])
+        scope.bind({**SEED, "case_id": case}, replay_format="compact")
+    service = {"dest_port": 22, "uri_or_target": "sshd"}
+    if replay:
+        service["trace_id"] = "CHAIN-CASE-91"
+    original = _login_row(1, **service)
+    failure = _login_row(2, **service)
+    success = _login_row(3, "login_success", **service)
+    other = _login_row(4, "login_success", user="different_user", **service)
+    # 工具响应顺序不保证与事件时刻一致。另一个账号的成功仍在原始证据中。
+    source[0][:] = [success, original, failure, other]
+    result = seclog_query_logs(case_id=case, log_source="auth_log")
+    hint, = [n for n in result["meta"]["notes"] if "login_log_id" in n]
+    assert "另有其他账号" in hint and "先失败" in hint
+    assert hint.index(failure["log_id"]) < hint.index(success["log_id"])
+    assert other["log_id"] not in hint and original["log_id"] not in hint
+    assert "private_test_user" not in hint and "different_user" not in hint
+    assert {r["log_id"] for r in result["items"]} == {r["log_id"] for r in source[0]}
+
+
+@pytest.mark.parametrize("change", [
+    {"user": "other"}, {"dest_port": 2222}, {"uri_or_target": "other"}, {"dest_port": None},
+    {"timestamp": "2026-12-22T10:01:00Z"}, {"timestamp": "2026-12-22T10:02:00Z"},
+])
+def test_other_services_and_earlier_logins_are_not_paired(source, change):
+    first = _login_row(2, dest_port=22, uri_or_target="sshd")
+    second = {**_login_row(3, "login_success", dest_port=22, uri_or_target="sshd"), **change}
+    source[0][:] = [first, second]
+    result = seclog_query_logs(case_id=SEED["case_id"], log_source="auth_log")
+    hint, = [n for n in result["meta"]["notes"] if "login_log_id" in n]
+    assert "随后成功" not in hint
+    if set(change) - {"timestamp"}:
+        assert second["log_id"] not in hint
+
+
+@pytest.mark.parametrize("change", [
+    {"dest_port": 2222}, {"src_port": 33002}, {"trace_id": "STREAM-" + "9" * 24},
+    {"timestamp": "2026-12-22T10:04:00Z"}, {"user": "unknown"}, {"payload_summary": "changed"},
+])
+def test_login_hint_rejects_changed_registration(source, change):
+    original = _login_row(1, "login_success", dest_port=22, uri_or_target="sshd")
+    params = {"case_id": SEED["case_id"], "log_source": "auth_log"}
+    source[0][:] = [original]
+    assert any("login_log_id" in n for n in seclog_query_logs(**params)["meta"]["notes"])
+    source[0][:] = [{**original, **change}]
+    assert not any("login_log_id" in n for n in seclog_query_logs(**params)["meta"]["notes"])
+
+
+@pytest.mark.parametrize("matching", [False, True])
+def test_login_pair_requires_same_masked_ssh_origin(matching):
+    from api.schemas import LogItem
+
+    attrs = {"src_ip": "8.8.8.0", "dest_port": 22, "uri_or_target": "sshd"}
+    failure = _login_row(1, payload_summary="ssh_origin_v1=" + "a" * 32, **attrs)
+    success = _login_row(2, "login_success", payload_summary="ssh_origin_v1=" + ("a" if matching else "b") * 32,
+                         **attrs)
+    hint, count = app._login_examples([LogItem(**r) for r in [failure, success]])
+    assert count == 2 and ("随后成功" in hint) == matching
+    assert "ssh_origin" not in hint and "8.8.8" not in hint
+
+
 def test_capture_examples_are_bound_deduplicated_and_usable(client, source):
     rows = source[0]
     case = SEED["case_id"]

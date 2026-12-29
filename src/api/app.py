@@ -433,13 +433,56 @@ def _citation_note(case, rows, anchors, notes, *, complete, outbound):
                     _separate_login_note(rows, anchors, notes)
 
 
+def _login_fingerprint(row):
+    fields = (row.trace_id, row.timestamp, row.src_ip, row.src_port, row.dest_ip, row.dest_port,
+              row.uri_or_target, row.session_id, row.payload_summary)
+    return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).digest()
+
+
+def _login_examples(rows):
+    """最多给两个可补查编号。优先同一账号和服务的先失败后成功，其他账号的成功单列核对。"""
+    from src.ai_engine.behavior_rules import _login_after, parse_ts, ssh_origin
+
+    labels = {"login_success": "成功", "login_failure": "失败"}
+    last, failures = {}, {}
+    pair = None
+    events = [(stamp, r) for r in rows if (stamp := parse_ts(r.timestamp))]
+    for _, row in sorted(events, key=lambda event: event[0]):
+        action = row.action_or_method
+        last[action] = row
+        origin = ssh_origin(vars(row))
+        protected = rate_evidence.protected_source(row.src_ip)
+        if (not row.dest_ip or not row.dest_port or not 0 < row.dest_port <= 65535
+                or not row.uri_or_target or origin is None
+                or (protected and not (protected == "masked_source" and origin))):
+            continue
+        subject = (row.asset_id, row.src_ip, origin, row.user, row.dest_ip, row.dest_port, row.uri_or_target)
+        if action == "login_failure":
+            failures[subject] = row
+        elif (prior := failures.get(subject)) and _login_after(vars(prior), vars(row)):
+            pair = prior, row
+    if pair:
+        failure, success = pair
+        note = f"同一账号和服务先失败 {failure.log_id}，随后成功 {success.log_id}。"
+        if any(r.user != success.user for r in rows):
+            note += "本批另有其他账号，分别核对，不能把其他账号的成功算作本次重试。"
+        return note, 2
+    if len(last) == 2 and len({(r.user, r.dest_ip, r.dest_port, r.uri_or_target) for r in last.values()}) > 1:
+        failure = last["login_failure"]
+        return f"失败 {failure.log_id}。成功记录的账号或服务不同，请分开核查。", 1
+    examples = "、".join(f"{labels[action]} {row.log_id}" for action, row in last.items())
+    caution = "两个编号只作独立示例，尚未核实同账号同服务先失败后成功。" if len(last) == 2 else ""
+    return f"本批可用示例为{examples}。" + caution, len(last)
+
+
 def _followup_notes(case, rows, anchors, notes):
     """仅提示当前批次、本案来源且已登记的编号。补查接口仍独立核对权限和证据。"""
     live = case.startswith("INV-STREAM-")
-    logins = {}
+    logins = []
+    options = 0
     captures = {}
     network = False
-    # 查询按时间升序返回。成功、失败各给一个最新示例，抓包按文件与端点去重。
+    # 抓包按文件与端点去重。登录示例只使用本批与首次登记一致的记录。
     for row in reversed(rows):
         if row.log_id not in anchors or not re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", row.log_id):
             continue
@@ -450,16 +493,18 @@ def _followup_notes(case, rows, anchors, notes):
                 if (entry and entry.scope_anchor and entry.asset_id == row.asset_id and entry.capture_id == row.capture_id
                         and entry.addresses == (row.src_ip, row.dest_ip)):
                     captures.setdefault((entry.capture_id, entry.addresses), row.log_id)
-        elif row.log_source == "auth_log" and row.user and row.action_or_method not in logins:
+        elif row.log_source == "auth_log" and row.user and row.user.strip().lower() not in {"", "-", "unknown"}:
             entry = registry.lookup(case, row.log_id)
-            if (entry and entry.login_action and entry.login_action == row.action_or_method
+            if (entry and entry.scope_anchor and entry.login_action and entry.login_action == row.action_or_method
                     and entry.user == row.user and entry.asset_id == row.asset_id
-                    and (entry.stream if live else entry.replay_login_at == row.timestamp)):
-                logins[entry.login_action] = row.log_id
+                    and entry.query_params.get("data_source") == "clickhouse"
+                    and entry.login_fingerprint == _login_fingerprint(row)
+                    and (entry.stream if live else not entry.stream and entry.replay_login_at == row.timestamp)):
+                logins.append(row)
     if logins:
-        labels = {"login_success": "成功", "login_failure": "失败"}
-        examples = "、".join(f"{labels[action]} {key}" for action, key in logins.items())
-        notes.append(f"补查登录只传 case_id 和 login_log_id。本批可用示例为{examples}。")
+        examples, options = _login_examples(logins)
+        if options:
+            notes.append("补查登录只传 case_id 和 login_log_id。" + examples)
         failures = [r for r in rows if r.log_id in anchors and r.log_source == "auth_log"
                     and r.action_or_method == "login_failure"]
         web = [r for r in rows if r.log_id in anchors and r.log_source == "nginx_access"
@@ -476,7 +521,7 @@ def _followup_notes(case, rows, anchors, notes):
     elif network:
         notes.append("本批初始来源没有可用的抓包编号，请省略 capture_log_id。")
     if (counts := _tool_counts.get()) is not None:
-        counts.update(login_options=len(logins), capture_options=len(captures), capture_replay=not live)
+        counts.update(login_options=options, capture_options=len(captures), capture_replay=not live)
 
 
 def _add_dns_advice(notes, rows=()):
@@ -1131,6 +1176,7 @@ def query_logs(req: QueryLogsRequest):
         failure_tags=failure_tags,
         log_sources={row.log_id: row.log_source for row in validated_items} if scope else None,
         login_actions=login_actions,
+        login_fingerprints={row.log_id: _login_fingerprint(row) for row in validated_items if row.log_id in login_actions},
         replay_logins={
             row.log_id: row.timestamp for row in validated_items
             if row.log_id in login_actions and not row.trace_id.startswith("STREAM-")

@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-29",
+  "base": "13e46ee459f0e634eed162f8bb8e17cf0869bc10",
+  "deployed_sha256": {
+    "src/api/app.py": "f437a1940af631098e41486af6ade9a5f5feab4b1b94d2902172e638682c5d77",
+    "src/api/evidence_check.py": "e64dfb458f2946f990199ba54e49733f1d925ea7271a43fce60a5778c58e1c5f"
+  },
+  "scope": "NAS 恒脑私有工作流只读回放。各组 7 案共 9 次，10 号重放 3 次。前后组分批执行。未触发处置或写入案例，冻结回放不读取现场登录历史。",
+  "check": "同一来源按时间出现账号 A 失败两次、成功一次、账号 B 成功一次。NAS 接口使用隔离测试输入，原版提示 A 失败和 B 成功，新版提示 A 失败和 A 成功。更改成功记录端口后未再配对。部署后另按 10 号案 3 个评测编号只读查询，每次均取回 11 条日志，补查示例均为 A 的两条记录。首次测试脚本漏设临时调查库，在绑定前因只读挂载退出，改用独立临时库验证。",
+  "columns": ["scene", "round", "verified", "seconds", "model", "joint", "suggestion", "references", "mcp_calls", "query_logs", "no_new_log_ids", "get_context", "tool_errors", "full_scope_cited"],
+  "before": [
+    ["10", "retry0", true, 19.184, "insufficient_evidence", "insufficient_evidence", "none", 11, 8, 4, 3, 3, 0, true],
+    ["06", "first", true, 19.979, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 5, 3, 0, 1, 0, false],
+    ["10", "retry1", true, 22.133, "none", "none", "none", 11, 8, 5, 4, 2, 0, true],
+    ["11", "first", true, 20.426, "Brute_Force", "Brute_Force", "none", 6, 8, 5, 4, 2, 0, true],
+    ["10", "retry2", true, 20.419, "none", "none", "none", 11, 8, 4, 3, 3, 0, true],
+    ["13", "first", true, 20.323, "Brute_Force_After_Scan", "Brute_Force_After_Scan", "none", 5, 9, 5, 4, 3, 0, true],
+    ["21", "first", true, 17.306, "Malicious_Upload_After_SQL_Injection_After_Brute_Force_After_Scan", "Malicious_Upload_After_SQL_Injection_After_Brute_Force", "block_ip", 14, 5, 3, 0, 1, 0, false],
+    ["25", "first", true, 17.676, "insufficient_evidence", "Brute_Force", "none", 6, 6, 4, 2, 1, 0, false],
+    ["30", "first", true, 17.214, "insufficient_evidence", "insufficient_evidence", "none", 6, 7, 5, 4, 1, 0, false]
+  ],
+  "deployed": [
+    ["10", "retry0", true, 28.914, "insufficient_evidence", "insufficient_evidence", "none", 11, 13, 6, 5, 5, 0, true],
+    ["06", "first", true, 19.999, "Brute_Force", "Brute_Force", "block_ip_short_term", 17, 6, 3, 0, 2, 0, false],
+    ["10", "retry1", true, 28.33, "insufficient_evidence", "insufficient_evidence", "none", 11, 9, 5, 4, 3, 0, true],
+    ["11", "first", true, 24.677, "Brute_Force", "Brute_Force", "none", 6, 7, 5, 4, 1, 0, true],
+    ["10", "retry2", true, 23.464, "none", "none", "none", 11, 7, 4, 3, 2, 0, true],
+    ["13", "first", true, 21.821, "Brute_Force_After_Scan", "Brute_Force_After_Scan", "none", 5, 7, 5, 4, 1, 0, true],
+    ["21", "first", true, 28.061, "Malicious_Upload_After_SQL_Injection_After_Brute_Force", "Malicious_Upload_After_SQL_Injection_After_Brute_Force", "block_ip", 12, 14, 10, 7, 3, 0, false],
+    ["25", "first", true, 25.398, "Brute_Force", "Brute_Force", "block_ip_short_term", 12, 9, 6, 3, 2, 0, false],
+    ["30", "first", true, 21.9, "insufficient_evidence", "insufficient_evidence", "none", 6, 8, 5, 4, 2, 0, false]
+  ],
+  "pilot": [
+    ["10", "prev0", true, 22.94, "none", "none", "none", 11, 7, 4, 3, 2, 0, true],
+    ["10", "trial0", true, 23.04, "insufficient_evidence", "insufficient_evidence", "none", 11, 8, 5, 4, 2, 0, true],
+    ["10", "trial1", true, 18.443, "none", "none", "none", 11, 8, 5, 4, 2, 0, true],
+    ["10", "prev1", true, 18.633, "none", "none", "none", 11, 7, 4, 3, 2, 0, true],
+    ["10", "prev2", true, 18.749, "insufficient_evidence", "insufficient_evidence", "none", 11, 11, 4, 3, 6, 0, true],
+    ["10", "trial2", true, 21.443, "none", "none", "none", 11, 10, 4, 3, 5, 0, true]
+  ],
+  "pilot_scope": "部署后再用 10 号案交替对照 3 组。prev 为现用提示，trial 为附加样本计数、减少重复查询的提示。每组均有 2 次判为正常，1 次待核实。未新增编号的查询从 9 次增至 11 次，未采用 trial。",
+  "limits": "两版 5 个攻击样本均保留联合告警，30 号均待核实。10 号的正常结论由 2/3 变为 1/3，9 次耗时中位数由 19.98 秒升至 24.68 秒。仅确认工具编号配对已修正，未证明模型表现改善。"
+}
