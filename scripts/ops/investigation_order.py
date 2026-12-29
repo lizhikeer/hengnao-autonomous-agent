@@ -172,6 +172,13 @@ def _ssh_note(seed, rows, host, actor):
     if (max(times) - min(times) > timedelta(minutes=5) or response_executor.recommendation_restriction(
             "block_ip_short_term", seed["asset_id"], actor, seed["evidence_log_ids"], requires_approval=True)):
         return ""
+    if len(failures) < 5:
+        return (
+            f"本轮仅有 {len(failures)} 条 SSH 认证失败。请逐对引用 auth_log 和 zeek_conn 编号，"
+            "按端点、源端口和时间核查。一次认证失败及对应连接只计一次，连接成功不代表登录成功。"
+            "五分钟内不足 5 对且没有其他攻击证据时，attack_type=insufficient_evidence，"
+            "is_malicious=false，recommended_action=none，requires_human_approval=true。"
+        )
     return (
         "SSH 失败按同一资产、来源及服务分组。请核对 auth_log 和 zeek_conn，在 evidence_log_ids "
         "逐对列出每次失败及对应 TCP 连接编号，核对源端口与先后顺序。"
@@ -205,10 +212,30 @@ def _response_note(seed, rows, reason, host, *, records=()):
         auth = [r for r in rows if r["log_id"] in ids and r.get("log_source") == "auth_log"
                 and r.get("action_or_method") == "login_failure"]
         if not auth:
+            if (web and not any(r.get("log_source") == "auth_log" for r in rows)
+                    and evidence.web_login_window(rows, ids) == ids
+                    and {r["log_id"] for r in web} == ids
+                    and not response_executor.recommendation_restriction(
+                        "block_ip_short_term", seed["asset_id"], actor, sorted(ids), requires_approval=True)):
+                return (
+                    f"同一账号在同一登录接口有 {len(ids)} 次 POST 返回 401。请逐条核对并引用，核查正常重试和授权。"
+                    "缺少认证服务的失败回执，不能自动限速。确认未授权口令尝试且来源明确时，"
+                    "建议 block_ip_short_term，requires_human_approval=true。否则填 none。"
+                )
             return ""
         if note := _ssh_note(seed, rows, host, actor):
             return note
         if web and any(r.get("dest_ip") != host for r in auth):
+            separate = evidence.separate_login_posts(rows, ids, ids)
+            if (separate and separate == {r["log_id"] for r in web}
+                    and not response_executor.recommendation_restriction(
+                        "block_ip_short_term", seed["asset_id"], actor, sorted(ids), requires_approval=True)):
+                return (
+                    f"网站与认证记录的目标地址不同。本站有 {len(web)} 条登录 POST 返回 401，"
+                    f"另一服务有 {len(auth)} 条认证失败。按目标地址和端口分别统计，两组编号逐条引用。"
+                    "本站多账号口令尝试应由网站记录独立证明，不适用自动限速。确认未授权且来源明确无豁免时"
+                    "建议 block_ip_short_term，requires_human_approval=true。证据不足时填 none。"
+                )
             return (
                 "网站与认证记录的目标地址不同。分服务引用失败编号，分别计数，其他主机的失败不能授权本站限速。"
                 "如本站单独证实持续的多账号口令尝试且来源未受保护，可申请 block_ip_short_term，"

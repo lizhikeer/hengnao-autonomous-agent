@@ -29,6 +29,86 @@ def candidate(rows, name):
     return seed, rows
 
 
+def _login_web(i, **values):
+    row = log(i, src_ip="192.0.2.46", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
+              action_or_method="POST", user="fixture", uri_or_target="/admin/login.php", status_code=401,
+              payload_summary=None)
+    return {**row, **values}
+
+
+def test_threshold_login_includes_original_requests_and_never_offers_automatic_rate(monkeypatch):
+    rows = [_login_web(i) for i in range(1, 6)]
+    ids = [r["log_id"] for r in rows]
+    monkeypatch.setattr(stream_watch.watch, "run_detection", lambda *_a, **_kw: [
+        {"src_ip": rows[0]["src_ip"], "related_event_ids": ids[-1:], "attack_type": "brute_force",
+         "risk_level": "high", "rule_hits": ["集中登录失败"]},
+    ])
+    registry = {"web-prod-01": "10.0.0.15"}
+    (seed, _, lead), = priority.rank(stream_watch.cases(rows), registry)
+    assert lead == "failed_logins" and set(seed["evidence_log_ids"]) == set(ids)
+    note = seed["alert_summary"]
+    assert "5 次 POST" in note and "block_ip_short_term" in note and "requires_human_approval=true" in note
+    assert "rate_limit" not in note and "fixture" not in note and "login.php" not in note
+    assert not priority._response_note(seed, rows, lead, "10.0.0.16")
+    monkeypatch.setattr(priority.response_executor, "recommendation_restriction", lambda *a, **kw: "blocked")
+    assert not priority._response_note(seed, rows, lead, "10.0.0.15")
+
+
+@pytest.mark.parametrize("change", [
+    {"src_ip": "192.0.2.7"}, {"asset_id": "other"}, {"user": "another"}, {"session_id": "other"},
+    {"dest_ip": "10.0.0.17"}, {"dest_port": 8080}, {"uri_or_target": "/login"}, {"uri_or_target": "/private"},
+    {"status_code": 200}, {"action_or_method": "GET"}, {"log_id": "LOG-20261222-0002"},
+    {"timestamp": "2026-12-21T23:54:00+00:00"}, {"timestamp": "2026-12-22T00:00:06+00:00"},
+])
+def test_web_login_window_does_not_mix_other_identities_or_later_visits(change):
+    rows = [_login_web(i) for i in range(1, 6)]
+    rows[0].update(change)
+    assert not priority.evidence.authentication_evidence(rows, [rows[-1]["log_id"]])
+
+
+@pytest.mark.parametrize("path,method", [
+    ("/private", "POST"), ("/private?next=/login", "POST"), ("/api/profile", "GET"), ("/login", "GET"),
+])
+def test_unauthorized_resource_requests_do_not_support_brute_force(path, method):
+    rows = [_login_web(i, uri_or_target=path, action_or_method=method) for i in range(8)]
+    verdict = {"evidence_log_ids": [r["log_id"] for r in rows], "attack_type": "Brute_Force", "is_malicious": True,
+               "victim_asset": rows[0]["asset_id"], "attacker_ip": rows[0]["src_ip"]}
+    reason, timeline = priority.evidence.review(verdict, rows)
+    assert reason == "unconfirmed_auth_pattern" and not timeline["stages"]
+    assert not priority.evidence.web_login_window(rows, verdict["evidence_log_ids"])
+
+
+def test_web_only_alerts_do_not_pool_protected_sources_or_reuse_mixed_receipts():
+    protected = [_login_web(i, src_ip="8.8.8.0") for i in range(5)]
+    assert not priority.evidence.web_login_window(protected, [protected[-1]["log_id"]])
+    rows = [_login_web(i) for i in range(5)]
+    rows.append(_login_web(7, log_source="auth_log", action_or_method="login_success", status_code=None))
+    assert not priority.evidence.authentication_evidence(rows, [rows[4]["log_id"]])
+
+
+@pytest.mark.parametrize("change", [
+    {}, {"uri_or_target": "/account"}, {"dest_port": 8080}, {"user": "missing"},
+    {"src_ip": "192.0.2.77"}, {"timestamp": "2026-12-22T00:00:59+00:00"}, {"log_id": "LOG-20261222-0002"},
+])
+def test_mixed_login_services_require_two_independent_windows(change):
+    web = [_login_web(i, user=f"member-{i}") for i in range(1, 7)]
+    auth = [dict(r, log_source="auth_log", action_or_method="login_failure", status_code=None, uri_or_target="sshd",
+                 dest_ip="10.0.0.22", dest_port=22, log_id=f"auth-{i}") for i, r in enumerate(web)]
+    triggers = {r["log_id"] for r in auth} | {web[-1]["log_id"]}
+    web[0].update(change)
+    rows = web + auth
+    actual = priority.evidence.authentication_evidence(rows, triggers)
+    assert {r["log_id"] for r in auth} <= actual
+    if change:
+        assert not actual.intersection(r["log_id"] for r in web)
+        return
+    assert len(actual) == 12
+    seed, _ = candidate(rows, "mixed")
+    note = priority._response_note(seed, rows, "failed_logins", web[0]["dest_ip"])
+    assert "本站有 6 条" in note and "另一服务有 6 条" in note and "不适用自动限速" in note
+    assert not priority.evidence.separate_login_posts(rows, actual, [r["log_id"] for r in auth])
+
+
 def test_followup_on_same_endpoint_beats_traffic_volume(monkeypatch):
     rows = [log(i) for i in range(4)] + [
         log(i, asset_id="db-core-01", dest_ip="db-core-01", dest_port=1002,

@@ -167,6 +167,9 @@ def test_ssh_citation_note_is_limited_to_local_failed_logins(monkeypatch, change
     note = priority._response_note(seed, rows, "failed_logins", DEST)
     if change in {"intact", "three"}:
         assert "逐对" in note and "insufficient_evidence" in note and "requires_human_approval=true" in note
+        if change == "three":
+            assert "推荐封禁" not in note and "block_ip" not in note and "recommended_action=none" in note
+            assert "只计一次" in note
         assert not any(word in note for word in ("member-", "LOG-", "rate_limit"))
     else:
         assert "逐对" not in note

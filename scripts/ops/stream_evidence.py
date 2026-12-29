@@ -339,17 +339,84 @@ def local_dns_alert(seed, verdict, local, signal, rows, registry):
     return {"common_ids": sorted(proof & cited), "local_flow_ids": sorted(flows - cited)}
 
 
+def _login_path(row):
+    """401 也可能是业务接口的会话过期。只用明确的登录提交补齐失败序列。"""
+    if (row.get("log_source") != "nginx_access" or row.get("action_or_method") != "POST"
+            or row.get("status_code") != 401):
+        return None
+    path = (row.get("uri_or_target") or "").partition("?")[0].partition("#")[0]
+    if re.search(r"/(?:login|logon|sign[_-]?in)(?:\.\w+)?/?$", path, re.IGNORECASE):
+        return path
+    return None
+
+
+def web_login_window(rows, triggers):
+    """仅有网站日志时，回查触发时刻前五分钟同一登录接口、同一账号的连续失败。"""
+    groups = defaultdict(list)
+    anchors = set(triggers)
+    for r in rows:
+        path = _login_path(r)
+        account = str(r.get("user") or "").strip()
+        stamp = parse_ts(r.get("timestamp"))
+        if (not path or not stamp or not r.get("log_id") or account.lower() in {"", "-", "unknown"}
+                or not r.get("asset_id") or not r.get("src_ip") or not r.get("dest_ip") or not r.get("dest_port")
+                or web_evidence.protected_source(r["src_ip"])):
+            continue
+        key = (r["asset_id"], r["src_ip"], r["dest_ip"], r["dest_port"], path, account, r.get("session_id") or "")
+        groups[key].append((stamp, r))
+    matches = []
+    for entries in groups.values():
+        end = max((stamp for stamp, r in entries if r["log_id"] in anchors), default=None)
+        if not end:
+            continue
+        active = [r for stamp, r in entries if timedelta() <= end - stamp <= timedelta(minutes=5)]
+        if len(active) < 5 or len({r["log_id"] for r in active}) != len(active):
+            continue
+        if len({parse_ts(r["timestamp"]).replace(microsecond=0) for r in active}) < 3:
+            continue
+        result = assess_authentication(active)
+        if result.brute_force and set(result.evidence_ids) == {r["log_id"] for r in active}:
+            matches.append(set(result.evidence_ids))
+    return matches[0] if len(matches) == 1 else set()
+
+
 def authentication_evidence(rows, triggers):
     """用认证事件定位失败窗口，保留同一时刻同一接口的提交及后续登录回执。"""
     auth = [r for r in rows if r["log_source"] == "auth_log"]
     assessment = assess_authentication(auth)
     confirmed = set(assessment.evidence_ids)
     if not confirmed.intersection(triggers):
-        return set()
+        return set() if auth else web_login_window(rows, triggers)
     confirmed.update(r["log_id"] for r in assessment.success_logs)
 
     posts = web_evidence.login_posts(rows)
-    return confirmed | {post["log_id"] for key, post in posts.items() if key in confirmed}
+    paired = {post["log_id"] for key, post in posts.items() if key in confirmed}
+    if not paired and not assessment.success_logs:
+        confirmed.update(separate_login_posts(rows, confirmed, triggers))
+    return confirmed | paired
+
+
+def separate_login_posts(rows, confirmed, triggers):
+    """两个服务各自达到多账号阈值时补全本站引用。不得拿另一台主机的失败数给本站凑数。"""
+    auth = [r for r in rows if r["log_id"] in confirmed and r.get("log_source") == "auth_log"
+            and r.get("action_or_method") == "login_failure"]
+    if (len(auth) < 5 or len({r.get("user") for r in auth}) < 5
+            or len({(r.get("asset_id"), r.get("src_ip"), r.get("dest_ip"), r.get("dest_port")) for r in auth}) != 1
+            or not auth[0].get("dest_ip") or not auth[0].get("dest_port")
+            or web_evidence.protected_source(auth[0].get("src_ip"))):
+        return set()
+    subjects = {(r.get("user"), parse_ts(r["timestamp"])) for r in auth}
+    web = [r for r in rows if _login_path(r) and r.get("asset_id") == auth[0].get("asset_id")
+           and r.get("src_ip") == auth[0].get("src_ip") and r.get("dest_ip") != auth[0]["dest_ip"]
+           and (r.get("user"), parse_ts(r["timestamp"])) in subjects]
+    keys = {r["log_id"] for r in web}
+    targets = {(r.get("dest_ip"), r.get("dest_port")) for r in web}
+    if (len(targets) != 1 or not web[0].get("dest_ip") or not web[0].get("dest_port")
+            or not keys.intersection(triggers) or len(web) != len(keys) or len(keys) != len(auth)
+            or len(subjects) != len(auth) or subjects != {(r["user"], parse_ts(r["timestamp"])) for r in web}):
+        return set()
+    end = max(parse_ts(r["timestamp"]) for r in web)
+    return keys if _confirmed_login_group(web, targets, end, keys) else set()
 
 
 def authentication_leads(rows, prior=()):
@@ -431,12 +498,9 @@ def _prior_login_groups(prior, targets, earliest):
     groups = defaultdict(list)
     for row in prior:
         service = row.get("dest_ip"), row.get("dest_port")
-        if (service not in targets or row.get("log_source") != "nginx_access"
-                or row.get("action_or_method") != "POST" or row.get("status_code") != 401):
+        if service not in targets or not (path := _login_path(row)):
             continue
-        path = (row.get("uri_or_target") or "").partition("?")[0]
-        if (re.search(r"/(?:login|logon|sign[_-]?in)(?:\.\w+)?/?$", path, re.IGNORECASE)
-                and earliest - parse_ts(row["timestamp"]) <= timedelta(minutes=5)):
+        if earliest - parse_ts(row["timestamp"]) <= timedelta(minutes=5):
             groups[service, path].append(row)
     for group in groups.values():
         auth, supported = _auth_support(group)
@@ -991,7 +1055,9 @@ def network_review(seed, evidence, verdict, *, rechecked=False):
 def _auth_support(rows, *, context=()):
     from scripts.ops.stream_ingest import asset_registry
 
-    auth = assess_authentication(rows)
+    # 业务 API 反复返回 401 不能佐证口令爆破。非标准登录接口仍可凭认证服务的失败回执确认。
+    auth = assess_authentication([r for r in rows if r.get("log_source") != "nginx_access"
+                                  or r.get("status_code") != 401 or _login_path(r)])
     trails = authentication_trails(rows, asset_registry(), context=context) if auth.attempts >= 3 else []
     unsupported = unsupported_multi_user_failures(auth, trails)
     failures = set(auth.evidence_ids) - unsupported

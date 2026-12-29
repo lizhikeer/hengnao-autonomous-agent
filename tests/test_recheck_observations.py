@@ -43,6 +43,7 @@ def test_local_readback_is_independent_of_rejected_output(tmp_path, monkeypatch,
     queue.register(tmp_path, {"case_id": parent, "source": CLIENT, "diagnosis": "unknown"}, [row])
     queue.complete(tmp_path, parent, original)
     reads, sent = [], []
+    foreign_id = "LOG-20261228-9999"
 
     def send(request, _):
         sent.append(request["case_id"])
@@ -54,7 +55,7 @@ def test_local_readback_is_independent_of_rejected_output(tmp_path, monkeypatch,
             "case_id": request["case_id"], "victim_asset": initial["asset_id"], "attacker_ip": CLIENT,
             "is_malicious": False, "attack_type": "insufficient_evidence", "risk_level": "LOW",
             "recommended_action": "none", "requires_human_approval": True,
-            "evidence_log_ids": ["LOG-20261228-9999" if outcome == "foreign" else row["log_id"]],
+            "evidence_log_ids": [foreign_id if outcome == "foreign" else row["log_id"]],
             "attack_chain_summary": "private", "unknown_items": "private",
         }}
 
@@ -79,7 +80,8 @@ def test_local_readback_is_independent_of_rejected_output(tmp_path, monkeypatch,
         saved = db.execute("SELECT review_id,result FROM timeout_reviews").fetchone()
     report = json.loads(saved["result"])
     assert sent == [saved["review_id"]] and parent not in sent
-    assert "private" not in saved["result"] and "9999" not in saved["result"]
+    # 只检查外案编号。时间戳小数和随机生成的复核编号也可能含有连续的 9。
+    assert "private" not in saved["result"] and foreign_id not in saved["result"]
     assert not any(report.get(k) for k in ("approval_id", "action", "candidate"))
     if outcome == "verified":
         assert report["verified"] and not reads and "local_observations" not in report

@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-29",
+  "deployment_sha256": {
+    "scripts/ops/stream_evidence.py": "1b3315b3039a6613cc1de1caf6e110955f32bc1611a18b6af62752ee90cc98c8",
+    "scripts/ops/investigation_order.py": "a525dd4f23e2887441235cb19b0458fbf988d5b360c8da6921cb67fc22483bbe"
+  },
+  "comparison": "沿用 full_defense.json 的 30 个场景与判分方法。逐次重建调查输入，4 次输入变化的调查重跑恒脑，其余 51 次复用已核验回执。另测正常重试及证据不足各 1 次作为对照，未替换原评分。",
+  "first_alert": {
+    "attacks_detected": 14,
+    "attacks": 20,
+    "policy_conflicts_before": 1,
+    "policy_conflicts": 0,
+    "strict": 1,
+    "eligible": 17
+  },
+  "complete_window": {
+    "attacks_detected": 19,
+    "attacks": 20,
+    "false_alerts": 0,
+    "benign": 8,
+    "strict": 5,
+    "eligible": 17,
+    "stale": 7
+  },
+  "changed_columns": ["scene","phase","recommendation","eligibility","policy_issue","actor_asset_match","diagnosis_match","strict","joint_alert","seconds"],
+  "changed": [
+    ["06","early","none","no_action",false,true,false,false,false,24.436],
+    ["21","early","none","unverified_chain",false,true,false,false,true,25.515],
+    ["21","first","block_ip_short_term","stale",false,true,true,false,true,25.79],
+    ["25","first","block_ip_short_term","stale",false,true,true,true,true,29.552]
+  ],
+  "observations": ["06 首轮仅 3 组 SSH 失败及连接，保留待查。","21 首轮 5 条 401 均纳入，恒脑多报前置扫描，本地只保留登录攻击。完整调查引用 10/10，确认登录攻击、注入及上传。三次重复均识别三个阶段，两次建议长效封禁，一次建议短时封禁。计分采用最终版本的当次结果。","25 网站和另一认证服务各 6 条，最终完整调查引用 12/12。"],
+  "followup": "另取 5 个场景按 10 秒轮询。只在触发阶段或认证证据充分性改变后取后续窗口。每个窗口独立调用恒脑，按事件时间及调查耗时校验动作。在断网容器内逐次独立模拟审批、执行、解除。未模拟持续执行前一项处置对后续流量的影响。未加入首次告警或完整窗口分数。",
+  "followup_columns": ["scene","trigger","trigger_age_s","trigger_records","cited","seconds","model","review","suggestion","eligibility","simulated_action","effect"],
+  "effect_columns": ["mode","target","control","other_asset","restored_target","restored_control","passed"],
+  "followup_trials": [
+    ["06","failed_logins",8,10,10,23.766,"Brute_Force","Brute_Force","block_ip_short_term","outside_scope",null,null],
+    ["17","response_only",10,2,2,24.104,"none","none","none","no_action",null,null],
+    ["21","response_only",10,6,6,26.707,"SQL_Injection_After_Brute_Force","SQL_Injection_After_Brute_Force","block_ip_short_term","submitted","block_ip_short_term",["approved_fixture",403,200,200,200,200,true]],
+    ["25","failed_logins",7,10,10,20.156,"Brute_Force","Brute_Force","block_ip_short_term","submitted","block_ip_short_term",["approved_fixture",403,200,200,200,200,true]],
+    ["29","distinct_probes",5,5,5,23.1,"Scan","Scan","none","no_action",null,null],
+    ["06","login_after_failures",10,12,12,25.195,"Brute_Force","Brute_Force","block_ip_short_term","outside_scope",null,null],
+    ["17","same_file_accessed",10,2,2,19.246,"Malicious_Upload","Malicious_Upload","block_ip","submitted","block_ip",["approved_fixture",403,200,200,200,200,true]],
+    ["21","same_file_accessed",10,9,9,22.55,"Malicious_Upload_After_SQL_Injection_After_Brute_Force","Malicious_Upload_After_SQL_Injection_After_Brute_Force","block_ip","submitted","block_ip",["approved_fixture",403,200,200,200,200,true]]
+  ]
+}
