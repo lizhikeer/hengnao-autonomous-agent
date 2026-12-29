@@ -28,6 +28,7 @@ function reviewTiming(timing) {
 }
 const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查"};
 const labels = {
+  ssh_sample_changed:"SSH 记录已变化，原样本未发送",
   invalid_source:"日志类型无效",invalid_limit:"返回条数或格式错误",invalid_capture:"抓包编号格式错误",
   invalid_query_text:"知识检索文本无效",invalid_input:"工具参数格式错误",unregistered_case:"调查编号未登记",
   missing_case:"缺少调查编号",
@@ -76,7 +77,7 @@ const labels = {
   config_permission_unknown:"管理配置写请求缺少操作授权依据",
   duplicate_snapshot:"调查日志编号重复",invalid_verdict:"回执格式或判定无效",
   outside_snapshot:"引用超出本案记录",missing_trigger:"缺少本案触发记录的引用",
-  incomplete_ssh_pair:"SSH 补查缺少认证或连接记录的引用",
+  incomplete_ssh_pair:"SSH 引用缺少相互匹配的认证和连接记录",
   patrol_source_mismatch:"回执来源与抽查来源不一致",
   recheck_source_mismatch:"补查回执中的地址与本案来源或已限定的通信对端不符",
   patrol_clear:"抽查未见异常",
@@ -424,6 +425,9 @@ function description(r) {
     ["本地取证就绪",r.local_ready_seconds!=null?(r.local_before_dispatch?"入队后 ":"请求后 ")+r.local_ready_seconds+" 秒":""],
     ["本地研判",label(r.local_diagnosis)],["本地证据核验",check(r.local_verified)],
     ["登录初筛",r.local_login_pairs ? r.local_login_pairs+" 次认证失败，"+2*r.local_login_pairs+" 条配对日志" : ""],
+    ["SSH 周期登录",r.ssh_cadence ? r.ssh_cadence.seconds+" 秒内 "+r.ssh_cadence.pairs+
+      " 次成功登录均有对应连接，间隔中位数 "+r.ssh_cadence.interval+" 秒。需核对自动化任务授权。":""],
+    ["恒脑成对引用",r.ssh_cadence && r.ssh_cited_pairs ? r.ssh_cited_pairs+" 对":""],
     ["本地原建议",label(r.local_original)],["本地复核建议",label(r.local_recommendation)],["待核实依据",label(r.local_evidence_gap)],
     ["只读复核编号",r.timeout_review?.case_id],["只读复核状态",label(r.timeout_review?.status)],
     ["复核开始",date(r.timeout_review?.started)],["复核完成",date(r.timeout_review?.finished)],
@@ -659,6 +663,7 @@ function render() {
     const conflict=r.object_checks?.some(c=>c.fact==="audit_conflict");
     if(breach || conflict) badge.className="attention";
     const title=breach ? "授权拒绝后仍执行 · 查看关联回执" : conflict ? "对象授权回执冲突" :
+      r.ssh_cadence ? "SSH 周期登录 · 授权待核实" :
       pendingObjects ? "批量提交后回查关联对象 · 权限待核实" :
       localAlert && r.local_alert.session_access_ids ? "跨站脚本后会话换源 · 权限待核实" :
       localAlert ? "本地告警 · "+label(r.local_alert.diagnosis) :

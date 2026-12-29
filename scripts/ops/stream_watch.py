@@ -924,7 +924,16 @@ def _evidence_gap(seed, result, known, valid):
         return "missing_trigger"
     if seed.get("patrol") and result.get("attacker_ip") != seed["src_ip"]:
         return "patrol_source_mismatch"
+    if seed.get("ssh_cadence") and not _cited_ssh_pairs(seed, ids):
+        return "incomplete_ssh_pair"
     return None if valid else "invalid_verdict"
+
+
+def _cited_ssh_pairs(seed, ids):
+    """只计算本地先行配对且被模型同时引用的连接和认证，不按引用条数折算。"""
+    keys = seed["evidence_log_ids"]
+    cited = set(ids)
+    return sum(flow in cited and login in cited for flow, login in zip(keys[::2], keys[1::2]))
 
 
 def _read_only_review(seed, records):
@@ -1026,6 +1035,12 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
                                "diagnosis": audit.get("diagnosis", "unknown")}, triggers)
     if (folder / "result.json").exists():
         return json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    if seed.get("ssh_cadence") and not stream_patrol.same_ssh_sample(seed, records, stream_ingest.asset_registry()):
+        return _save_worker_result(folder, {
+            "case_id": case, "input": seed, "status": "needs_review", "registry_verified": False,
+            "diagnosis": "insufficient_evidence", "error": "ssh_sample_changed", "attempts": attempt - 1,
+            "disposition": {"status": "manual_only"},
+        }, can_defer)
     if kb is not None:
         _context(kb, seed, records)
     prompt_release.bind(seed, config)
@@ -1034,7 +1049,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     if queued_guard is not None:
         local, early = previous_review, queued_guard.get("early")
     else:
-        local, early = (None, None) if exercise else _early_check(seed, records, folder, attempt)
+        local, early = (None, None) if exercise or seed.get("ssh_cadence") else _early_check(seed, records, folder, attempt)
     local = local or previous_review
     signal = stream_investigation.current_alert(seed, local, records)
     if early or signal:
@@ -1056,7 +1071,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     # 周期性 DNS 的判断依赖独立查询。即使恒脑立即返回，也要核对通信方向和共同引用。
     dns_check = lead == "periodic_dns" and not exercise
     priority = lead in PRIORITY_REVIEW and not exercise
-    if can_defer and not local and not early and pending is None:
+    if can_defer and not local and not early and pending is None and not seed.get("ssh_cadence"):
         pending = _local_workers.submit_check(
             _review_while_waiting, done, started, directory, seed, records, attempt, required=priority,
         )
@@ -1064,7 +1079,7 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     if can_defer and not exercise and parallel_check is not None:
         parallel_check.add_done_callback(lambda task: _show_network_finding(task, seed, directory, attempt, done))
     request = {k: v for k, v in seed.items()
-               if k not in {"request_prompt", "network_support", "memory_unavailable", "export_followup"}}
+               if k not in {"request_prompt", "network_support", "memory_unavailable", "export_followup", "ssh_cadence"}}
     late = False
     try:
         if can_defer and os.getenv("SECLOG_LATE_REVIEW") == "1" and request.get("run_mode") == "evaluation":
@@ -1142,6 +1157,12 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
         }
         record.update(error="TimeoutError", model_wait_seconds=watch.INVESTIGATION_TIMEOUT_SECONDS,
                       result=None, registry_verified=False, disposition=early or {"status": "manual_only"})
+    if seed.get("ssh_cadence"):
+        # 周期登录属于运维授权核查。即使平台给出封禁建议，也只保留通过引用校验的原判。
+        record.update(diagnosis="insufficient_evidence", disposition={"status": "manual_only"})
+        if verified and not late:
+            record["ssh_cited_pairs"] = _cited_ssh_pairs(seed, result["evidence_log_ids"])
+        return _save_worker_result(folder, record, can_defer)
     # 仅依赖服务端已验签且属于本次触发范围的事务。即使模型超时或未引用，也保留独立告警。
     attempts = audit.get("audit_attempt_ids", [])
     breaches = set(audit.get("audit_violation_ids", []))
@@ -2057,6 +2078,8 @@ def poll(query, config, directory, kb=None, *, scheduler=None):
         # 健康检查仍在进行不代表入口已经失联。只有已收到失败结果时才放宽本地抽查的空闲条件。
         disconnected = scheduler.ingress.status in {"timeout", "connection_error", "http_error", "invalid_response"}
         stream_patrol.schedule(directory, rows, alerted, disconnected=disconnected)
+        if not scheduler.cloud_waiting():
+            stream_patrol.schedule_ssh(directory, rows, alerted, stream_ingest.asset_registry())
         scheduler.dispatch(directory, rows + failures + uploads, config, kb, query=query)
         if (not scheduler.running and (scheduler.effect is None or scheduler.effect.done())
                 and not queue.active(directory) and not scheduler.cloud_waiting()):

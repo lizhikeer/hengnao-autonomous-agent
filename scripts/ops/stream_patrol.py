@@ -5,8 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections import defaultdict
+import re
+from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
+from statistics import median
 
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
@@ -17,6 +21,131 @@ from src.web_signals import export_path
 INTERVAL = 600
 WINDOW = 1800
 SAMPLE_SIZE = 12
+
+# 只识别值得核对的自动化行为。十次成功登录不能证明口令爆破或账号失陷。
+SSH_SAMPLE = 10
+
+
+def ssh_samples(rows, asset, host, now):
+    """按同一天的来源代号和账号核对成功登录，要求每次登录都能唯一匹配一条入站连接。"""
+    if not asset or not host or asset == "unknown":
+        return
+    connections, successes = defaultdict(list), []
+    used = Counter()
+    seen = set()
+    for row in rows:
+        if (row.get("asset_id") != asset or row.get("dest_ip") != host or row.get("capture_id")
+                or row.get("log_source") not in {"zeek_conn", "auth_log"}):
+            continue
+        stamp = stream_evidence.parse_ts(row.get("timestamp"))
+        port = row.get("src_port")
+        if (not stamp or not 0 <= (now - stamp).total_seconds() < WINDOW or type(port) is not int
+                or not 0 < port <= 65535 or not re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", row.get("log_id") or "")):
+            continue
+        origin = stream_evidence.ssh_origin(row)
+        if not origin or not row.get("src_ip"):
+            continue
+        if row["log_id"] in seen:
+            return
+        seen.add(row["log_id"])
+        key = (row["src_ip"], origin, port)
+        if row["log_source"] == "zeek_conn":
+            if (row.get("dest_port") == 22 and str(row.get("action_or_method")).lower() == "tcp"
+                    and "conn_state=S1" in (row.get("payload_summary") or "").split(";")):
+                connections[key].append((stamp, row))
+        elif (row.get("action_or_method") == "login_success" and row.get("dest_port") in (None, 22)
+              and re.fullmatch(r"acct-[0-9a-f]{24}", row.get("user") or "")):
+            successes.append((key, stamp, row))
+
+    for events in connections.values():
+        events.sort(key=lambda item: item[0])
+    # 一条连接对应多个成功回执时无法区分重投和不同账号，整对排除。
+    pairs = defaultdict(list)
+    for key, stamp, row in successes:
+        events = connections.get(key, ())
+        lo = bisect_left(events, stamp - timedelta(seconds=10), key=lambda item: item[0])
+        hi = bisect_right(events, stamp, key=lambda item: item[0])
+        if hi - lo == 1:
+            flow = events[lo][1]
+            used[flow["log_id"]] += 1
+            pairs[key[0], key[1], row["user"]].append((stamp, row, flow))
+
+    for (source, origin, user), group in pairs.items():
+        ordered = sorted((p for p in group if used[p[2]["log_id"]] == 1), key=lambda p: p[0])
+        # 只抽查最近一个稳定片段。样本内允许一次节奏偏离，短时并发和零散重连不算周期。
+        for end in range(len(ordered), SSH_SAMPLE - 1, -1):
+            window = ordered[end - SSH_SAMPLE:end]
+            span = (window[-1][0] - window[0][0]).total_seconds()
+            if not 30 <= span <= 120 or len({r["src_port"] for _, r, _ in window}) != SSH_SAMPLE:
+                continue
+            gaps = [(b[0] - a[0]).total_seconds() for a, b in pairwise(window)]
+            interval = median(gaps)
+            if min(gaps) <= 0 or sum(abs(g - interval) <= max(1, interval * 0.25) for g in gaps) < len(gaps) - 1:
+                continue
+            sample = [entry for _, login, flow in window for entry in (flow, login)]
+            if len({f.get("session_id") for _, _, f in window if f.get("session_id")}) != SSH_SAMPLE:
+                continue
+            # 同资产、同账号、同来源代号在 UTC 日内只登记一次，滚动窗口和进程重启不重置预算。
+            signature = json.dumps(["ssh-cadence", asset, source, str(origin[1]), origin[2], user]).encode()
+            seed = {
+                "case_id": "INV-STREAM-" + hashlib.sha256(signature).hexdigest()[:18],
+                "run_mode": "evaluation", "patrol": True, "subject_only": True,
+                "asset_id": asset, "src_ip": source, "dest_ip": host,
+                "time_start": min(stream_evidence.parse_ts(r["timestamp"]) for r in sample).isoformat(),
+                "time_end": (window[-1][0] + timedelta(seconds=1)).isoformat(),
+                "evidence_log_ids": [r["log_id"] for r in sample],
+                "ssh_cadence": {"pairs": SSH_SAMPLE, "seconds": span, "interval": interval},
+                "alert_summary": (
+                    f"只读抽查。{span:g} 秒内同一账号有 {SSH_SAMPLE} 次 SSH 成功登录，间隔中位数 {interval:g} 秒。"
+                    "窗口仅覆盖样本。先按给定来源、目标、时间用 log_source=all、limit=100 查回日志。"
+                    "两类记录均已查全时无需重复分源查询。核对账号、来源代号、源端口和时间。"
+                    "evidence_log_ids 按时间列出开头、中间和末尾各一对连接及成功认证的完整 log_id。"
+                    "核对运维任务和登录授权。成功登录频繁不能单独证明爆破或失陷。"
+                    "缺少授权依据时填 insufficient_evidence、requires_human_approval=true，动作填 none。"
+                ),
+            }
+            yield seed, sample
+            break
+
+
+def same_ssh_sample(seed, records, registry):
+    """派发前重算抽样。拒绝混入同网段其他账号或新出现的失败记录，常规告警仍检查完整窗口。"""
+    asset, host = seed["asset_id"], registry.get(seed["asset_id"])
+    start, end = (stream_evidence.parse_ts(seed[k]) for k in ("time_start", "time_end"))
+    if not start or not end or not host or not seed.get("subject_only") or not seed.get("patrol"):
+        return False
+    window = [r for r in records if r["asset_id"] == asset and r.get("src_ip") == seed["src_ip"]
+              and (stamp := stream_evidence.parse_ts(r.get("timestamp"))) and start <= stamp < end]
+    if len(window) != SSH_SAMPLE * 2:
+        return False
+    return any(all(current[k] == seed.get(k) for k in (
+        "case_id", "ssh_cadence", "evidence_log_ids", "time_start", "time_end", "dest_ip",
+    )) for current, _ in ssh_samples(window, asset, host, end))
+
+
+def schedule_ssh(directory, rows, excluded, registry, *, now=None):
+    """仅空闲时抽查指定主机。已有攻击线索优先，成功登录不会挤占其调查。"""
+    asset = os.getenv("SECLOG_SSH_PATROL_ASSET", "").strip()
+    if not asset or not registry.get(asset) or not rows:
+        return
+    moment = now or datetime.now(UTC)
+    with queue.connect(directory) as db:
+        if not _has_capacity(db, False):
+            return
+        if db.execute("SELECT 1 FROM investigations WHERE started>=? AND json_extract(result,'$.input.ssh_cadence') "
+                      "IS NOT NULL LIMIT 1", (moment.timestamp() - INTERVAL,)).fetchone():
+            return
+        for seed, sample in ssh_samples(rows, asset, registry[asset], moment):
+            case = seed["case_id"]
+            if (asset, seed["src_ip"]) in excluded or db.execute(
+                "SELECT 1 FROM investigations WHERE case_id=?", (case,)
+            ).fetchone():
+                continue
+            if not same_ssh_sample(seed, rows, registry):
+                continue
+            queue.register(directory, {"case_id": case, "source": seed["src_ip"], "diagnosis": "unknown"},
+                           sample, job={"phase": "ready", "input": seed, "attempts": 0, "lead": "ssh_cadence"})
+            return
 
 
 def _select(rows):
