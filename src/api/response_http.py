@@ -166,15 +166,57 @@ def _expire_pending() -> None:
         _orders.pop(receipt.approval_id, None)
 
 
-def _login_limit_allowed(req, asset, records, target_ip):
-    """先行限速前直接回读当前窗口。只接受绑定的本地会话、全量双端证据和仍持续有效的失败记录。"""
+def _scan_still_active(scope, host, items, records, keys):
+    """核对申请时的 404 记录和随后到达的访问。新增同类探测不替换申请中的任何证据。"""
+    seen, events, checked = set(), [], set()
+    subject = None
+    for row in items:
+        key = row["log_id"]
+        if key in seen or row["asset_id"] != scope.asset or row["src_ip"] != scope.source:
+            return False
+        seen.add(key)
+        # 连接可佐证网站活动。认证或正常访问可能来自共用出口的其他用户，停止先行限速。
+        if row["log_source"] == "auth_log":
+            return False
+        if row["log_source"] not in {"nginx_access", "zeek_http"}:
+            continue
+        if (row.get("status_code") != 404 or row.get("action_or_method") not in {"GET", "HEAD"}
+                or row.get("dest_ip") != host):
+            return False
+        if row["log_source"] == "zeek_http":
+            continue
+        event = rate_evidence.event(row)
+        if not event or event.category != "Scan":
+            return False
+        client = event.port, event.identity
+        if subject is not None and subject != client:
+            return False
+        subject = client
+        if key not in keys:
+            continue
+        if event != records[key].rate_event:
+            return False
+        if event.timestamp not in checked:
+            context = asset_context.get_asset_context(scope.asset, at_time=event.timestamp)
+            if not context or context.get("in_maintenance_window") is not False:
+                return False
+            checked.add(event.timestamp)
+        events.append(event)
+    matched = rate_evidence.select(events, now=datetime.now(UTC), max_age=30, category="Scan")
+    return bool(matched) and set(matched) == keys
+
+
+def _early_limit_allowed(req, asset, records, target_ip):
+    """提交先行限速前按本地调查范围回读同源窗口，分别核实扫描和登录失败。"""
     from operations.web_evidence import early_login_ids
     from src import investigation_scope
 
     from . import app, datasource
 
     keys = set(req.evidence_log_ids)
-    if (os.getenv("SECLOG_EARLY_LOGIN_LIMIT") != "1" or mode() != "enforced" or auth_mode() != "token"
+    login = any((entry := records.get(key)) and entry.rate_event and entry.rate_event.category == "Brute_Force"
+                for key in keys)
+    if ((login and os.getenv("SECLOG_EARLY_LOGIN_LIMIT") != "1") or mode() != "enforced" or auth_mode() != "token"
             or not req.request_ref or len(keys) != len(req.evidence_log_ids) or len(keys) > 100
             or target_ip in asset.get("whitelisted_ips", [])):
         return False
@@ -186,7 +228,8 @@ def _login_limit_allowed(req, asset, records, target_ip):
             return False
         scope = investigation_scope.lookup(req.case_id)
         if (not scope or not scope.subject_only or scope.asset != asset["asset_id"] or scope.source != target_ip
-                or scope.start > start or scope.end <= now or set(scope.trigger_ids) != keys):
+                or scope.start > start or scope.end <= now or not keys.issubset(scope.trigger_ids)
+                or (login and set(scope.trigger_ids) != keys)):
             return False
         for key in keys:
             record = records.get(key)
@@ -202,8 +245,10 @@ def _login_limit_allowed(req, asset, records, target_ip):
             case_id=req.case_id, scope_asset=scope.asset, scope_source=target_ip, src_ip=target_ip,
             subject_only=True, scope_host=asset["ip"], scope_end=scope.end, start_time=start, limit=100,
         ))
-        if result.data_source != "clickhouse" or result.total != len(result.items):
+        if result.data_source != "clickhouse" or result.total != len(result.items) or result.total > 100:
             return False
+        if not login:
+            return _scan_still_active(scope, asset["ip"], result.items, records, keys)
         seed = {"asset_id": scope.asset, "src_ip": target_ip, "evidence_log_ids": req.evidence_log_ids}
         if early_login_ids(seed, result.items, now=datetime.now(UTC)) != keys:
             return False
@@ -238,33 +283,16 @@ def _stream_rate_allowed(req, asset, records, target_ip):
         or asset.get("role") != "web" or asset.get("whitelisted") is not False
     ):
         return False
-    if req.provisional and any(
-        (entry := records.get(key)) and entry.rate_event and entry.rate_event.category == "Brute_Force"
-        for key in req.evidence_log_ids
-    ):
-        return _login_limit_allowed(req, asset, records, target_ip)
+    if req.provisional:
+        return _early_limit_allowed(req, asset, records, target_ip)
     events = []
-    checked = set()
     for log_id in req.evidence_log_ids:
         entry = records.get(log_id)
         if (not entry or not entry.rate_event or entry.scope_anchor is False
                 or entry.addresses != (target_ip, asset.get("ip")) or entry.asset_id != asset["asset_id"]):
             return False
         events.append(entry.rate_event)
-        if not req.provisional:
-            continue
-        if entry.query_params.get("data_source") != "clickhouse" or entry.rate_event.category != "Scan":
-            return False
-        stamp = entry.rate_event.timestamp
-        try:
-            if stamp not in checked:
-                context = asset_context.get_asset_context(asset["asset_id"], at_time=stamp)
-                if not context or context.get("in_maintenance_window") is not False:
-                    return False
-                checked.add(stamp)
-        except (ValueError, TypeError, asset_context.AssetContextUnavailable):
-            return False
-    matched = rate_evidence.select(events, now=datetime.now(UTC), max_age=30 if req.provisional else 300)
+    matched = rate_evidence.select(events, now=datetime.now(UTC), max_age=300)
     return bool(matched) and len(matched) == len(req.evidence_log_ids) and set(matched) == set(req.evidence_log_ids)
 
 

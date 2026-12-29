@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
@@ -109,9 +109,40 @@ def _link_investigations(recent, signals):
                         )
 
 
-def investigations(*, stream=False):
+def _case_page(db, page, feedback):
+    """先从全部实时调查中筛待审项，再分页。先看纠错和处置，组内按最早登记顺序处理。"""
+    closed = [key for key, value in feedback.items() if value["state"] != "recheck"]
+    size = 25
+    query = """
+        FROM investigations i
+        WHERE i.state IN ('needs_review','patrol_clear')
+          AND (json_extract(i.result,'$.candidate') IS NOT NULL
+               OR json_extract(i.result,'$.correction_digest') IS NOT NULL)
+          AND i.case_id NOT IN (SELECT value FROM json_each(?))
+    """
+    params = (json.dumps(closed),)
+    total = db.execute("SELECT count(*) " + query, params).fetchone()[0]
+    pages = max(1, (total + size - 1) // size)
+    page = min(page, pages)
+    rows = db.execute("""
+        SELECT i.case_id,i.source,i.diagnosis,i.state,i.started,i.updated,i.action_id,i.evidence,i.result
+        """ + query + """
+        ORDER BY json_extract(i.result,'$.correction_digest') IS NOT NULL DESC,
+                 i.action_id IS NOT NULL DESC, i.started, i.case_id LIMIT ? OFFSET ?
+    """, (*params, size, (page - 1) * size)).fetchall()
+    return {"total": total, "page": page, "pages": pages}, rows
+
+
+def investigations(*, stream=False, case_page=0):
     location = os.getenv("SECLOG_STREAM_DATABASE" if stream else "SECLOG_PATROL_DATABASE")
     if not location or not Path(location).is_file():
+        return None
+    try:
+        feedback = case_feedback.statuses()
+    except (OSError, sqlite3.Error):
+        # 审核状态不可用时保留调查记录，避免重复提交审核。
+        feedback = None
+    if case_page and (not stream or feedback is None or not case_feedback.location()):
         return None
     with closing(sqlite3.connect(_readonly_url(location), uri=True, timeout=2)) as db:
         db.row_factory = sqlite3.Row
@@ -129,14 +160,19 @@ def investigations(*, stream=False):
             joins.append("LEFT JOIN timeout_reviews t ON t.case_id=i.case_id")
             stamps.append("coalesce(json_extract(t.result,'$.finished'),t.started,0)")
         latest = "max(" + ",".join(stamps) + ")" if joins else "i.updated"
-        rows = db.execute(f"""
-            SELECT i.case_id,i.source,i.diagnosis,i.state,i.started,i.updated,i.action_id,i.evidence,i.result
-            FROM investigations i {" ".join(joins)}
-            ORDER BY {latest} DESC,i.updated DESC,i.case_id LIMIT 60"""
-        ).fetchall()
+        if case_page:
+            # 计数和当前页共用一次只读快照，防止新案件插入时页码与总数不一致。
+            db.execute("BEGIN")
+            paging, rows = _case_page(db, case_page, feedback)
+        else:
+            rows = db.execute(f"""
+                SELECT i.case_id,i.source,i.diagnosis,i.state,i.started,i.updated,i.action_id,i.evidence,i.result
+                FROM investigations i {" ".join(joins)}
+                ORDER BY {latest} DESC,i.updated DESC,i.case_id LIMIT 60"""
+            ).fetchall()
         ids = [row["case_id"] for row in rows]
         if not ids:
-            return []
+            return {**paging, "items": []} if case_page else []
         markers = ",".join("?" for _ in ids)
         checks = {}
         rechecks = {}
@@ -180,11 +216,6 @@ def investigations(*, stream=False):
         timing = tool_history.summarize(calls.get(review["case_id"], ()), interval)
         if timing:
             review["tool_timing"] = timing
-    try:
-        feedback = case_feedback.statuses()
-    except (OSError, sqlite3.Error):
-        # 审核库故障不影响查看取证和处置单。无法判定是否已复核时暂不提供重复提交入口。
-        feedback = None
     for row in rows:
         item = dict(row)
         result = json.loads(item.pop("result") or "{}")
@@ -291,7 +322,7 @@ def investigations(*, stream=False):
         recent.append(item)
     if signals:
         _link_investigations(recent, signals)
-    return recent
+    return {**paging, "items": recent} if case_page else recent
 
 
 def notifications():
@@ -403,7 +434,13 @@ def _source_window():
 
 
 @router.get("/review/state", tags=["处置工作台"])
-def state(name: str = Depends(reviewer)):
+def state(name: str = Depends(reviewer), case_page: Annotated[int, Query(ge=0)] = 0):
+    backlog = None
+    if case_page:
+        try:
+            backlog = investigations(stream=True, case_page=case_page)
+        except (sqlite3.Error, OSError, ValueError, KeyError):
+            backlog = None
     try:
         stream = investigations(stream=True)
     except (sqlite3.Error, OSError, ValueError, KeyError):
@@ -429,6 +466,7 @@ def state(name: str = Depends(reviewer)):
         tasks = None
     return JSONResponse({
         "reviewer": name, "updated": datetime.now(UTC).isoformat(),
+        "case_page": backlog,
         "pending": pending,
         "history": [item for item in history if item["status"] != executor.PENDING_APPROVAL],
         "active": [a for a in actions if a["lifecycle"] == executor.EXECUTED],

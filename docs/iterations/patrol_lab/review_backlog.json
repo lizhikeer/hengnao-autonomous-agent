@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-29",
+  "base": "342f31e8b9705f3590fdfcbe6385731c573f209a",
+  "deployed_sha256": {
+    "src/api/response_http.py": "e6b381ca8dfc93877fb2aa95387d7145689c88805d0aae610f73140977fcd352",
+    "src/api/review_console.py": "24158d0e6bb884b3f610f50dcc97aa38d61063fde0aa122cc9e8d9e090cee225",
+    "src/api/console/review.js": "041fc3ce0ccea537d0f62b6c27fb788973b09c01faf47f9ca9449add57cbd16e"
+  },
+  "stream": {
+    "investigations": 79,
+    "candidates": 48,
+    "by_model": {
+      "none": 33,
+      "Scan": 9,
+      "insufficient_evidence": 6
+    },
+    "corrections": 2,
+    "published": 0,
+    "model_reused": 0,
+    "old_cases_outside_recent_60": 11,
+    "reviewable": 50,
+    "checked_snapshots": 50,
+    "rate_limited": 9,
+    "provisional": 6,
+    "revoked": 9,
+    "post_check_passed": 8,
+    "unverified": 1
+  },
+  "library": {
+    "security_knowledge": 55,
+    "development": {
+      "verified_correct_case": 4,
+      "verified_error_revision": 18
+    }
+  },
+  "provisional_scan": {
+    "method": "NAS 实时台账 6 次先行限速。按各案首次请求后 3 秒模拟执行前检查的时钟，在临时范围内查询 ClickHouse，分别验证原版和新版能否通过执行前检查。新增记录及故障为模拟输入。未提交限速。",
+    "columns": ["scenario", "before_allowed", "after_allowed", "deployed_allowed"],
+    "rows": [
+      ["original", 6, 6, 6],
+      ["another_404", 6, 6, 6],
+      ["normal_200", 6, 0, 0],
+      ["changed_path", 6, 0, 0],
+      ["different_session", 6, 0, 0],
+      ["truncated", 6, 0, 0],
+      ["unavailable", 6, 0, 0]
+    ],
+    "deployed_ms": [37.8, 8, 7.8, 8.1, 7.9, 7.9]
+  },
+  "memory": {
+    "method": "临时 SQLite 和 Qdrant，BGE small。复制 12 月 22 日隔离靶机调查，模拟人工确认。原案不召回，12 月 25 日另案召回 1 张卡。旧案缺少完整处置期限与解除后双访客证明，历史动作未沿用。恒脑只读调查，不执行处置。",
+    "columns": ["window", "attached", "cited", "model", "joint", "seconds", "refs"],
+    "rows": [
+      ["initial_trial_full", true, true, "insufficient_evidence", "Scan", 27.99, 7],
+      ["initial_5", false, false, "insufficient_evidence", "Scan", 25.084, 5],
+      ["initial_5", true, false, "insufficient_evidence", "Scan", 16.101, 5],
+      ["full_7", true, true, "insufficient_evidence", "Scan", 19.394, 7],
+      ["full_7", false, false, "insufficient_evidence", "Scan", 22.483, 7]
+    ],
+    "verified": 5,
+    "limits": "初查窗口含 5 条 404，完整窗口另含 429 和恢复访问。5 次回放中恒脑均保留授权疑问，本地核验均保留扫描告警。首次试跑后，分时点对照的准备脚本因变量作用域错误在发起调用前退出，修正后完成 4 次对照。"
+  }
+}

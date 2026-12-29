@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from operations import opa_policy, rate_evidence
+from operations import opa_policy
 from operations import response_executor as rx
 from scripts.ops import patrol_queue as queue
 from scripts.ops import stream_investigation as local
@@ -459,32 +459,85 @@ def test_opa_bound_duration_and_overlap(sample, monkeypatch, tmp_path):
     assert rx.evaluate_action("rate_limit", **kwargs)["status"] == rx.BLOCKED
 
 
-@pytest.mark.parametrize("scenario", ["valid", "duplicate", "maintenance", "mismatch", "stale", "unconfigured"])
-def test_backend_rechecks_evidence_instead_of_trusting_client(sample, monkeypatch, scenario):
-    from api import response_http
+@pytest.mark.parametrize("scenario", [
+    "valid", "duplicate", "maintenance", "mismatch", "stale", "unconfigured", "arriving_success",
+    "arriving_probe", "other_account", "other_port", "login", "changed_path", "expired", "duplicate_id",
+    "missing", "truncated", "unavailable", "not_direct", "unbound", "no_request_ref", "zeek_copy", "mixed_method",
+])
+def test_backend_rechecks_evidence_instead_of_trusting_client(sample, tmp_path, monkeypatch, scenario, client):
+    from api import app, datasource, response_http
     from api.evidence_check import EvidenceRegistry
     from api.schemas import RequestResponseRequest
+    from src import investigation_scope
 
     seed, rows = sample
+    seed.update(subject_only=scenario != "not_direct", run_mode="evaluation")
+    monkeypatch.setenv("SECLOG_RESPONSE_AUTH_MODE", "token")
+    monkeypatch.setenv("SECLOG_RESPONSE_MODE", "enforced")
+    monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scopes.sqlite3"))
+    monkeypatch.delenv("SECLOG_EARLY_LOGIN_LIMIT", raising=False)
+    for row in rows:
+        row["dest_port"] = 8080
+    if scenario == "unbound":
+        investigation_scope.bind({**seed, "evidence_log_ids": seed["evidence_log_ids"][1:]})
+    else:
+        investigation_scope.bind(seed)
     registry = EvidenceRegistry()
     monkeypatch.setattr(response_http, "registry", registry)
+    monkeypatch.setattr(app, "registry", registry)
     monkeypatch.setattr(response_http.asset_context, "get_asset_context", lambda *a, **kw: {
         "asset_id": seed["asset_id"], "ip": "10.0.0.15", "role": "web", "whitelisted": False,
         "in_maintenance_window": scenario == "maintenance",
     })
     if scenario == "duplicate":
         rows[0]["uri_or_target"] = rows[1]["uri_or_target"]
-    if scenario == "mismatch":
-        rows[0]["src_ip"] = "127.0.0.20"
     if scenario == "stale":
-        rows[0]["timestamp"] = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
+        rows[0]["timestamp"] = (datetime.now(UTC) - timedelta(seconds=45)).isoformat()
     if scenario == "unconfigured":
         monkeypatch.delenv("SECLOG_EARLY_RATE_LIMIT")
-    registry.register(seed["evidence_log_ids"], case_id=seed["case_id"], query_params={"data_source": "clickhouse"},
-                      facts={r["log_id"]: (r["asset_id"], (r["src_ip"], r["dest_ip"]), None) for r in rows},
-                      rate_events={r["log_id"]: rate_evidence.event(r) for r in rows})
+    backend = datasource.ClickHouseLogSource()
+    queries = []
+
+    def query(q):
+        queries.append(q)
+        data = [dict(row) for row in rows]
+        if len(queries) > 1:
+            assert q.subject_only and q.src_ip == seed["src_ip"] and q.scope_asset == seed["asset_id"]
+            assert not q.trigger_ids and q.log_source == "all" and q.limit == 100
+            new = {**rows[-1], "log_id": "LOG-20261222-0088", "trace_id": "STREAM-" + "f" * 24}
+            if scenario == "unavailable":
+                raise OSError
+            if scenario == "missing":
+                data.pop()
+            if scenario == "mismatch":
+                data[0]["src_ip"] = "127.0.0.20"
+            if scenario == "duplicate_id":
+                data.append(rows[-1])
+            if scenario == "expired":
+                data[0]["timestamp"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+            if scenario == "changed_path":
+                data[0]["uri_or_target"] = "/another"
+            extra = {
+                "arriving_success": {"status_code": 200}, "arriving_probe": {"uri_or_target": "/more"},
+                "other_account": {"user": "another"}, "other_port": {"dest_port": 8081},
+                "login": {"log_source": "auth_log", "action_or_method": "login_success"},
+                "zeek_copy": {"log_source": "zeek_http"}, "mixed_method": {"action_or_method": "POST"},
+            }
+            if scenario in extra:
+                data.append({**new, **extra[scenario]})
+        count = len(data) + int(len(queries) > 1 and scenario == "truncated")
+        return datasource.LogQueryResult(items=data, total=count, data_source="clickhouse")
+
+    monkeypatch.setattr(backend, "query", query)
+    monkeypatch.setattr(app, "_log_source", lambda: backend)
+    response = client.post("/tools/query_logs", json={k: seed[k] for k in ("case_id", "src_ip", "time_start", "time_end")})
+    assert response.status_code == 200, response.text
     request = RequestResponseRequest(
         case_id=seed["case_id"], asset_id=seed["asset_id"], action="rate_limit", target_ip=seed["src_ip"],
         evidence_log_ids=seed["evidence_log_ids"], reason="核对演练访问记录", provisional=True,
+        request_ref=None if scenario == "no_request_ref" else "b" * 32,
     )
-    assert bool(response_http.bound_target(request)) == (scenario == "valid")
+    allowed = scenario in {"valid", "arriving_probe", "zeek_copy"}
+    assert bool(response_http.bound_target(request)) == allowed
+    if allowed:
+        assert len(queries) == 2

@@ -137,6 +137,47 @@ def test_approval_console_auth_and_early_revoke(client, isolated, tmp_path, monk
     assert client.post("/tools/revoke_response", json=undo, headers=isolated).status_code == 503
 
 
+def test_review_backlog_uses_all_cases_and_filters_before_paging(client, isolated, monkeypatch, tmp_path):
+    from api import review_console
+
+    patrol_queue.initialize(tmp_path)
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    monkeypatch.setenv("SECLOG_FEEDBACK_DATABASE", str(tmp_path / "feedback.db"))
+    cases = [f"INV-STREAM-{n:018x}" for n in range(68)]
+    with patrol_queue.connect(tmp_path) as db:
+        for i, case in enumerate(cases):
+            result = {"candidate": "MEM-REVIEW-" + case, "private": "must-stay-private"}
+            if i == 3:
+                result = {"correction_digest": "digest"}
+            if i == 4:
+                result = {}
+            db.execute("INSERT INTO investigations(case_id,source,started,updated,state,diagnosis,evidence,result)"
+                       " VALUES(?,?,?,?,?,?,?,?)", (case, "127.0.0.2", i, i, "needs_review" if i < 5 else "patrol_clear",
+                                                     "Scan", "[]", json.dumps(result)))
+
+    reviews = {cases[i]: {"state": s} for i, s in enumerate(["queued", "published", "recheck"])}
+    monkeypatch.setattr(review_console.case_feedback, "statuses", lambda: reviews)
+    assert client.get("/review/state?case_page=1").status_code == 401
+    assert client.get("/review/state?case_page=-1", headers=isolated).status_code == 422
+    state = client.get("/review/state", headers=isolated).json()
+    assert len(state["stream"]) == 60 and state["case_page"] is None
+    seen = []
+    for i in [1, 2, 3]:
+        result = client.get(f"/review/state?case_page={i}", headers=isolated)
+        assert result.status_code == 200 and "must-stay-private" not in result.text
+        page = result.json()["case_page"]
+        assert (page["total"], page["page"], page["pages"]) == (65, i, 3)
+        seen.extend(item["case_id"] for item in page["items"])
+    assert seen == [cases[3], cases[2], *cases[5:]]
+    reviews.update({case: {"state": "rejected"} for case in cases})
+    assert client.get("/review/state?case_page=3", headers=isolated).json()["case_page"] == {
+        "total": 0, "page": 1, "pages": 1, "items": [],
+    }
+    monkeypatch.setattr(review_console.case_feedback, "statuses", lambda: (_ for _ in ()).throw(OSError()))
+    state = client.get("/review/state?case_page=1", headers=isolated).json()
+    assert state["case_page"] is None and state["stream"][0]["feedback_unavailable"]
+
+
 def test_patrol_projection(client, isolated, monkeypatch, tmp_path):
     patrol_queue.initialize(tmp_path)
     report = {"case_id": "PATROL-test", "source": "127.0.0.2", "diagnosis": "Scan"}

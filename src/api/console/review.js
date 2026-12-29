@@ -26,7 +26,7 @@ function reviewTiming(timing) {
   if(timing.empty)details.push("空结果 "+timing.empty+" 次");
   return details.join(" · ");
 }
-const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查"};
+const tabs = {patrol:"巡检调查",pending:"待审批",active:"生效中",revoked:"已解除",history:"审批记录",notifications:"通知记录",stream:"实时调查",backlog:"案例待审"};
 const labels = {
   ssh_sample_changed:"SSH 记录已变化，原样本未发送",
   invalid_source:"日志类型无效",invalid_limit:"返回条数或格式错误",invalid_capture:"抓包编号格式错误",
@@ -210,6 +210,7 @@ function el(tag,text) {
 }
 function exit() {
   generation++;
+  $("casePages")?.remove();
   credential=""; data=null; current=null;
   dialog.close();
   $("review").reset(); $("login").reset(); $("search").value="";
@@ -635,16 +636,43 @@ function render() {
   const nav=document.querySelector("nav"), list=$("records");
   const expanded=new Set([...list.querySelectorAll("details[open]")].map(d=>d.dataset.id));
   list.replaceChildren(); nav.replaceChildren();
+  $("casePages")?.remove();
   for(const [id,title] of Object.entries(tabs)){
-    const button=el("button",title+"  "+(data[id]?.length ?? "—"));
+    const count=id==="backlog"?data.case_page?.total:data[id]?.length;
+    const button=el("button",title+(count==null?"":"  "+count));
     button.setAttribute("aria-pressed",String(tab===id));
-    button.onclick=()=>{tab=id; $("search").value="";render();};
+    button.onclick=()=>{
+      tab=id; $("search").value="";
+      if(id==="backlog")openPage(1);
+      render();
+    };
     nav.append(button);
   }
   $("title").textContent=tabs[tab];
+  $("search").placeholder=tab==="backlog"?"搜索本页案例":"搜索编号、来源或证据";
   $("intro").textContent=tab==="patrol"?"隔离靶机最近 60 项调查。待复核案例暂不参与检索。":"展开记录查看证据编号和处理详情。";
   if(tab==="notifications")$("intro").textContent="最近 100 条通知。已投递表示邮件服务器已接收。";
   if(tab==="stream")$("intro").textContent=sourceText(data.stream_sources)+"。"+ingressText(data.stream_ingress);
+  if(tab==="backlog"){
+    if(!data.case_page){
+      $("intro").textContent=data.case_page===null?"审核状态暂不可用，请刷新。":"正在读取待审案例";
+      return;
+    }
+    const {page,pages,total}=data.case_page;
+    $("intro").textContent="实时调查共 "+total+" 条待审，优先显示疑似误报和已处置案例。审核通过后才参与检索。";
+    if(pages>1){
+      const controls=el("div");controls.className="actions";
+      for(const offset of [-1,1]){
+        const b=el("button",offset<0?"上一页":"下一页");
+        b.disabled=page+offset<1 || page+offset>pages;
+        b.onclick=()=>openPage(page+offset);
+        if(offset>0)controls.append(el("span","第 "+page+" / "+pages+" 页"));
+        controls.append(b);
+      }
+      list.before(controls);
+      controls.id="casePages";
+    }
+  }
   if(!data[tab]){$("intro").textContent=tab==="notifications"?"通知记录读取失败":tab==="stream"?"未接入实时调查库":data.patrol_error || "未接入巡检库";return;}
   const query=$("search").value.trim().toLowerCase();
   for(const r of data[tab]){
@@ -680,8 +708,8 @@ function render() {
     if(tab==="pending" && !r.expired){option("reject","拒绝申请");option("approve","批准执行");}
     if(tab==="active" && r.case_id && !r.expired)option("revoke","提前解除");
     if((!r.feedback || r.feedback.state==="recheck") && !r.feedback_unavailable){
-      if((tab==="patrol"||tab==="stream") && r.candidate)option("feedback","复核案例");
-      if(tab==="stream" && r.correction_only)option("feedback","复核疑似误报");
+      if(["patrol","stream","backlog"].includes(tab) && r.candidate)option("feedback","复核案例");
+      if(["stream","backlog"].includes(tab) && r.correction_only)option("feedback","复核疑似误报");
     }
     if(actions.childElementCount) d.append(actions);
     list.append(d);
@@ -689,13 +717,26 @@ function render() {
   if(!list.childElementCount)list.append(el("p",query?"没有符合条件的记录":"暂无记录"));
 }
 let refreshing=0, lastRefresh=0;
+let casePage=1;
+function openPage(page){
+  casePage=page;
+  $("search").value="";
+  refresh();
+}
 async function refresh(first=false){
   const ticket=++generation;
   refreshing++;
   lastRefresh=performance.now();
   try {
-    const result=await api("/review/state");
+    const backlog=!first && tab==="backlog";
+    const result=await api("/review/state"+(backlog?"?case_page="+casePage:""));
     if(ticket!==generation)return;
+    if(result.case_page){
+      result.backlog=result.case_page.items;
+      casePage=result.case_page.page;
+    }else if(!backlog){
+      delete result.case_page;
+    }
     data=result;
     if(first){
       tab=data.pending.length?"pending":data.patrol?"patrol":"active";
@@ -745,7 +786,9 @@ $("review").onsubmit=async e=>{
   try{
     await api(path,body);
     dialog.close(); current=null;
-    tab=decision==="feedback"?(r.detail.stream?"stream":"patrol"):decision==="revoke"?"revoked":decision==="approve"?"active":"history";
+    if(tab!=="backlog"){
+      tab=decision==="feedback"?(r.detail.stream?"stream":"patrol"):decision==="revoke"?"revoked":decision==="approve"?"active":"history";
+    }
     $("search").value="";await refresh();
   }catch(e){$(dialog.open?"error":"message").textContent=e.message;}
   finally{busy=$("confirm").disabled=false;}
