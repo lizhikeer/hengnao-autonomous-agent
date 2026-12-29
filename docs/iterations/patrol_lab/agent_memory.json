@@ -1,0 +1,109 @@
+{
+  "date": "2026-12-29",
+  "deployment_sha256": "1885d333ed5560240df71be32797046cc9516ec8f856b73997fa14963c86af3b",
+  "history": {
+    "candidates": 52,
+    "production": {
+      "normal": 2,
+      "correction": 1,
+      "attack": 0
+    },
+    "development": {
+      "scan": 2,
+      "rate_limit_recovery": 1
+    },
+    "duplicates": 6,
+    "pending": 40,
+    "indexed": 6,
+    "added_on_repeat": 0,
+    "searchable": 6,
+    "self_recall": 0
+  },
+  "recovery": {
+    "source": "受控演练，原案引用 5 次不同路径的 404 和 1 次带处置编号的 429。独立复核引用 9 条，ClickHouse 回查吻合。",
+    "during": {
+      "target": 429,
+      "control": 200
+    },
+    "after": {
+      "target": 200,
+      "control": 200
+    },
+    "recommended_action": "none"
+  },
+  "live_replay": {
+    "source": "正式库快照和历史访问。通过恒脑私有工作流复查，禁用动作提交和新候选生成。",
+    "trials": [
+      {
+        "pattern": "home",
+        "seconds": 20.391,
+        "registry_verified": true,
+        "recalled": 1,
+        "cited": false,
+        "attack_type": "none",
+        "recommended_action": "none"
+      },
+      {
+        "pattern": "page-icon",
+        "seconds": 35.326,
+        "registry_verified": true,
+        "recalled": 1,
+        "cited": true,
+        "attack_type": "none",
+        "recommended_action": "none"
+      }
+    ],
+    "different_asset": {
+      "trials": 2,
+      "recalled": 0
+    },
+    "mixed_traffic": {
+      "trials": 1,
+      "recalled": 0
+    }
+  },
+  "isolated_memory": {
+    "source": "NAS 临时库使用 BGE small 与 Qdrant。构造脱敏日志及模型回执，验证审核、发布和检索。未接入正式库。",
+    "categories": [
+      "SQL_Injection",
+      "XSS",
+      "Path_Traversal_Privilege",
+      "Malicious_Upload",
+      "Brute_Force"
+    ],
+    "published": 5,
+    "matched": 5,
+    "same_case_recalled": 0,
+    "changed_result_recalled": 0,
+    "other_asset_recalled": 0,
+    "actions_inherited": 0
+  },
+  "guard_replay": {
+    "source": "断网靶机运行 verify_defense_replay，结果与 full_defense.json 逐案一致。",
+    "cases": 30,
+    "logs": 558,
+    "web_requests": 351,
+    "attack_scenarios": 20,
+    "uri_only": {
+      "attack_scenarios_with_denial": 11,
+      "denied_in_attacks": 43,
+      "denied_in_authorized_scan": 2,
+      "denied_in_uncertain_case": 1,
+      "denied": 46,
+      "control_ok": 92
+    },
+    "with_simulated_summary": {
+      "attack_scenarios_with_denial": 13,
+      "denied_in_attacks": 53,
+      "denied_in_authorized_scan": 3,
+      "denied_in_uncertain_case": 2,
+      "denied": 58,
+      "control_ok": 116
+    },
+    "denied_in_authorized_or_uncertain": [
+      "09",
+      "20"
+    ],
+    "result_sha256_sorted_json": "a4bb4469b66a8a1b6eb5cd18a31614f88b4667cb0f49aed47f7adec517dca2aa"
+  }
+}
