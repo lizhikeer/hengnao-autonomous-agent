@@ -1086,10 +1086,13 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     # 周期性 DNS 的判断依赖独立查询。即使恒脑立即返回，也要核对通信方向和共同引用。
     dns_check = lead == "periodic_dns" and not exercise
     priority = lead in PRIORITY_REVIEW and not exercise
+    delayed = None
     if can_defer and not local and not early and pending is None and not seed.get("ssh_cadence"):
-        pending = _local_workers.submit_check(
-            _review_while_waiting, done, started, directory, seed, records, attempt, required=priority,
-        )
+        args = (_review_while_waiting, done, started, directory, seed, records, attempt)
+        if priority or LOCAL_REVIEW_DELAY <= 0:
+            pending = _local_workers.submit_check(*args, required=priority)
+        else:
+            delayed = _local_workers.defer_check(LOCAL_REVIEW_DELAY, *args)
     parallel_check = _network_workers.submit_check(_recheck_network, seed, query) if seed.get("network_support") else None
     if can_defer and not exercise and parallel_check is not None:
         parallel_check.add_done_callback(lambda task: _show_network_finding(task, seed, directory, attempt, done))
@@ -1106,6 +1109,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     finally:
         model_ended = time.time()
         done.set()
+        if delayed is not None:
+            pending = delayed.finish()
     # 注册核验与补查期间后台任务继续运行。两项核查不能在模型返回后分别再等待一整段时间。
     deadline = time.monotonic() + (DNS_REVIEW_WAIT if dns_check else REVIEW_WAIT_SECONDS)
     elapsed = round(duration, 3)
@@ -1696,6 +1701,9 @@ class Scheduler:
                     saved = db.execute("SELECT result FROM investigations WHERE case_id=?", (case,)).fetchone()
                 if saved:
                     stored = json.loads(saved[0] or "{}")
+                    # 保留原案范围，核验过的应用回执在工作线程中断后仍可分级并关联资产。
+                    if (stored.get("input") or {}).get("case_id") == case:
+                        result["input"] = stored["input"]
                     result.update(_prior_audit(stored))
                     result.update(_recover_local_alert(stored))
                 folder = directory / case

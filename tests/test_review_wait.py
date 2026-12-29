@@ -144,6 +144,93 @@ def test_wait_keeps_poll_interval_when_only_cooldown_remains(tmp_path, monkeypat
     assert not scheduler.running and len(queue.active(tmp_path)) == 1
 
 
+def test_ordinary_model_grace_period_keeps_local_workers_available(tmp_path, monkeypatch):
+    first = [stage(tmp_path, i) for i in (1, 2)]
+    release = threading.Event()
+    entered = threading.Barrier(3)
+    cloud, local = [], []
+
+    def stall(seed, config):
+        cloud.append(seed["case_id"])
+        entered.wait(timeout=5)
+        release.wait(timeout=5)
+        return {"status": "failed", "error": "TimeoutError"}
+
+    def review(seed, rows):
+        local.append(seed["case_id"])
+        return {"verified": False}
+
+    monkeypatch.setattr(watch.watch, "post_to_hengnao", stall)
+    monkeypatch.setattr(watch, "_read_only_review", review)
+    monkeypatch.setattr(watch, "LOCAL_REVIEW_DELAY", 30)
+    with ThreadPoolExecutor(max_workers=2) as workers, review_wait.ReviewPool("grace", queued=2) as checks:
+        monkeypatch.setattr(watch, "_local_workers", checks)
+        scheduler = watch.Scheduler(workers)
+        rows = [row for _, row in first]
+        try:
+            scheduler.dispatch(tmp_path, rows, {}, None)
+            entered.wait(timeout=5)
+            added = [stage(tmp_path, i) for i in (3, 4)]
+            rows.extend(row for _, row in added)
+            scheduler.dispatch(tmp_path, rows, {}, None)
+            for seed, _ in added:
+                result = scheduler.queued_reviews[seed["case_id"]].result(timeout=2)
+                assert result["before_dispatch"]
+            assert sorted(local) == sorted(seed["case_id"] for seed, _ in added)
+            assert sorted(cloud) == sorted(seed["case_id"] for seed, _ in first)
+        finally:
+            release.set()
+        for task in scheduler.running.values():
+            task.result(timeout=3)
+        scheduler.collect(tmp_path)
+        # 两次快速失败各补查一次，已排队的两件也各只查一次。
+        assert sorted(local) == sorted(seed["case_id"] for seed, _ in first + added)
+
+
+def test_cancelled_delays_and_completed_checks_return_one_slot_each():
+    calls = []
+    with review_wait.ReviewPool("delay", workers=1, queued=1) as pool:
+        pending = [pool.defer_check(60, calls.append, i) for i in (1, 2)]
+        assert all(pending) and pool.submit_check(lambda: 0) is None
+        assert pool.defer_check(60, lambda: 1) is None
+        for task in pending:
+            assert task.finish() is None and task.finish() is None
+        assert calls == []
+        arrived = threading.Event()
+        due = pool.defer_check(0, arrived.set)
+        assert arrived.wait(timeout=2)
+        task = due.finish()
+        assert task is due.finish()
+        task.result(timeout=2)
+        pool.submit(lambda: None).result(timeout=2)
+        assert pool.submit_check(lambda: 42).result(timeout=2) == 42
+
+
+def test_stopped_worker_releases_delayed_capacity_without_running(monkeypatch):
+    launches = []
+
+    class Timer:
+        def __init__(self, delay, callback, args):
+            launches.append(lambda: callback(*args))
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(threading, "Timer", Timer)
+    with review_wait.ReviewPool("stop", workers=1) as pool:
+        task = pool.defer_check(3, lambda: pytest.fail("取消后不能执行"))
+        assert task.finish() is None
+        launches[0]()
+        second = pool.defer_check(3, lambda: pytest.fail("关闭后不能执行"))
+        assert second is not None
+    launches[1]()
+    assert second.finish() is None
+    assert pool.capacity.acquire(blocking=False) and not pool.capacity.acquire(blocking=False)
+
+
 def test_queued_checks_refill_while_models_are_busy(tmp_path, monkeypatch):
     jobs = [stage(tmp_path, i) for i in range(1, 7)]
     scheduler = watch.Scheduler(None)

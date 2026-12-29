@@ -21,6 +21,9 @@ class ReviewPool(ThreadPoolExecutor):
     def submit_check(self, fn, *args, **kwargs):
         if not self.capacity.acquire(blocking=False):
             return None
+        return self._submit_reserved(fn, *args, **kwargs)
+
+    def _submit_reserved(self, fn, *args, **kwargs):
         try:
             task = self.submit(fn, *args, **kwargs)
         except RuntimeError:
@@ -28,6 +31,43 @@ class ReviewPool(ThreadPoolExecutor):
             return None
         task.add_done_callback(lambda _: self.capacity.release())
         return task
+
+    def defer_check(self, delay, fn, *args, **kwargs):
+        """预留一个排队名额，等待模型首答期间让核查线程处理其他告警。"""
+        if not self.capacity.acquire(blocking=False):
+            return None
+        try:
+            return _DeferredCheck(delay, self, partial(fn, *args, **kwargs))
+        except RuntimeError:
+            self.capacity.release()
+            return None
+
+
+class _DeferredCheck:
+    """定时到达和模型返回竞争同一个名额，只有一方能移交或释放。"""
+
+    def __init__(self, delay, pool, callback):
+        self._pool = pool
+        self._lock = threading.Lock()
+        self._task = None
+        self._timer = threading.Timer(delay, self._launch, args=(callback,))
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _launch(self, callback):
+        with self._lock:
+            if self._timer is not None:
+                self._timer = None
+                self._task = self._pool._submit_reserved(callback)
+
+    def finish(self):
+        """模型已返回。取消未启动的核查，已提交的任务仍由原有截止时间控制。"""
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+                self._pool.capacity.release()
+            return self._task
 
 
 def _late_note(kind, task):

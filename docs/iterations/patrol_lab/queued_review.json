@@ -1,0 +1,72 @@
+{
+  "base": "579ea9be29601b47e5c99108aadeb32bf89b6725",
+  "date": "2026-12-29",
+  "deployed_sha256": {
+    "scripts/ops/stream_watch.py": "e3040a4bbe5f84bf8b31c2a0a1e710f8759b3781a92b9e1ffbafa6e30bc1bbba",
+    "scripts/ops/review_wait.py": "103388e44746cac18a7526b06150725d4c054797471bfb1f65bdcf414697b3d7"
+  },
+  "method": "两次普通调查的模型等待由事件同步模拟。第三起扫描使用原始脱敏记录、隔离调查队列和 NAS 实际 ClickHouse、混合检索服务。计时从登记第三案前到本地核验写回。每次均在模型名额占满时核对五条证据。",
+  "before_s": [
+    3.288,
+    3.295,
+    3.248,
+    3.279
+  ],
+  "staging_s": [
+    0.3,
+    0.252,
+    0.384,
+    0.246
+  ],
+  "deployed_s": [
+    0.317,
+    0.236,
+    0.248,
+    0.246
+  ],
+  "effect": {
+    "method": "断网容器模拟两份停顿的恒脑回执。合成网站日志入独立 ClickHouse，使用 BGE small、Qdrant、OPA 与实际回环 HTTP 响应。计时至执行回执，主动解除后验证。",
+    "columns": [
+      "from_start_ingest_s",
+      "from_last_ingest_s",
+      "target",
+      "control",
+      "after_target",
+      "after_control",
+      "executions"
+    ],
+    "rows": [
+      [
+        1.386,
+        1.153,
+        429,
+        200,
+        200,
+        200,
+        1
+      ],
+      [
+        1.366,
+        1.136,
+        429,
+        200,
+        200,
+        200,
+        1
+      ]
+    ],
+    "limit": "首次建库缺基础表，未进入演练。补全表后首次执行未见生效单，缺少分步记录，原因未确认。补记诊断后两次通过。"
+  },
+  "platform": [
+    [
+      "10",
+      "none",
+      26.558
+    ],
+    [
+      "25",
+      "Brute_Force",
+      27.429
+    ]
+  ]
+}

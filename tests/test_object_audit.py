@@ -321,6 +321,10 @@ def test_blocked_attempt_ids_visible_during_model_wait_and_on_worker_error(acces
     scheduler.collect(tmp_path)
     result = json.loads((tmp_path / (case + ".json")).read_text("utf-8"))
     assert result["audit_attempt_ids"] == audit["audit_attempt_ids"] and result["error"] == "RuntimeError"
+    assert result["input"] == seed
+    with stream_watch.queue.connect(tmp_path) as db:
+        notice, = db.execute("SELECT payload FROM notifications WHERE event='needs_review'").fetchone()
+    assert json.loads(notice)["risk_level"] == "MEDIUM" and json.loads(notice)["asset_id"] == seed["asset_id"]
 
 
 def test_signed_records_and_rotation(access, monkeypatch):
