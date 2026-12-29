@@ -130,6 +130,20 @@ def _recheck_window(query, request):
     )
 
 
+def _icon_confirmed(query, seed, scope, result):
+    # 抽样与恒脑返回之间可能补入同源日志。只有完整回读仍与唯一引用一致时才允许结案。
+    if (query is None or not seed.get("subject_only") or result.get("risk_level") != "LOW"
+            or result["evidence_log_ids"] != seed["evidence_log_ids"] or len(scope) != 1
+            or seed["evidence_log_ids"] != [scope[0]["log_id"]]):
+        return False
+    try:
+        return stream_patrol.single_icon(seed, scope) and stream_recheck._checked_history(
+            seed, scope, lambda request: _recheck_window(query, request),
+        ) == scope
+    except (KeyError, TypeError, ValueError, RuntimeError, OSError):
+        return False
+
+
 # 一组最多生成两份摘要列表，每次查询文本约 135 KB。分批不增加每类补查的总行数上限。
 _HISTORY_BATCH = 1000
 _HISTORY_SELECT = (
@@ -1079,7 +1093,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
     if can_defer and not exercise and parallel_check is not None:
         parallel_check.add_done_callback(lambda task: _show_network_finding(task, seed, directory, attempt, done))
     request = {k: v for k, v in seed.items()
-               if k not in {"request_prompt", "network_support", "memory_unavailable", "export_followup", "ssh_cadence"}}
+               if k not in {"request_prompt", "network_support", "memory_unavailable", "export_followup",
+                            "ssh_cadence", "single_icon"}}
     late = False
     try:
         if can_defer and os.getenv("SECLOG_LATE_REVIEW") == "1" and request.get("run_mode") == "evaluation":
@@ -1274,6 +1289,8 @@ def _run(seed, records, config, directory, kb, *, attempt=1, can_defer=False, qu
             conflict = "audit_missed"
         elif attempts and result["recommended_action"] != "none":
             conflict = "audit_ip_action"
+        if clear and not conflict and seed.get("single_icon") and not _icon_confirmed(query, seed, scope, result):
+            conflict = "icon_read_unverified"
         restriction = stream_response.restriction(result) or stream_response.action_issue(result)
         if verification.get("address_policy"):
             record["address_policy"] = verification["address_policy"]

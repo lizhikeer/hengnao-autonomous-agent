@@ -15,6 +15,7 @@ from statistics import median
 from scripts.ops import patrol_queue as queue
 from scripts.ops import realtime_watch_trigger as watch
 from scripts.ops import stream_evidence, stream_recheck, stream_response
+from scripts.ops.stream_ingest import asset_registry
 from src.web_signals import export_path
 
 # 轮询每十秒运行。抽查使用独立的时间预算，规则和画像触发的调查不受该预算影响。
@@ -160,6 +161,23 @@ def _select(rows):
             break
         picked.setdefault(row["log_id"], row)
     return sorted(picked.values(), key=lambda r: (r["timestamp"], r["log_id"]))
+
+
+def single_icon(seed, records):
+    """仅对登记主机上的一次小图标读取补充调查提示。"""
+    if len(records) != 1 or seed.get("related_asset_count"):
+        return False
+    row = records[0]
+    size, port = row.get("bytes_out"), row.get("dest_port")
+    return (
+        row.get("uri_or_target") == "/favicon.ico" and row.get("log_source") == "nginx_access"
+        and row.get("action_or_method") == "GET" and row.get("status_code") == 200
+        and type(size) is int and 0 < size <= 64 * 1024 and type(port) is int and 0 < port <= 65535
+        and not any(row.get(k) for k in ("payload_summary", "user", "session_id", "capture_id", "user_agent"))
+        and row.get("attack_stage_hint") in (None, "", "unknown")
+        and row.get("asset_id") == seed["asset_id"] and row.get("src_ip") == seed["src_ip"]
+        and bool(row.get("dest_ip")) and row["dest_ip"] == asset_registry().get(seed["asset_id"])
+    )
 
 
 def bound_web_sample(seed, records):
@@ -394,5 +412,13 @@ def schedule(directory, rows, excluded, *, now=None, disconnected=False):
             "无需用登录或外连日志证明一次公开读取。出现其他活动或结果截断时继续调查。"
         )
     seed["alert_summary"] += stream_response.source_policy_note(seed, sample)
+    if single_icon(seed, groups[source]):
+        seed["single_icon"] = True
+        seed["alert_summary"] += (
+            "本次抽样是网站图标路径的一次 GET 200。先按给定来源和时间窗查询 all，核对资产用途和同源其他活动。"
+            "访问图标本身不能确认扫描。若结果完整且只有这一次普通读取，无异常特征，引用该条实际 log_id，"
+            "按未发现攻击填 none，动作 none。出现探测工具、异常载荷、其他路径、认证或结果截断时继续取证，"
+            "不据图标路径排除攻击。"
+        )
     queue.register(directory, {"case_id": case, "source": source, "diagnosis": "unknown"}, sample,
                    job={"phase": "ready", "input": seed, "attempts": 0})

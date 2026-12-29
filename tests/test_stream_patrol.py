@@ -270,6 +270,67 @@ def test_other_samples_do_not_request_shorter_query_sequence(tmp_path, fields):
     assert "覆盖全部日志源" not in seed["alert_summary"]
 
 
+def icon(**fields):
+    return row(1, **{"uri_or_target": "/favicon.ico", "dest_ip": "10.0.0.15", "dest_port": 8080,
+                     "bytes_out": 657, **fields})
+
+
+@pytest.mark.parametrize("fields", [
+    {"uri_or_target": "/favicon.ico?test"}, {"log_source": "zeek_http"}, {"status_code": 403},
+    {"status_code": 404}, {"status_code": 500}, {"action_or_method": "POST"}, {"user_agent": "scanner"},
+    {"session_id": "session"}, {"user": "member"}, {"payload_summary": "signal"}, {"capture_id": "a" * 64},
+    {"dest_ip": "10.0.0.20"}, {"dest_port": 0}, {"bytes_out": 65537}, {"attack_stage_hint": "Scan"}, {},
+])
+def test_icon_prompt_requires_one_plain_request(tmp_path, fields):
+    rows = [icon(**fields)] if fields else [icon(), row(2, log_source="auth_log", status_code=401)]
+    patrol.schedule(tmp_path, rows, set())
+    seed = json.loads(queue.active(tmp_path)[0]["result"])["input"]
+    assert "single_icon" not in seed and "图标路径" not in seed["alert_summary"]
+
+
+@pytest.mark.parametrize("change", ["unchanged", "path", "failures", "changed", "missing", "error", "offline", "risk"])
+def test_icon_clear_requires_independent_readback(tmp_path, monkeypatch, change):
+    sample = icon()
+    patrol.schedule(tmp_path, [sample], set())
+    seed = json.loads(queue.active(tmp_path)[0]["result"])["input"]
+    assert seed["single_icon"] and "继续取证" in seed["alert_summary"]
+
+    def invoke(request, config):
+        assert "single_icon" not in request
+        return {"status": "sent", "result": {
+            "case_id": seed["case_id"], "is_malicious": False, "attack_type": "none",
+            "risk_level": "MEDIUM" if change == "risk" else "LOW", "attacker_ip": seed["src_ip"],
+            "victim_asset": ASSET, "recommended_action": "none", "requires_human_approval": False,
+            "evidence_log_ids": seed["evidence_log_ids"], "attack_chain_summary": "访问站点图标。", "unknown_items": "无。",
+        }}
+
+    def query(sql):
+        assert "facts.timestamp" in sql and "log_source =" not in sql
+        records = [sample]
+        if change == "path":
+            records.append(row(2, timestamp=sample["timestamp"], uri_or_target="/account"))
+        elif change == "failures":
+            records.extend(row(i, timestamp=sample["timestamp"], log_source="auth_log", status_code=401)
+                           for i in range(2, 7))
+        elif change == "changed":
+            records = [{**sample, "trace_id": row(2)["trace_id"]}]
+        elif change == "missing":
+            return ""
+        elif change == "error":
+            raise OSError
+        return "\n".join(map(json.dumps, records))
+
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", invoke)
+    monkeypatch.setattr(stream_response, "call_api", lambda *_: {"verified": True})
+    record = stream_watch._run(seed, [sample], {}, tmp_path, None, query=None if change == "offline" else query)
+    assert record["registry_verified"] and record["result"]["attack_type"] == "none"
+    if change == "unchanged":
+        assert record["status"] == "patrol_clear"
+    else:
+        assert record["status"] == "needs_review" and record["error"] == "icon_read_unverified"
+        assert record["diagnosis"] == "insufficient_evidence" and not record.get("candidate")
+
+
 def test_site_patrol_keeps_history_and_excludes_later_arrivals(tmp_path):
     last = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=20)
     first = last - timedelta(minutes=2)

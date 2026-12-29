@@ -83,6 +83,7 @@ const labels = {
   patrol_clear:"抽查未见异常",
   baseline:"原版",timeline:"时间线核查版",bounded:"限定补查版",corroborated:"分阶段核验版",policy:"资产授权版",
   unconfirmed_scan:"引用记录不足以确认多路径探测",unconfirmed_auth_pattern:"认证失败模式缺少佐证",
+  icon_read_unverified:"未能确认同一来源在调查时段内仅有一次普通图标读取，需复核",
   network_review_only:"其他采集点的连接支持口令尝试判断，仅供人工复核",
   network_pending:"关联连接与模型结论或引用未对齐，需人工核实",
   Brute_Force_After_Scan:"端口探测后尝试多个账号",
