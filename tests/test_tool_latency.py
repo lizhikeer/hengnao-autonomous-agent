@@ -29,6 +29,7 @@ def test_timing_fields_do_not_log_input_or_output(client, caplog, monkeypatch):
     assert data["ms"] >= 0 and data["status"] == 422 and data["fields"] == ["user", "login_log_id"]
     assert data["live"] is False
     assert data["parameter_issue"] == "login_evidence"
+    assert data["login_detail"] == "login_unregistered"
 
 
 @pytest.mark.parametrize(("args", "issue"), [

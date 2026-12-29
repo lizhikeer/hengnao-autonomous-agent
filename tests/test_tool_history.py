@@ -30,6 +30,20 @@ def insert(stamp, case=CASE, **fields):
     tool_history.record(case, {**call, **fields}, stamp)
 
 
+def test_login_detail_only_refines_matching_rejections(history):
+    start = time.time() - 10
+    for i, value in enumerate(("login_non_auth", "login_other_source", "private", ["unexpected"])):
+        insert(start + i, tool="get_context", status=422, parameter_issue="login_scope", login_detail=value)
+    insert(start + 5, tool="get_context", status=200, parameter_issue="login_scope", login_detail="login_non_auth")
+    insert(start + 6, tool="get_context", status=422, parameter_issue="login_subject", login_detail="login_non_auth")
+    rows = tool_history.recent([CASE])[CASE]
+    item = tool_history.summarize(rows, {"started": start, "ended": start + 9})
+    assert item["parameter_issues"] == {
+        "login_non_auth": 1, "login_other_source": 1, "login_scope": 2, "login_subject": 1,
+    }
+    assert item["failed"] == 5 and "private" not in str(item)
+
+
 def test_intervals_are_bounded_by_case_and_attempt(history):
     start = time.time() - 30
     insert(start - 1)

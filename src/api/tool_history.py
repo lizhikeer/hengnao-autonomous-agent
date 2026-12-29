@@ -20,12 +20,15 @@ else:
     from ai_engine.verify import REQUIRED_FIELDS
 
 TOOLS = {"query_logs", "get_context", "search_knowledge"}
+LOGIN_DETAILS = {"login_unregistered", "login_other_source", "login_non_auth", "login_non_event",
+                 "login_missing_identity"}
 # 只存工具定义的固定分类，避免参数、账号和地址通过错误消息进入诊断库。
 ISSUES = {
     "query_logs": {"capture_missing", "capture_endpoint", "missing_filter", "mixed_windows", "invalid_timestamp",
                    "missing_start", "window_order", "relative_window", "outside_case", "source_config", "backend_params",
                    "unregistered_case", "missing_case", "invalid_source", "invalid_limit", "invalid_capture", "invalid_input"},
-    "get_context": {"login_evidence", "login_subject", "login_history", "login_scope", "missing_subject", "invalid_input"},
+    "get_context": {"login_evidence", "login_subject", "login_history", "login_scope", "missing_subject",
+                    "invalid_input"} | LOGIN_DETAILS,
     "search_knowledge": {"invalid_query_text", "invalid_limit", "invalid_input"},
 }
 REJECTIONS = {
@@ -58,6 +61,9 @@ def record(case, call, started):
         issue = call.get("parameter_issue")
         if call["status"] != 422 or not isinstance(issue, str) or issue not in ISSUES.get(call["tool"], ()):
             issue = None
+        elif (call["tool"] == "get_context" and issue in {"login_evidence", "login_scope"}
+              and isinstance(detail := call.get("login_detail"), str) and detail in LOGIN_DETAILS):
+            issue = detail
     else:
         return
     # 同一进程内先排队，避免 SQLite 退避时被下一次调用抢先。长时间争锁仍优先返回调查结果。

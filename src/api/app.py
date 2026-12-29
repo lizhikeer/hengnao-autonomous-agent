@@ -433,6 +433,11 @@ def _citation_note(case, rows, anchors, notes, *, complete, outbound):
                     _separate_login_note(rows, anchors, notes)
 
 
+def _has_login_user(user):
+    """占位符不能作为账号键汇总多条登录历史。"""
+    return isinstance(user, str) and user.strip().lower() not in {"", "-", "unknown"}
+
+
 def _login_fingerprint(row):
     fields = (row.trace_id, row.timestamp, row.src_ip, row.src_port, row.dest_ip, row.dest_port,
               row.uri_or_target, row.session_id, row.payload_summary)
@@ -475,7 +480,30 @@ def _login_examples(rows):
     return f"本批可用示例为{examples}。" + caution, len(last)
 
 
-def _followup_notes(case, rows, anchors, notes):
+def _login_index(logins):
+    """多账号调查按账号分列本批可补查的认证记录，序号只在本批内有效。"""
+    from src.ai_engine.behavior_rules import parse_ts
+
+    if len({row.user for row in logins}) < 3:
+        return ""
+    # 回执只复用本批已登记编号。限制长度，避免大量失败把后续授权与处置说明挤出上下文。
+    ordered = [(stamp, row) for row in logins if (stamp := parse_ts(row.timestamp))]
+    if len(ordered) != len(logins):
+        return ""
+    ordered.sort(key=lambda entry: (entry[0], entry[1].log_id))
+    groups = {}
+    for _, row in ordered[-8:]:
+        label = "成功" if row.action_or_method == "login_success" else "失败"
+        groups.setdefault(row.user, []).append(f"{label} {row.log_id}")
+    entries = "。".join(f"账号{i} " + "、".join(values) for i, values in enumerate(groups.values(), 1))
+    window = "最近8条" if len(logins) > 8 else "全部"
+    return (
+        f"本批可用的 login_log_id 按账号分组（{window}，账号序号仅限本批）。{entries}。"
+        "只在需要核对账号历史时补查，逐字使用对应的认证编号。网页请求、网络连接、会话开关记录只作旁证。"
+    )
+
+
+def _followup_notes(case, rows, anchors, notes, *, auth_query_started=None):
     """仅提示当前批次、本案来源且已登记的编号。补查接口仍独立核对权限和证据。"""
     live = case.startswith("INV-STREAM-")
     logins = []
@@ -493,7 +521,7 @@ def _followup_notes(case, rows, anchors, notes):
                 if (entry and entry.scope_anchor and entry.asset_id == row.asset_id and entry.capture_id == row.capture_id
                         and entry.addresses == (row.src_ip, row.dest_ip)):
                     captures.setdefault((entry.capture_id, entry.addresses), row.log_id)
-        elif row.log_source == "auth_log" and row.user and row.user.strip().lower() not in {"", "-", "unknown"}:
+        elif row.log_source == "auth_log" and _has_login_user(row.user):
             entry = registry.lookup(case, row.log_id)
             if (entry and entry.scope_anchor and entry.login_action and entry.login_action == row.action_or_method
                     and entry.user == row.user and entry.asset_id == row.asset_id
@@ -505,6 +533,12 @@ def _followup_notes(case, rows, anchors, notes):
         examples, options = _login_examples(logins)
         if options:
             notes.append("补查登录只传 case_id 和 login_log_id。" + examples)
+        # 仅在选错编号后主动重查认证日志时展示一次。综合首查保留原来的引用提示。
+        if (auth_query_started is not None and (index := _login_index(logins))
+                and registry.consume_login_error(case, auth_query_started)):
+            notes.append(index)
+            if (counts := _tool_counts.get()) is not None:
+                counts["indexed_logins"] = min(8, len(logins))
         failures = [r for r in rows if r.log_id in anchors and r.log_source == "auth_log"
                     and r.action_or_method == "login_failure"]
         web = [r for r in rows if r.log_id in anchors and r.log_source == "nginx_access"
@@ -905,6 +939,7 @@ def health() -> HealthResponse:
 )
 @_timed_tool
 def query_logs(req: QueryLogsRequest):
+    auth_query_started = time.perf_counter() if req.log_source == "auth_log" else None
     # 至少一个过滤条件，避免无界全量查询。
     # case_id 若本身就是场景标识（CHAIN-xxx），等价于给了 trace_id。
     filters = [k for k in ("src_ip", "dest_ip", "trace_id", "capture_log_id") if getattr(req, k)]
@@ -1135,7 +1170,7 @@ def query_logs(req: QueryLogsRequest):
                          "时间线已截断，请缩短时间窗或按来源补查，再判断前后阶段。")
         for item in validated_items:
             if item.log_id in anchors and item.log_source == "auth_log":
-                if item.user and item.action_or_method in {"login_success", "login_failure"}:
+                if _has_login_user(item.user) and item.action_or_method in {"login_success", "login_failure"}:
                     login_actions[item.log_id] = item.action_or_method
                 tag = investigation_scope.failure_tag(item.model_dump())
                 if tag:
@@ -1217,7 +1252,8 @@ def query_logs(req: QueryLogsRequest):
             _citation_note(req.case_id, validated_items, anchors, response.meta.notes,
                            complete=result.total == len(validated_items), outbound=scope.source == host)
             if not req.capture_log_id:
-                _followup_notes(req.case_id, validated_items, anchors, response.meta.notes)
+                _followup_notes(req.case_id, validated_items, anchors, response.meta.notes,
+                                auth_query_started=auth_query_started)
         remaining = max(0, result.total - len(validated_items))
         if (counts := _tool_counts.get()) is not None:
             counts.update(new_log_ids=registered, remaining=remaining)
@@ -1271,7 +1307,7 @@ def _login_rejection(req, entry, issue):
     if (tool_channel.get() != "mcp" or replay_tool_format.get() == "compact_no_refs"
             or not re.fullmatch(r"INV-(?:STREAM-[0-9a-f]{18}|[0-9a-f]{16})", case)
             or not entry.scope_anchor or entry.stream != live or req.asset_id not in (None, entry.asset_id)
-            or not user or user.strip().lower() in {"", "-", "unknown"}):
+            or not _has_login_user(user)):
         return _invalid_query(issue, message)
     if issue == "login_subject":
         message = "账号与登录记录不符。"
@@ -1297,6 +1333,21 @@ def _login_rejection(req, entry, issue):
                           {"retry": {"case_id": case, "login_log_id": match.log_id}})
 
 
+def _login_issue(entry):
+    """仅给内部计时使用。对外仍返回原有错误，避免通过猜测编号探知其他案件的记录。"""
+    if not entry:
+        return "login_unregistered"
+    if entry.scope_anchor is False:
+        return "login_other_source"
+    if entry.log_source and entry.log_source != "auth_log":
+        return "login_non_auth"
+    if not _has_login_user(entry.user) or not entry.asset_id or entry.asset_id == "unknown":
+        return "login_missing_identity"
+    if entry.scope_anchor and not entry.login_action:
+        return "login_non_event"
+    return None
+
+
 @app.post(
     "/tools/get_context",
     response_model=GetContextResponse,
@@ -1314,13 +1365,21 @@ def get_context(req: GetContextRequest):
     notes: list[str] = []
     if req.login_log_id:
         case = req.case_id or ""
+        started = time.perf_counter()
+        allow_hint = tool_channel.get() == "mcp" and replay_tool_format.get() != "compact_no_refs"
         entry = registry.lookup(case, req.login_log_id)
-        if (not entry or not entry.user or not entry.asset_id
+        if (counts := _tool_counts.get()) is not None and (detail := _login_issue(entry)):
+            counts["login_detail"] = detail
+        if (not entry or not _has_login_user(entry.user) or not entry.asset_id
                 or entry.asset_id == "unknown" or entry.query_params.get("data_source") != "clickhouse"):
+            if allow_hint:
+                registry.note_login_error(case)
             return _invalid_query("login_evidence", "请先在本案查询 auth_log，用带账号的登录记录编号填写 login_log_id。")
         if req.user not in (None, entry.user) or req.asset_id not in (None, entry.asset_id):
             return _login_rejection(req, entry, "login_subject")
         if entry.scope_anchor is not None and (not entry.scope_anchor or not entry.login_action):
+            if allow_hint:
+                registry.note_login_error(case)
             return _login_rejection(req, entry, "login_scope")
         if case.startswith("INV-STREAM-"):
             if entry.scope_anchor is not None and not entry.stream:
@@ -1379,6 +1438,8 @@ def get_context(req: GetContextRequest):
         "get_context",
         {"user": req.user, "asset_id": req.asset_id, "at_time": req.at_time, "found": found},
     )
+    if req.login_log_id and allow_hint:
+        registry.consume_login_error(case, started)
     return GetContextResponse(
         meta=QueryMeta(
             total=found,

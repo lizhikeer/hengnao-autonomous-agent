@@ -84,6 +84,7 @@ class EvidenceRegistry:
         self._last_cards: dict[str, frozenset[tuple[str, int | None]]] = {}
         # 仅用于核对后续工具调用，不改动已登记的证据，也不向日志输出具体编号。
         self._login_hints: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self._login_errors: OrderedDict[str, float] = OrderedDict()
 
     # -- 写入 ---------------------------------------------------------------
 
@@ -240,6 +241,23 @@ class EvidenceRegistry:
                 if len(self._login_hints) > 1024:
                     self._login_hints.popitem(last=False)
 
+    def note_login_error(self, case_id: str) -> None:
+        """仅对已登记的案件保留一次补查提示机会，不保存错误编号。"""
+        with self._lock:
+            if case_id in self._buckets:
+                self._login_errors[case_id] = time.perf_counter()
+                self._login_errors.move_to_end(case_id)
+                if len(self._login_errors) > 1024:
+                    self._login_errors.popitem(last=False)
+
+    def consume_login_error(self, case_id: str, started: float) -> bool:
+        """不把并行在途的查询当成重试，成功补查或已展示提示后即清除。"""
+        with self._lock:
+            if case_id not in self._login_errors or self._login_errors[case_id] >= started:
+                return False
+            del self._login_errors[case_id]
+            return True
+
     def match_login_hint(self, case_id: str, log_id: str, started: float) -> bool:
         """只统计提示发出后才开始的同案、同编号成功查询。并行在途和后续重复查询不计入。"""
         with self._lock:
@@ -272,6 +290,7 @@ class EvidenceRegistry:
             self._action_reviews.clear()
             self._last_cards.clear()
             self._login_hints.clear()
+            self._login_errors.clear()
 
     def stats(self) -> dict[str, int]:
         with self._lock:

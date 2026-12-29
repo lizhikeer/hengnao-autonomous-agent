@@ -785,6 +785,85 @@ def test_login_history_uses_one_registered_record_without_copying_the_case(clien
     assert history.call_count == 1
 
 
+def test_login_index_only_lists_available_records_for_each_account(source, monkeypatch, client):
+    case = SEED["case_id"]
+    rows = [_login_row(i, user=f"private_{i % 3}", dest_port=22, uri_or_target="sshd") for i in range(1, 6)]
+    rows[-1]["action_or_method"] = "login_success"
+    ignored = [_login_row(6, "session_opened"), _login_row(7, user="unknown"),
+               _login_row(8, src_ip="192.0.2.125"), _login_row(9, log_source="nginx_access")]
+    source[0][:] = [*reversed(rows), *ignored]
+    params = {"case_id": case, "log_source": "auth_log"}
+    all_sources = seclog_query_logs(case_id=case, src_ip=SEED["src_ip"], log_source="all")
+    assert not any("按账号分组" in n for n in all_sources["meta"]["notes"])
+    assert any("login_log_id" in n for n in all_sources["meta"]["notes"])
+    assert "按账号分组" not in str(seclog_query_logs(**params))
+    assert seclog_get_context(case_id=case, login_log_id=ignored[0]["log_id"])["code"] == "invalid_params"
+    assert "按账号分组" not in str(seclog_query_logs(case_id=case, src_ip=SEED["src_ip"]))
+    response = seclog_query_logs(**params)
+    index, = [note for note in response["meta"]["notes"] if "按账号分组" in note]
+    assert all(index.count(r["log_id"]) == 1 for r in rows)
+    assert all(r["log_id"] not in index for r in ignored)
+    assert "private" not in index and "192.0.2." not in index
+    assert f"失败 {rows[1]['log_id']}、成功 {rows[-1]['log_id']}" in index
+    assert "按账号分组" not in str(seclog_query_logs(**params))
+    assert "按账号分组" not in str(client.post("/tools/query_logs", json=params).json())
+    # 提示不查询画像，也不把其他来源的编号登记为本案可补查的登录。
+    lookups = Mock(return_value={"source": "clickhouse", "event_time": rows[0]["timestamp"], "sample_days": 1})
+    monkeypatch.setattr(datasource.ClickHouseLogSource, "login_history", lookups)
+    for record in [*rows, *ignored]:
+        result = client.post("/tools/get_context", json={"case_id": case, "login_log_id": record["log_id"]})
+        assert result.status_code == (200 if record in rows else 422)
+    assert lookups.call_count == len(rows)
+    source[0][:] = [{**r, "dest_port": 2222} for r in rows]
+    assert seclog_get_context(case_id=case, login_log_id="LOG-20261222-9944")["code"] == "invalid_params"
+    assert "按账号分组" not in str(seclog_query_logs(**params)["meta"]["notes"])
+
+
+@pytest.mark.parametrize("actor", [None, "", "  ", "-", " UnKnOwN "])
+def test_placeholder_never_reads_or_suggests_login_history(source, client, monkeypatch, actor):
+    case = SEED["case_id"]
+    row = _login_row(1, user=actor)
+    source[0][:] = [row]
+    no_reads = Mock(side_effect=AssertionError("占位账号不得读取登录历史"))
+    monkeypatch.setattr(datasource.ClickHouseLogSource, "login_history", no_reads)
+    reply = seclog_query_logs(case_id=case, log_source="auth_log")
+    assert not any("login_log_id" in note for note in reply["meta"]["notes"])
+    assert row["log_id"] in _direct_ids(reply)
+    request = {"case_id": case, "login_log_id": row["log_id"]}
+    assert client.post("/tools/get_context", json=request).status_code == 422
+    assert seclog_get_context(**request)["code"] == "invalid_params"
+    assert not no_reads.called
+
+
+def test_large_login_index_limits_examples_but_keeps_all_evidence(source):
+    rows = [_login_row(i, user=f"user-{i}", timestamp=SEED["time_start"]) for i in range(15)]
+    source[0][:] = rows[::-1]
+    seclog_query_logs(case_id=SEED["case_id"], log_source="auth_log")
+    assert seclog_get_context(case_id=SEED["case_id"], login_log_id="LOG-20261222-9988")["code"] == "invalid_params"
+    result = seclog_query_logs(case_id=SEED["case_id"], log_source="auth_log")
+    index, = [note for note in result["meta"]["notes"] if "按账号分组" in note]
+    assert "最近8条" in index and index.count("LOG-") == 8 and "user-" not in index
+    assert rows[6]["log_id"] not in index and rows[7]["log_id"] in index
+    assert len(result["items"]) == 15 and len(_direct_ids(result)) == 15
+
+
+def test_login_index_does_not_follow_successful_retry_or_another_case(source, monkeypatch):
+    case = SEED["case_id"]
+    source[0][:] = [_login_row(i, user=f"account-{i}") for i in range(4)]
+    params = {"case_id": case, "log_source": "auth_log"}
+    seclog_query_logs(**params)
+    assert seclog_get_context(case_id=case, login_log_id="LOG-20261222-9988")["code"] == "invalid_params"
+    assert not app.registry.consume_login_error(case, 0)
+    assert not app.registry.consume_login_error("unrelated", float("inf"))
+    history = Mock(return_value={"source": "clickhouse", "event_time": SEED["time_start"], "sample_days": 3})
+    monkeypatch.setattr(datasource.ClickHouseLogSource, "login_history", history)
+    assert seclog_get_context(case_id=case, login_log_id=source[0][0]["log_id"])["login_history"]
+    assert "按账号分组" not in str(seclog_query_logs(**params))
+    app.registry.note_login_error(case)
+    app.registry.clear()
+    assert not app.registry.consume_login_error(case, float("inf"))
+
+
 def test_duplicate_identifiers_and_malformed_examples_are_not_suggested(client, source):
     first = _login_row(1)
     source[0][:] = [first, {**first, "user": "changed"}]
