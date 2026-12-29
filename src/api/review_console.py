@@ -253,6 +253,8 @@ def investigations(*, stream=False, case_page=0):
             network_review=result.get("network_review") if stream else None,
             dns_review=result.get("dns_review") if stream else None,
             audit_violation_ids=result.get("audit_violation_ids") if stream else None,
+            audit_risk=case_feedback.audit_risk(result, object_checks.get(item["case_id"], ())) if stream else None,
+            model_risk=model.get("risk_level") if stream and result.get("registry_verified") is True else None,
             object_checks=object_checks.get(item["case_id"], []),
             audit_attempt_ids=result.get("audit_attempt_ids") if stream else None,
             audit_exercise=result.get("audit_exercise") if stream else None,

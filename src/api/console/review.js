@@ -292,6 +292,8 @@ function description(r) {
       r.network_review.probed_ports?"此前探测 "+r.network_review.probed_ports+" 个端口":""
     ].filter(Boolean).join(" · "):""],
     ["授权限制",label(r.policy_restriction)],
+    ["越权风险",r.audit_risk?label(r.audit_risk)+" · "+(r.audit_risk==="HIGH"?"授权拒绝后仍执行":"连续尝试已被应用拦截"):""],
+    ["恒脑原判风险",r.audit_risk && r.model_risk?label(r.model_risk):""],
     ["越权执行记录",r.audit_violation_ids?.join("、")],
     ["逐笔授权核对",r.object_checks?.map(c=>[c.visit_id,label(c.fact),c.audit_id].filter(Boolean).join(" · ")).join("；")],
     ["已拦截的越权尝试",r.audit_attempt_ids?.join("、")],
@@ -691,10 +693,11 @@ function render() {
     const pendingObjects=r.local_alert?.observation==="object_followup" &&
       (localAlert || r.diagnosis==="insufficient_evidence");
     if(pendingObjects && !r.feedback) badge.className="attention";
-    const breach=r.object_checks?.some(c=>c.fact==="denied_completed");
+    const breach=r.audit_risk==="HIGH" || r.object_checks?.some(c=>c.fact==="denied_completed");
     const conflict=r.object_checks?.some(c=>c.fact==="audit_conflict");
     if(breach || conflict) badge.className="attention";
     const title=breach ? "授权拒绝后仍执行 · 查看关联回执" : conflict ? "对象授权回执冲突" :
+      r.audit_risk==="MEDIUM" ? "连续越权尝试 · 已拦截" :
       r.ssh_cadence ? "SSH 周期登录 · 授权待核实" :
       pendingObjects ? "批量提交后回查关联对象 · 权限待核实" :
       localAlert && r.local_alert.session_access_ids ? "跨站脚本后会话换源 · 权限待核实" :

@@ -135,6 +135,70 @@ def test_review_binds_the_current_receipts_and_protects_old_snapshots(example):
     assert not kb.search(QUESTION)
 
 
+def test_reviewed_unauthorized_read_uses_execution_evidence_not_original_low_risk(example):
+    root, key, kb, create = example
+    case = create(1)
+    folder = root / case
+    original = (folder / "hengnao.json").read_bytes()
+    queue.record_object_receipts(root, [audit_row(key, 1, permission="deny")])
+    snap = feedback.inspect_case(root, case)
+    revision = decision(snap).model_copy(update={
+        "decision": "correct", "diagnosis": "incorrect", "outcome": "confirmed_attack",
+        "error_reason": "仅依据网页响应判断访问已获授权，遗漏应用侧拒绝决定。",
+        "conclusion": "应用拒绝授权后仍读取了对象，需继续核对数据暴露范围。",
+    })
+    feedback.submit(root, case, revision, "operator")
+    feedback.process_one(root, root.parent, kb, stream=True)
+    item = feedback.statuses()[case]
+    assert item["state"] == "published"
+    card = kb.store.get("default", item["card_id"], 1)
+    assert card["case_details"]["risk_level"] == "high" and card["recommended_action"] == "none"
+    assert (folder / "hengnao.json").read_bytes() == original and json.loads(original)["risk_level"] == "LOW"
+
+
+def test_audit_risk_requires_actual_trigger_or_resolved_receipt():
+    keys = [f"LOG-20261228-{i:04d}" for i in range(5)]
+    record = {"input": {"evidence_log_ids": keys}, "result": {"risk_level": "HIGH"}}
+    assert feedback.audit_risk(record) is None
+    assert feedback.audit_risk({**record, "audit_attempt_ids": keys[:4] + [keys[0]]}) is None
+    assert feedback.audit_risk({**record, "audit_violation_ids": ["outside"]}) is None
+    assert feedback.audit_risk({**record, "audit_attempt_ids": keys}) == "MEDIUM"
+    for fact in ("audit_conflict", "allowed_completed", "audit_uncertain", "audit_pending"):
+        assert feedback.audit_risk(record, [{"audit_id": keys[0], "fact": fact}]) is None
+    assert feedback.audit_risk(record, [{"audit_id": None, "fact": "denied_completed"}]) is None
+
+
+@pytest.mark.parametrize("permission", ["deny", "unknown", "allow"])
+def test_standalone_audit_checks_cannot_be_skipped_by_review(example, permission):
+    root, key, _, _ = example
+    row = audit_row(key, 1, permission=permission)
+    case = "INV-STREAM-" + "e" * 18
+    folder = root / case
+    folder.mkdir()
+    seed = {"case_id": case, "src_ip": row["src_ip"], "asset_id": ASSET, "evidence_log_ids": [row["log_id"]],
+            "time_start": START.isoformat(), "time_end": (START + timedelta(hours=1)).isoformat()}
+    verdict = {"case_id": case, "is_malicious": True, "attack_type": "Path_Traversal_Privilege", "risk_level": "MEDIUM",
+               "attacker_ip": row["src_ip"], "victim_asset": ASSET, "evidence_log_ids": [row["log_id"]],
+               "attack_chain_summary": "核对对象授权与执行回执。", "recommended_action": "none",
+               "requires_human_approval": False, "unknown_items": ""}
+    candidate = stream._candidate(folder, verdict, [row])
+    stream.write(folder / "result.json", {"case_id": case, "input": seed, "result": verdict, "candidate": candidate,
+                                         "registry_verified": True, "status": "needs_review"})
+    snapshot = feedback.inspect_case(root, case)
+    assert not snapshot["object_checks"] and row["log_id"] in snapshot["direct_audits"]
+    request = decision(snapshot).model_copy(update={"outcome": "confirmed_attack"})
+    if permission == "deny":
+        feedback.validate(snapshot, request)
+        bad = decision(snapshot).model_copy(update={
+            "decision": "correct", "diagnosis": "incorrect", "error_reason": "本次属于获准的对象访问。",
+        })
+        with pytest.raises(ValueError, match="不能收录为正常"):
+            feedback.validate(snapshot, bad)
+    else:
+        with pytest.raises(ValueError, match="暂缓|均已获授权"):
+            feedback.validate(snapshot, request)
+
+
 @pytest.mark.parametrize("phase", ["queued", "indexing", "published"])
 def test_conflicting_receipt_prevents_publication_and_reuse(example, phase, monkeypatch):
     root, key, kb, create = example

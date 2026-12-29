@@ -155,6 +155,7 @@ def test_receipt_resurfaces_old_case_without_resetting_its_retry_clock(key, tmp_
     assert record["case_id"] == case and record["updated"] == 2
     assert record["timeout_review"]["case_id"] == "review"
     assert record["object_checks"][0]["fact"] == "denied_completed"
+    assert record["audit_risk"] == "HIGH" and record["model_risk"] is None
 
 
 @pytest.mark.parametrize("finished", [False, True])

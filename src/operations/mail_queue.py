@@ -94,13 +94,19 @@ def message(event, payload, *, patrol=False):
     if patrol:
         tab = "stream" if case.startswith("INV-STREAM-") else "patrol"
     description = [("隔离靶机" if patrol and tab == "patrol" else "") + title]
+    audit = payload.get("audit_risk") if patrol and tab == "stream" else None
+    if audit in ("MEDIUM", "HIGH"):
+        if payload.get("audit_exercise"):
+            description.insert(0, "审计演练")
+        description.append("授权拒绝后仍执行" if audit == "HIGH" else "连续越权尝试已被应用拦截")
     for name, key in (("审批单", "approval_id"), ("处置单", "action_id"),
                       ("审批截止", "deadline"), ("到期时间", "expires_at")):
         if payload.get(key):
             description.append(f"{name} {payload[key]}")
     return {
-        "case_id": case, "event_title": title, "attack_type": title,
-        "is_malicious": payload.get("attack_type") == "Scan",
+        "case_id": case, "event_title": title,
+        "attack_type": "对象越权" if audit in ("MEDIUM", "HIGH") else title,
+        "is_malicious": payload.get("attack_type") == "Scan" or audit in ("MEDIUM", "HIGH"),
         "attacker_ip": payload.get("target") or "",
         "victim_asset": payload.get("asset_id") or payload.get("target_type") or "",
         "risk_level": str(payload.get("risk_level") or payload.get("risk") or "UNKNOWN").upper(),

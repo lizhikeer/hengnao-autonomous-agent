@@ -236,6 +236,44 @@ def test_other_visitors_cannot_inflate_rejected_read_count(access):
     assert set(record["evidence_log_ids"]) == {r["log_id"] for r in rows}
 
 
+@pytest.mark.parametrize("kind", ["blocked", "executed", "both", "timeout", "exercise"])
+def test_audit_risk_in_early_alert_and_review_is_separate_from_model(access, tmp_path, monkeypatch, kind):
+    from api import review_console
+    from src.operations import mail_queue
+
+    queue = stream_watch.queue
+    queue.initialize(tmp_path)
+    monkeypatch.setenv("SECLOG_STREAM_DATABASE", str(tmp_path / "investigations.sqlite3"))
+    rows = [] if kind == "executed" else denied(access)
+    if kind in {"both", "executed"}:
+        rows.append(access(10, at=datetime(2026, 12, 26, 8, 1, tzinfo=UTC))[2])
+    if kind == "exercise":
+        rows = [access(i, object_id=f"other-{i}", exercise=True, outcome="blocked", status=403)[2] for i in range(5)]
+    seed, _ = next(stream_watch.cases(rows))
+    case = seed["case_id"]
+    signal = stream_watch._audit_signal(seed, rows)
+    job = {"input": seed, "phase": "ready", **signal}
+    queue.register(tmp_path, {"case_id": case, "source": seed["src_ip"], "diagnosis": signal["diagnosis"]},
+                   rows, job=job)
+    expected = "HIGH" if kind in {"both", "executed"} else "MEDIUM"
+    first, = review_console.investigations(stream=True)
+    assert first["audit_risk"] == expected and first["model_risk"] is None
+    verdict = {**investigate(rows), "case_id": case, "risk_level": "LOW"}
+    queue.complete(tmp_path, case, {"case_id": case, "status": "needs_review", "input": seed,
+                                   "registry_verified": kind != "timeout", "result": verdict, **signal})
+    final, = review_console.investigations(stream=True)
+    assert final["audit_risk"] == expected
+    assert final["model_risk"] == (None if kind == "timeout" else "LOW")
+    with queue.connect(tmp_path) as db:
+        alerts = list(db.execute("SELECT event,payload FROM notifications"))
+    assert len(alerts) == 2
+    for event, payload in alerts:
+        message = mail_queue.message(event, json.loads(payload), patrol=True)
+        assert message["risk_level"] == expected and message["is_malicious"]
+        assert ("审计演练" in message["attack_chain_summary"]) == (kind == "exercise")
+        assert ("拒绝后仍执行" if expected == "HIGH" else "已被应用拦截") in message["attack_chain_summary"]
+
+
 def test_guarded_write_and_journal_share_one_transaction():
     db = sqlite3.connect(":memory:")
     db.executescript("CREATE TABLE orders (id TEXT,done INTEGER); INSERT INTO orders VALUES ('abc',0);"

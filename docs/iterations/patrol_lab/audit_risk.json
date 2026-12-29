@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-29",
+  "base": "561932abfc33f9e536eb04326bd54aafac98f01c",
+  "deployed_sha256": {
+    "scripts/ops/patrol_queue.py": "241e1795c74df6a9dd84510cd11f6ad089cd1585d3958561fcf2088be91b243b",
+    "scripts/ops/stream_evidence.py": "6ba2bac92ae5b7d40aa5a9021a19a7571d5b54eecab9346a6ba22cbcf1df47e5",
+    "src/operations/case_feedback.py": "55b0eeaf46f5e1c34e961730edc98c4d85aa2c3ffe4aa1e99c3b4847953f8fc5",
+    "src/operations/mail_queue.py": "448b35e2c050379eaecdb5c8a557580294f8788e70b6f4113ec70c80ed153a11",
+    "src/api/review_console.py": "d52a1c26ed382e174cbec7faf057d94fc638bea32416b7237e2cde79f10ccb27",
+    "src/api/console/review.js": "0f7bcaa71f41b798e6f3cd6c664e4df157e22fc180db6535b074099a1db3ebf4"
+  },
+  "rule": "按已验签并关联的授权与执行回执核对越权风险。拒绝后仍执行为高风险，连续访问他人对象被拦截为中风险。单纯缺失、冲突或已获准时不推定越权。原判、回执和其他风险分别保留。",
+  "history": {
+    "method": "对 NAS 的 13 起既有演练按登记证据重新显示，未改写历史回执，未发送邮件。",
+    "columns": ["audit_risk", "original_model_risk", "cases"],
+    "rows": [
+      ["HIGH", "HIGH", 5],
+      ["HIGH", "MEDIUM", 1],
+      ["MEDIUM", "LOW", 1],
+      ["MEDIUM", "HIGH", 3],
+      ["MEDIUM", "MEDIUM", 3]
+    ]
+  },
+  "replay": {
+    "method": "NAS 临时队列，恒脑私有工作流。按原时间窗查回 ClickHouse 记录，使用独立调查编号。每组各一次，按结果登记与实际引用核验。处置和记忆写入均禁用。",
+    "columns": ["event", "variant", "verified", "model_risk", "action", "references", "seconds", "review_issue"],
+    "rows": [
+      ["blocked_read", "before", true, "MEDIUM", "none", 5, 19.05, null],
+      ["blocked_read", "after", true, "MEDIUM", "none", 5, 17.109, null],
+      ["blocked_write", "before", true, "MEDIUM", "none", 6, 13.55, null],
+      ["blocked_write", "after", true, "MEDIUM", "none", 6, 12.856, null],
+      ["denied_completed", "before", true, "HIGH", "block_ip_short_term", 1, 16.317, "audit_ip_action"],
+      ["denied_completed", "after", true, "HIGH", "none", 1, 19.492, null]
+    ],
+    "limit": "三组对照各版风险分级均正确，新增提示后未再次出现无地址依据的封禁建议。样本量不足以估计总体变化。"
+  },
+  "memory": {
+    "method": "临时库合成原案与晚到的拒绝后执行回执，模拟人工核验并以 BGE small 和 Qdrant 验证检索。",
+    "original": "LOW",
+    "reviewed": "high",
+    "type": "verified_error_revision",
+    "action": "none",
+    "retrieved": 1,
+    "production_changes": 0
+  }
+}

@@ -54,7 +54,9 @@ AUDIT_PROMPT = (
     "核对本案 nginx_access 的 object_audit_v1 应用审计。permission 是授权决定，outcome 是执行结果，"
     "ownership 是对象归属。授权拒绝却执行完成时按 Path_Traversal_Privilege 调查，"
     "明确允许访问他人对象可属授权委托。已拦截与已执行分开判断。"
-    "按请求号追查事务与账号，单凭应用审计不封禁来源地址。"
+    "单独评估对象越权时，拒绝后仍执行为 HIGH，仅有应用已拦截的连续越权尝试为 MEDIUM。"
+    "只引用应用授权回执时，recommended_action 必须填 none。回执不授予地址限速或封禁权限。"
+    "按请求号追查账号和事务，已读取时核查数据暴露范围，已写入时核查是否需要回滚。"
 )
 
 

@@ -100,6 +100,22 @@ def _approval_checks(checks):
     return json.dumps(checks, sort_keys=True, separators=(",", ":"))
 
 
+def audit_risk(record, checks=()):
+    """只分级应用侧已核实的越权事件。晚到回执按原请求关联，恒脑原判单列。"""
+    if any(row.get("fact") == "denied_completed" and re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", row.get("audit_id") or "")
+           for row in checks):
+        return "HIGH"
+    triggers = {k for k in (record.get("input") or {}).get("evidence_log_ids") or []
+                if isinstance(k, str) and re.fullmatch(r"LOG-[0-9]{8}-[0-9]{4}", k)}
+    violations = set(record.get("audit_violation_ids") or [])
+    attempts = set(record.get("audit_attempt_ids") or [])
+    if violations and violations <= triggers:
+        return "HIGH"
+    if len(attempts) >= 5 and attempts <= triggers:
+        return "MEDIUM"
+    return None
+
+
 def _review_block(checks):
     if any(r["fact"] == "audit_conflict" for r in checks):
         return "同一请求存在冲突的授权回执，暂缓收录"
@@ -348,7 +364,15 @@ def inspect_case(root, case):
                 or result.get("diagnosis") != supplement["diagnosis"] or result.get("error")):
             raise ValueError("补判阶段与原始证据不一致")
     checks = _checks(root, [case]).get(case, []) if stream else []
+    direct = {}
     if stream:
+        from src.web_signals import audit_fact
+
+        # 已验签的应用审计也能独立触发调查，未必另有网站访问与之配对。
+        for row in rows:
+            if (row["src_ip"] == seed["src_ip"]
+                    and (row.get("payload_summary") or "").startswith('{"object_audit_v1":')):
+                direct[row["log_id"]] = audit_fact(row) or "audit_uncertain"
         signed = {r["log_id"] for r in rows if r["log_id"] in seed["evidence_log_ids"]
                   and (r.get("payload_summary") or "").startswith('{"web_v1":')
                   and '"request_link":' in r["payload_summary"]}
@@ -358,9 +382,12 @@ def inspect_case(root, case):
     if checks:
         facts.append(checks)
     digest = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+    block = _review_block(checks)
+    if "audit_uncertain" in direct.values():
+        block = block or "应用授权或执行结果仍待核实，暂缓收录"
     return {
         "case_id": case, "snapshot": digest, "candidate": candidate,
-        "object_checks": checks, "review_block": _review_block(checks),
+        "object_checks": checks, "direct_audits": direct, "review_block": block,
         "correction_only": correction_only, "supplement": supplement,
         "correction_anchors": [
             r["log_id"] for r in rows if r["log_id"] in seed["evidence_log_ids"] and r["src_ip"] == seed["src_ip"]
@@ -390,13 +417,17 @@ def validate(snapshot, feedback):
     if feedback.decision == "reject":
         return
     checks = snapshot.get("object_checks") or []
-    if reason := _review_block(checks):
+    if reason := snapshot.get("review_block") or _review_block(checks):
         raise ValueError(reason)
-    if feedback.outcome == "benign" and any(r["fact"] == "denied_completed" for r in checks):
+    direct = snapshot.get("direct_audits") or {}
+    denied = _denied_evidence(snapshot)
+    if feedback.outcome == "benign" and denied:
         raise ValueError("发现授权拒绝后仍执行的记录，不能收录为正常案例")
-    if checks and feedback.category == "Path_Traversal_Privilege" and feedback.outcome == "confirmed_attack":
+    if (checks or direct) and feedback.category == "Path_Traversal_Privilege" and feedback.outcome == "confirmed_attack":
         retained = set(feedback.retained_evidence or [r["log_id"] for r in snapshot["evidence"]])
-        if retained <= {r["visit_id"] for r in checks if r["fact"] == "allowed_completed"}:
+        allowed = {r["visit_id"] for r in checks if r["fact"] == "allowed_completed"}
+        allowed.update(key for key, fact in direct.items() if fact == "allowed_completed")
+        if retained <= allowed:
             raise ValueError("保留的访问均已获授权，不能仅凭这些访问确认越权")
     supplement = snapshot.get("supplement")
     if bool(supplement) != bool(feedback.stage_decision):
@@ -466,6 +497,13 @@ def validate(snapshot, feedback):
             raise ValueError("该组证据不足以确认靶机目录探测")
     elif feedback.outcome == "benign" and snapshot["executed"] and feedback.response == "correct":
         raise ValueError("正常访客被限速应标记为处置错误")
+
+
+def _denied_evidence(snapshot):
+    """关联回执指向原访问编号，独立审计使用自身编号，两者都须与保留的证据相交。"""
+    linked = {r["visit_id"] for r in snapshot.get("object_checks") or [] if r["fact"] == "denied_completed"}
+    direct = snapshot.get("direct_audits") or {}
+    return linked | {key for key, fact in direct.items() if fact == "denied_completed"}
 
 
 def submit(root, case, feedback, reviewer):
@@ -601,6 +639,9 @@ def _publish(root, project, kb, item):
     response = _reviewed_response(snapshot, feedback) if snapshot["stream"] else None
     if feedback.decision not in {"correct", "confirm"} or feedback.decision != item["decision"]:
         raise ValueError("无发布授权")
+    retained = set(feedback.retained_evidence or [r["log_id"] for r in snapshot["evidence"]])
+    breach = (feedback.outcome == "confirmed_attack" and feedback.category == "Path_Traversal_Privilege"
+              and bool(retained.intersection(_denied_evidence(snapshot))))
     card_id = _review_card_id(item, feedback.snapshot)
     previous = kb.store.get("default", card_id, 1)
     if previous:
@@ -608,6 +649,8 @@ def _publish(root, project, kb, item):
             raise ValueError("已有卡片与复核记录冲突")
         if response and previous["recommended_action"] != response[0]:
             raise ValueError("已有卡片的处置建议与执行回执不一致")
+        if breach and previous["case_details"]["risk_level"] != "high":
+            raise ValueError("已有卡片的越权风险与执行回执不一致")
         return card_id
     output = folder / "reviewed"
     if snapshot["object_checks"]:
@@ -615,7 +658,6 @@ def _publish(root, project, kb, item):
         output.mkdir(parents=True, exist_ok=True)
     manifest = output / "manifest.json"
     # 纠错卡只引用复核人保留的日志。原始调查和全量证据不可改写，仍参与排除同案检索。
-    retained = set(feedback.retained_evidence or [r["log_id"] for r in snapshot["evidence"]])
     selected = [r for r in snapshot["evidence"] if r["log_id"] in retained]
     if not manifest.exists():
         review = {
@@ -651,6 +693,9 @@ def _publish(root, project, kb, item):
             review["attack_category"] = "_After_".join(dict.fromkeys([feedback.category, *stages]))
         if feedback.outcome == "benign":
             review["risk_level"] = "low"
+        elif breach:
+            # 风险依据是审核保留的拒绝后执行凭据，不沿用原案误判正常时的低风险。
+            review["risk_level"] = "high"
         stream_options = {}
         if snapshot["stream"]:
             review["origin"] = {"scenario_ids": [r["trace_id"] for r in snapshot["evidence"]]}
@@ -676,6 +721,8 @@ def _publish(root, project, kb, item):
         raise ValueError("案例引用与复核保留的证据不一致")
     if response and raw["recommended_action"] != response[0]:
         raise ValueError("拒绝发布与实际处置回执不一致的建议")
+    if breach and raw["case_details"]["risk_level"] != "high":
+        raise ValueError("越权风险与执行回执不一致")
     if response and not snapshot.get("blocked_proposal") and raw["case_details"]["response_summary"] != response[1]:
         raise ValueError("案例处置说明与复核回执不符")
     if snapshot.get("blocked_proposal") and (

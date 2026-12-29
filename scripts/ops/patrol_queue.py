@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from src.operations import mail_queue
+from src.operations import case_feedback, mail_queue
 from src.web_signals import audit_fact
 
 
@@ -244,6 +244,8 @@ def register(root, report, rows, *, job=None):
             "case_id": case, "attack_type": report["diagnosis"], "target": report["source"],
             "asset_id": rows[0]["asset_id"], "evidence_log_ids": ids,
         }
+        if risk := case_feedback.audit_risk(job or {}):
+            payload.update(audit_risk=risk, risk_level=risk, audit_exercise=bool(job.get("audit_exercise")))
         _event(db, case, "alert", now, payload)
         if (job and (job.get("pending_series") or job.get("dns_peer"))
                 and job["input"]["case_id"] == case and job["input"]["src_ip"] == report["source"] and not action):
@@ -295,12 +297,15 @@ def complete(root, case, result, *, persist=None, timeout=3):
                        WHERE case_id=? AND event='alert' AND status='queued' AND attempts=0""", (case,),
                 )
             return
-        _event(db, case, result["status"], now, {
+        payload = {
             "case_id": case, "target": row["source"], "attack_type": result.get("diagnosis") or row["diagnosis"],
             "action_id": (result.get("action") or {}).get("action_id") or row["action_id"],
             "asset_id": (result.get("input") or {}).get("asset_id"), "evidence_log_ids": json.loads(row["evidence"]),
             "detail": result["status"],
-        })
+        }
+        if risk := case_feedback.audit_risk(result):
+            payload.update(audit_risk=risk, risk_level=risk, audit_exercise=bool(result.get("audit_exercise")))
+        _event(db, case, result["status"], now, payload)
 
 
 def deliver_one(root, send, *, now=None):
