@@ -256,6 +256,21 @@ def test_denied_request_note_counts_paths_without_query_values():
     assert not priority._response_note(seed, rows, "activity", "10.0.0.15")
 
 
+def test_missing_port_keeps_scan_evidence_without_counting_it_for_rate_limit():
+    web = [log(i, src_ip="192.0.2.46", dest_ip="10.0.0.15", dest_port=None, log_source="nginx_access",
+               action_or_method="GET", status_code=404, uri_or_target=f"/fictional/{i}") for i in range(5)]
+    job, = priority.rank([candidate(web, "missing-port")], {})
+    seed, rows, lead = job
+    assert lead == "distinct_probes" and seed["evidence_log_ids"] == [r["log_id"] for r in rows]
+    message = seed["alert_summary"]
+    assert "缺少目标端口" in message and "Scan" in message and "recommended_action 填 none" in message
+    assert "不再按日志源重查" in message and "首条失败记录" in message
+    assert "未满足30秒" not in message and "建议 rate_limit" not in message
+    assert priority.rank([job[:2]], {})[0][0] == seed
+    assert not priority.rate_probe_windows(web)
+    assert not priority.rate_probe_windows([{**r, "dest_port": -1} for r in web])
+
+
 def test_protected_probe_does_not_receive_a_competing_action_instruction(monkeypatch):
     web = [log(i, src_ip="10.0.0.77", dest_ip="10.0.0.15", dest_port=443, log_source="nginx_access",
                action_or_method="GET", status_code=404, uri_or_target=f"/fictional/{i}") for i in range(5)]

@@ -27,7 +27,7 @@ def sample(tmp_path, monkeypatch):
     monkeypatch.delenv("SECLOG_RESPONSE_DB", raising=False)
     now = datetime.now(UTC)
     rows = [{
-        "log_id": f"LOG-20261222-{n:04}", "src_ip": "127.0.0.18", "dest_ip": "10.0.0.15",
+        "log_id": f"LOG-20261222-{n:04}", "src_ip": "127.0.0.18", "dest_ip": "10.0.0.15", "dest_port": 8080,
         "asset_id": "web-prod-01", "uri_or_target": f"/fictional/page-{n}", "status_code": 404,
         "action_or_method": "GET", "timestamp": now.isoformat(), "log_source": "nginx_access",
         "trace_id": f"STREAM-{n:024x}",
@@ -58,8 +58,9 @@ def test_zeek_corroboration_does_not_inflate_or_disqualify_accesses(sample):
     twin = {**rows[2], "log_id": "LOG-20261222-0066", "log_source": "zeek_http"}
     seed["evidence_log_ids"].append(twin["log_id"])
     assert local.early_candidate(seed, [*rows, twin])
+    assert not local.early_candidate(seed, [{**r, "dest_port": None} for r in rows] + [twin])
     assert not local.early_candidate(seed, [*rows[:4], twin])
-    for change in [{"status_code": 200}, {"uri_or_target": "/other"}, {"src_ip": "127.0.0.19"},
+    for change in [{"status_code": 200}, {"uri_or_target": "/other"}, {"src_ip": "127.0.0.19"}, {"dest_port": 443},
                    {"timestamp": (datetime.now(UTC) - timedelta(seconds=8)).isoformat()}]:
         assert not local.early_candidate(seed, [*rows, {**twin, **change}])
 
@@ -463,6 +464,7 @@ def test_opa_bound_duration_and_overlap(sample, monkeypatch, tmp_path):
     "valid", "duplicate", "maintenance", "mismatch", "stale", "unconfigured", "arriving_success",
     "arriving_probe", "other_account", "other_port", "login", "changed_path", "expired", "duplicate_id",
     "missing", "truncated", "unavailable", "not_direct", "unbound", "no_request_ref", "zeek_copy", "mixed_method",
+    "missing_port",
 ])
 def test_backend_rechecks_evidence_instead_of_trusting_client(sample, tmp_path, monkeypatch, scenario, client):
     from api import app, datasource, response_http
@@ -476,8 +478,9 @@ def test_backend_rechecks_evidence_instead_of_trusting_client(sample, tmp_path, 
     monkeypatch.setenv("SECLOG_RESPONSE_MODE", "enforced")
     monkeypatch.setenv("SECLOG_SCOPE_DATABASE", str(tmp_path / "scopes.sqlite3"))
     monkeypatch.delenv("SECLOG_EARLY_LOGIN_LIMIT", raising=False)
-    for row in rows:
-        row["dest_port"] = 8080
+    if scenario == "missing_port":
+        for row in rows:
+            row["dest_port"] = None
     if scenario == "unbound":
         investigation_scope.bind({**seed, "evidence_log_ids": seed["evidence_log_ids"][1:]})
     else:

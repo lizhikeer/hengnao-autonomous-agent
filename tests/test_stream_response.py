@@ -37,7 +37,7 @@ def fixture(tmp_path, monkeypatch):
     records = [{
         "timestamp": now.isoformat().replace("+00:00", "Z"), "trace_id": f"STREAM-{idx:024x}",
         "log_id": f"LOG-20261221-300{idx}", "asset_id": "web-prod-01",
-        "src_ip": "127.0.0.4", "dest_ip": "10.0.0.15", "action_or_method": "GET",
+        "src_ip": "127.0.0.4", "dest_ip": "10.0.0.15", "dest_port": 8080, "action_or_method": "GET",
         "status_code": 404, "uri_or_target": f"/fictional/page-{idx}", "log_source": "nginx_access",
         "attack_stage_hint": "benign",
     } for idx in range(5)]

@@ -113,6 +113,18 @@ def test_protected_visitors_are_not_response_targets(client, monkeypatch, now, s
         assert not binding(client, monkeypatch, rows, action=action)
 
 
+@pytest.mark.parametrize("port", [None, 0, -1, 65536, True, "443"])
+def test_unknown_listener_never_authorizes_a_scan_limit(client, monkeypatch, now, port):
+    rows = [event(now, i, dest_port=port) for i in range(5)]
+    assert not proposal(rows, now)[0]
+    if port is None:
+        assert not binding(client, monkeypatch, rows)
+    # 旧记录不计入，也不会挤掉另一批端口明确的请求。
+    valid = [event(now, i) for i in range(5, 10)]
+    body, reason = proposal(rows + valid, now)
+    assert not reason and body["evidence_log_ids"] == [r["log_id"] for r in valid]
+
+
 def test_authentication_same_listener_and_no_double_count(client, monkeypatch, now):
     rows = failures(now)
     assert proposal(rows, now, "Brute_Force")[0] and binding(client, monkeypatch, rows)

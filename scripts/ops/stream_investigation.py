@@ -17,8 +17,8 @@ from src.operations import rate_evidence, web_evidence
 from src.web_signals import object_evidence, probe_subject
 
 
-def scan_window(rows, seed):
-    """只按实际查回的同源请求计数，排除脱敏网段和共享入口。"""
+def scan_window(rows, seed, *, for_response=False):
+    """缺端口的旧记录可以核对同源路径探测，自动限速须另行确认同一服务。"""
     if rate_evidence.protected_source(seed["src_ip"]):
         return set()
     misses = [
@@ -30,7 +30,9 @@ def scan_window(rows, seed):
     if not misses:
         return set()
     end = max(datetime.fromisoformat(r["timestamp"]) for r in misses)
-    return set(rate_evidence.select((rate_evidence.event(r) for r in misses), now=end, category="Scan", max_age=30))
+    return set(rate_evidence.select(
+        (rate_evidence.event(r) for r in misses), now=end, category="Scan", max_age=30, for_response=for_response,
+    ))
 
 
 def same_event(source, row):
@@ -392,7 +394,7 @@ def examine(seed, records, *, for_response=False, replay=False):
             current = web_evidence.early_login_ids(seed, result.get("items", []), now=datetime.now(UTC))
             if current != login_ids or not login_ids <= observed.keys():
                 errors.append("login_window_changed")
-        scan_ids.update(scan_window(observed.values(), seed))
+        scan_ids.update(scan_window(observed.values(), seed, for_response=for_response))
         return {"items": rows}
 
     def knowledge(args):
@@ -600,7 +602,7 @@ def awaiting_login_logs(rows, *, now=None):
 
 
 def _early_scan(seed, records, moment):
-    window = scan_window(records, seed)
+    window = scan_window(records, seed, for_response=True)
     if not window:
         return False
     # 同一 HTTP 请求有时同时命中网站和网络规则。网络记录只做佐证，不能增加路径数。
@@ -612,7 +614,7 @@ def _early_scan(seed, records, moment):
                 continue
             if any(
                 all(row.get(k) == event.get(k) for k in (
-                    "asset_id", "src_ip", "dest_ip", "action_or_method", "uri_or_target", "status_code",
+                    "asset_id", "src_ip", "dest_ip", "dest_port", "action_or_method", "uri_or_target", "status_code",
                 ))
                 and abs((datetime.fromisoformat(row["timestamp"]) - datetime.fromisoformat(event["timestamp"])).total_seconds()) <= 2
                 for event in primary

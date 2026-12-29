@@ -46,6 +46,11 @@ class RateEvent:
     identity: tuple[str, str] = ("", "")
 
 
+def valid_web_port(port):
+    """同一网站服务必须有可核对的监听端口，未知值不能合并为一个服务。"""
+    return type(port) is int and 1 <= port <= 65535
+
+
 def event(row):
     """只保留 404 路径或明确的认证失败。访问参数、正文、客户端标识不参与计数。"""
     if not str(row.get("trace_id") or "").startswith("STREAM-") or not row.get("log_id"):
@@ -105,12 +110,15 @@ def _failures(events):
     return []
 
 
-def select(events, *, now, category=None, max_age=300):
+def select(events, *, now, category=None, max_age=300, for_response=True):
     """按实际事件时刻逐条校验。网站与认证、不同服务端口及不同来源各自计数。"""
     groups = defaultdict(list)
     seen = set()
     for item in events:
         if not item or (category and item.category != category) or item.log_id in seen:
+            continue
+        # 行为告警仍可报告同一资产上的探测。缺端口的路径不参与自动限速计数。
+        if item.category == "Scan" and not valid_web_port(item.port) and (for_response or item.port is not None):
             continue
         try:
             stamp = datetime.fromisoformat(item.timestamp)

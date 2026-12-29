@@ -16,7 +16,7 @@ from src.ai_engine.behavior_rules import (
     parse_ts,
 )
 from src.operations import response_executor, web_evidence
-from src.operations.rate_evidence import protected_source
+from src.operations.rate_evidence import protected_source, valid_web_port
 from src.web_signals import (
     confirmed_types,
     object_evidence,
@@ -57,10 +57,19 @@ def rate_probe_windows(web):
     return probe_windows(
         ((parse_ts(r["timestamp"]), r["asset_id"], probe_subject(r), r.get("uri_or_target") or "", r["log_id"])
          for r in web if r.get("log_source") == "nginx_access" and r.get("status_code") == 404
-         and r.get("dest_ip") and r.get("dest_port") and (r.get("uri_or_target") or "").startswith("/")
+         and r.get("dest_ip") and valid_web_port(r.get("dest_port")) and (r.get("uri_or_target") or "").startswith("/")
          and not (r.get("payload_summary") or "").startswith('{"object_audit_v1":') and parse_ts(r.get("timestamp"))),
         window=timedelta(seconds=30),
     )
+
+
+_MISSING_SCAN_PORT = (
+    "网站记录缺少目标端口，无法核实同一服务的限速条件，recommended_action 填 none。"
+    "先按 src_ip 和时段查询 all，按首条失败记录的时间查 get_context 核对授权。"
+    "已查齐触发编号且无截断时，不再按日志源重查同一批访问。按站点核对突发枚举、正常页面加载和重复路径。"
+    "确认异常枚举且无授权依据时报告 Scan 尝试，引用至少5个不同路径对应的403或404编号。"
+    "仅凭失败次数无法区分时保留待查。"
+)
 
 
 def _rate_window_note(web):
@@ -76,6 +85,9 @@ def _rate_window_note(web):
         )
     if rate_probe_windows(web):
         return _SCAN_RATE_RULE + "采集快照中已有30秒内5条不同404路径，逐条核实并引用这些编号。"
+    if any(r.get("log_source") == "nginx_access" and r.get("status_code") == 404
+           and not valid_web_port(r.get("dest_port")) for r in web):
+        return _MISSING_SCAN_PORT
     return _SCAN_RATE_RULE + "采集快照未满足30秒内5条不同404路径。若实查仍未达到，保留探测告警，不建议地址处置。"
 
 
@@ -424,8 +436,11 @@ def rank(jobs, registry):
             web = [r for r in related if r["log_id"] in ids
                    and r.get("log_source") in {"nginx_access", "zeek_http"}]
             summary = seed.get("alert_summary", "")
-            if _SCAN_CITATIONS not in summary and evidence._scan_refs(web):
-                seed = {**seed, "alert_summary": summary + _SCAN_CITATIONS + _rate_window_note(web)}
+            if _SCAN_CITATIONS not in summary and _MISSING_SCAN_PORT not in summary and evidence._scan_refs(web):
+                guidance = _rate_window_note(web)
+                if guidance != _MISSING_SCAN_PORT:
+                    guidance = _SCAN_CITATIONS + guidance
+                seed = {**seed, "alert_summary": summary + guidance}
         ranked.append((seed, records, reason))
     # 并列时优先处理先发生的事件，调查编号仅在时间相同时用于稳定排序。
     return sorted(ranked, key=lambda r: (-CREDIT[r[2]], parse_ts(r[0]["time_start"]), r[0]["case_id"]))
