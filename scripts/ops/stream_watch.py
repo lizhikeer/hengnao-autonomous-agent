@@ -299,7 +299,7 @@ def cases(rows, *, history=(), failures=(), uploads=()):
         for batch in stream_evidence.blocked_object_attempts(records):
             groups[batch["src_ip"]].append({
                 "attack_type": "Path_Traversal_Privilege", "src_ip": batch["src_ip"],
-                "related_event_ids": batch["log_ids"], "rule_hits": ["针对他人对象的连续写操作被拦截"],
+                "related_event_ids": batch["log_ids"], "rule_hits": ["针对他人对象的连续访问被拦截"],
                 "reason_codes": ["denied_attempts"], "risk_level": "medium",
             })
         for row in records:
@@ -560,7 +560,8 @@ def cases(rows, *, history=(), failures=(), uploads=()):
             if any("denied_attempts" in c.get("reason_codes", []) for c in clues):
                 seed["alert_summary"] += (
                     "按请求号去重后核对以下条件。5 分钟内同一账号对同一资源接口的至少 5 个不同对象"
-                    "使用同一写方法，且 ownership=other、permission=deny、outcome=blocked、HTTP 403。"
+                    "使用同一请求方法，且 ownership=other、permission=deny、outcome=blocked、HTTP 403。"
+                    "GET 还须有相同的 read_scope。分别核对读取和写入，说明被拦截的请求方法。"
                     "全部满足时按 Path_Traversal_Privilege 记录连续越权尝试，说明已拦截，引用全部对应编号。"
                     "授权允许的代办、同一对象重试和不同账号的访问排除在计数外。仅有应用审计时 recommended_action 填 none。"
                 )

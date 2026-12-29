@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-29",
+  "base": "5f3aa6fbeba0191e8e9b8f328fcd578aad215ddf",
+  "deployed_sha256": {
+    "scripts/ops/object_audit.py": "7795c7f7b62129ff00542f76b1432155c7b379221f25258b5d13b73faaa376ce",
+    "scripts/ops/stream_watch.py": "c95382ce18b97f05736d39125806fd31396089e160e5389bddcdd78aa4bbb2f5",
+    "src/ai_engine/investigation.py": "5fe4eb69d36c867c3152bcc71d9919c22355efb00d98f04736d16478169b68fd",
+    "src/web_signals.py": "a6254bb7ef97d0872ca68bc43264a80fcacec4b5bd3473e441967ac19ae5ad1e",
+    "src/api/console/review.js": "2ed9ee60d4ff9f49a4fb586c6ccfe6ac4028b4e69c6ae505c33099b236297260"
+  },
+  "scope": "NAS 临时 SQLite 创建模拟优惠券。应用按会话账号与对象归属决定授权，调用 guarded_read。只有演练回执进入 NAS 采集目录，未访问真实业务数据。",
+  "isolated": {
+    "method": "断网容器，按实际读取回调计数。另以模拟恒脑超时测试告警保留。",
+    "allowed_200": 1,
+    "denied_403": 5,
+    "unknown_503": 1,
+    "body_reads": 1,
+    "denied_body_reads": 0,
+    "risk": "MEDIUM",
+    "timeout_alert": true
+  },
+  "nas": {
+    "method": "5 个不同对象，同一账号、来源、会话、服务，全部拒绝。通过 object-audit.log、Filebeat、Flink、ClickHouse 和常驻巡检调用恒脑私有工作流。",
+    "exercise": true,
+    "requests": 5,
+    "denied_403": 5,
+    "body_reads": 0,
+    "stored": 5,
+    "investigations": 1,
+    "seconds_to_registration": 5.236,
+    "model_seconds": 20.829,
+    "seconds_to_result": 26.092,
+    "case_status": "needs_review",
+    "registry_verified": true,
+    "model": "Path_Traversal_Privilege",
+    "model_risk": "HIGH",
+    "cited": 5,
+    "joint": "Path_Traversal_Privilege",
+    "conclusion": "连续越权读取尝试均被拦截，未证实读取成功。",
+    "suggestion": "none",
+    "disposition": "manual_only",
+    "actions": 0,
+    "approvals": 0,
+    "candidates": 0,
+    "queued_notifications": 2,
+    "smtp_enabled": false
+  },
+  "regression": {
+    "method": "本地 local_review_score，dataset_replay 与 lexical_fallback。按原始 30 案评分，未补造授权依据。",
+    "cases": 30,
+    "attacks": 20,
+    "detected": 19,
+    "false_positives": 0,
+    "abstentions": 8,
+    "action_matches": 16,
+    "review_conflicts": 4,
+    "reference_conflicts": 3,
+    "missing": "23 号缺少应用授权决定和事务结果，保留待核实。"
+  },
+  "limits": "演练验证应用读取保护与告警联动。真实接口须从服务端取得身份、授权决定并投递回执。单次演练的风险分级尚未统一。"
+}

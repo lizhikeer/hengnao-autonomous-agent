@@ -726,18 +726,23 @@ def script_before_view(records, batch):
 
 
 def blocked_object_attempts(rows):
-    """同一账号对多个他人对象的写操作被拒。仅接受已验签、明确归属和实际拦截的应用记录。"""
+    """核对同一账号对多个他人对象的拒绝回执。读取必须能绑定到同一访客、会话与服务。"""
     entries = {}
     ambiguous = set()
     for row in rows:
         if (row.get("status_code") != 403 or not row.get("log_id") or not row.get("src_ip")
                 or not row.get("dest_ip") or row.get("asset_id") in (None, "", "unknown")
-                or row.get("action_or_method") not in {"POST", "PUT", "PATCH", "DELETE"}
+                or row.get("action_or_method") not in {"GET", "POST", "PUT", "PATCH", "DELETE"}
                 or not re.fullmatch("/api/[a-z][a-z0-9_]{0,31}", row.get("uri_or_target") or "")
                 or audit_fact(row) != "denied_blocked"):
             continue
         data = json.loads(row["payload_summary"])["object_audit_v1"]
         if data["ownership"] != "other" or type(data.get("exercise")) is not bool:
+            continue
+        if row["action_or_method"] == "GET" and not all(
+            isinstance(data.get(k), str) and re.fullmatch("[a-f0-9]{32}", data[k])
+            for k in ("read_scope", "request_link")
+        ):
             continue
         try:
             stamp = datetime.fromisoformat(row["timestamp"])
@@ -746,7 +751,8 @@ def blocked_object_attempts(rows):
         if not stamp.tzinfo:
             continue
         scope = (row["asset_id"], row["src_ip"], row["dest_ip"], row.get("dest_port"),
-                 row["uri_or_target"], row["action_or_method"], data["actor"], data["exercise"])
+                 row["uri_or_target"], row["action_or_method"], data["actor"], data["exercise"],
+                 data.get("read_scope") if row["action_or_method"] == "GET" else None)
         request = row["trace_id"]
         entry = (stamp, row["log_id"], scope, data["object"])
         if entries.setdefault(request, entry) != entry:

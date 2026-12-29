@@ -96,7 +96,7 @@ const labels = {
   audit_pending:"等待授权回执",audit_conflict:"回执冲突，待核实",
   denied_blocked:"授权拒绝并已拦截",audit_uncertain:"授权或执行结果待核实",
   audit_ip_action:"按请求号核查事务，缺少封禁地址的依据",audit_missed:"恒脑漏判或漏引越权操作记录",
-  denied_attempts:"针对多个他人对象的写入尝试已拦截",
+  denied_attempts:"针对多个他人对象的越权尝试已拦截",
   audit_mismatch:"审计记录不支持该攻击判断",
   session_object_access:"会话切换来源后访问多个对象，疑似越权",
   object_operation:"批量访问后提交对象",object_followup:"提交后回查关联对象",

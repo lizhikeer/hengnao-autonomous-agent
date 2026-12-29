@@ -122,8 +122,9 @@ def verified_session(key, asset, message):
 
 
 def _validate(data, asset):
-    if (set(data) - {"request_link"} != {"asset", "at", "source", "resource", "method", "status", "actor", "object", "request",
-                      "permission", "ownership", "outcome", "exercise"}
+    required = {"asset", "at", "source", "resource", "method", "status", "actor", "object",
+                "request", "permission", "ownership", "outcome", "exercise"}
+    if (set(data) - {"request_link", "read_scope"} != required
             or type(data["exercise"]) is not bool
             or data["asset"] != asset or not re.fullmatch("[a-zA-Z0-9_-]{1,64}", asset)
             or not re.fullmatch("[a-z][a-z0-9_]{0,31}", data["resource"])
@@ -137,6 +138,11 @@ def _validate(data, asset):
     if "request_link" in data and (not isinstance(data["request_link"], str)
                                    or not re.fullmatch("[a-f0-9]{32}", data["request_link"])):
         raise ValueError("请求关联标记无效")
+    if "read_scope" in data and (
+            data["method"] != "GET" or data["permission"] != "deny" or data["outcome"] != "blocked"
+            or data["status"] != 403 or "request_link" not in data or not isinstance(data["read_scope"], str)
+            or not re.fullmatch("[a-f0-9]{32}", data["read_scope"])):
+        raise ValueError("读取范围与拒绝回执不一致")
     datetime.strptime(data["at"], "%Y-%m-%dT%H:%M:%SZ")
     ipaddress.ip_address(data["source"])
 
@@ -167,7 +173,37 @@ def encode_access(key, *, asset, at, source, resource, method, status, actor, ow
             raise ValueError("请求路径与审计资源不符")
         data["request_link"] = _request_link(key, asset, data["at"], source, port, actor, session, method,
                                              path, object_id, request_id, status)
+        if method == "GET" and permission == "deny" and outcome == "blocked" and status == 403:
+            # 脱敏网段内可能有多个访客。用原地址、服务和登录会话区分连续读取，不输出原身份。
+            data["read_scope"] = _tag(key, "blocked-read-v1", [
+                asset, str(ipaddress.ip_address(source)), port, actor, session, path,
+            ])[:32]
     return _json({"access": data, "mac": _tag(key, "object-audit-v1", data)})
+
+
+def guarded_read(key, *, permission, read, journal, **context):
+    """在业务方的一致性快照中核对单个对象，审计保存成功后才能返回正文。
+
+    read 按已授权主键读取并序列化，返回 bytes 或 None（对象不存在）。journal 失败时须抛出异常。
+    调用方从服务端会话和授权策略取得身份与决定，提交事务后才向客户端发送返回值。
+    """
+    if context.get("method") != "GET" or not all(context.get(k) for k in ("port", "session", "path")):
+        raise ValueError("对象读取需要 GET、服务端口、会话和资源路径")
+    status = 200 if permission == "allow" else 403 if permission == "deny" else 503
+    # 在访问数据前校验服务端上下文。拒绝与未决都不调用读取函数。
+    receipt = encode_access(key, permission=permission, status=status,
+                            outcome="completed" if status == 200 else "blocked", **context)
+    body = None
+    if status == 200:
+        body = read(context["object_id"])
+        if body is None:
+            status = 404
+            receipt = encode_access(key, permission=permission, status=status, outcome="failed", **context)
+        elif not isinstance(body, bytes):
+            raise TypeError("对象读取结果须为 bytes 或 None")
+    if journal(receipt) is False:
+        raise RuntimeError("读取回执未保存")
+    return status, body
 
 
 def guarded_write(key, *, permission, write, journal, **context):
@@ -203,6 +239,8 @@ def decode_access(key, message, asset):
     summary = {k: data[k] for k in ("request", "actor", "object", "permission", "ownership", "outcome", "exercise")}
     if "request_link" in data:
         summary["request_link"] = data["request_link"]
+    if "read_scope" in data:
+        summary["read_scope"] = data["read_scope"]
     return identity, {
         "timestamp": data["at"], "src_ip": data["source"], "log_source": "nginx_access",
         "asset_id": asset, "action_or_method": data["method"], "status_code": data["status"],

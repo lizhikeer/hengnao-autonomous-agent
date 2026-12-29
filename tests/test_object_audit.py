@@ -136,6 +136,106 @@ def test_blocked_attempts_survive_disagreement_without_enforcement_or_learning(a
                                       "block": "audit_ip_action"}.get(mode)
 
 
+def _read_args(i):
+    return {
+        "asset": "web-prod-01", "at": datetime(2026, 12, 28, 8, tzinfo=UTC) + timedelta(seconds=i),
+        "resource": "coupon", "method": "GET", "source": "8.8.8.31", "actor": "private-actor",
+        "owner": "owner", "object_id": str(72000 + i), "request_id": f"private-request-{i}",
+        "port": 443, "session": "private-session", "path": "/api/coupon",
+    }
+
+
+@pytest.mark.parametrize(("decision", "value", "status", "fact"), [
+    ("deny", b"secret", 403, "denied_blocked"),
+    ("unknown", b"secret", 503, "audit_uncertain"),
+    ("allow", b"secret", 200, "allowed_completed"),
+    ("allow", None, 404, "audit_uncertain"),
+])
+def test_object_read_checks_permission_before_fetch_and_journals_before_response(decision, value, status, fact):
+    key = secrets.token_bytes(32)
+    reads, records = [], []
+    code, content = object_audit.guarded_read(
+        key, **_read_args(1), permission=decision,
+        read=lambda obj: reads.append(obj) or value, journal=records.append,
+    )
+    assert (code, content) == (status, value if status == 200 else None)
+    assert reads == (["72001"] if decision == "allow" else [])
+    line, = records
+    assert all(field not in line for field in ("private-", "72001", "secret", "8.8.8.31"))
+    _, row = object_audit.decode_access(key, line, "web-prod-01")
+    assert audit_fact(row) == fact
+
+
+def test_read_never_releases_data_on_invalid_authorization_or_missing_journal():
+    key = secrets.token_bytes(32)
+    for changed in ({"method": "POST"}, {"session": None}, {"port": None}, {"path": "/api/order"},
+                    {"request_id": ""}, {"permission": "invalid"}):
+        with pytest.raises(ValueError):
+            object_audit.guarded_read(
+                key, **{**_read_args(1), "permission": "allow", **changed},
+                read=lambda _: pytest.fail("无效上下文不能读对象"), journal=lambda _: pytest.fail("无效回执"),
+            )
+    with pytest.raises(RuntimeError):
+        object_audit.guarded_read(key, **_read_args(1), permission="allow",
+                                  read=lambda _: b"body", journal=lambda _: False)
+    with pytest.raises(TypeError):
+        object_audit.guarded_read(key, **_read_args(1), permission="allow",
+                                  read=lambda _: iter(()), journal=lambda _: pytest.fail("不允许延迟读取"))
+
+
+def _read_denials(access, **last):
+    return [access(**{**_read_args(i), "permission": "deny", "status": 403, "outcome": "blocked",
+                      "i": i, **(last if i == 5 else {})})[2] for i in range(1, 6)]
+
+
+@pytest.mark.parametrize("change", [
+    {"actor": "another"}, {"session": "other"}, {"source": "8.8.8.32"}, {"port": 8443},
+    {"owner": "private-actor"}, {"owner": None}, {"exercise": True}, {"object_id": "72001"},
+    {"request_id": "private-request-1"}, {"permission": "unknown"}, {"status": 401},
+    {"port": None, "path": None, "session": None}, {"method": "POST", "path": "/api/coupon/use"},
+    {"at": _read_args(302)["at"]},
+])
+def test_blocked_reads_exclude_mixed_sessions_retries_and_unconfirmed_denials(access, change):
+    rows = _read_denials(access, **change)
+    assert not blocked_object_attempts(rows + rows)
+    assert not investigate(rows)["is_malicious"]
+
+
+def test_five_distinct_denied_reads_trigger_review_without_claiming_exposure(access, tmp_path, monkeypatch):
+    rows = _read_denials(access, at=_read_args(301)["at"])
+    ids = [row["log_id"] for row in rows]
+    batch, = blocked_object_attempts(rows[::-1] + rows)
+    assert batch["log_ids"] == ids and not blocked_object_attempts(rows[:-1])
+    result = investigate(rows)
+    assert result["attack_type"] == "Path_Traversal_Privilege" and result["risk_level"] == "MEDIUM"
+    assert "越权读取" in result["attack_chain_summary"] and "应用已拦截" in result["attack_chain_summary"]
+    assert result["recommended_action"] == "none" and set(result["evidence_log_ids"]) == set(ids)
+    assert not stream_evidence.review(result, rows)[0]
+    (seed, _, lead), = investigation_order.rank(stream_watch.cases(rows), {})
+    assert lead == "denied_attempts" and "read_scope" in seed["alert_summary"]
+    assert stream_watch._audit_signal(seed, rows)["audit_attempt_ids"] == ids
+    queue = stream_watch.queue
+    queue.initialize(tmp_path)
+    monkeypatch.setattr(stream_watch.watch, "post_to_hengnao", lambda *_: {"status": "failed", "error": "TimeoutError"})
+    monkeypatch.setattr(stream_watch, "_read_only_review", lambda *_: {})
+    monkeypatch.setattr(stream_response, "submit", lambda *_: pytest.fail("被拒读取不能授权网络处置"))
+    record = stream_watch._run(seed, rows, {}, tmp_path, None)
+    assert record["diagnosis"] == "Path_Traversal_Privilege" and record["error"] == "TimeoutError"
+    assert not record.get("action") and not record.get("candidate")
+    breach = access(10, **_read_args(10))[2]
+    summary = investigate([breach])["attack_chain_summary"]
+    assert "暴露范围" in summary and "撤销" not in summary
+
+
+def test_other_visitors_cannot_inflate_rejected_read_count(access):
+    rows = _read_denials(access)
+    other = [access(i + 10, **{**_read_args(i + 10), "source": "192.0.2.18", "status": 403,
+                                "outcome": "blocked", "session": "other"})[2] for i in range(5)]
+    record = investigate(rows + other)
+    assert "5 次操作" in record["attack_chain_summary"]
+    assert set(record["evidence_log_ids"]) == {r["log_id"] for r in rows}
+
+
 def test_guarded_write_and_journal_share_one_transaction():
     db = sqlite3.connect(":memory:")
     db.executescript("CREATE TABLE orders (id TEXT,done INTEGER); INSERT INTO orders VALUES ('abc',0);"

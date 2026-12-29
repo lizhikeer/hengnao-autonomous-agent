@@ -24,6 +24,7 @@ import datetime as _dt
 import ipaddress
 import os
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 from urllib.parse import unquote_plus
@@ -885,7 +886,7 @@ class InvestigationSession:
             "web_followups": followups,
             "enumerations": enumerations,
             "object_audits": audits,
-            "denied_attempts": denied_attempts,
+            "denied_attempts": denied_attempts.intersection(audits),
             "benign_pattern": benign_pattern,
         }
 
@@ -2071,13 +2072,21 @@ class InvestigationSession:
             seg.append("观察到未解释的行为")
 
         if facts["attack"] and all(r["log_id"] in facts["object_audits"] for r in facts["attack"]):
-            rejected = len(facts["denied_attempts"])
-            executed = sum(f == "denied_completed" for f in facts["object_audits"].values())
+            rejected = Counter()
+            executed = Counter()
+            for row in facts["attack"]:
+                method = "读取" if row["action_or_method"] == "GET" else "写入"
+                if row["log_id"] in facts["denied_attempts"]:
+                    rejected[method] += 1
+                elif facts["object_audits"][row["log_id"]] == "denied_completed":
+                    executed[method] += 1
             parts = []
-            if rejected:
-                parts.append(f"检测到针对他人对象的连续越权写入尝试，应用已拦截所列 {rejected} 次操作。")
-            if executed:
-                parts.append(f"授权拒绝后仍有 {executed} 次操作执行完成，需按请求编号核实并撤销未授权变更。")
+            for method, count in rejected.items():
+                parts.append(f"检测到针对他人对象的连续越权{method}尝试，应用已拦截所列 {count} 次操作。")
+            if executed["读取"]:
+                parts.append(f"授权拒绝后仍有 {executed['读取']} 次读取完成，需核对响应内容与数据暴露范围。")
+            if executed["写入"]:
+                parts.append(f"授权拒绝后仍有 {executed['写入']} 次操作执行完成，需按请求编号核实并撤销未授权变更。")
             return "".join(parts)
 
         if facts.get("dns_channels") and set(per_kind) == {"C2_Exfiltration"}:
@@ -2160,7 +2169,7 @@ class InvestigationSession:
                 risk_rule = "强特征请求得到响应（未确认利用成功）"
         elif risk == "MEDIUM":
             risk_pool = facts["attack"]
-            risk_rule = ("应用已拦截针对多个他人对象的写入尝试" if facts.get("denied_attempts")
+            risk_rule = ("应用已拦截针对多个他人对象的越权尝试" if facts.get("denied_attempts")
                          else "存在强攻击特征但请求未被受理/无响应")
         else:
             risk_pool = []
