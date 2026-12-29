@@ -17,6 +17,7 @@ from pathlib import Path
 
 from scripts import ingest_clickhouse as ch
 from scripts.ops import (
+    agent_review,
     investigation_order,
     prompt_release,
     review_wait,
@@ -720,7 +721,7 @@ def _scan_revisit(seed, probes, rows):
 
 
 def _context(kb, seed, rows):
-    """实时调查只接收人工核准的正式经验，排除同案以及同来源、同窗口的关联日志。"""
+    """实时调查仅用通过证据审核的正式案例，排除同案及同窗口的关联日志。"""
     if kb is MEMORY_UNAVAILABLE:
         seed["memory_unavailable"] = True
         return
@@ -746,8 +747,15 @@ def _context(kb, seed, rows):
         revisit = None
         for card in cards:
             detail = card.get("case_details") or {}
-            if (card["dataset_split"] != "production"
-                    or detail.get("verification", {}).get("method") != "human_evidence_review"):
+            method = detail.get("verification", {}).get("method")
+            if card["dataset_split"] != "production":
+                continue
+            if method == "agent_evidence_review":
+                if not agent_review.applicable(card, seed, rows):
+                    continue
+                applicable.append(card)
+                continue
+            if method != "human_evidence_review":
                 continue
             # 登录重试和目录探测都可能包含网站失败记录。仅凭相似文本不能带入已确认的单类扫描案例。
             if (card.get("attack_category") == "Scan" and not card.get("related_attack_categories")
@@ -2160,11 +2168,25 @@ if __name__ == "__main__":
     kb = None
     recover(STATE)
     scheduler = Scheduler(ThreadPoolExecutor(max_workers=2))
+    # 只读回查在独立线程执行，索引写入仍由主线程串行处理。审核失败不占用实时调查名额。
+    reviewer = ThreadPoolExecutor(max_workers=1) if os.getenv("SECLOG_AGENT_REVIEW") == "1" else None
+    reviewed = set()
+    reviewing = None
+    next_review = 0
     print("READY", flush=True)
     while True:
         kb, available = refresh_memory(kb)
         try:
             poll(lambda sql: ch.ch_query(env, sql), config, STATE, available, scheduler=scheduler)
+            if reviewer and time.monotonic() >= next_review and (not reviewing or reviewing.done()):
+                if reviewing and reviewing.exception():
+                    print("agent_review_error", type(reviewing.exception()).__name__, flush=True)
+                reviewing = reviewer.submit(
+                    agent_review.run, STATE, lambda request: _recheck_window(
+                        lambda sql: ch.ch_query(env, sql), request),
+                    stream_ingest.asset_registry(), apply=True, seen=reviewed,
+                )
+                next_review = time.monotonic() + 60
             scheduler.wait_for_poll(STATE)
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             print("watch_error", type(exc).__name__, flush=True)

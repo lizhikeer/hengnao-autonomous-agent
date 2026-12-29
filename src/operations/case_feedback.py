@@ -507,10 +507,25 @@ def _denied_evidence(snapshot):
 
 
 def submit(root, case, feedback, reviewer):
+    if reviewer.startswith("agent:"):
+        raise ValueError("自动复核使用独立审核入口")
+    return _submit(root, case, feedback, reviewer)
+
+
+def _submit(root, case, feedback, reviewer, *, deduplicate=False):
     snapshot = inspect_case(root, case)
     validate(snapshot, feedback)
     state = "rejected" if feedback.decision == "reject" else "queued"
     with _db() as db:
+        if deduplicate:
+            # 同一资产、条件和结论只发布一份。已有人工决定和回执变更后的重审不被覆盖。
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM feedback WHERE case_id=?", (case,)).fetchone():
+                return {"case_id": case, "state": "reviewed"}
+            if db.execute("SELECT 1 FROM feedback WHERE reviewer=? AND state IN ('queued','published')",
+                          (reviewer,)).fetchone():
+                return {"case_id": case, "state": "duplicate"}
         # 旧决定已归档，仅重新开放被新回执撤回的案件。并发提交仍然只接受一份。
         db.execute("DELETE FROM feedback WHERE case_id=? AND state='recheck'", (case,))
         db.execute(
@@ -532,6 +547,8 @@ def statuses():
 def _review_card_id(item, snapshot):
     # 保留旧编号。逐笔回执发生变化时新决定须有独立卡号，不能重新启用已撤回的版本。
     suffix = "-" + snapshot[:16] if item["object_checks"] != "[]" else ""
+    if item["reviewer"].startswith("agent:"):
+        return "MEM-AGENT-" + item["reviewer"].split(":")[1] + "-" + item["case_id"] + suffix
     return "MEM-HUMAN-" + item["case_id"] + suffix
 
 
@@ -587,7 +604,7 @@ def _retire_changed(kb, item, checks):
 
 def _reconcile_receipts(root, kb):
     with _db() as db:
-        live = db.execute("SELECT case_id,created,object_checks,payload,card_id FROM feedback WHERE state IN ('queued','published') "
+        live = db.execute("SELECT case_id,reviewer,created,object_checks,payload,card_id FROM feedback WHERE state IN ('queued','published') "
                           "AND case_id GLOB 'INV-STREAM-*'").fetchall()
     for offset in range(0, len(live), 300):
         batch = live[offset:offset + 300]
@@ -643,6 +660,9 @@ def _publish(root, project, kb, item):
     breach = (feedback.outcome == "confirmed_attack" and feedback.category == "Path_Traversal_Privilege"
               and bool(retained.intersection(_denied_evidence(snapshot))))
     card_id = _review_card_id(item, feedback.snapshot)
+    agent = item["reviewer"].startswith("agent:")
+    lab = agent and item["reviewer"].startswith("agent:lab-")
+    method = "controlled_experiment" if lab else "agent_evidence_review" if agent else "human_evidence_review"
     previous = kb.store.get("default", card_id, 1)
     if previous:
         if previous["review_status"] != "approved" or previous["origin"]["source_feedback_id"] != feedback.snapshot:
@@ -668,7 +688,7 @@ def _publish(root, project, kb, item):
             "final_judgement": feedback.conclusion, "source_feedback_id": feedback.snapshot,
             "dimension_labels": {k: getattr(feedback, k) for k in ("diagnosis", "evidence", "response")},
             "verification": {
-                "method": "human_evidence_review", "reference": "urn:seclog:feedback:" + feedback.snapshot,
+                "method": method, "reference": "urn:seclog:feedback:" + feedback.snapshot,
                 "notes": feedback.conclusion,
             },
             "response_result": "not_executed" if not snapshot["executed"] else
@@ -702,10 +722,15 @@ def _publish(root, project, kb, item):
             review["applicability_limits"] = ["复用前核对资产、来源、授权范围和事件时间。"]
             review["environment_summary"] = "ClickHouse 流式日志与恒脑实际查询回执。"
             stream_options = {
-                "dataset_split": "production",
+                "dataset_split": "development" if lab else "production",
                 "stream_bindings": {r["log_id"]: r["trace_id"] for r in selected},
             }
-        path = (output if snapshot["object_checks"] else folder) / "human_review.json"
+        if agent:
+            review["recommended_action"] = "none"
+            review["applicability_limits"] = ["仅用于核对当前调查事实，不从历史记录继承处置权限。"]
+            if lab:
+                review["environment_summary"] = "隔离靶机探测演练。仅用于开发集，处置时效与权限需另行核实。"
+        path = (output if snapshot["object_checks"] else folder) / ("agent_review.json" if agent else "human_review.json")
         path.write_text(json.dumps(review, ensure_ascii=False), encoding="utf-8")
         proposal = propose_case_memory(
             folder / "hengnao.json", path, root=project, raw_logs=folder / "evidence.json",
@@ -715,6 +740,10 @@ def _publish(root, project, kb, item):
             raise ValueError("复核信息不完整")
     card = output / (card_id + ".json")
     raw = json.loads(card.read_text(encoding="utf-8"))
+    if agent and (raw["case_details"]["verification"]["method"] != method
+                  or raw["dataset_split"] != ("development" if lab else "production")
+                  or raw["recommended_action"] != "none"):
+        raise ValueError("自动审核卡的来源、用途或动作不符")
     if raw["origin"]["source_feedback_id"] != feedback.snapshot or raw["origin"]["case_id"] != case:
         raise ValueError("案例与复核不一致")
     if {ref["source_id"] for ref in raw["evidence_refs"]} != retained:

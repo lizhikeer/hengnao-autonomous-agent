@@ -53,7 +53,7 @@ OUTCOME_VALUES = ("confirmed_attack", "benign", "inconclusive")
 RISK_VALUES = ("low", "medium", "high", "critical")
 DIMENSION_VALUES = ("correct", "incorrect", "unknown", "not_applicable")
 RESPONSE_RESULTS = ("effective", "ineffective", "not_executed", "unknown")
-VERIFICATION_METHODS = ("unverified", "controlled_experiment", "human_evidence_review")
+VERIFICATION_METHODS = ("unverified", "controlled_experiment", "human_evidence_review", "agent_evidence_review")
 
 
 class HoldoutContaminationError(ValueError):
@@ -309,7 +309,7 @@ def _check_review(review: dict[str, Any], case_id: str) -> bool:
     if verification.get("method", "unverified") not in VERIFICATION_METHODS:
         raise ValueError("不支持的复核方式")
     return bool(
-        verification.get("method") in {"controlled_experiment", "human_evidence_review"}
+        verification.get("method") in VERIFICATION_METHODS[1:]
         and _nullable(verification.get("reference"))
         and _nullable(review.get("title"))
         and _nullable(review.get("final_judgement"))

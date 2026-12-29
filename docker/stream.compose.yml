@@ -156,12 +156,14 @@ services:
       SECLOG_PROMPT_STORE: /instructions/prompt_versions.sqlite3
       SECLOG_SHARED_SOURCES: ${SECLOG_SHARED_SOURCES:-172.17.0.1}
       SECLOG_FEEDBACK_DATABASE: /feedback/reviews/reviews.sqlite3
+      SECLOG_AGENT_REVIEW: ${SECLOG_AGENT_REVIEW:-0}
       BGE_MODEL_PATH: /model
       HF_HUB_OFFLINE: "1"
       OMP_NUM_THREADS: "2"
     volumes:
       - ../scripts:/app/scripts:ro
       - ../design/hengnao_workflows/platform_nodes/v3_code_login_review.py:/app/design/hengnao_workflows/platform_nodes/v3_code_login_review.py:ro
+      - ../design/knowledge/card.schema.json:/app/design/knowledge/card.schema.json:ro
       - ../src/operations/lab_target.py:/app/src/operations/lab_target.py:ro
       - ../src/operations/case_feedback.py:/app/src/operations/case_feedback.py:ro
       - ../src/operations/web_evidence.py:/app/src/operations/web_evidence.py:ro
