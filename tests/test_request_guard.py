@@ -165,6 +165,33 @@ def test_guard_preserves_health_and_never_saves_upload(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["access.log"]
 
 
+@pytest.mark.parametrize("target", ["/api/items", "/profile", "/docs/intro.html"])
+def test_general_routes_leave_unrelated_or_split_fields_alone(tmp_path, target):
+    app = TargetApp(access_log=tmp_path / "access.log", request_guard=True, actions_fn=lambda _: [])
+    for fields in ("label=information_schema", "q=union&sort=select", "category=scripture",
+                   "q=runBenchmark%28%29", "name=sample.pdf", "q=deepSleep%28%29"):
+        assert app.handle("GET", target + "?" + fields, "127.0.0.7")[0] == 200
+        assert app.handle("POST", target, "127.0.0.7", {"content-type": "application/x-www-form-urlencoded"},
+                          fields.encode())[0] == 200
+
+
+def test_guard_replay_counts_independent_controls_and_never_hits_network(tmp_path, monkeypatch):
+    from scripts.ops import verify_defense_replay as check
+
+    # 读取既有开发样本，不在测试中生成新的网络请求。
+    entries = json.loads(check.gate.MANIFEST.read_text(encoding="utf-8"))["cases"]
+    logs = [row for e in entries if e["split"] == "dev" for row in check.gate.read_frozen(e, "log")]
+    raw = check.replay_web(logs, tmp_path)
+    combined = check.replay_web(logs, tmp_path, use_summary=True)
+    assert raw["requests"] == combined["requests"] > 0 and raw["summarized"] == 0
+    assert combined["summarized"] > 0 and combined["blocked"] > raw["blocked"] > 0
+    assert {"query", "path", "upload", "script"} <= combined["rules"].keys()
+    assert combined["controls_ok"] == 2 * combined["blocked"]
+    monkeypatch.setattr(check.socket, "if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
+    with pytest.raises(RuntimeError, match="断网"):
+        check.run()
+
+
 @pytest.mark.parametrize("path", ["/.env", "/.git/config", "/.svn/entries", "/site/.env", "/docs/.git/config"])
 def test_configuration_file_access_is_rejected_per_request(tmp_path, path):
     log = tmp_path / "access.log"
